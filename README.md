@@ -99,6 +99,8 @@ Highlights:
 | `tools/extract_annotations.py` | Extract address annotations from `TOD_tools` |
 | `tools/map_sources.py` | Join annotations with REA procedure inventory |
 | `tools/classify_sources.py` | Classify sources into Linux-porting buckets |
+| `tools/naz_inspect.py` | Parse `.naz` footers and test payload rotations |
+| `NAZ_FORMAT.md` | REA findings on `naztozip.exe` and open format questions |
 | `scaffold/` | CMake, `stdafx_linux.h`, `sal.h`, `windef.h`, platform layer and patches |
 
 ## How the port is being done
@@ -152,3 +154,5 @@ source, and is treated as untrusted data.
    shaders) onto `GfxInternal_OGL` using the validated map.
 4. Port the game's `StreamedSoundBuffer`/Diesel audio paths onto `Audio_Linux`
    and connect `Video_Linux` RGBA frames to `Texture_OGL`/`MoviePlayer`.
+5. Finish the native `.naz` extractor: map the 46-byte entry header to ZIP
+   fields (`NAZ_FORMAT.md`) and validate against a converted archive.

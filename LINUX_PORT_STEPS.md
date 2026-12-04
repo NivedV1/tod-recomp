@@ -2,8 +2,8 @@
 
 Status: M0 complete, M1 in progress (73 of 118 neutral sources compile natively).
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
-steps 4 (OpenGL), 5 (audio/input) and 6 (video) have started;
-steps 7–8 are not started.
+steps 4 (OpenGL), 5 (audio/input), 6 (video) and 7 (assets) have started;
+step 8 is not started.
 Last updated 2026-12-04.
 
 ## Progress summary
@@ -165,8 +165,10 @@ no Windows audio/input DLLs.
 
 ## Step 7 — Assets and resource loading
 
-- [ ] Use `naztozip`/`restools` (or write a Python extractor) to unpack the
-      nine `.naz` archives locally. Never commit extracted data.
+- [x] Reverse `naztozip.exe` with REA (`NAZ_FORMAT.md`): footer layout is
+      confirmed and payload obfuscation is a 2-bit byte rotate.
+- [ ] Finish the 46-byte entry-header → ZIP field mapping and implement a
+      working native extractor. Never commit extracted data.
 - [ ] Implement `.main` asset-block parsing in the native resource loader.
 - [ ] Handle localized `uk/de/es/fr/it_sounds.naz` selection by language
       setting from Step 3.
