@@ -1,5 +1,4 @@
-# First native compile target: allocators + string pool only.
-# These have the shallowest header graph (no Platform.h / GfxInternal.h).
+# Platform-neutral engine sources verified by the native Linux build.
 set(TOD_CORE_SOURCES
     TOD1/AllocatorBase.cpp
     TOD1/BestFitAllocator.cpp
@@ -74,4 +73,9 @@ set(TOD_CORE_SOURCES
     TOD1/Fog.cpp
     TOD1/GeometryEffect.cpp
     TOD1/LensFlare.cpp
+    TOD1/AuxQuadTree.cpp
+    TOD1/BaseAsset.cpp
+    TOD1/DataType.cpp
+    TOD1/MockupBox.cpp
+    TOD1/QuadTree.cpp
 )

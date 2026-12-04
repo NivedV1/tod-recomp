@@ -29,6 +29,7 @@ jobs:
 
       - name: Apply Linux scaffold and adaptations
         run: |
+          git -C TOD_tools apply ../scaffold/patches/linux-adaptations.patch
           mkdir -p TOD_tools/cmake
           cp scaffold/CMakeLists.txt TOD_tools/CMakeLists.txt
           cp scaffold/cmake/linux_core_sources.cmake TOD_tools/cmake/linux_core_sources.cmake
@@ -51,7 +52,6 @@ jobs:
           cp scaffold/input/* TOD_tools/input/
           mkdir -p TOD_tools/video
           cp scaffold/video/* TOD_tools/video/
-          git -C TOD_tools apply ../scaffold/patches/linux-adaptations.patch
 
       - name: Configure and build
         run: |
@@ -62,7 +62,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 94
+          test "$count" -ge 99
 
       - name: Smoke test the native platform layer
         run: |

@@ -42,13 +42,13 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **73 sources** with the shallowest header
+`tod_core` is an OBJECT library of **78 sources** with the shallowest header
 graph: allocators, string/type containers, and simple asset/entity classes. It
 does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp` or any
 DirectX/DirectSound/DirectInput implementation.
 
-Result: 73 object files compile cleanly on Linux with no Windows headers and no
-DirectX SDK. This is milestone M1 (partial, 73/118 neutral candidates) — a
+Result: 78 object files compile on Linux with no Windows headers and no
+DirectX SDK. This is milestone M1 (partial, 78/118 neutral candidates) — a
 configurable native build target, not yet a running game.
 
 Local source patches applied while growing the target (each is a real porting

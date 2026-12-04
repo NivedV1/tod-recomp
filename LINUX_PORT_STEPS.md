@@ -1,6 +1,6 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete, M1 in progress (73 of 118 neutral sources compile natively).
+Status: M0 complete, M1 in progress (78 of 118 neutral sources compile natively).
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
 steps 4 (OpenGL), 5 (audio/input), 6 (video) and 7 (assets) have started;
 step 8 is not started.
@@ -11,13 +11,13 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 73 object files |
+| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 78 object files |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL dev packages | Installed (32-bit); FFmpeg dev headers still pending |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 94 object files |
+| Clean build | 99 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -85,13 +85,16 @@ is complete — see `SOURCE_BINARY_MAP.md`).
       excluded under `PLATFORM_LINUX`. Use `-m32` (32-bit pointer assumptions)
       and temporary `-fpermissive`; disabled `ASSERT_CLASS_SIZE` until layouts
       are reconciled.
-- [x] Build `tod_core` OBJECT target: **73 sources compile** (allocators,
+- [x] Build `tod_core` OBJECT target: **78 sources compile** (allocators,
       type/string containers, simple assets/entities) with no Windows headers
       or DX SDK.
-- [ ] Add CI (GitHub Actions, Ubuntu) to guard the build.
-- [ ] Grow `tod_core` from 10 toward the 118 neutral candidates.
+- [x] Add CI (GitHub Actions, Ubuntu) to guard the build. Apply the Linux
+      adaptations patch before copying the scaffold files.
+- [x] Compile the next batch: `AuxQuadTree`, `BaseAsset`, `DataType`,
+      `MockupBox` and `QuadTree`.
+- [ ] Grow `tod_core` from 78 toward the 118 neutral candidates.
 
-**Done when:** the full platform-neutral subset compiles (73/118 done now) and
+**Done when:** the full platform-neutral subset compiles (78/118 done now) and
 CI enforces it.
 
 ## Step 3 — Platform layer (SDL2 + POSIX)
@@ -193,7 +196,7 @@ level path works.
 | Milestone | Meaning | Status | Rough effort |
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
-| M1 | CMake + platform-neutral subset builds | **In progress** — 73/118 sources compile | 1–2 weeks |
+| M1 | CMake + platform-neutral subset builds | **In progress** — 78/118 sources compile | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | Not started | 2–4 weeks |
 | M3 | Renderer draws basic geometry | Not started | months |
 | M4 | Audio/input/video working | Not started | months |
@@ -206,8 +209,6 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-Grow `tod_core` beyond the first 73 sources (allocator/type/asset subset)
-toward the 118 neutral candidates, fixing real porting errors as they surface
-(pointer truncation, Win32 struct layouts, CRT shims). Then add the SDL2
-platform layer and start `GfxInternal_OGL`. See `scaffold/README.md` for the
-exact build commands and shim limitations.
+Grow `tod_core` from 78 toward the 118 neutral candidates, fixing porting
+errors as they surface (pointer casts, Win32 struct layouts, CRT shims). See
+`scaffold/README.md` for the build commands and shim limitations.
