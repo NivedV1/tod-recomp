@@ -13,8 +13,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_compile_definitions(PLATFORM_LINUX INCLUDE_FIXES OPENGL)
-# The decompiled code assumes 32-bit pointers and struct sizes throughout.
-add_compile_options(-m32 -fpermissive -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable -Wno-changes-meaning)
+# The engine uses 32-bit layouts and passes DirectXMath vectors across targets.
+add_compile_options(-m32 -msse2 -fpermissive -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable -Wno-changes-meaning)
 add_link_options(-m32)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/linux_core_sources.cmake)
@@ -26,20 +26,16 @@ target_include_directories(tod_core PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
 )
 
-# M2: compile the existing engine initializer separately from the measured
-# platform-neutral subset. It is not linked into tod_native until the required
-# renderer, scene, audio and input objects are integrated.
+# Keep the initializer and its platform-facing scene dependencies outside the
+# measured platform-neutral subset.
 add_library(tod_engine_init OBJECT TOD1/KapowEngineClass.cpp)
-target_compile_options(tod_engine_init PRIVATE -msse2)
 target_include_directories(tod_engine_init PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
 )
 
-# Scene-graph objects needed by the initializer. These compile with the
-# DirectXMath element-access helpers in Types.h but are not yet linked into
-# tod_native (Input, audio, FrameBuffer and FileBuffer symbols remain).
+# Scene-graph objects needed by the initializer.
 add_library(tod_engine_scene OBJECT
     TOD1/Node.cpp
     TOD1/Camera.cpp
@@ -54,10 +50,18 @@ add_library(tod_engine_scene OBJECT
     TOD1/QuaternionType.cpp
     TOD1/Sprite.cpp
     TOD1/TextBox.cpp
+    TOD1/VertexBuffer.cpp
+    TOD1/IndexBuffer.cpp
+    TOD1/Texture.cpp
+    TOD1/SurroundGeometry.cpp
+    TOD1/StreamedSoundBuffer.cpp
+    TOD1/MeshBuffer_Dx9.cpp
+    TOD1/DieselPowerSound.cpp
+    TOD1/LoadScreenInfo.cpp
+    TOD1/MoviePlayer.cpp
     platform/linux/FrameBuffer_Linux.cpp
     platform/linux/StreamedSoundBuffers_Linux.cpp
 )
-target_compile_options(tod_engine_scene PRIVATE -msse2)
 target_include_directories(tod_engine_scene PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
@@ -78,6 +82,10 @@ pkg_check_modules(AVFORMAT REQUIRED libavformat)
 pkg_check_modules(AVUTIL REQUIRED libavutil)
 pkg_check_modules(SWSCALE REQUIRED libswscale)
 pkg_check_modules(SWR REQUIRED libswresample)
+pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
+pkg_get_variable(LINUX_LIBRARY_DIR zlib libdir)
+find_library(VORBISFILE_LIBRARY NAMES vorbisfile libvorbisfile.so.3
+    HINTS "${LINUX_LIBRARY_DIR}" NO_DEFAULT_PATH REQUIRED)
 
 add_library(tod_timer STATIC TOD1/Timer_Linux.cpp)
 target_include_directories(tod_timer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/TOD1)
@@ -105,20 +113,6 @@ add_executable(tod_native
     platform/linux/main_native.cpp
     platform/linux/Debug_Linux.cpp
     TOD1/GfxInternal_OGL.cpp
-    $<TARGET_OBJECTS:tod_engine_renderer>
-    TOD1/StringsPool.cpp
-    TOD1/MemoryManager.cpp
-    TOD1/AllocatorBase.cpp
-    TOD1/BestFitAllocator.cpp
-    TOD1/FirstFitSubAllocator.cpp
-    TOD1/FrameBasedSubAllocator.cpp
-    TOD1/PoolSubAllocator.cpp
-    TOD1/SequentialSubAllocator.cpp
-    TOD1/SingletonSubAllocator.cpp
-    TOD1/StackBasedSubAllocator.cpp
-    TOD1/SystemSubAllocator.cpp
-    TOD1/Defragmentator.cpp
-    TOD1/ZipArch.cpp
 )
 target_include_directories(tod_native PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
@@ -127,11 +121,18 @@ target_include_directories(tod_native PRIVATE
     ${SDL2_INCLUDE_DIRS}
     ${GL_INCLUDE_DIRS}
 )
-target_compile_options(tod_native PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER} -msse2)
+target_compile_options(tod_native PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
 target_link_directories(tod_native PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS})
 target_link_libraries(tod_native PRIVATE
+    $<TARGET_OBJECTS:tod_core>
+    $<TARGET_OBJECTS:tod_engine_init>
+    $<TARGET_OBJECTS:tod_engine_scene>
+    $<TARGET_OBJECTS:tod_engine_renderer>
+    $<TARGET_OBJECTS:tod_input>
     $<TARGET_OBJECTS:tod_platform>
     tod_timer
+    PkgConfig::ZLIB
+    ${VORBISFILE_LIBRARY}
     ${SDL2_LIBRARIES}
     ${GL_LIBRARIES}
 )
@@ -155,13 +156,13 @@ target_include_directories(tod_gfx_opengl PRIVATE
     ${SDL2_INCLUDE_DIRS}
     ${GL_INCLUDE_DIRS}
 )
-target_compile_options(tod_gfx_opengl PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER} -msse2)
+target_compile_options(tod_gfx_opengl PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
 
 # Engine-facing Linux GfxInternal adapter. It forwards the current supported
 # state/clear/present surface to GfxInternal_OGL; framebuffer command execution
 # is still an explicit stub until the scene renderer is ported.
 add_library(tod_engine_renderer OBJECT platform/linux/GfxInternal_Engine_Linux.cpp)
-target_compile_options(tod_engine_renderer PRIVATE -msse2 ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
+target_compile_options(tod_engine_renderer PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
 target_include_directories(tod_engine_renderer PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
@@ -183,7 +184,7 @@ target_include_directories(gfx_smoke PRIVATE
     ${SDL2_INCLUDE_DIRS}
     ${GL_INCLUDE_DIRS}
 )
-target_compile_options(gfx_smoke PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER} -msse2)
+target_compile_options(gfx_smoke PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
 target_link_directories(gfx_smoke PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS})
 target_link_libraries(gfx_smoke PRIVATE ${SDL2_LIBRARIES} ${GL_LIBRARIES})
 
@@ -291,7 +292,7 @@ target_include_directories(movie_smoke PRIVATE
 target_compile_options(movie_smoke PRIVATE
     ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER}
     ${AVCODEC_CFLAGS_OTHER} ${AVFORMAT_CFLAGS_OTHER}
-    ${AVUTIL_CFLAGS_OTHER} ${SWSCALE_CFLAGS_OTHER} -msse2)
+    ${AVUTIL_CFLAGS_OTHER} ${SWSCALE_CFLAGS_OTHER})
 target_link_directories(movie_smoke PRIVATE
     ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS}
     ${AVCODEC_LIBRARY_DIRS} ${AVFORMAT_LIBRARY_DIRS}

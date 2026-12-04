@@ -201,3 +201,37 @@ void StreamedSoundBuffers::WaitForSoftPause()
     if (interval > 10)
         LogDump::LogA("MeasureWaitForSoftPause slept %dms\n", interval);
 }
+
+void StreamedSoundBuffers::_43D200(LPDIRECTSOUNDBUFFER, const float, const int, const int, const int)
+{
+    // Upstream is empty; kept so StreamedSoundBuffer::Play links.
+}
+
+void StreamedSoundBuffers::RemoveSoundBufferFromList(StreamedSoundBuffer* soundbuffer)
+{
+    bool sndbuffound = false;
+    std::vector<StreamedSoundBuffer*> soundbufferstemplist;
+    soundbufferstemplist.reserve(m_StreamDataBufferList.size());
+
+    for (unsigned int i = 0; i < m_StreamDataBufferList.size(); ++i)
+        if (m_StreamDataBufferList[i] == soundbuffer)
+            sndbuffound = true;
+        else
+            soundbufferstemplist.push_back(m_StreamDataBufferList[i]);
+
+    m_StreamDataBufferList.swap(soundbufferstemplist);
+
+    if (sndbuffound)
+    {
+        if (soundbuffer->Channels <= 1)
+        {
+            if (soundbuffer->Channels == 1)
+                if (soundbuffer->Flags.Started)
+                    m_PlayingMonoStreamsNumber--;
+                else
+                    m_MonoStreamsNumber--;
+        }
+        else
+            m_MultichannelStreamedSoundsNum--;
+    }
+}

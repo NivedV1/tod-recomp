@@ -20,7 +20,8 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++-multilib libsdl2-dev libsdl2-dev:i386 \
-            ffmpeg libavcodec-dev:i386 libavformat-dev:i386 libavutil-dev:i386 libswscale-dev:i386
+            ffmpeg libavcodec-dev:i386 libavformat-dev:i386 libavutil-dev:i386 libswscale-dev:i386 \
+            libvorbisfile3:i386 zlib1g-dev:i386
 
       - name: Clone pinned TOD_tools source
         run: |

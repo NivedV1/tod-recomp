@@ -4,13 +4,13 @@
 // command execution and effects remain unimplemented.
 #include "GfxInternal.h"
 #include "GfxInternal_OGL.h"
-#include "MemoryManager.h"
 #include "Timer.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <new>
 
 bool GfxInternal::WideScreen = false;
@@ -173,20 +173,19 @@ GfxInternal::GfxInternal(const Vector2<unsigned int>& resolution,
       m_SceneCallback(nullptr),
       m_FrameEndTime(static_cast<INT64>(__rdtsc()))
 {
+    const ScreenResolution renderSize = resolution.x && resolution.y ? resolution : ScreenResolution(800, 600);
     g_GfxInternal = this;
-    g_GfxInternal_OGL = new GfxInternal_OGL(resolution, unused1, unused2, fsaa, 0);
+    g_GfxInternal_OGL = new GfxInternal_OGL(renderSize, unused1, unused2, fsaa, 0);
 
     if (buffersCount == 0)
         return;
 
-    m_RenderLayers = static_cast<RenderLayer*>(
-        MemoryManager::AllocatorsList[DEFAULT]->Allocate_A(
-            sizeof(RenderLayer) * buffersCount, __FILE__, __LINE__));
+    m_RenderLayers = std::allocator<RenderLayer>{}.allocate(buffersCount);
     for (unsigned int i = 0; i < buffersCount; ++i)
     {
         const Vector3f size = buffersDimens ? buffersDimens[i] : Vector3f(0.0f, 0.0f, 0.0f);
         ::new (static_cast<void*>(&m_RenderLayers[i])) RenderLayer(size);
-        m_RenderLayers[i].ViewportResolution_2 = resolution;
+        m_RenderLayers[i].ViewportResolution_2 = renderSize;
     }
 }
 
@@ -196,7 +195,7 @@ GfxInternal::~GfxInternal()
     {
         for (unsigned int i = 0; i < m_RenderBufferTotal; ++i)
             m_RenderLayers[i].~RenderLayer();
-        MemoryManager::ReleaseMemory(m_RenderLayers, false);
+        std::allocator<RenderLayer>{}.deallocate(m_RenderLayers, m_RenderBufferTotal);
     }
     delete g_GfxInternal_OGL;
     if (g_GfxInternal == this)

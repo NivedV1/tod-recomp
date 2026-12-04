@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
+#include <thread>
 #include <strings.h>
 #include <unistd.h>
 #include <cctype>
@@ -46,6 +48,12 @@ using HANDLE = void*;
 using HWND = void*;
 using HINSTANCE = void*;
 using HMODULE = void*;
+inline HMODULE LoadLibrary(const char*) { return nullptr; }
+inline HMODULE LoadLibraryA(const char*) { return nullptr; }
+inline BOOL FreeLibrary(HMODULE) { return 1; }
+inline void* GetProcAddress(HMODULE, const char*) { return nullptr; }
+#define MAKEINTRESOURCE(i) reinterpret_cast<char*>(static_cast<uintptr_t>(i))
+#define sscanf_s sscanf
 using HCURSOR = void*;
 using HICON = void*;
 using HDC = void*;
@@ -75,8 +83,46 @@ struct WAVEFORMATEX
 using LPWAVEFORMATEX = WAVEFORMATEX*;
 constexpr uint16_t WAVE_FORMAT_PCM = 1;
 struct IDirectSound {};
-struct IDirectSoundBuffer {};
-struct IDirectSound3DBuffer {};
+struct D3DVECTOR { float x, y, z; };
+using D3DVALUE = float;
+using LPLONG = long*;
+#ifndef SUCCEEDED
+#define SUCCEEDED(hr) ((HRESULT)(hr) >= 0)
+#define FAILED(hr) ((HRESULT)(hr) < 0)
+#endif
+constexpr DWORD DS3D_DEFERRED = 1;
+constexpr DWORD DS3DMODE_DISABLE = 2;
+constexpr DWORD DSBLOCK_ENTIREBUFFER = 1;
+constexpr DWORD LANG_USER_DEFAULT = 0;
+// DirectSound objects are inert on Linux: the methods exist so the streaming
+// code compiles, but no device is ever created.
+struct IDirectSoundBuffer
+{
+    HRESULT SetFrequency(DWORD) { return 0; }
+    HRESULT GetFrequency(DWORD*) { return 0; }
+    HRESULT SetPan(LONG) { return 0; }
+    HRESULT GetPan(LPLONG) { return 0; }
+    HRESULT Lock(DWORD, DWORD, void**, DWORD, void*, void*, DWORD) { return 0; }
+    HRESULT Unlock(void*, DWORD, void*, DWORD) { return 0; }
+    HRESULT Play(DWORD, DWORD, DWORD) { return 0; }
+    HRESULT Stop() { return 0; }
+    HRESULT GetStatus(DWORD*) { return 0; }
+    ULONG Release() { return 0; }
+};
+struct IDirectSound3DBuffer
+{
+    HRESULT GetMode(DWORD*) { return 0; }
+    HRESULT SetPosition(float, float, float, DWORD) { return 0; }
+    HRESULT SetVelocity(float, float, float, DWORD) { return 0; }
+    HRESULT GetPosition(D3DVECTOR*) { return 0; }
+    HRESULT SetMaxDistance(float, DWORD) { return 0; }
+    HRESULT GetMaxDistance(D3DVALUE*) { return 0; }
+    HRESULT SetMinDistance(float, DWORD) { return 0; }
+    HRESULT GetMinDistance(D3DVALUE*) { return 0; }
+    HRESULT GetConeOrientation(D3DVECTOR*) { return 0; }
+    HRESULT SetConeOrientation(float, float, float, DWORD) { return 0; }
+    ULONG Release() { return 0; }
+};
 using LPDIRECTSOUND = IDirectSound*;
 using LPDIRECTSOUNDBUFFER = IDirectSoundBuffer*;
 using LPDIRECTSOUND3DBUFFER = IDirectSound3DBuffer*;
@@ -104,6 +150,12 @@ constexpr DWORD EVENT_MODIFY_STATE = 0x0002;
 inline DWORD GetCurrentProcessId() { return static_cast<DWORD>(::getpid()); }
 inline HANDLE OpenEvent(DWORD, BOOL, LPCSTR) { return nullptr; }
 inline void CloseHandle(HANDLE) {}
+inline HANDLE CreateEvent(void*, BOOL, BOOL, LPCSTR) { return nullptr; }
+inline BOOL SetEvent(HANDLE) { return 1; }
+inline BOOL ResetEvent(HANDLE) { return 1; }
+inline DWORD GetExitCodeThread(HANDLE, DWORD* code) { if (code) *code = 0; return 1; }
+constexpr DWORD STILL_ACTIVE = 259;
+inline void Sleep(DWORD ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 // Win32's OutputDebugString is used by the engine logging code. Forward it to
 // the engine's own debug() logger on Linux; debug() is declared later in
@@ -230,6 +282,27 @@ using D3DFORMAT = uint32_t;
 using D3DPRIMITIVETYPE = uint32_t;
 using D3DCOLOR = uint32_t;
 struct D3DMATRIX { float m[4][4]; };
+
+// Direct3D 9 constants used by the CPU-side buffer/index classes. The Linux
+// backend keeps the CPU copy and leaves the device handles null.
+#define D3DFVF_XYZ       0x002
+#define D3DFVF_XYZRHW    0x004
+#define D3DFVF_NORMAL    0x010
+#define D3DFVF_DIFFUSE   0x040
+#define D3DFVF_TEX1      0x100
+#define D3DFVF_TEX2      0x200
+#define D3DUSAGE_DYNAMIC 0x200
+#define D3DUSAGE_WRITEONLY 0x8
+#define D3DPOOL_DEFAULT  0
+#define D3DFMT_INDEX16   101
+#define D3DLOCK_DISCARD  0x2000
+#define D3DLOCK_NOOVERWRITE 0x1000
+#define D3DPT_POINTLIST    1
+#define D3DPT_LINELIST     2
+#define D3DPT_LINESTRIP    3
+#define D3DPT_TRIANGLELIST 4
+#define D3DPT_TRIANGLESTRIP 5
+#define D3DPT_TRIANGLEFAN  6
 
 #define ZeroMemory(dst, len) std::memset((dst), 0, (len))
 #define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))

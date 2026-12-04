@@ -8,11 +8,11 @@
 //   discover the game directory and mount the default archives;
 //   InitialiseGame(cmdline).
 //
-// KapowEngineClass::Init is not ported yet, so InitialiseGame is represented
-// by a native SDL/Platform_Linux loop. The Windows process-enumeration check
-// has no POSIX equivalent and is deliberately not emulated.
+// --engine enables the linked initializer while startup is being validated.
 #include "Timer.h"
 #include "File.h"
+#include "KapowEngineClass.h"
+#include "Platform.h"
 #include "Platform_Linux.h"
 
 #include <SDL2/SDL.h>
@@ -79,8 +79,14 @@ int main(int argc, char** argv)
 {
     const char* gameDirectory = nullptr;
     const char* assetToCheck = nullptr;
+    bool runEngine = false;
     for (int i = 1; i < argc; ++i)
     {
+        if (std::strcmp(argv[i], "--engine") == 0)
+        {
+            runEngine = true;
+            continue;
+        }
         const bool gameDirectoryOption = std::strcmp(argv[i], "--game-dir") == 0;
         if (!gameDirectoryOption && std::strcmp(argv[i], "--check-asset") != 0)
             continue;
@@ -96,7 +102,7 @@ int main(int argc, char** argv)
     SDL_Delay(10);
     Timer::Calculate();
 
-    const std::string commandLine = CommandLineFromArgv(argc, argv);
+    std::string commandLine = CommandLineFromArgv(argc, argv);
     std::fprintf(stderr, "[native] command line: %s\n", commandLine.c_str());
 
     const std::string exePath = ExecutablePath(argc > 0 ? argv[0] : nullptr);
@@ -122,6 +128,22 @@ int main(int argc, char** argv)
 
     if (assetToCheck)
         return CheckAsset(assetToCheck);
+
+    if (runEngine)
+    {
+        // Script database registration keeps thousands of String allocations
+        // alive. Let new strings use the native heap instead of exhausting
+        // the fixed TEMP arena. Its existing allocations keep their owner.
+        auto*& tempAllocator = MemoryManager::AllocatorsList[TEMP];
+        auto* previousTempAllocator = tempAllocator;
+        tempAllocator = MemoryManager::AllocatorsList[DEFAULT];
+        SetGlobalCmdLinePtr(commandLine.data());
+        InitialiseGame(commandLine.data());
+        SetGlobalCmdLinePtr(nullptr);
+        tempAllocator = previousTempAllocator;
+        SDL_Quit();
+        return 0;
+    }
 
     Platform_Linux platform("Total Overdose - native port", 800, 600);
     if (!platform.CreateWindow())

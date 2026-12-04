@@ -14,14 +14,14 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — current 32-bit build has 189 objects; `tod_core` compiles 117 neutral sources |
+| Linux CMake scaffold (`scaffold/`) | The 32-bit build has 184 objects and `tod_core` compiles 117 neutral sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
-| Current build | 189 object files; initializer, scene-graph and renderer bridge compile as separate objects |
-| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native` (aggregate relocatable link still has 141 engine symbols unresolved), but a local `.main` block reads correctly through native `FileBuffer` |
+| Current build | 184 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
+| Game-facing asset loading and engine initialization | `tod_native --engine` reaches the intro scene's resource loader. `--check-asset` verifies archive reads through native `FileBuffer`. Resource instantiation blocks the first engine frame |
 
 ## Ground rules
 
@@ -142,10 +142,10 @@ CI enforces it.
       `ReadBlock`, `Read`, `WriteBuffer`, `Seek`, `FlushAndClose`) in
       `FileBuffer_Linux.cpp` using POSIX fd I/O.
 - [x] Implement POSIX `FileBuffer::ExtractFilePath` for the native entry point.
-- [ ] Validate these functions against the binary and cover remaining zip/
-      `FileBuffer` paths; link `KapowEngineClass::Init` into the native entry
-      point. Its source now compiles separately, but `tod_native` still uses a
-      placeholder event loop.
+- [x] Link the existing initializer into `tod_native` and call it via
+      `--engine`. The default SDL loop remains the platform smoke path.
+- [ ] Validate the remaining `FileBuffer` paths and complete startup through
+      the first engine frame.
 
 **Done when:** the original engine's `Platform`/`FileBuffer` APIs run natively
 with no Windows headers — the smoke test proves the new layer itself, not the
@@ -236,8 +236,9 @@ no Windows audio/input DLLs.
       commit extracted data.
 - [ ] Validate the existing `AssetManager::LoadResourceBlock` against the
       reference. A local `overdose.main` block (entry 498 of `blocks.naz`) now
-      reads correctly through native `FileBuffer`; the header/fingerprint/
-      checksum gates and asset instantiation are still unexercised.
+      reads correctly through native `FileBuffer`. The intro scene reaches
+      `LoadResourceBlock`, reports property and command checksum mismatches,
+      and faults during instantiation. The fingerprint path remains untested.
 - [ ] Handle localized `uk/de/es/fr/it_sounds.naz` selection by language
       setting from Step 3.
 
@@ -261,8 +262,8 @@ level path works.
 | Milestone | Meaning | Status | Rough effort |
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
-| M1 | CMake + platform-neutral subset builds | **In progress** — 117/118 candidates compile; current build has 189 objects | 1–2 weeks |
-| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer and scene objects compile separately but need 141 engine symbols linked | 2–4 weeks |
+| M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
+| M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
 | M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
 | M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; a local `.main` block reads through native `FileBuffer`; `LoadResourceBlock` unvalidated | months |
@@ -274,17 +275,8 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-Continue M3 with the engine-facing GfxInternal bridge needed by
-`KapowEngineClass::Init`. The initializer, scene graph (`Node`, `Camera`,
-`RenderList`, `CollisionList`, `ModelAsset`, `Light`) and POSIX file API now
-compile; the aggregate relocatable link still has 141 engine symbols
-unresolved, and only 37 once SDL/OpenGL/libc runtime references are excluded.
-The remaining owners are `VertexBuffer` (6), `IndexBuffer` (5),
-`LoadScreenInfo` (4), `Texture` (3), `MoviePlayer` (2) and
-`StreamedSoundBuffer` (2) — the Direct3D resource classes and the movie/
-load-screen players. `Input`, `StreamedSoundBuffers` and `FrameBuffer` now
-resolve. Next, map `VertexBuffer`/`IndexBuffer`/`Texture` onto
-`GfxInternal_OGL`, implement the load-screen/movie paths, then wire
-`InitialiseGame` into `tod_native`, drive
-`AssetManager::LoadResourceBlock` on the validated local `.main` block and
-render a textured asset. Keep game data local.
+Trace the fault during `AssetManager::LoadResourceBlock` on the intro scene.
+The link resolves the CPU-side resource classes, load-screen and movie
+classes, and silent sound backend. QEMU gets through OpenGL setup and script
+registration. Validate the resource record layout and the property/command
+checksums before submitting the first archived asset to OpenGL.

@@ -8,6 +8,10 @@
 // Native OpenGL replacement for the D3D9 GfxInternal backend. This first
 // step owns an SDL2 window + GL context and exposes clear/swap/viewport;
 // the full GfxInternal interface will be mapped onto it in later steps.
+// Engine headers can leave four-byte packing active. Keep the backend's
+// layout and DirectXMath member alignment independent of include order.
+#pragma pack(push)
+#pragma pack()
 class GfxInternal_OGL
 {
 public:
@@ -96,6 +100,7 @@ private:
 
     void ApplyModelView();
 };
+#pragma pack(pop)
 
 extern GfxInternal_OGL* g_GfxInternal_OGL;
 #endif

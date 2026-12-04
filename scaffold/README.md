@@ -217,15 +217,14 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   open the named file through `FileBuffer`, and check that its first byte
   can be read when it has data. It reports the source and size and exits
   before opening a window.
-- `platform/linux/Debug_Linux.cpp` implements `debug()` and
-  `LogDump::LogA()` on stderr. `Globals.h` now declares
+- `platform/linux/Debug_Linux.cpp` implements `debug()` on stderr, while
+  `tod_core` supplies the engine's `LogDump` methods. `Globals.h` declares
   `Utils::UniqueId::Instance` as an inline variable to avoid duplicate symbols
   when the allocator support sources are linked into `tod_native`.
-- `tod_native` links only the platform shims, timer and a small allocator/
-  string support set; linking the whole `tod_core` would pull in unported
-  `Node` code. `KapowEngineClass.cpp` compiles through the separate
-  `tod_engine_init` target, but is not linked into `tod_native`; the native
-  executable still uses the placeholder event loop.
+- `tod_native` links `tod_engine_init` and `tod_engine_scene` alongside
+  `tod_core` and the Linux adapters. It requires 32-bit zlib and
+  libvorbisfile in addition to SDL2 and OpenGL. Run `tod_native --engine`
+  with an OpenGL-capable SDL driver to exercise `InitialiseGame`.
 
 ## Known shim limitations
 
