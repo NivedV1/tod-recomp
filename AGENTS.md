@@ -66,29 +66,31 @@ Local-only, **outside the repo**:
   `Video_Linux` and `MoviePlayer_Linux` exist. `Control`, `ControlSetup` and
   `BuiltinType` now compile; `BuiltinType` uses the OGL `SetScreenResolution`.
   Game-facing DieselPower/DSound classes and 3D/pitch controls remain unported.
-- M5 (assets): `.naz` footer and payload rotation understood; entry-header
-  mapping still open.
+- M5 (assets): `.naz` fully mapped; `naz_extract.py` lists/extracts real
+  archives (validated with OGG and Bink assets). `AssetManager::LoadResourceBlock`
+  exists in source, but native `.main` loading is unvalidated; extracted assets
+  must never be committed.
 - M6 (game logic/TODOs): not started.
 - Clean build: **167 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order
 
-1. **Finish M1**: grow `tod_core` from 73 toward 118 neutral sources. Add a few
-   files at a time to `scaffold/cmake/linux_core_sources.cmake`, build, fix
-   real porting bugs (pointer casts, struct layouts, CRT shims), never just
-   silence errors permanently with `-fpermissive`.
-2. **Finish M2**: native `main()` replacing `WinMain` @`0x43cb40`; remaining
-   `FileBuffer`/zip paths; validate against REA using `SOURCE_BINARY_MAP.md`.
-3. **Finish M3**: map `GfxInternal_Dx9` render layers, framebuffers, `GFXEffect`,
-   screenshot dump and shaders onto the GL backend. Validate against REA.
-4. **Finish M4**: port `StreamedSoundBuffer`/Diesel paths onto `Audio_Linux`;
-   connect `Video_Linux` RGBA frames to `Texture_OGL`/`MoviePlayer`; add gamepad.
-5. **Finish M5**: complete the 46-byte `.naz` entry-header → ZIP field mapping
-   (see `NAZ_FORMAT.md`), implement a native extractor in `tools/`, validate it
-   on a locally extracted archive. Never commit extracted data.
-6. **M6**: work through the ~784 TODOs, one function at a time, with REA
-   evidence and unit tests.
+1. **M1 closeout**: 116/118 neutral candidates compile. Keep the two documented
+   exclusions out of `tod_core` unless the native target needs them; do not
+   spend time duplicating the OpenGL shim or SDL2 input wrapper.
+2. **M2 integration**: finish native engine initialization and close remaining
+   `FileBuffer` paths. The SDL2 entry point and POSIX file layer already exist.
+3. **M3 rendering**: complete the `GfxInternal_Dx9` interface in slices, starting
+   with textured meshes and HUD, then framebuffers, effects and shaders.
+4. **M5 resource loading**: finish validating the existing
+   `AssetManager::LoadResourceBlock` path against the unpacked reference,
+   exercise `.main` blocks through native `FileBuffer`, and load one local
+   block. The `.naz` reader/extractor is done.
+5. **M4 integration**: connect game-facing streamed audio and `MoviePlayer` to
+   the SDL/FFmpeg implementations; preserve the existing device smoke paths.
+6. **M6 vertical slice**: connect startup, asset loading, rendering and input to
+   reach the main menu, then the first level. Fix TODOs as they block that path.
 
 Do not skip ahead to a later step unless the current step is blocked and you
 document the blocker explicitly in your report.

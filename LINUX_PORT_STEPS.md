@@ -1,12 +1,12 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete; 116 of 118 neutral sources compile. The 2 excluded files
+Status: M0 complete; M1 has 116 of 118 neutral sources compiling. The 2 excluded files
 are the local `GfxInternal_OGL.cpp` shim and the original DInput
 `InputKeyboard.cpp` (superseded by the SDL2 wrapper). The compiled sound and
 control classes still need real DSound/DieselPower implementations.
-Steps 0–2 are underway; step 3 (native platform layer) is in progress;
-steps 4 (OpenGL), 5 (audio/input), 6 (video) and 7 (assets) have started;
-step 8 is not started.
+Step 0–1 are complete, step 2 (build system) is in progress, and steps 3–7
+(platform, renderer, audio/input, video and assets) have working foundations;
+step 8 (playable game path) has not started.
 Last updated 2026-12-04.
 
 ## Progress summary
@@ -14,14 +14,14 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 107 sources |
+| Linux CMake scaffold (`scaffold/`) | Done — 32-bit build produces 167 objects; `tod_core` compiles 116 neutral sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
-| OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 167 object files |
-| Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
+| OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states and basic geometry work; full interface pending |
+| Clean build | 167 object files in the recorded build |
+| Game-facing asset loading and engine initialization | Not complete; the source `.main` loader is not validated through native `FileBuffer`, and `KapowEngineClass::Init` remains open |
 
 ## Ground rules
 
@@ -113,9 +113,11 @@ is complete — see `SOURCE_BINARY_MAP.md`).
 - [x] Compile `FontAsset`, `LoadScreenNode` and `MemoryCard`.
 - [x] Declare `CameraMatrix` in the renderer header and compile
       `FragmentAsset`, `Model`, `SkinnedMeshBuffer` and `TextureAsset`.
-- [ ] Grow `tod_core` from 89 toward the 118 neutral candidates.
+- [ ] Resolve the last two intentionally excluded candidates only if they are
+      needed by the native target; the current measured build compiles 116/118.
 
-**Done when:** the full platform-neutral subset compiles (89/118 done now) and
+**Done when:** the full platform-neutral subset compiles (currently 116/118; the
+remaining two are intentionally excluded from this target) and
 CI enforces it.
 
 ## Step 3 — Platform layer (SDL2 + POSIX)
@@ -206,11 +208,17 @@ no Windows audio/input DLLs.
 
 ## Step 7 — Assets and resource loading
 
-- [x] Reverse `naztozip.exe` with REA (`NAZ_FORMAT.md`): footer layout is
-      confirmed and payload obfuscation is a 2-bit byte rotate.
-- [ ] Finish the 46-byte entry-header → ZIP field mapping and implement a
-      working native extractor. Never commit extracted data.
-- [ ] Implement `.main` asset-block parsing in the native resource loader.
+- [x] Reverse `naztozip.exe` with REA (`NAZ_FORMAT.md`): full footer and
+      46-byte entry-header mapping recovered from the disassembly.
+- [x] Corrected earlier finding: the 2-bit rotate applies to **filenames**,
+      not payloads; payload bytes are plain.
+- [x] Implement `tools/naz_extract.py`; list/extract works on `uk_sounds.naz`,
+      `videos00.naz` and `blocks.naz`. An extracted OGG plays via
+      `stream_smoke` and a Bink video uploads via `movie_smoke`.
+- [x] Add `tools/test_naz_extract.py` synthetic round-trip test to CI. Never
+      commit extracted data.
+- [ ] Validate the existing `AssetManager::LoadResourceBlock` against the
+      reference and load a local `.main` block through native `FileBuffer`.
 - [ ] Handle localized `uk/de/es/fr/it_sounds.naz` selection by language
       setting from Step 3.
 
@@ -234,11 +242,11 @@ level path works.
 | Milestone | Meaning | Status | Rough effort |
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
-| M1 | CMake + platform-neutral subset builds | **In progress** — 89/118 sources compile | 1–2 weeks |
-| M2 | SDL2 window, POSIX filesystem, config | Not started | 2–4 weeks |
-| M3 | Renderer draws basic geometry | Not started | months |
-| M4 | Audio/input/video working | Not started | months |
-| M5 | Assets loaded natively | Not started | months |
+| M1 | CMake + platform-neutral subset builds | **In progress** — 116/118 candidates compile; 167 objects recorded | 1–2 weeks |
+| M2 | SDL2 window, POSIX filesystem, config | **In progress** — native entry point and POSIX file layer exist; engine init pending | 2–4 weeks |
+| M3 | Renderer draws basic geometry | **In progress** — basic OGL geometry works; engine interface/effects pending | months |
+| M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
+| M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; source `.main` loader exists, native path unvalidated | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,
@@ -247,6 +255,9 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-Grow `tod_core` from 89 toward the 118 neutral candidates, fixing porting
-errors as they surface (pointer casts, Win32 struct layouts, CRT shims). See
-`scaffold/README.md` for the build commands and shim limitations.
+Finish validating the existing `AssetManager::LoadResourceBlock` against the
+unpacked reference, then exercise it through native `FileBuffer` on one locally
+owned `.main` block. The source routine already parses the resource block; the
+open question is whether the native file path and engine integration support
+it end to end. Keep game data local and use a rendered asset as the acceptance
+check before expanding to scene startup.

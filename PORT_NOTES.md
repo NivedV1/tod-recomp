@@ -394,3 +394,51 @@ makes the pointer type available without pulling in `Camera.h`.
   original DInput `InputKeyboard.cpp` is excluded because SDL2 replaces it.
 - The patch covers 35 tracked files and passes `git apply --check` against
   upstream `47d5832`.
+
+## 20. Native .naz extractor (M5)
+
+- Observed from the full `naztozip.exe` disassembly at `0x40161c`
+  (`ev_3a1d40dd71ca1f1aa1c919a10ff141f394642f13e5ef8de2faf2712f620ea058`):
+  the footer's first-entry offset is at `+0x10`; each entry header is 46
+  bytes with magic `0x0406F370` and maps field-by-field onto a ZIP
+  central-directory header. The converter rewrites the signature to
+  `0x02014B50`, computes CRC-32 and emits a 30-byte local header.
+- Corrected inference (earlier notes were wrong): `FUN_004013f4` is called
+  with the **filename length**, so the 2-bit rotate decodes filenames only.
+  Payload bytes are stored unmodified. Evidence: extracted OGG files start
+  with `OggS` and Bink files with `BIK`.
+- Derived: data for entry *i* is at `local_offset + 0x1e + name_len +
+  extra_len`; headers advance by `0x2e + name_len + extra_len + comment_len`.
+- Validation on real archives (analysis only, no assets committed):
+  `uk_sounds.naz` (642 entries) entry 0 → 108,279-byte Ogg Vorbis stereo
+  44.1 kHz; `videos00.naz` (40) entry 1 → 2,817,484-byte Bink 640×360
+  7.03 s; `blocks.naz` (759) lists localized `.mission` assets. The native
+  `stream_smoke` and `movie_smoke` consumed the extracted OGG/Bink files.
+- `tools/test_naz_extract.py` builds a synthetic archive and verifies
+  byte-exact round-trip extraction without copyrighted data.
+
+## 21. Native `.main` resource-block loader
+
+- Observed in Ghidra on the unpacked reference: address `0x8759e0` contains
+  `FUN_008759e0`, matching the source annotation for
+  `AssetManager::LoadResourceBlock`. Evidence:
+  `ev_37c16b05bb6129345ed205f9dcf6035c5269ec043e1fe87b7e955ec1538f24fb`.
+- The pseudocode shows a special `resblockid == 1` preamble with 36- and
+  255-byte reads and a fingerprint decode, followed by a timestamp gate and a
+  checksum gate. It also shows a resource-count / size-table path.
+- Limitation: Ghidra reports overlapping globals and cannot recover a jump
+  table around `0x875d24`. The pseudocode is therefore not enough to confirm
+  the complete asset-instantiation loop or every file-position transition.
+  It was saved for local review at
+  `/mnt/usb_hdd/Tod_recomp/decompiled_pseudocode/`; the complete Evidence
+  record is beside it. The folder is listed in the workspace `.gitignore`,
+  with a matching rule in `tod-recomp-repo/.gitignore`.
+- Source inspection: the current `TOD_tools/TOD1/AssetManager.cpp` routine
+  calls `FileBuffer::Read`, `SetPosAligned(0)`, and asset instantiation APIs;
+  `Scene::Load` and `Folder_::ReadAssetBlockFile` call this loader. These are
+  source facts, not proof that the native engine executes the path. The Linux
+  `AlignmentArray[0]` is 1, so `SetPosAligned(0)` leaves the current byte
+  position unchanged; it does not rewind the file.
+- Unknown: the loader has not yet been exercised natively on a local `.main`
+  block. `KapowEngineClass::Init` remains unported, so there is no integrated
+  scene-load path to validate yet.

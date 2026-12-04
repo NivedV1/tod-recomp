@@ -1,57 +1,39 @@
 #!/usr/bin/env python3
-"""Inspect a Total Overdose .naz container using the format recovered from
-naztozip.exe with REA. This is analysis tooling, not a full extractor yet.
+"""Inspect a Total Overdose .naz archive footer and first entry.
 
-Verified facts (see NAZ_FORMAT.md):
-  * last 0x16 bytes are a footer whose first dword is 0x16ed5b50
-  * the footer holds two equal 16-bit entry counts
-  * file payload bytes are obfuscated with a 2-bit byte rotation
+Uses the format recovered from naztozip.exe with REA; see NAZ_FORMAT.md.
 """
 import argparse
-import struct
+import sys
 from pathlib import Path
 
-MAGIC = 0x16ED5B50
-FOOTER_SIZE = 0x16
-
-
-def rotl2(data):
-    return bytes(((b << 2) | (b >> 6)) & 0xFF for b in data)
-
-
-def rotr2(data):
-    return bytes(((b >> 2) | ((b & 3) << 6)) for b in data)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from naz_extract import FOOTER_MAGIC, ENTRY_MAGIC, NazArchive
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("naz", type=Path)
-    parser.add_argument("--decrypt-prefix", type=int, default=0,
-                        help="decode the first N bytes of payload and report signatures")
+    parser.add_argument("--entries", type=int, default=3,
+                        help="number of entries to print")
     args = parser.parse_args()
 
-    size = args.naz.stat().st_size
-    with args.naz.open("rb") as f:
-        f.seek(-FOOTER_SIZE, 2)
-        footer = f.read(FOOTER_SIZE)
-
-    magic, first_offset, count_a, count_b, field_12, field_16, tail = struct.unpack(
-        "<IIHHIIH", footer)
+    archive = NazArchive(args.naz)
     print(f"file: {args.naz}")
-    print(f"size: {size} bytes")
-    print(f"footer magic: 0x{magic:08x} {'OK' if magic == MAGIC else 'MISMATCH'}")
-    print(f"first entry offset: {first_offset}")
-    print(f"entry counts: {count_a} / {count_b} {'OK' if count_a == count_b else 'MISMATCH'}")
-    print(f"field_12: 0x{field_12:08x}  field_16: 0x{field_16:08x}  tail: 0x{tail:04x}")
+    print(f"size: {archive.size} bytes")
+    print(f"footer magic: 0x{archive.magic:08x} "
+          f"{'OK' if archive.magic == FOOTER_MAGIC else 'MISMATCH'}")
+    print(f"entry counts: {archive.count_a} / {archive.count_b}")
+    print(f"first header offset: {archive.first_header:#x}")
+    print(f"unknown fields: +0x04={archive.unknown4:#x} "
+          f"+0x0c={archive.unknown12:#x} tail={archive.tail:#x}")
 
-    if args.decrypt_prefix:
-        with args.naz.open("rb") as f:
-            prefix = f.read(args.decrypt_prefix)
-        for name, decoded in (("rotl2", rotl2(prefix)), ("rotr2", rotr2(prefix))):
-            hits = {}
-            for signature in (b"PK\x03\x04", b"PK\x01\x02", b"\x70\xf3\x06\x04"):
-                hits[signature.hex()] = decoded.find(signature)
-            print(f"{name} signatures: {hits}")
+    for index, entry in enumerate(archive.entries()):
+        if index >= args.entries:
+            break
+        print(f"  {entry['index']:4} {entry['compressed']:10} "
+              f"{entry['local_offset']:#10x} {entry['name']}")
+        assert ENTRY_MAGIC == 0x0406F370
 
 
 if __name__ == "__main__":

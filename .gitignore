@@ -12,3 +12,6 @@ TOD_tools/
 uploads/
 procedures.jsonl
 REA_TOD_*.json
+__pycache__/
+# Locally generated decompilation output; keep it outside source history.
+decompiled_pseudocode/
