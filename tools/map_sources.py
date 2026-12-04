@@ -44,19 +44,47 @@ for line in proc_path.open(encoding="utf-8"):
 
     walk(obj)
 
+CODE_RANGES = [
+    (0x401000, 0x9b3000, ".text#1"),
+    (0xa70000, 0xf8b000, ".text#2"),
+    (0xf8b000, 0xf98000, ".init"),
+    (0x1250000, 0x1563000, ".securom (no-DVD cave)"),
+]
+DATA_RANGES = [
+    (0x400000, 0x401000, "Headers"),
+    (0x9b3000, 0xa08000, ".rdata"),
+    (0xa08000, 0xa63000, ".data#1"),
+    (0xa63000, 0xa70000, ".rsrc"),
+    (0xf98000, 0x1250000, ".data#2"),
+]
+
+
+def section_of(addr):
+    value = int(addr, 16)
+    for start, end, name in CODE_RANGES:
+        if start <= value < end:
+            return name, True
+    for start, end, name in DATA_RANGES:
+        if start <= value < end:
+            return name, False
+    return "outside image", False
+
+
 rows = []
 for a in annotations:
     addr = a["address"].lower()
     name, is_ext, is_thunk, target = procedures.get(addr, (None, False, False, None))
+    section, is_code = section_of(addr)
     if name is None:
-        status = "missing"
+        status = "missing" if is_code else "data_reference"
     elif is_ext:
         status = "external"
     elif is_thunk:
         status = "thunk"
     else:
         status = "function"
-    rows.append({**a, "status": status, "binary_name": name, "thunk_target": target})
+    rows.append({**a, "section": section, "status": status,
+                 "binary_name": name, "thunk_target": target})
 
 with out_path.open("w", encoding="utf-8") as f:
     for row in rows:
