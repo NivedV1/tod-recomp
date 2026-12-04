@@ -42,16 +42,21 @@ namespace
             return false;
         }
 
-        std::int64_t inputLayout = context->channel_layout
-                                       ? static_cast<std::int64_t>(context->channel_layout)
-                                       : av_get_default_channel_layout(context->channels);
-        if (!inputLayout)
-            inputLayout = AV_CH_LAYOUT_MONO;
+        AVChannelLayout inputLayout = {};
+        AVChannelLayout outputLayout = {};
+        av_channel_layout_default(&outputLayout, 2);
+        if (context->ch_layout.nb_channels > 0)
+            av_channel_layout_copy(&inputLayout, &context->ch_layout);
+        else
+            av_channel_layout_default(&inputLayout, 1);
 
-        SwrContext* resampler = swr_alloc_set_opts(
-            nullptr, AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_S16, kOutputRate,
-            inputLayout, context->sample_fmt, context->sample_rate, 0, nullptr);
-        if (!resampler || swr_init(resampler) < 0)
+        SwrContext* resampler = nullptr;
+        const int swrResult = swr_alloc_set_opts2(
+            &resampler, &outputLayout, AV_SAMPLE_FMT_S16, kOutputRate,
+            &inputLayout, context->sample_fmt, context->sample_rate, 0, nullptr);
+        av_channel_layout_uninit(&inputLayout);
+        av_channel_layout_uninit(&outputLayout);
+        if (swrResult < 0 || !resampler || swr_init(resampler) < 0)
         {
             if (resampler) swr_free(&resampler);
             avcodec_free_context(&context);
