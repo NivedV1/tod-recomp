@@ -1771,6 +1771,74 @@ index 79f8200..7e72658 100644
  
  class SkinnedMeshBuffer;
  
+diff --git a/TOD1/Navigator.cpp b/TOD1/Navigator.cpp
+index 6ba2d75..95acef8 100644
+--- a/TOD1/Navigator.cpp
++++ b/TOD1/Navigator.cpp
+@@ -50,7 +50,7 @@ void Navigator::Update()
+     UpdateTarget(m_MaxLookAhead);
+     m_Parent->GetWorldMatrix(mat);
+ 
+-    const Vector3f distanceVec(mat.r[3].m128_f32[2] - m_TargetPoint.z, 0, mat.r[3].m128_f32[0] - m_TargetPoint.x);
++    const Vector3f distanceVec(XMMatrixComp(mat, 3, 2) - m_TargetPoint.z, 0, XMMatrixComp(mat, 3, 0) - m_TargetPoint.x);
+     if (!m_Flags.Looping)
+     {
+         if (m_MaxLookAhead >= distanceVec.Magnitude() && m_PathPoint + 1 >= m_PathList.size())
+@@ -90,12 +90,12 @@ bool Navigator::UpdateTarget(const float maxLookAhead)
+     DirectX::XMMATRIX mat;
+     m_Parent->GetWorldMatrix(mat);
+ 
+-    if (m_TargetPoint.x == mat.r[3].m128_f32[0] &&
+-        m_TargetPoint.y == mat.r[3].m128_f32[1] &&
+-        m_TargetPoint.z == mat.r[3].m128_f32[2])
++    if (m_TargetPoint.x == XMMatrixComp(mat, 3, 0) &&
++        m_TargetPoint.y == XMMatrixComp(mat, 3, 1) &&
++        m_TargetPoint.z == XMMatrixComp(mat, 3, 2))
+         return false;
+ 
+-    const Vector3f targetDistanceVec(m_TargetPoint.x - mat.r[3].m128_f32[0], 0, m_TargetPoint.z - mat.r[3].m128_f32[3]);
++    const Vector3f targetDistanceVec(m_TargetPoint.x - XMMatrixComp(mat, 3, 0), 0, m_TargetPoint.z - XMMatrixComp(mat, 3, 3));
+     if (targetDistanceVec.Magnitude() > 3.5f)
+         return false;
+ 
+@@ -122,7 +122,7 @@ const Vector4f& Navigator::CheckObstacle(const Vector4f& position)
+     DirectX::XMMATRIX mat;
+     m_Parent->m_Parent->GetWorldMatrix(mat);
+ 
+-    const Vector4f positionVec(mat.r[3].m128_f32[0], mat.r[3].m128_f32[1], mat.r[3].m128_f32[2], mat.r[3].m128_f32[3]);
++    const Vector4f positionVec(XMMatrixComp(mat, 3, 0), XMMatrixComp(mat, 3, 1), XMMatrixComp(mat, 3, 2), XMMatrixComp(mat, 3, 3));
+     const float positionDistanceVecMag = Vector3f(position.x - positionVec.x, position.y - positionVec.y, position.z - positionVec.z).Magnitude();
+     if (positionDistanceVecMag < BuiltinType::Epsilon)
+         return position;
+@@ -211,8 +211,8 @@ bool Navigator::ShouldTurn(const Vector4f& position) const
+     m_Parent->GetWorldMatrix(mat);
+     m_Parent->GetLocalSpaceDirection(localDir, BuiltinType::InVector);
+ 
+-    const float deltaX = position.x - mat.r[2].m128_f32[0];
+-    const float deltaZ = position.z - mat.r[2].m128_f32[2];
++    const float deltaX = position.x - XMMatrixComp(mat, 2, 0);
++    const float deltaZ = position.z - XMMatrixComp(mat, 2, 2);
+ 
+     if ((deltaX * deltaX) + (deltaZ * deltaZ) < 0.009f)
+         return true;
+@@ -580,7 +580,7 @@ void Navigator::GoToPoint_Impl(const Vector4f& point, const int finishedEvent)
+     DirectX::XMMATRIX mat;
+     GetWorldMatrix(mat);
+ 
+-    const Vector4f& currentPosition = *(Vector4f*)(&mat.r[3].m128_f32[0]);
++    const Vector4f& currentPosition = *(Vector4f*)(&XMMatrixComp(mat, 3, 0));
+     const Vector4f targetPositionRelative(point.x, point.y + (m_ProbeLineThickness + m_f70), point.z, point.a);
+     AddPointToPathList(currentPosition);
+     AddPointToPathList(targetPositionRelative);
+@@ -644,7 +644,7 @@ bool Navigator::PathFind_Impl(const Vector4f& point, const int finishedEvent)
+ 
+     DirectX::XMMATRIX mat;
+     GetWorldMatrix(mat);
+-    const Vector4f& startPos = *(Vector4f*)(&mat.r[3].m128_f32[0]);
++    const Vector4f& startPos = *(Vector4f*)(&XMMatrixComp(mat, 3, 0));
+     const Vector4f endPos(point.x, point.y + (m_ProbeLineThickness + m_f70), point.z, point.a);
+ 
+     SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
 index 5cb12f7..c904f2f 100644
 --- a/TOD1/Node.cpp
@@ -1985,7 +2053,7 @@ index 70687f2..0d9407f 100644
      void                    _930FA0();  //  @930FA0
  };
 diff --git a/TOD1/QuaternionType.cpp b/TOD1/QuaternionType.cpp
-index 9d6f34b..9a44c8f 100644
+index 9d6f34b..4f15bd6 100644
 --- a/TOD1/QuaternionType.cpp
 +++ b/TOD1/QuaternionType.cpp
 @@ -85,13 +85,13 @@ int QuaternionType::MakeFromString(const char* const input, char* const outdata)
@@ -2005,6 +2073,34 @@ index 9d6f34b..9a44c8f 100644
  
      memcpy(outResult, result, sizeof(result) * Size);
  }
+@@ -379,7 +379,7 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
+         float t = *((float*)params + tQUATERNION->Size * 2);
+         DirectX::XMVECTOR outquat = DirectX::XMQuaternionSlerp(*firstvec, *secondvec, t);
+ 
+-        *(Orientation*)params = { outquat.m128_f32[0], outquat.m128_f32[1], outquat.m128_f32[2], outquat.m128_f32[3] };
++        *(Orientation*)params = outquat;
+     }
+     break;
+     case 9:
+@@ -412,13 +412,11 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
+         Orientation* firstvec = (Orientation*)((float*)params + tQUATERNION->Size);
+         Orientation* secondvec = (Orientation*)((float*)params + tQUATERNION->Size + tVECTOR->Size);
+         Orientation* thirdvec = (Orientation*)((float*)params + (tVECTOR->Size * 2) + tQUATERNION->Size);
+-        DirectX::XMMATRIX mat =
+-        {
+-         { firstvec->w, firstvec->x, firstvec->y, 0 },
+-         { secondvec->w, secondvec->x, secondvec->y, 0 },
+-         { thirdvec->w, thirdvec->x, thirdvec->y, 0 },
+-         { 0, 0, 0, 1 }
+-        };
++        DirectX::XMMATRIX mat;
++        mat.r[0] = DirectX::XMVectorSet(firstvec->w, firstvec->x, firstvec->y, 0.0f);
++        mat.r[1] = DirectX::XMVectorSet(secondvec->w, secondvec->x, secondvec->y, 0.0f);
++        mat.r[2] = DirectX::XMVectorSet(thirdvec->w, thirdvec->x, thirdvec->y, 0.0f);
++        mat.r[3] = DirectX::XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f);
+ 
+         *(DirectX::XMVECTOR*)params = DirectX::XMQuaternionRotationMatrix(mat);
+     }
 diff --git a/TOD1/RenderList.cpp b/TOD1/RenderList.cpp
 index 1424435..f29039e 100644
 --- a/TOD1/RenderList.cpp
@@ -2077,6 +2173,30 @@ index 0df6dfb..3fb35aa 100644
  #include "StringType.h"
  #include "NumberType.h"
  #include "TruthType.h"
+diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
+index 17d947a..c304388 100644
+--- a/TOD1/Sprite.cpp
++++ b/TOD1/Sprite.cpp
+@@ -1,4 +1,5 @@
+ #include "Sprite.h"
++#include <algorithm>
+ #include "GfxInternal.h"
+ #include "GfxInternal_Dx9.h"
+ #include "InputMouse.h"
+@@ -646,7 +647,13 @@ void Sprite::TriggerMouseCallbacks()
+     if (OnMouseOverCommand == -1)
+         OnMouseOverCommand = GetCommandByName("OnMouseOver");
+ 
++#ifdef PLATFORM_LINUX
++    // The Linux window is always treated as windowed; the SDL mouse layer
++    // keeps both position fields in sync anyway.
++    tagPOINT mousepos = g_InputMouse->m_WindowedMousePosition;
++#else
+     tagPOINT mousepos = g_GfxInternal_Dx9->m_Windowed ? g_InputMouse->m_WindowedMousePosition : g_InputMouse->m_FullscreenMousePosition;
++#endif
+     ScreenResolution screenres;
+     g_GfxInternal->GetScreenResolution(screenres);
+     screenres =
 diff --git a/TOD1/StreamedSoundBuffer.cpp b/TOD1/StreamedSoundBuffer.cpp
 index 92fd62d..4b792fc 100644
 --- a/TOD1/StreamedSoundBuffer.cpp

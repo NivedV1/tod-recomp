@@ -43,6 +43,8 @@ jobs:
           cp scaffold/platform/linux/Platform_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/Platform_Engine_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/GfxInternal_Engine_Linux.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/FrameBuffer_Linux.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/StreamedSoundBuffers_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/main_linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/main_native.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/Debug_Linux.cpp TOD_tools/platform/linux/

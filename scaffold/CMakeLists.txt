@@ -50,6 +50,12 @@ add_library(tod_engine_scene OBJECT
     TOD1/Light.cpp
     TOD1/ParticleSystem.cpp
     TOD1/MeshBuffer.cpp
+    TOD1/Navigator.cpp
+    TOD1/QuaternionType.cpp
+    TOD1/Sprite.cpp
+    TOD1/TextBox.cpp
+    platform/linux/FrameBuffer_Linux.cpp
+    platform/linux/StreamedSoundBuffers_Linux.cpp
 )
 target_compile_options(tod_engine_scene PRIVATE -msse2)
 target_include_directories(tod_engine_scene PRIVATE
@@ -190,6 +196,7 @@ add_library(tod_input OBJECT
     input/InputKeyboard_Linux.cpp
     input/InputMouse_Linux.cpp
     input/InputGamepad_Linux.cpp
+    input/InputGameController_Linux.cpp
 )
 target_include_directories(tod_input PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1

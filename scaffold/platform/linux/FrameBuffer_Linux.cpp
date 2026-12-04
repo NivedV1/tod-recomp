@@ -1,0 +1,202 @@
+// Linux implementation of the FrameBuffer members that do not depend on the
+// Direct3D executor. FrameBuffer::CmdCall and ExecuteRenderCommand live in
+// GfxInternal_Engine_Linux.cpp because the Dx9 executor is not compiled.
+#include "FrameBuffer.h"
+#include "GfxInternal.h"
+
+int FrameBuffer::_A08704[57] =
+{
+    0, 1, 0, 2, 1, 3, 1, 4, 1, 5, 0, 6, 2, 7, 0, 8, 1, 9,
+    1, 10, 1, 11, 1, 12, 1, 13, 2, 14, 1, 15, 1, 16,
+    1, 17, 1, 18, 1, 19, 2, 20, 2, 21, 1, 22, 1, 23,
+    2, 24, 2, 25, 1, 26, 1, 27, 1, 2
+};
+
+FrameBuffer::FrameBuffer(unsigned int a1, unsigned char a2, unsigned int a3)
+{
+    MESSAGE_CLASS_CREATED(FrameBuffer);
+
+    m_Flags.m_FlagBits._6 = a2;
+
+    m_RenderBuffer[0] = { a1,   m_Flags.m_FlagBits._6 ? RENDERLIST : DEFAULT };
+    m_RenderBuffer[1] = { 0,    m_Flags.m_FlagBits._6 ? RENDERLIST : DEFAULT };
+    m_RenderBuffer[2] = { 0,    m_Flags.m_FlagBits._6 ? RENDERLIST : DEFAULT };
+
+    m_Flags.m_FlagBits._0 = 0;
+    m_Flags.m_FlagBits._3 = 0;
+    m_Flags.m_Flags = m_Flags.m_Flags | a2 & 8 | ((a2 & 1) == 0);
+
+    m_Flags.m_Flags = m_Flags.m_Flags ^ ((unsigned char)m_Flags.m_Flags ^ (unsigned char)(4 * (((a2 & 4) != 0) || ((m_Flags.m_Flags & 8) != 0)))) & 4;
+    m_Flags.m_Flags = m_Flags.m_Flags & 0xFFFFFFCD | (2 * (((a2 & 2) != 0) || ((m_Flags.m_Flags & 4) == 0)));
+
+    memset(&m_CommandsBits, NULL, sizeof(m_CommandsBits));
+    field_54 = 0;
+    field_58 = NULL;
+}
+
+FrameBuffer::~FrameBuffer()
+{
+    MESSAGE_CLASS_DESTROYED(FrameBuffer);
+
+    if (m_RenderBuffer[2].m_ParamsArray != RenderList::Buffer)
+        delete m_RenderBuffer[2].m_ParamsArray;
+
+    if (m_RenderBuffer[1].m_ParamsArray != RenderList::Buffer)
+        delete m_RenderBuffer[1].m_ParamsArray;
+
+    if (m_RenderBuffer[0].m_ParamsArray != RenderList::Buffer)
+        delete m_RenderBuffer[0].m_ParamsArray;
+}
+
+void FrameBuffer::_436040(const int a1, const float a2)
+{
+    field_54 = a2;
+    field_58 = g_GfxInternal->_41F8F0(this, a1);
+    m_Flags.m_FlagBits._5 = 1;
+}
+
+void FrameBuffer::_436BF0()
+{
+}
+
+void FrameBuffer::Reset()
+{
+    m_Flags.m_FlagBits._4 = 0;
+
+    m_RenderBuffer[1].m_CurrentParamIndex = 0;
+    m_RenderBuffer[1].m_PrevParamIndex = 0;
+
+    m_RenderBuffer[0].m_CurrentParamIndex = 0;
+    m_RenderBuffer[0].m_PrevParamIndex = 0;
+
+    m_RenderBuffer[2].m_CurrentParamIndex = 0;
+    m_RenderBuffer[2].m_PrevParamIndex = 0;
+
+    memset(&m_CommandsBits, NULL, sizeof(m_CommandsBits));
+    m_LightsList.clear();
+}
+
+void FrameBuffer::SubmitSetOpacityCommand(const float opacity, short* a2)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETOPACITY);
+
+    if (a2)
+        *a2 = m_RenderBuffer[0].m_CurrentParamIndex;
+
+    m_RenderBuffer[0].push_back(opacity);
+
+    m_CommandsBits.Opacity = _A08704[36] == 1;
+}
+
+void FrameBuffer::SubmitEnableAlphaTestCommand(const bool alphatest)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEALPHATEST);
+    m_RenderBuffer[0].push_back(alphatest != false);
+
+    m_CommandsBits.EnableAlphaTest = _A08704[54] == 1;
+}
+
+void FrameBuffer::SubmitEnableLightingCommand(const bool lighting)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLELIGHTING);
+    m_RenderBuffer[0].push_back(lighting != false);
+
+    m_CommandsBits.EnableLighting = _A08704[12] == 1;
+}
+
+void FrameBuffer::SubmitEnableAlphaChannelCommand(const bool alphachannel)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEALPHACHANNEL);
+    m_RenderBuffer[0].push_back(alphachannel != false);
+
+    m_CommandsBits.AlphaChannel = _A08704[50] == 1;
+}
+
+void FrameBuffer::SubmitSetBlendModeCommand(const int blendmode)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETBLENDMODE);
+    m_RenderBuffer[0].push_back(blendmode);
+
+    m_CommandsBits.BlendMode = _A08704[34] == 1;
+}
+
+void FrameBuffer::SubmitSetZBiasCommand(const int zbias)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETZBIAS);
+    m_RenderBuffer[0].push_back(zbias);
+
+    m_CommandsBits.ZBias = _A08704[30] == 1;
+}
+
+void FrameBuffer::SubmitEnableZTestCommand(const bool ztest)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEZTEST);
+    m_RenderBuffer[0].push_back(ztest != false);
+
+    m_CommandsBits.ZTest = _A08704[20] == 1;
+}
+
+void FrameBuffer::SubmitSetTextureAddressModeCommand(const int a1, const int a2)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETTEXTUREADDRESSMODE);
+    m_RenderBuffer[0].push_back(a2);
+    m_RenderBuffer[0].push_back(a1);
+
+    m_CommandsBits.TextureAddressMode = _A08704[46] == 1;
+}
+
+void FrameBuffer::SubmitEnableMipMappingCommand(const bool mipmapping)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEMIPMAPPING);
+    m_RenderBuffer[0].push_back(mipmapping != false);
+
+    m_CommandsBits.MipMapping = _A08704[44] == 1;
+}
+
+void FrameBuffer::SubmitRenderVertexBufferCommand(const void* vb, const int a2, const int a3)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERVERTEXBUFFER);
+    m_RenderBuffer[0].push_back(vb);
+    m_RenderBuffer[0].push_back(a2);
+    m_RenderBuffer[0].push_back(a3);
+}
+
+void FrameBuffer::SubmitRenderTexturedQuad2D_1Command(const Texture* tex, const Vector2f& top, const Vector2f& bottom, const ColorRGB& clr)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERTEXTUREDQUAD2D_1);
+
+    m_RenderBuffer[0].push_back(tex);
+
+    m_RenderBuffer[0].push_back(top.x);
+    m_RenderBuffer[0].push_back(top.y);
+
+    m_RenderBuffer[0].push_back(bottom.x);
+    m_RenderBuffer[0].push_back(bottom.y);
+
+    m_RenderBuffer[0].push_back(clr.r);
+    m_RenderBuffer[0].push_back(clr.g);
+    m_RenderBuffer[0].push_back(clr.b);
+    m_RenderBuffer[0].push_back(clr.a);
+}
+
+void FrameBuffer::SubmitSetFogPropertiesCommand(const int fogtype, const ColorRGB& fogcolor, const float fogstart, const float fogend, const float fogdensity)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETFOGPROPERTIES);
+    m_RenderBuffer[0].push_back(fogtype);
+    m_RenderBuffer[0].push_back(fogcolor.r);
+    m_RenderBuffer[0].push_back(fogcolor.g);
+    m_RenderBuffer[0].push_back(fogcolor.b);
+    m_RenderBuffer[0].push_back(fogcolor.a);
+    m_RenderBuffer[0].push_back(fogstart);
+    m_RenderBuffer[0].push_back(fogend);
+
+    m_CommandsBits.FogProperties = _A08704[24] == 1;
+}
+
+void FrameBuffer::SubmitEnableFogCommand(const bool enabled)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEFOG);
+    m_RenderBuffer[0].push_back(enabled != false);
+
+    m_CommandsBits.Fog = _A08704[22] == 1;
+}
