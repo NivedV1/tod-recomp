@@ -88,5 +88,28 @@ target_compile_options(gfx_smoke PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER}
 target_link_directories(gfx_smoke PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS})
 target_link_libraries(gfx_smoke PRIVATE ${SDL2_LIBRARIES} ${GL_LIBRARIES})
 
-# Later steps add these targets as the backend implementations land:
+# Step 5: SDL2 audio and input wrappers.
+add_library(tod_audio OBJECT audio/Audio_Linux.cpp)
+target_include_directories(tod_audio PRIVATE ${SDL2_INCLUDE_DIRS})
+target_compile_options(tod_audio PRIVATE ${SDL2_CFLAGS_OTHER})
+
+add_library(tod_input OBJECT
+    input/InputKeyboard_Linux.cpp
+    input/InputMouse_Linux.cpp
+)
+target_include_directories(tod_input PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+    ${SDL2_INCLUDE_DIRS}
+)
+target_compile_options(tod_input PRIVATE ${SDL2_CFLAGS_OTHER})
+
+add_executable(audio_smoke audio/audio_smoke.cpp audio/Audio_Linux.cpp)
+target_include_directories(audio_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
+target_compile_options(audio_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
+target_link_directories(audio_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
+target_link_libraries(audio_smoke PRIVATE ${SDL2_LIBRARIES})
+
+# Later steps add targets:
 #   tod_native_exe (main + game loop)

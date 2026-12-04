@@ -74,6 +74,8 @@ def main():
             ogl_lines = len(ogl_text.splitlines())
             ogl_implemented = "GfxInternal_OGL::GfxInternal_OGL" in ogl_text
     renderer_done = 2 if ogl_implemented else 0
+    audio_input_done = ((ROOT / "scaffold/audio/Audio_Linux.cpp").exists() and
+                        (ROOT / "scaffold/input/InputKeyboard_Linux.cpp").exists())
 
     objects = 0
     if args.build_dir:
@@ -85,7 +87,7 @@ def main():
         ("Platform-neutral sources compiled", f"{len(compiled)} / {neutral_total} candidates", cells_for(len(compiled), neutral_total), 1),
         ("Native platform layer", "SDL2 window/events, original Platform API, POSIX file I/O", 12, 2),
         ("OpenGL renderer", "GfxInternal_OGL has an implementation" if ogl_implemented else "GfxInternal_OGL is a stub", renderer_done, 0),
-        ("Audio / input", "DSound + DirectInput still Windows-only", 0, 0),
+        ("Audio / input", "SDL2 audio device and keyboard/mouse wrappers; game sound paths pending" if audio_input_done else "DSound + DirectInput still Windows-only", 2 if audio_input_done else 0, 1 if audio_input_done else 0),
         ("Video", "Bink still via binkw32.dll", 0, 0),
         ("Asset loader", ".naz / .main still Windows tooling", 0, 0),
         ("Game logic / TODOs", "~784 TODOs in TOD_tools", 0, 0),
@@ -99,7 +101,7 @@ def main():
         ("File I/O", 11, 2),
         ("Assets / entities", 11, 1),
         ("Renderer", renderer_done, 0),
-        ("Audio / input / video", 0, 0),
+        ("Audio / input / video", 2 if audio_input_done else 0, 1 if audio_input_done else 0),
         ("Asset loader / game logic", 0, 0),
     ]
 

@@ -2,7 +2,8 @@
 
 Status: M0 complete, M1 in progress (73 of 118 neutral sources compile natively).
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
-step 4 (OpenGL renderer) has started; steps 5–8 are not started.
+step 4 (OpenGL renderer) and step 5 (SDL2 audio/input) have started;
+steps 6–8 are not started.
 Last updated 2026-12-04.
 
 ## Progress summary
@@ -16,7 +17,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL dev packages | Installed (32-bit); FFmpeg dev headers still pending |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 86 object files |
+| Clean build | 91 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -137,14 +138,16 @@ the correct resolution, with no `d3d9.dll` dependency.
 
 ## Step 5 — Audio and input
 
-- [ ] Replace `DSOUND.dll` calls (streamed sound buffers, 3D sound) with SDL2
-      audio or PipeWire; preserve `StreamedSoundBuffer` semantics seen in
+- [x] Add `Audio_Linux` (SDL2 audio device + tone generator) and `audio_smoke`.
+- [ ] Replace the game's `DSOUND.dll` calls (streamed sound buffers, 3D sound)
+      with `Audio_Linux`; preserve `StreamedSoundBuffer` semantics seen in
       strings at `0x9b5af8`/`0x9b6088`.
 - [ ] Reimplement or bypass `DieselPowerImplementation.dll` (Diesel Power 3D
       sound engine) — maintain gain, occlusion and stream mixing.
-- [ ] Replace `DInput8.dll`/`DirectInput8Create` with SDL2 keyboard, mouse and
-      gamepad events.
-- [ ] Add an audio/input test that plays one sound and reports input events.
+- [x] Replace `DInput8.dll`/`DirectInput8Create` with SDL2-backed
+      `Input::Keyboard`/`Input::Mouse` implementations.
+- [ ] Add gamepad support (`SDL_Joystick`) and port the game-facing sound
+      stream classes; `audio_smoke` only proves the device works.
 
 **Done when:** sound plays, music streams, and input reaches game logic with
 no Windows audio/input DLLs.

@@ -119,6 +119,17 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   complete `GfxInternal` engine-facing API still need to be mapped against the
   validated D3D9 functions in `SOURCE_BINARY_MAP.md`.
 
+## Step 5: SDL2 audio and input (started)
+
+- `audio/Audio_Linux.h/.cpp` opens an SDL2 audio device and generates a
+  configurable tone; `audio_smoke.cpp` verifies it with the dummy driver.
+- `input/InputKeyboard_Linux.cpp` and `InputMouse_Linux.cpp` implement the
+  original `Input::Keyboard`/`Input::Mouse` APIs using SDL keyboard and mouse
+  state; DInput interface pointers are placeholder `void*` values.
+- CMake targets `tod_audio`, `tod_input` (OBJECT) and `audio_smoke`.
+- The game-facing `StreamedSoundBuffer`, Diesel Power and `MoviePlayer` paths
+  are not ported yet; this is only the device/input layer.
+
 ## Known shim limitations
 
 - `CRITICAL_SECTION`, `ULARGE_INTEGER`, `MEMORYSTATUSEX` are dummy types.

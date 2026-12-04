@@ -1,0 +1,74 @@
+#include "Audio_Linux.h"
+
+#include <cmath>
+#include <cstring>
+
+Audio_Linux::Audio_Linux()
+    : m_Device(0), m_Volume(0.25f), m_Hertz(440.0f), m_Phase(0.0)
+{
+    std::memset(&m_Spec, 0, sizeof(m_Spec));
+}
+
+Audio_Linux::~Audio_Linux()
+{
+    Close();
+}
+
+bool Audio_Linux::Init(int frequency, int channels)
+{
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+        return false;
+
+    m_Spec.freq = frequency;
+    m_Spec.format = AUDIO_S16SYS;
+    m_Spec.channels = static_cast<Uint8>(channels);
+    m_Spec.samples = 1024;
+    m_Spec.callback = &Audio_Linux::Callback;
+    m_Spec.userdata = this;
+
+    m_Device = SDL_OpenAudioDevice(nullptr, 0, &m_Spec, nullptr, 0);
+    if (!m_Device)
+        return false;
+
+    SDL_PauseAudioDevice(m_Device, 0);
+    return true;
+}
+
+void Audio_Linux::Close()
+{
+    if (m_Device)
+    {
+        SDL_CloseAudioDevice(m_Device);
+        m_Device = 0;
+    }
+}
+
+void Audio_Linux::SetVolume(float volume)
+{
+    m_Volume = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
+}
+
+void Audio_Linux::SetTone(float hertz)
+{
+    m_Hertz = hertz;
+}
+
+void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
+{
+    Audio_Linux* self = static_cast<Audio_Linux*>(userdata);
+    if (!self)
+        return;
+
+    Sint16* out = reinterpret_cast<Sint16*>(stream);
+    const int samples = length / static_cast<int>(sizeof(Sint16));
+    const double step = 6.283185307179586 * self->m_Hertz / self->m_Spec.freq;
+
+    for (int i = 0; i < samples; ++i)
+    {
+        const Sint16 value = static_cast<Sint16>(std::sin(self->m_Phase) * 12000.0 * self->m_Volume);
+        out[i] = value;
+        self->m_Phase += step;
+        if (self->m_Phase > 6.283185307179586)
+            self->m_Phase -= 6.283185307179586;
+    }
+}

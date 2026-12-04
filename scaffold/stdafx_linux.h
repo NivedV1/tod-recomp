@@ -98,6 +98,13 @@ inline DWORD FormatMessage(DWORD, void*, DWORD, DWORD, char* dst, DWORD, void*) 
     return 0;
 }
 
+using IDirectInput8 = void*;
+using IDirectInputDevice8 = void*;
+using LPDIRECTINPUT8 = void*;
+using LPDIRECTINPUTDEVICE8 = void*;
+using LPDIDEVICEOBJECTDATA = void*;
+struct DIDEVICEOBJECTDATA { uint32_t dwOfs; uint32_t dwData; uint32_t dwTimeStamp; uint32_t dwSequence; };
+
 using LPDIRECT3DTEXTURE9 = void*;
 using LPDIRECT3DSURFACE9 = void*;
 using LPDIRECT3DVERTEXBUFFER9 = void*;
