@@ -21,7 +21,7 @@ Last updated 2026-12-04.
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
 | Current build | 170 object files; initializer and renderer bridge compile as separate objects |
-| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native`, and `.main` loading is unvalidated through native `FileBuffer` |
+| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native` (179 engine symbols still unresolved), but a local `.main` block now reads correctly through native `FileBuffer` |
 
 ## Ground rules
 
@@ -226,7 +226,9 @@ no Windows audio/input DLLs.
 - [x] Add `tools/test_naz_extract.py` synthetic round-trip test to CI. Never
       commit extracted data.
 - [ ] Validate the existing `AssetManager::LoadResourceBlock` against the
-      reference and load a local `.main` block through native `FileBuffer`.
+      reference. A local `overdose.main` block (entry 498 of `blocks.naz`) now
+      reads correctly through native `FileBuffer`; the header/fingerprint/
+      checksum gates and asset instantiation are still unexercised.
 - [ ] Handle localized `uk/de/es/fr/it_sounds.naz` selection by language
       setting from Step 3.
 
@@ -251,10 +253,10 @@ level path works.
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
 | M1 | CMake + platform-neutral subset builds | **In progress** — 116/118 candidates compile; current build has 170 objects | 1–2 weeks |
-| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer compiles separately but linking depends on M3 Gfx/scene APIs | 2–4 weeks |
+| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer compiles separately but needs 179 unresolved engine symbols linked | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
 | M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
-| M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; source `.main` loader exists, native path unvalidated | months |
+| M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; a local `.main` block reads through native `FileBuffer`; `LoadResourceBlock` unvalidated | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,
@@ -265,7 +267,8 @@ or un-decompiled game logic.
 
 Continue M3 with the engine-facing GfxInternal bridge needed by
 `KapowEngineClass::Init`. The initializer now compiles in isolation, but a
-partial object aggregation still has unresolved GfxInternal, FrameBuffer,
-Scene and Node APIs. Once those link, wire `InitialiseGame` into `tod_native`,
-then validate one local `.main` block through native `FileBuffer` and render a
-textured asset. Keep game data local.
+partial object aggregation still has 179 engine symbols unresolved (chiefly
+Scene, StreamedSoundBuffers, AssetManager, Input and DataType). Once those
+link, wire `InitialiseGame` into `tod_native`, then drive
+`AssetManager::LoadResourceBlock` on the validated local `.main` block and
+render a textured asset. Keep game data local.
