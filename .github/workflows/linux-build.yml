@@ -19,7 +19,8 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-multilib libsdl2-dev libsdl2-dev:i386
+          sudo apt-get install -y cmake ninja-build g++-multilib libsdl2-dev libsdl2-dev:i386 \
+            ffmpeg libavcodec-dev:i386 libavformat-dev:i386 libavutil-dev:i386 libswscale-dev:i386
 
       - name: Clone pinned TOD_tools source
         run: |
@@ -48,6 +49,8 @@ jobs:
           mkdir -p TOD_tools/audio TOD_tools/input
           cp scaffold/audio/* TOD_tools/audio/
           cp scaffold/input/* TOD_tools/input/
+          mkdir -p TOD_tools/video
+          cp scaffold/video/* TOD_tools/video/
           git -C TOD_tools apply ../scaffold/patches/linux-adaptations.patch
 
       - name: Configure and build
@@ -59,7 +62,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 91
+          test "$count" -ge 94
 
       - name: Smoke test the native platform layer
         run: |
@@ -72,6 +75,12 @@ jobs:
 
       - name: Smoke test the SDL2 audio device
         run: SDL_AUDIODRIVER=dummy timeout 3 ./build-linux/audio_smoke
+
+      - name: Smoke test the FFmpeg video decoder
+        run: |
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=64x48:rate=10 \
+            -t 0.5 -pix_fmt yuv420p -y /tmp/tod_test_video.mp4
+          ./build-linux/video_smoke /tmp/tod_test_video.mp4
 
       - name: Regenerate progress dashboard
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'

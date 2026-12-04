@@ -2,8 +2,8 @@
 
 Status: M0 complete, M1 in progress (73 of 118 neutral sources compile natively).
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
-step 4 (OpenGL renderer) and step 5 (SDL2 audio/input) have started;
-steps 6–8 are not started.
+steps 4 (OpenGL), 5 (audio/input) and 6 (video) have started;
+steps 7–8 are not started.
 Last updated 2026-12-04.
 
 ## Progress summary
@@ -17,7 +17,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL dev packages | Installed (32-bit); FFmpeg dev headers still pending |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 91 object files |
+| Clean build | 94 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -155,9 +155,10 @@ no Windows audio/input DLLs.
 ## Step 6 — Video
 
 - [ ] Drop `binkw32.dll` and its imports (`_BinkOpen@8`, `_BinkDoFrame@4`,
-      `_BinkNextFrame@4`, `_BinkCopyToBuffer@28`, `_BinkClose@4`).
-- [ ] Decode Bink frames with FFmpeg `libavcodec` (Bink decoder) and upload
-      frames to the OpenGL texture path.
+      `_BinkNextFrame@4`, `_BinkCopyToBuffer@28`, `_BinkClose@4`) in `MoviePlayer`.
+- [x] Add `Video_Linux`: FFmpeg decode (including Bink) to RGBA frames via
+      `sws_scale`, with `video_smoke` verifying a generated test clip.
+- [ ] Connect RGBA frames to `Texture_OGL` and the game's `MoviePlayer`.
 - [ ] Test with one `.naz` video (e.g. `videos00.naz`) extracted locally.
 
 **Done when:** an FMV plays in the native build at correct frame rate.

@@ -130,6 +130,18 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 - The game-facing `StreamedSoundBuffer`, Diesel Power and `MoviePlayer` paths
   are not ported yet; this is only the device/input layer.
 
+## Step 6: FFmpeg video (started)
+
+- `video/Video_Linux.h/.cpp` opens a media file with `avformat_open_input`,
+  decodes frames with `avcodec_send_packet`/`avcodec_receive_frame`, and
+  converts them to RGBA with `sws_scale` for upload to `Texture_OGL`.
+  FFmpeg's `binkvideo` decoder is available in the installed libraries.
+- `video/video_smoke.cpp` decodes every frame of a file and reports the count.
+- CMake targets `tod_video` (OBJECT) and `video_smoke`, linked against
+  `libavcodec`, `libavformat`, `libavutil` and `libswscale` (32-bit).
+- `binkw32.dll` imports in `TOD.exe` still need to be replaced by this path in
+  `MoviePlayer`; no game videos have been extracted or committed.
+
 ## Known shim limitations
 
 - `CRITICAL_SECTION`, `ULARGE_INTEGER`, `MEMORYSTATUSEX` are dummy types.
