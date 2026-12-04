@@ -3,13 +3,25 @@
 #include <SDL2/SDL.h>
 
 #include <cstddef>
+#include <map>
 #include <vector>
 
-// First native replacement for DSound. The game's StreamedSoundBuffer classes
-// will be mapped onto this device interface in later steps.
+// Native replacement for the device level of DSound. Voices are 16-bit stereo
+// PCM buffers mixed by the SDL callback; game-facing stream classes map onto
+// them through AudioStream_Linux.
 class Audio_Linux
 {
 public:
+    struct Voice
+    {
+        std::vector<Uint8> data;
+        std::size_t position;
+        float       volume;
+        float       pan;     // -1 = left, 0 = centre, 1 = right
+        bool        loop;
+        bool        active;
+    };
+
     Audio_Linux();
     ~Audio_Linux();
 
@@ -21,22 +33,28 @@ public:
     void SetVolume(float volume);
     void SetTone(float hertz);
 
-    // Play back raw PCM matching the opened device format (16-bit signed,
-    // device sample rate/channels). This is the device-level replacement for
-    // streamed sound buffers; WAV/OGG loading is done by the caller.
-    bool LoadPCM(const void* data, std::size_t bytes);
-    void SetLoop(bool loop) { m_Loop = loop; }
+    // Simple single-buffer playback (kept for compatibility with pcm_smoke).
+    bool LoadPCM(const void* data, std::size_t bytes, bool loop = false);
     void ClearPCM();
 
+    // Multi-voice streaming API. Returns a stable voice id or -1.
+    int  AddVoice(const void* data, std::size_t bytes,
+                  float volume = 1.0f, float pan = 0.0f, bool loop = false);
+    bool RemoveVoice(int id);
+    bool SetVoiceVolume(int id, float volume);
+    bool SetVoicePan(int id, float pan);
+    bool StartVoice(int id);
+    bool StopVoice(int id);
+
 private:
-    std::vector<Uint8> m_PCM;
-    std::size_t        m_PCMPos;
-    bool               m_Loop;
     SDL_AudioDeviceID m_Device;
     SDL_AudioSpec     m_Spec;
     float             m_Volume;
     float             m_Hertz;
     double            m_Phase;
+    std::map<int, Voice> m_Voices;
+    int               m_NextVoiceId;
+    int               m_PCMVoice;
 
     static void Callback(void* userdata, Uint8* stream, int length);
 };

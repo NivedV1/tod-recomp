@@ -352,3 +352,19 @@ makes the pointer type available without pulling in `Camera.h`.
   must be replaced with real `Audio_Linux` streaming.
 - Build: 113 neutral sources, 161 objects. Patch covers 34 tracked files and
   passes `git apply --check` against upstream `47d5832`.
+
+## 18. Multi-voice streaming at the device level
+
+- Derived from the REA evidence in section 17 (`ev_c781883788003812b0f9964c5c16f0b06d3c0dab8449cf79a8fff916f2b02cc9`):
+  real game sounds need a voice/3D object, so the Linux device layer now
+  mixes multiple PCM voices with per-voice volume and pan instead of a single
+  buffer. This is a device-level capability, not the DieselPower interface.
+- `AudioStream_Linux` decodes WAV/OGG with `libavformat`/`libavcodec` and
+  resamples to 44.1 kHz stereo S16 with `libswresample`. `stream_smoke` played
+  two generated OGG files simultaneously, panned left and right (105,328 PCM
+  bytes each), and exited 0.
+- `SetPosition` and `SetFrequency` on `AudioStream_Linux` are explicitly empty:
+  3D positioning and pitch are not implemented.
+- Build: 164 objects. `audio_smoke`, `pcm_smoke`, `stream_smoke`,
+  `gamepad_smoke`, `video_smoke`, `movie_smoke`, `timer_smoke`, `tod_smoke`,
+  `tod_native` and `gfx_smoke` were all re-run successfully.

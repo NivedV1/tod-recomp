@@ -39,6 +39,7 @@ pkg_check_modules(AVCODEC REQUIRED libavcodec)
 pkg_check_modules(AVFORMAT REQUIRED libavformat)
 pkg_check_modules(AVUTIL REQUIRED libavutil)
 pkg_check_modules(SWSCALE REQUIRED libswscale)
+pkg_check_modules(SWR REQUIRED libswresample)
 
 add_library(tod_timer STATIC TOD1/Timer_Linux.cpp)
 target_include_directories(tod_timer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/TOD1)
@@ -159,6 +160,26 @@ target_include_directories(pcm_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
 target_compile_options(pcm_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
 target_link_directories(pcm_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
 target_link_libraries(pcm_smoke PRIVATE ${SDL2_LIBRARIES})
+
+add_executable(stream_smoke
+    audio/stream_smoke.cpp
+    audio/AudioStream_Linux.cpp
+    audio/Audio_Linux.cpp
+)
+target_include_directories(stream_smoke PRIVATE
+    ${SDL2_INCLUDE_DIRS}
+    ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
+    ${AVUTIL_INCLUDE_DIRS} ${SWR_INCLUDE_DIRS}
+)
+target_compile_options(stream_smoke PRIVATE
+    ${SDL2_CFLAGS_OTHER} ${AVCODEC_CFLAGS_OTHER} ${AVFORMAT_CFLAGS_OTHER}
+    ${AVUTIL_CFLAGS_OTHER} ${SWR_CFLAGS_OTHER})
+target_link_directories(stream_smoke PRIVATE
+    ${SDL2_LIBRARY_DIRS} ${AVCODEC_LIBRARY_DIRS} ${AVFORMAT_LIBRARY_DIRS}
+    ${AVUTIL_LIBRARY_DIRS} ${SWR_LIBRARY_DIRS})
+target_link_libraries(stream_smoke PRIVATE
+    ${SDL2_LIBRARIES} ${AVCODEC_LIBRARIES} ${AVFORMAT_LIBRARIES}
+    ${AVUTIL_LIBRARIES} ${SWR_LIBRARIES})
 
 add_executable(gamepad_smoke input/gamepad_smoke.cpp input/InputGamepad_Linux.cpp)
 target_include_directories(gamepad_smoke PRIVATE ${SDL2_INCLUDE_DIRS})

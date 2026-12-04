@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 113/118 neutral sources, clean build 161 objects).
+Snapshot: 2026-12-04 (M1 at 113/118 neutral sources, clean build 164 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -60,15 +60,15 @@ Local-only, **outside the repo**:
   fog/alpha-test/z-bias/filter methods and 2D primitives mapped from Dx9,
   `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws textured and primitive
   geometry. `VirtualHud` now compiles against the OGL viewport.
-- M4 (audio/input/video): `Audio_Linux` now plays loaded PCM/WAV data;
-  SDL2 keyboard/mouse/gamepad wrappers, FFmpeg `Video_Linux`,
-  `MoviePlayer_Linux` (RGBA frames → `Texture_OGL`) and `pcm_smoke`/
-  `movie_smoke` exist. Game-facing DieselPower/DSound and `MoviePlayer`
-  classes still need real implementations.
+- M4 (audio/input/video): `Audio_Linux` mixes multiple PCM voices;
+  `AudioStream_Linux` decodes WAV/OGG with FFmpeg into panned/volume-controlled
+  voices (`stream_smoke`). SDL2 keyboard/mouse/gamepad, `Video_Linux`,
+  `MoviePlayer_Linux` (RGBA → `Texture_OGL`) and their smoke tests exist.
+  Game-facing DieselPower/DSound classes and 3D/pitch controls remain unported.
 - M5 (assets): `.naz` footer and payload rotation understood; entry-header
   mapping still open.
 - M6 (game logic/TODOs): not started.
-- Clean build: **161 object files**. CI is active; check the latest run before reporting done.
+- Clean build: **164 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order

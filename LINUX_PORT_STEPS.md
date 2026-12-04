@@ -19,7 +19,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 161 object files |
+| Clean build | 164 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -169,11 +169,12 @@ the correct resolution, with no `d3d9.dll` dependency.
 
 ## Step 5 — Audio and input
 
-- [x] Add `Audio_Linux` (SDL2 audio device + tone generator), PCM playback
-      (`LoadPCM`) and `audio_smoke` / `pcm_smoke`.
-- [ ] Replace the game's `DSOUND.dll` calls (streamed sound buffers, 3D sound)
-      with `Audio_Linux`; preserve `StreamedSoundBuffer` semantics seen in
-      strings at `0x9b5af8`/`0x9b6088`.
+- [x] Add `Audio_Linux` (SDL2 device, tone generator, multi-voice mixer),
+      PCM playback (`LoadPCM`) and `audio_smoke` / `pcm_smoke`.
+- [x] Add `AudioStream_Linux`: FFmpeg decoding of WAV/OGG to 44.1 kHz stereo
+      PCM, played as volume/pan-controlled voices via `stream_smoke`.
+- [ ] Connect the game's `DSOUND.dll` streamed sound buffers to `Audio_Linux`
+      (device-level streaming exists; game classes still use placeholders).
 - [ ] Reimplement or bypass `DieselPowerImplementation.dll` (Diesel Power 3D
       sound engine) — maintain gain, occlusion and stream mixing.
 - [x] Replace `DInput8.dll`/`DirectInput8Create` with SDL2-backed

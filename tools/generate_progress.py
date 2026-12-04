@@ -83,6 +83,7 @@ def main():
     movie_done = (ROOT / "scaffold/video/MoviePlayer_Linux.cpp").exists()
     gamepad_done = (ROOT / "scaffold/input/InputGamepad_Linux.cpp").exists()
     pcm_done = (ROOT / "scaffold/audio/pcm_smoke.cpp").exists()
+    stream_done = (ROOT / "scaffold/audio/AudioStream_Linux.cpp").exists()
 
     objects = 0
     if args.build_dir:
@@ -94,7 +95,7 @@ def main():
         ("Platform-neutral sources compiled", f"{len(compiled)} / {neutral_total} candidates", cells_for(len(compiled), neutral_total), 1),
         ("Native platform layer", "SDL2 window/events, native main(), POSIX file I/O; engine init pending", 14, 2),
         ("OpenGL renderer", "GfxInternal_OGL has an implementation" if ogl_implemented else "GfxInternal_OGL is a stub", renderer_done, 0),
-        ("Audio / input", "SDL2 audio + PCM playback, keyboard/mouse/gamepad; game sound paths pending" if audio_input_done else "DSound + DirectInput still Windows-only", (4 if pcm_done else (3 if gamepad_done else 2)) if audio_input_done else 0, 1 if audio_input_done else 0),
+        ("Audio / input", "SDL2 audio, PCM + FFmpeg streaming voices, keyboard/mouse/gamepad" if stream_done else ("SDL2 audio + PCM playback, keyboard/mouse/gamepad; game sound paths pending" if audio_input_done else "DSound + DirectInput still Windows-only"), (5 if stream_done else (4 if pcm_done else (3 if gamepad_done else 2))) if audio_input_done else 0, 1 if audio_input_done else 0),
         ("Video", "FFmpeg to RGBA and OpenGL textures; game MoviePlayer pending" if movie_done else ("FFmpeg decoder to RGBA" if video_done else "Bink still via binkw32.dll"), 3 if movie_done else (2 if video_done else 0), 1 if video_done else 0),
         ("Asset loader", ".naz / .main still Windows tooling", 0, 0),
         ("Game logic / TODOs", "~784 TODOs in TOD_tools", 0, 0),
@@ -108,7 +109,7 @@ def main():
         ("File I/O", 11, 2),
         ("Assets / entities", 11, 1),
         ("Renderer", renderer_done, 0),
-        ("Audio / input / video", (4 if pcm_done else (3 if gamepad_done else 2)) + (3 if movie_done else (2 if video_done else 0)), 1 + (1 if video_done else 0)),
+        ("Audio / input / video", (5 if stream_done else (4 if pcm_done else (3 if gamepad_done else 2))) + (3 if movie_done else (2 if video_done else 0)), 1 + (1 if video_done else 0)),
         ("Asset loader / game logic", 0, 0),
     ]
 

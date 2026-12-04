@@ -50,7 +50,7 @@ virtual HUD and six game-facing sound/save classes. It does **not** include
 `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp`, the 5 deferred classes or any
 DirectX implementation.
 
-Result: 113 core object files (161 total with shims and smoke tests) compile on
+Result: 113 core object files (164 total with shims and smoke tests) compile on
 Linux with no Windows headers and no DirectX SDK. The neutral subset of M1 is
 complete; the 11 remaining classified-neutral candidates are M4 work.
 
@@ -144,10 +144,12 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 
 ## Step 5: SDL2 audio and input (started)
 
-- `audio/Audio_Linux.h/.cpp` opens an SDL2 audio device, generates a
-  configurable tone and plays loaded PCM (`LoadPCM`, optional looping);
-  `audio_smoke.cpp` verifies the device and `pcm_smoke.cpp` plays a WAV loaded
-  with `SDL_LoadWAV`.
+- `audio/Audio_Linux.h/.cpp` opens an SDL2 audio device, generates a tone and
+  mixes multiple PCM voices with per-voice volume and pan (`AddVoice`,
+  `LoadPCM`); `audio_smoke.cpp` and `pcm_smoke.cpp` verify the device.
+- `audio/AudioStream_Linux.h/.cpp` decodes WAV/OGG with FFmpeg and
+  `libswresample` into 44.1 kHz stereo PCM voices; `stream_smoke.cpp` plays two
+  panned streams at once. 3D position and pitch settings are not implemented.
 - `input/InputKeyboard_Linux.cpp` and `InputMouse_Linux.cpp` implement the
   original `Input::Keyboard`/`Input::Mouse` APIs using SDL keyboard and mouse
   state; DInput interface pointers are placeholder `void*` values.
@@ -157,8 +159,8 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   calls so the game-facing sound classes parse. These are **not functional**:
   `SoundFile`, `SoundAsset`, `SoundEmitter`, `SoundSlot`, `StreamedWAV` and
   `SceneSaveLoad` compile but produce no sound.
-- CMake targets `tod_audio`, `tod_input` (OBJECT), `audio_smoke`, `pcm_smoke`
-  and `gamepad_smoke`.
+- CMake targets `tod_audio`, `tod_input` (OBJECT), `audio_smoke`, `pcm_smoke`,
+  `stream_smoke` and `gamepad_smoke`.
 - The game-facing `StreamedSoundBuffer` and Diesel Power paths are not ported
   yet; these are only the device/input layers.
 
