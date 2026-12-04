@@ -129,8 +129,8 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   `NAZ_FORMAT.md`.
 - A 32-bit local check mounted a synthetic archive and the local
   `uk_sounds.naz`, and read a stored Ogg entry through the original
-  `FileBuffer` interface. Standard ZIP support, localized archive selection,
-  and game startup mounting remain open.
+  `FileBuffer` interface. Standard ZIP support and localized archive
+  selection remain open.
 - `tod_timer` provides the original `Timer` API on Linux. Run `timer_smoke`
   to check elapsed-time units and x86 cycle calibration.
 - CMake targets: `tod_platform` (OBJECT), `tod_core` (OBJECT) and `tod_smoke`
@@ -204,10 +204,17 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 
 - `platform/linux/main_native.cpp` is the native replacement for
   `TOD1/Platform.cpp::WinMain`. It initialises and calibrates the timer, sets
-  the command line, resolves `/proc/self/exe`, splits the executable path with
-  the POSIX `FileBuffer::ExtractFilePath`, calls
-  `FileBufferImpl::FindGameDir()` and runs an SDL2 event loop through
-  `Platform_Linux`.
+  the command line, resolves `/proc/self/exe`, and runs an SDL2 event loop
+  through `Platform_Linux`.
+- At startup, `tod_native` mounts the default archives from the original
+  `Script::Filesystem` list: `blocks.naz`, `sounds.naz`, `videos00.naz`, and
+  `videos01.naz`. Run it from the game directory, from the parent of the
+  disc layout, or with `--game-dir "/path/to/game files"`. With an explicit
+  directory, archive lookup uses that directory.
+- Add `--check-asset "path/inside/archive"` to run the same mount sequence,
+  open the named file through `FileBuffer`, and check that its first byte
+  can be read when it has data. It reports the source and size and exits
+  before opening a window.
 - `platform/linux/Debug_Linux.cpp` implements `debug()` and
   `LogDump::LogA()` on stderr. `Globals.h` now declares
   `Utils::UniqueId::Instance` as an inline variable to avoid duplicate symbols

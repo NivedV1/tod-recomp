@@ -5,7 +5,7 @@
 //   Timer::Init(); Sleep(10); Timer::Calculate();
 //   set the instance handle and command line;
 //   resolve the executable path and its directory;
-//   FileBufferImpl::FindGameDir();
+//   discover the game directory and mount the default archives;
 //   InitialiseGame(cmdline).
 //
 // KapowEngineClass::Init is not ported yet, so InitialiseGame is represented
@@ -18,11 +18,38 @@
 #include <SDL2/SDL.h>
 
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <string>
 #include <unistd.h>
 
 namespace
 {
+    // The original engine's default Script::Filesystem list.
+    constexpr char BaseArchives[] = "blocks.naz, sounds.naz, videos00.naz, videos01.naz";
+
+    int CheckAsset(const char* path)
+    {
+        constexpr int BinaryRead = FILE_READ_DATA | 0x20;
+        FileBuffer asset(path, BinaryRead, true);
+        if (!asset.IsFileOpen())
+        {
+            std::fprintf(stderr, "[native] could not open asset: %s\n", path);
+            return 1;
+        }
+
+        const unsigned int size = asset.GetSize();
+        unsigned char firstByte;
+        if (size > 0 && asset.Read(&firstByte, 1) != 1)
+        {
+            std::fprintf(stderr, "[native] could not read asset: %s\n", path);
+            return 1;
+        }
+        std::printf("[native] opened %s from %s (%u bytes)\n",
+                    path, asset.GetFileHandle() ? "loose file" : "archive", size);
+        return 0;
+    }
+
     std::string CommandLineFromArgv(int argc, char** argv)
     {
         std::string result;
@@ -50,6 +77,21 @@ namespace
 
 int main(int argc, char** argv)
 {
+    const char* gameDirectory = nullptr;
+    const char* assetToCheck = nullptr;
+    for (int i = 1; i < argc; ++i)
+    {
+        const bool gameDirectoryOption = std::strcmp(argv[i], "--game-dir") == 0;
+        if (!gameDirectoryOption && std::strcmp(argv[i], "--check-asset") != 0)
+            continue;
+        if (i + 1 >= argc || !*argv[i + 1])
+        {
+            std::fprintf(stderr, "[native] %s requires a path\n", argv[i]);
+            return 2;
+        }
+        (gameDirectoryOption ? gameDirectory : assetToCheck) = argv[++i];
+    }
+
     Timer::Init();
     SDL_Delay(10);
     Timer::Calculate();
@@ -58,13 +100,28 @@ int main(int argc, char** argv)
     std::fprintf(stderr, "[native] command line: %s\n", commandLine.c_str());
 
     const std::string exePath = ExecutablePath(argc > 0 ? argv[0] : nullptr);
-    char exedir[1024] = {};
-    char fname[16] = {};
-    char exeext[8] = {};
-    FileBuffer::ExtractFilePath(exePath.c_str(), exedir, fname, exeext);
-    std::fprintf(stderr, "[native] executable: %s (dir: %s)\n", exePath.c_str(), exedir);
+    const auto exeDirectory = std::filesystem::path(exePath).parent_path();
+    std::fprintf(stderr, "[native] executable: %s (dir: %s)\n", exePath.c_str(), exeDirectory.c_str());
 
-    FileBufferImpl::FindGameDir();
+    if (gameDirectory)
+    {
+        std::error_code error;
+        const auto directory = std::filesystem::canonical(gameDirectory, error);
+        if (error || !std::filesystem::is_directory(directory, error))
+        {
+            std::fprintf(stderr, "[native] invalid game directory: %s\n", gameDirectory);
+            return 2;
+        }
+        FileBufferImpl::SetWorkingDir(directory.c_str());
+        FileBufferImpl::SetGameWorkingDir(directory.c_str());
+    }
+    else
+        FileBufferImpl::FindGameDir();
+
+    FileBuffer::ReadZipDirectories(BaseArchives);
+
+    if (assetToCheck)
+        return CheckAsset(assetToCheck);
 
     Platform_Linux platform("Total Overdose - native port", 800, 600);
     if (!platform.CreateWindow())
