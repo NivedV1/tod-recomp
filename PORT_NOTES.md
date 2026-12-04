@@ -368,3 +368,8 @@ makes the pointer type available without pulling in `Camera.h`.
 - Build: 164 objects. `audio_smoke`, `pcm_smoke`, `stream_smoke`,
   `gamepad_smoke`, `video_smoke`, `movie_smoke`, `timer_smoke`, `tod_smoke`,
   `tod_native` and `gfx_smoke` were all re-run successfully.
+- CI compatibility: the runner's FFmpeg 8 removed the legacy
+  `AVCodecContext::channel_layout`/`channels` fields. The decoder now uses
+  `AVChannelLayout` with `swr_alloc_set_opts2`, which works on both the local
+  FFmpeg 6.1 and the CI FFmpeg 8. Learned from a failed CI build, not from the
+  game binary.

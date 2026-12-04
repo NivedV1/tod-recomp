@@ -149,7 +149,8 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   `LoadPCM`); `audio_smoke.cpp` and `pcm_smoke.cpp` verify the device.
 - `audio/AudioStream_Linux.h/.cpp` decodes WAV/OGG with FFmpeg and
   `libswresample` into 44.1 kHz stereo PCM voices; `stream_smoke.cpp` plays two
-  panned streams at once. 3D position and pitch settings are not implemented.
+  panned streams at once. It uses `AVChannelLayout`/`swr_alloc_set_opts2` so it
+  builds with both FFmpeg 6 and 8. 3D position and pitch are not implemented.
 - `input/InputKeyboard_Linux.cpp` and `InputMouse_Linux.cpp` implement the
   original `Input::Keyboard`/`Input::Mouse` APIs using SDL keyboard and mouse
   state; DInput interface pointers are placeholder `void*` values.
