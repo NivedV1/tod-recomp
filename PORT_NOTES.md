@@ -160,6 +160,25 @@ jurisdiction. `TOD_tools` itself requires owning the game.
 `Defragmentator.cpp`, `Folder.cpp`, `Progress.cpp` and `Wind.cpp` compile after
 adding the Linux declarations for `LARGE_INTEGER::QuadPart` and `DWORD64`,
 using `INT64` for the renderer timestamp, and declaring `Node` in the script
-database header. These changes were verified at compile time. The native
-target still needs an implementation of the Windows-backed `Timer.cpp`
-functions before it can link and run these callers.
+database header. The compile batch verified these declarations and header fixes.
+
+### Linux timer
+
+- Observed in the unpacked PE with `objdump`: `GetSeconds` branches into
+  `0x943460`, where the frequency path uses 1,000,000 for conversion.
+  The initializer saves the time reading and an `rdtsc` sample at
+  `0x4062b2–0x4062ca`. The calibration fragment at `0x500d70–0x500de3`
+  subtracts the initial readings, scales the cycle difference by 1,000,000
+  and stores the result. The code at `0x488320` uses 1,000 with the stored
+  cycle rate. The earlier REA render analysis records a call to the
+  millisecond timer at `0x430570`
+  (`ev_36b7b1de9029f31bd435b4f723450e08fc30e4c6e173892db3f546ac8575ed77`).
+- Derived from those instructions and the checked-in Windows source:
+  `GetSeconds()` returns microseconds, and the cycle getters report cycles
+  per second and cycles per millisecond. Windows runtime behavior remains
+  untested.
+- The Linux implementation uses a monotonic clock and calibrates against
+  `__rdtsc()` because callers take their own cycle samples. It leaves the
+  previous rate in place if a sample cannot produce a valid rate.
+  `timer_smoke` links directly to the implementation and checks units,
+  initialization, and cycle calibration.

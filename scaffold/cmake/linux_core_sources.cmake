@@ -82,4 +82,7 @@ set(TOD_CORE_SOURCES
     TOD1/Folder.cpp
     TOD1/Progress.cpp
     TOD1/Wind.cpp
+    TOD1/FontAsset.cpp
+    TOD1/LoadScreenNode.cpp
+    TOD1/MemoryCard.cpp
 )

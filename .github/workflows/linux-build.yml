@@ -41,6 +41,8 @@ jobs:
           cp scaffold/platform/linux/Platform_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/Platform_Engine_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/main_linux.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/Timer_Linux.cpp TOD_tools/TOD1/
+          cp scaffold/platform/linux/timer_smoke.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/File_Linux.cpp TOD_tools/TOD1/File_Linux.cpp
           cp scaffold/platform/linux/FileBuffer_Linux.cpp TOD_tools/TOD1/FileBuffer_Linux.cpp
           mkdir -p TOD_tools/gfx
@@ -62,11 +64,14 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 103
+          test "$count" -ge 108
 
       - name: Smoke test the native platform layer
         run: |
           SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 3 ./build-linux/tod_smoke || test "$?" -eq 124
+
+      - name: Smoke test the native timer
+        run: timeout 3 ./build-linux/timer_smoke
 
       - name: Smoke test the OpenGL backend
         continue-on-error: true

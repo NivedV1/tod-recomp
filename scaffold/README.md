@@ -13,7 +13,8 @@ repo).
 - `sal.h` → copy to `TOD_tools/TOD1/sal.h` (DirectXMath compatibility)
 - `windef.h` → copy to `TOD_tools/TOD1/windef.h` (shim for `Platform.h`)
 - `platform/linux/` → copy to `TOD_tools/platform/linux/`; also copy
-  `File_Linux.cpp` into `TOD_tools/TOD1/File_Linux.cpp`
+  `File_Linux.cpp`, `FileBuffer_Linux.cpp` and `Timer_Linux.cpp` into
+  `TOD_tools/TOD1/`
 - `patches/linux-adaptations.patch` → applied to a fresh `TOD_tools` clone by CI
 - `linux-build.yml.example` → copy to `.github/workflows/linux-build.yml` to
   enable CI (the current GitHub OAuth token lacks the `workflow` scope)
@@ -42,13 +43,13 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **82 sources** with the shallowest header
+`tod_core` is an OBJECT library of **85 sources** with the shallowest header
 graph: allocators, string/type containers, and simple asset/entity classes. It
 does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp` or any
 DirectX/DirectSound/DirectInput implementation.
 
-Result: 82 object files compile on Linux with no Windows headers and no
-DirectX SDK. This is milestone M1 (partial, 82/118 neutral candidates) — a
+Result: 85 object files compile on Linux with no Windows headers and no
+DirectX SDK. This is milestone M1 (partial, 85/118 neutral candidates) — a
 configurable native build target, not yet a running game.
 
 Local source patches applied while growing the target (each is a real porting
@@ -93,6 +94,8 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   detection, message boxes) by delegating to `Platform_Linux`.
 - `FileBuffer_Linux.cpp` implements the buffered I/O path (`CreateFile_`,
   `ReadBlock`, `Read`, `WriteBuffer`, `Seek`, `FlushAndClose`) with POSIX fd.
+- `tod_timer` provides the original `Timer` API on Linux. Run `timer_smoke`
+  to check elapsed-time units and x86 cycle calibration.
 - CMake targets: `tod_platform` (OBJECT), `tod_core` (OBJECT) and `tod_smoke`
   (executable); a clean build produces 79 object files.
 - 32-bit SDL2 is required: install `libsdl2-dev:i386` and use

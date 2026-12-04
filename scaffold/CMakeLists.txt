@@ -40,6 +40,12 @@ pkg_check_modules(AVFORMAT REQUIRED libavformat)
 pkg_check_modules(AVUTIL REQUIRED libavutil)
 pkg_check_modules(SWSCALE REQUIRED libswscale)
 
+add_library(tod_timer STATIC TOD1/Timer_Linux.cpp)
+target_include_directories(tod_timer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/TOD1)
+
+add_executable(timer_smoke platform/linux/timer_smoke.cpp)
+target_link_libraries(timer_smoke PRIVATE tod_timer)
+
 add_library(tod_platform OBJECT
     platform/linux/Platform_Linux.cpp
     platform/linux/Platform_Engine_Linux.cpp
@@ -53,6 +59,7 @@ target_include_directories(tod_platform PRIVATE
     ${SDL2_INCLUDE_DIRS}
 )
 target_compile_options(tod_platform PRIVATE ${SDL2_CFLAGS_OTHER})
+target_link_libraries(tod_platform PUBLIC tod_timer)
 
 add_executable(tod_smoke platform/linux/main_linux.cpp platform/linux/Platform_Linux.cpp)
 target_include_directories(tod_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
