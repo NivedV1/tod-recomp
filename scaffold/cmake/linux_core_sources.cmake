@@ -78,4 +78,8 @@ set(TOD_CORE_SOURCES
     TOD1/DataType.cpp
     TOD1/MockupBox.cpp
     TOD1/QuadTree.cpp
+    TOD1/Defragmentator.cpp
+    TOD1/Folder.cpp
+    TOD1/Progress.cpp
+    TOD1/Wind.cpp
 )

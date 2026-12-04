@@ -396,3 +396,28 @@ index c0b9dd7..ae3c891 100644
  
  extern void debug(char* message, ...);
  
+diff --git a/TOD1/GfxInternal.h b/TOD1/GfxInternal.h
+index 53908e0..9db5f16 100644
+--- a/TOD1/GfxInternal.h
++++ b/TOD1/GfxInternal.h
+@@ -75,7 +75,7 @@ public:
+     char                            field_35;
+     float                           m_Time_1;
+     char                            (* m_SceneCallback)(int);
+-    __int64                         m_FrameEndTime;
++    INT64                           m_FrameEndTime;
+
+ public:
+     GfxInternal(const Vector2<unsigned int>& resolution, unsigned int unused1, unsigned int unused2, unsigned int FSAA, unsigned int buffersCount, unsigned int unk1, const Vector3<float>* buffersDimens); // @421320
+diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
+index bc9fc0a..b1be7ef 100644
+--- a/TOD1/ScriptDatabase.h
++++ b/TOD1/ScriptDatabase.h
+@@ -31,6 +31,7 @@
+ class DataType;
+ class EntityType;
+ class Entity;
++class Node;
+ class ScriptThread;
+
+ //  NOTE: this is here, because both ScriptThread nad Entity classes are dependant on this header.

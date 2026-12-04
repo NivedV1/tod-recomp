@@ -154,3 +154,12 @@ jurisdiction. `TOD_tools` itself requires owning the game.
 - Decide next: (a) CMake + `PLATFORM_LINUX` scaffold in `TOD_tools`,
   (b) bulk source↔binary mapping using the 3,881 address annotations,
   (c) native `.naz` extractor, (d) Wine/GOG play setup.
+
+## 9. Linux compile verification for timer callers
+
+`Defragmentator.cpp`, `Folder.cpp`, `Progress.cpp` and `Wind.cpp` compile after
+adding the Linux declarations for `LARGE_INTEGER::QuadPart` and `DWORD64`,
+using `INT64` for the renderer timestamp, and declaring `Node` in the script
+database header. These changes were verified at compile time. The native
+target still needs an implementation of the Windows-backed `Timer.cpp`
+functions before it can link and run these callers.

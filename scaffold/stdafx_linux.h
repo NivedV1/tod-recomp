@@ -20,6 +20,7 @@
 using BYTE = uint8_t;
 using WORD = uint16_t;
 using DWORD = uint32_t;
+using DWORD64 = uint64_t;
 using UINT = uint32_t;
 using UINT16 = uint16_t;
 using UINT32 = uint32_t;
@@ -74,6 +75,7 @@ struct IID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; };
 // Windows-only structure and CRT shims needed by the decompiled code.
 struct CRITICAL_SECTION { void* dummy; };
 using RTL_CRITICAL_SECTION = CRITICAL_SECTION;
+struct LARGE_INTEGER { INT64 QuadPart; };
 struct ULARGE_INTEGER { uint32_t LowPart; uint32_t HighPart; uint64_t QuadPart; };
 struct MEMORYSTATUSEX {
     uint32_t dwLength, dwMemoryLoad;
