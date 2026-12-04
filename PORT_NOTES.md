@@ -442,3 +442,63 @@ makes the pointer type available without pulling in `Camera.h`.
 - Unknown: the loader has not yet been exercised natively on a local `.main`
   block. `KapowEngineClass::Init` remains unported, so there is no integrated
   scene-load path to validate yet.
+
+## 22. Engine initializer M2 compile step
+
+- Source inspection: `TOD_tools/TOD1/KapowEngineClass.cpp` contains the existing
+  initializer and engine setup. I am using this working decompilation as the
+  implementation base rather than reconstructing the body from REA output.
+- Observed in Ghidra: source annotation `0x93d480` decompiles as a forwarding
+  thunk to `FUN_012edb0b` (Evidence
+  `ev_ac11c110bfa0d8c580d96d486b77054e9b10a6e147bb86e91d489485c349d92e`). At
+  `0x12edb0b`, Ghidra shows a short dispatch to `FUN_00cb86d0` (Evidence
+  `ev_58f5ba4b41fa8abf3c0a0bd71a3d109fb6aaef348abbe7ea1e487731d1d028b4`).
+  The analyzer inferred that callee does not return; that inference is not
+  independently verified, so these records do not establish the full Init
+  behavior. Both pseudocode files and Evidence records are in the local-only
+  `decompiled_pseudocode/` folder.
+- Derived from Linux compilation diagnostics: the file had two include-name
+  case mismatches (`PlaceHolder.h` and `CharacterPlaceHolder.h`); the Linux
+  shim also lacked `CoInitialize`/`CoUninitialize`, `strtok_s`, array-size
+  overloads for `strncpy_s`/`strcpy_s`, and `MAX_PATH`. The target needs `-msse2`
+  for the bundled DirectXMath intrinsics. The only COM calls in `TOD1` are the
+  initializer's setup/teardown pair; Linux shims make that pair no-ops.
+- The CMake file now has a separate `tod_engine_init` OBJECT target. It
+  compiles `KapowEngineClass.cpp` but does not link it into `tod_native`; the
+  engine-wide Gfx, scene, assets, audio and input dependencies still need
+  integration. `main_native.cpp` still runs the placeholder SDL loop.
+- Dependency inventory: a relocatable aggregate of the current core, init,
+  platform, Gfx, audio, input and video objects retains 443 unique undefined
+  symbols, including `GfxInternal`, `FrameBuffer`, `Scene` and `Node` APIs. This
+  is not a final executable link; it shows why the init object is still
+  compile-only and points to the renderer/scene integration needed next.
+- Verification: `cmake --build ../build-linux` completed all 140 build steps;
+  the local tree now contains 168 object files. No runtime tests were run.
+- REA limitation: the annotated entry `0x93d480` is a forwarding thunk in this
+  unpacked executable, and its relocated destination is itself a short
+  dispatcher whose callee Ghidra inferred to be non-returning. Those observations
+  do not validate the full source initializer. The existing `TOD_tools` source
+  remains the porting base; verify the linker/runtime path as the renderer and
+  scene objects are brought into the native target.
+
+## 23. Partial engine-facing OpenGL bridge
+
+- `GfxInternal_Engine_Linux.cpp` now implements the declared `GfxInternal`
+  wrapper for the Linux target and forwards supported state, clear, viewport
+  and present calls to `GfxInternal_OGL`. `GfxInternal_OGL` can reuse the SDL
+  window/context created by the engine-facing `Platform` wrapper; standalone
+  graphics smoke programs still create their own window.
+- Limitation: the bridge does not execute `FrameBuffer` command lists, draw
+  game meshes, or implement effects/screenshot capture. The current
+  `GfxInternal::Render` only clears and presents. It is a linkable porting layer,
+  not a playable renderer.
+- Build integration: `tod_native` now links the OGL backend and this bridge.
+  The native entry point still uses its placeholder loop and does not call
+  `InitialiseGame`. The separate `tod_engine_init` object remains compile-only.
+- Dependency inventory: a relocatable link of the current object set no longer
+  leaves `GfxInternal` symbols unresolved, but still has FrameBuffer, Scene,
+  Node and other engine API symbols unresolved. This is not a final executable
+  link.
+- Verification: `cmake --build ../build-linux --target tod_native` linked
+  successfully, and the full CMake build reports no work pending. Runtime tests
+  were not run.

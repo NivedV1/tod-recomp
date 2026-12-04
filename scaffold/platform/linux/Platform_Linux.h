@@ -21,6 +21,7 @@ public:
     std::string ConfigPath() const;
     bool IsKeyPressed(SDL_Scancode key) const;
     SDL_Window* Window() const { return m_Window; }
+    SDL_GLContext GLContext() const { return m_GLContext; }
 
 private:
     SDL_Window*   m_Window;

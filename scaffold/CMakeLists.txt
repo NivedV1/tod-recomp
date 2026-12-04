@@ -26,6 +26,17 @@ target_include_directories(tod_core PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
 )
 
+# M2: compile the existing engine initializer separately from the measured
+# platform-neutral subset. It is not linked into tod_native until the required
+# renderer, scene, audio and input objects are integrated.
+add_library(tod_engine_init OBJECT TOD1/KapowEngineClass.cpp)
+target_compile_options(tod_engine_init PRIVATE -msse2)
+target_include_directories(tod_engine_init PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+)
+
 # Step 3: SDL2 platform layer + POSIX file helpers.
 find_package(PkgConfig REQUIRED)
 # The whole tree is built with -m32, so query the 32-bit SDL2 installation.
@@ -66,6 +77,8 @@ target_link_libraries(tod_platform PUBLIC tod_timer)
 add_executable(tod_native
     platform/linux/main_native.cpp
     platform/linux/Debug_Linux.cpp
+    TOD1/GfxInternal_OGL.cpp
+    $<TARGET_OBJECTS:tod_engine_renderer>
     TOD1/StringsPool.cpp
     TOD1/MemoryManager.cpp
     TOD1/AllocatorBase.cpp
@@ -84,13 +97,15 @@ target_include_directories(tod_native PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
     ${SDL2_INCLUDE_DIRS}
+    ${GL_INCLUDE_DIRS}
 )
-target_compile_options(tod_native PRIVATE ${SDL2_CFLAGS_OTHER})
-target_link_directories(tod_native PRIVATE ${SDL2_LIBRARY_DIRS})
+target_compile_options(tod_native PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER} -msse2)
+target_link_directories(tod_native PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS})
 target_link_libraries(tod_native PRIVATE
     $<TARGET_OBJECTS:tod_platform>
     tod_timer
     ${SDL2_LIBRARIES}
+    ${GL_LIBRARIES}
 )
 
 add_executable(tod_smoke platform/linux/main_linux.cpp platform/linux/Platform_Linux.cpp)
@@ -113,6 +128,19 @@ target_include_directories(tod_gfx_opengl PRIVATE
     ${GL_INCLUDE_DIRS}
 )
 target_compile_options(tod_gfx_opengl PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
+
+# Engine-facing Linux GfxInternal adapter. It forwards the current supported
+# state/clear/present surface to GfxInternal_OGL; framebuffer command execution
+# is still an explicit stub until the scene renderer is ported.
+add_library(tod_engine_renderer OBJECT platform/linux/GfxInternal_Engine_Linux.cpp)
+target_compile_options(tod_engine_renderer PRIVATE -msse2 ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
+target_include_directories(tod_engine_renderer PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+    ${SDL2_INCLUDE_DIRS}
+    ${GL_INCLUDE_DIRS}
+)
 
 add_executable(gfx_smoke
     gfx/main_gfx_linux.cpp

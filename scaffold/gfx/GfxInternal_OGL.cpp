@@ -5,11 +5,19 @@
 #include <cstdio>
 
 GfxInternal_OGL* g_GfxInternal_OGL = nullptr;
+static SDL_Window* platformWindow = nullptr;
+static SDL_GLContext platformContext = nullptr;
+
+void GfxInternal_OGL::SetPlatformWindow(SDL_Window* window, SDL_GLContext context)
+{
+    platformWindow = window;
+    platformContext = context;
+}
 
 GfxInternal_OGL::GfxInternal_OGL(const ScreenResolution& resolution,
                                  unsigned int, unsigned int,
                                  unsigned int FSAA, unsigned int)
-    : m_Window(nullptr), m_Context(nullptr),
+    : m_Window(nullptr), m_Context(nullptr), m_OwnsWindow(false), m_OwnsContext(false),
       m_ClearR(0.0f), m_ClearG(0.0f), m_ClearB(0.0f), m_ClearA(1.0f),
       m_ViewportResolution(resolution), m_Windowed(true)
 {
@@ -26,29 +34,44 @@ GfxInternal_OGL::GfxInternal_OGL(const ScreenResolution& resolution,
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
-    m_Window = SDL_CreateWindow("Total Overdose",
-                                SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                static_cast<int>(resolution.x), static_cast<int>(resolution.y),
-                                SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+    m_Window = platformWindow;
+    m_Context = platformContext;
+    if (!m_Window)
+    {
+        m_Window = SDL_CreateWindow("Total Overdose",
+                                    SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                    static_cast<int>(resolution.x), static_cast<int>(resolution.y),
+                                    SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+        m_OwnsWindow = m_Window != nullptr;
+    }
     if (!m_Window)
     {
         std::fprintf(stderr, "[GfxInternal_OGL] window failed: %s\n", SDL_GetError());
         return;
     }
 
-    m_Context = SDL_GL_CreateContext(m_Window);
     if (!m_Context)
+    {
+        m_Context = SDL_GL_CreateContext(m_Window);
+        m_OwnsContext = m_Context != nullptr;
+    }
+    if (!m_Context)
+    {
         std::fprintf(stderr, "[GfxInternal_OGL] GL context failed: %s\n", SDL_GetError());
+        return;
+    }
 
+    SDL_GL_MakeCurrent(m_Window, m_Context);
+    SDL_SetWindowSize(m_Window, static_cast<int>(resolution.x), static_cast<int>(resolution.y));
     SetViewport(0, 0, static_cast<int>(resolution.x), static_cast<int>(resolution.y));
     g_GfxInternal_OGL = this;
 }
 
 GfxInternal_OGL::~GfxInternal_OGL()
 {
-    if (m_Context)
+    if (m_Context && m_OwnsContext)
         SDL_GL_DeleteContext(m_Context);
-    if (m_Window)
+    if (m_Window && m_OwnsWindow)
         SDL_DestroyWindow(m_Window);
     if (g_GfxInternal_OGL == this)
         g_GfxInternal_OGL = nullptr;
@@ -61,6 +84,7 @@ void GfxInternal_OGL::SetClearColor(float r, float g, float b, float a)
 
 void GfxInternal_OGL::Clear(float r, float g, float b, float a)
 {
+    if (!m_Context) return;
     SetClearColor(r, g, b, a);
     glClearColor(m_ClearR, m_ClearG, m_ClearB, m_ClearA);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -68,13 +92,14 @@ void GfxInternal_OGL::Clear(float r, float g, float b, float a)
 
 void GfxInternal_OGL::SwapBuffers()
 {
-    if (m_Window)
+    if (m_Window && m_Context)
         SDL_GL_SwapWindow(m_Window);
 }
 
 void GfxInternal_OGL::SetViewport(int x, int y, int width, int height)
 {
-    glViewport(x, y, width, height);
+    if (m_Context)
+        glViewport(x, y, width, height);
     if (width > 0 && height > 0)
     {
         m_ViewportResolution.x = static_cast<unsigned int>(width);

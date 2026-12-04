@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 116/118 neutral sources, clean build 167 objects).
+Snapshot: 2026-12-04 (M1 at 116/118 neutral sources; current local build has 170 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -91,12 +91,16 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   functional port.
 - M2 (SDL2 platform + POSIX file): native `main()` now mirrors the observed
   CRT/`WinMain` sequence using `Platform_Linux`; `FileBuffer::ExtractFilePath`
-  is implemented for POSIX, `tod_native` runs headlessly. `KapowEngineClass::Init`
-  is still unported, so the game loop is a placeholder.
+  is implemented for POSIX. `KapowEngineClass.cpp` now compiles as a separate
+  `tod_engine_init` object target, but it is not linked into `tod_native`; the
+  executable still runs a placeholder SDL loop. Linking is blocked on the
+  engine-facing GfxInternal, FrameBuffer, Scene and Node APIs.
 - M3 (OpenGL): `GfxInternal_OGL` has context/clear/swap/viewport, render states,
   fog/alpha-test/z-bias/filter methods and 2D primitives mapped from Dx9,
   `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws textured and primitive
-  geometry. `VirtualHud` now compiles against the OGL viewport.
+  geometry. `GfxInternal_Engine_Linux.cpp` bridges basic state, clear, viewport
+  and present calls; framebuffer commands/effects remain stubs. `VirtualHud`
+  now compiles against the OGL viewport.
 - M4 (audio/input/video): `Audio_Linux` mixes PCM voices; `AudioStream_Linux`
   decodes WAV/OGG with FFmpeg into panned voices. SDL2 keyboard/mouse/gamepad,
   `Video_Linux` and `MoviePlayer_Linux` exist. `Control`, `ControlSetup` and
@@ -108,7 +112,7 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   is at `../decompiled_pseudocode/` (local only). Extracted assets must never be
   committed.
 - M6 (game logic/TODOs): not started.
-- Clean build: **167 object files**. CI is active; check the latest run before reporting done.
+- Current local build: **170 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order
@@ -116,8 +120,10 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
 1. **M1 closeout**: 116/118 neutral candidates compile. Keep the two documented
    exclusions out of `tod_core` unless the native target needs them; do not
    spend time duplicating the OpenGL shim or SDL2 input wrapper.
-2. **M2 integration**: finish native engine initialization and close remaining
-   `FileBuffer` paths. The SDL2 entry point and POSIX file layer already exist.
+2. **M2 integration**: link the existing engine initializer into the native
+   entry point and close remaining `FileBuffer` paths. The initializer now
+   compiles separately; linking is blocked on GfxInternal and scene APIs in
+   M3, so finish the renderer bridge before wiring `InitialiseGame`.
 3. **M3 rendering**: complete the `GfxInternal_Dx9` interface in slices, starting
    with textured meshes and HUD, then framebuffers, effects and shaders.
 4. **M5 resource loading**: finish validating the existing

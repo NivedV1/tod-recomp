@@ -14,14 +14,14 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — 32-bit build produces 167 objects; `tod_core` compiles 116 neutral sources |
+| Linux CMake scaffold (`scaffold/`) | Done — current 32-bit build has 170 objects; `tod_core` compiles 116 neutral sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
-| OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states and basic geometry work; full interface pending |
-| Clean build | 167 object files in the recorded build |
-| Game-facing asset loading and engine initialization | Not complete; the source `.main` loader is not validated through native `FileBuffer`, and `KapowEngineClass::Init` remains open |
+| OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
+| Current build | 170 object files; initializer and renderer bridge compile as separate objects |
+| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native`, and `.main` loading is unvalidated through native `FileBuffer` |
 
 ## Ground rules
 
@@ -143,8 +143,9 @@ CI enforces it.
       `FileBuffer_Linux.cpp` using POSIX fd I/O.
 - [x] Implement POSIX `FileBuffer::ExtractFilePath` for the native entry point.
 - [ ] Validate these functions against the binary and cover remaining zip/
-      `FileBuffer` paths; `KapowEngineClass::Init` and the game loop are still
-      unported.
+      `FileBuffer` paths; link `KapowEngineClass::Init` into the native entry
+      point. Its source now compiles separately, but `tod_native` still uses a
+      placeholder event loop.
 
 **Done when:** the original engine's `Platform`/`FileBuffer` APIs run natively
 with no Windows headers — the smoke test proves the new layer itself, not the
@@ -155,6 +156,8 @@ full engine.
 - [x] Replace the 3-line `GfxInternal_OGL` stub with an SDL2/OpenGL backend
       owning a GL context, with clear/swap/viewport and a `gfx_smoke` test.
 - [ ] Map the full engine-facing `GfxInternal` interface onto `GfxInternal_OGL`.
+- [ ] Connect the `GfxInternal_Engine_Linux` bridge to real framebuffer command
+      execution and game mesh drawing; its current clear/present path is partial.
 - [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
       flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
       mip/filter state and 2D/3D primitives. REA evidence is recorded in
@@ -242,9 +245,9 @@ level path works.
 | Milestone | Meaning | Status | Rough effort |
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
-| M1 | CMake + platform-neutral subset builds | **In progress** — 116/118 candidates compile; 167 objects recorded | 1–2 weeks |
-| M2 | SDL2 window, POSIX filesystem, config | **In progress** — native entry point and POSIX file layer exist; engine init pending | 2–4 weeks |
-| M3 | Renderer draws basic geometry | **In progress** — basic OGL geometry works; engine interface/effects pending | months |
+| M1 | CMake + platform-neutral subset builds | **In progress** — 116/118 candidates compile; current build has 170 objects | 1–2 weeks |
+| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer compiles separately but linking depends on M3 Gfx/scene APIs | 2–4 weeks |
+| M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
 | M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
 | M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; source `.main` loader exists, native path unvalidated | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
@@ -255,9 +258,9 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-Finish validating the existing `AssetManager::LoadResourceBlock` against the
-unpacked reference, then exercise it through native `FileBuffer` on one locally
-owned `.main` block. The source routine already parses the resource block; the
-open question is whether the native file path and engine integration support
-it end to end. Keep game data local and use a rendered asset as the acceptance
-check before expanding to scene startup.
+Continue M3 with the engine-facing GfxInternal bridge needed by
+`KapowEngineClass::Init`. The initializer now compiles in isolation, but a
+partial object aggregation still has unresolved GfxInternal, FrameBuffer,
+Scene and Node APIs. Once those link, wire `InitialiseGame` into `tod_native`,
+then validate one local `.main` block through native `FileBuffer` and render a
+textured asset. Keep game data local.

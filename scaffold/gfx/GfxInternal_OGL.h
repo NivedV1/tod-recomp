@@ -15,6 +15,7 @@ public:
                     unsigned int unused1, unsigned int unused2,
                     unsigned int FSAA, unsigned int unused3);
     ~GfxInternal_OGL();
+    static void SetPlatformWindow(SDL_Window* window, SDL_GLContext context);
 
     void Clear(float r, float g, float b, float a);
     void SwapBuffers();
@@ -64,6 +65,8 @@ public:
 private:
     SDL_Window*   m_Window;
     SDL_GLContext m_Context;
+    bool          m_OwnsWindow;
+    bool          m_OwnsContext;
     float         m_ClearR, m_ClearG, m_ClearB, m_ClearA;
 };
 

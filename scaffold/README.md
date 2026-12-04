@@ -155,7 +155,9 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   culling, lighting, wireframe), fog, alpha test/threshold, Z bias, mip/filter
   state, flag-based `Clear`, `BeginScene`/`Present` and line/triangle/quad
   primitives. `VirtualHud` reads `m_ViewportResolution` from the GL backend on
-  Linux. Framebuffers, effects and shaders remain unmapped.
+  Linux. The separate `GfxInternal_Engine_Linux.cpp` wrapper forwards supported
+  state, clear, viewport and present calls. Framebuffer command execution,
+  game mesh rendering, effects and shaders remain unmapped.
 - `gfx_smoke` now uploads a checkerboard texture, draws a VBO quad and an
   immediate-mode triangle.
 - This is **not** the full renderer: framebuffers, effects, shaders and the
@@ -221,8 +223,9 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   when the allocator support sources are linked into `tod_native`.
 - `tod_native` links only the platform shims, timer and a small allocator/
   string support set; linking the whole `tod_core` would pull in unported
-  `Node` code. `KapowEngineClass::Init` and the game loop are still
-  placeholders.
+  `Node` code. `KapowEngineClass.cpp` compiles through the separate
+  `tod_engine_init` target, but is not linked into `tod_native`; the native
+  executable still uses the placeholder event loop.
 
 ## Known shim limitations
 

@@ -3,6 +3,7 @@
 // SDL2-backed Platform_Linux object.
 #include "Platform.h"
 #include "Platform_Linux.h"
+#include "GfxInternal_OGL.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -124,9 +125,14 @@ void Platform::CreateWindowInstance(UINT16)
 {
     if (!g_LinuxWindow)
         g_LinuxWindow = new Platform_Linux(m_WindowTitle.m_Str, 800, 600);
-    g_LinuxWindow->CreateWindow();
+    if (!g_LinuxWindow->Window() && !g_LinuxWindow->CreateWindow())
+    {
+        std::fprintf(stderr, "[Platform] SDL window creation failed: %s\n", SDL_GetError());
+        return;
+    }
     m_WindowHandle = reinterpret_cast<HWND>(g_LinuxWindow->Window());
     m_Visible = true;
+    GfxInternal_OGL::SetPlatformWindow(g_LinuxWindow->Window(), g_LinuxWindow->GLContext());
 }
 
 void Platform::Process(GameLoopCallback callback)
@@ -163,12 +169,19 @@ Platform::Platform(const char* wndClassName, int flags, UINT16, char*, UINT16)
       m_WindowLeft(0), m_WindowTop(0)
 {
     g_Platform = this;
+    CreateWindowInstance(0);
 }
 
 Platform::~Platform()
 {
     if (g_Platform == this)
         g_Platform = nullptr;
+    if (g_LinuxWindow)
+    {
+        GfxInternal_OGL::SetPlatformWindow(nullptr, nullptr);
+        delete g_LinuxWindow;
+        g_LinuxWindow = nullptr;
+    }
 }
 
 void SetGlobalInstanceHandle(HINSTANCE h)

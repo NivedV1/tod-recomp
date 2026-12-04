@@ -13,6 +13,7 @@
 #include <cstdarg>
 #include <cmath>
 #include <ctime>
+#include <limits.h>
 #include <list>
 #include <xmmintrin.h>
 #if defined(__i386__) || defined(__x86_64__)
@@ -90,6 +91,11 @@ struct DSBUFFERDESC
 enum { DSSCL_NORMAL = 1, DSSCL_PRIORITY = 2, DSSCL_EXCLUSIVE = 3, DSSCL_WRITEPRIMARY = 4 };
 constexpr DWORD INFINITE = 0xFFFFFFFFu;
 
+// The initializer only brackets setup with COM apartment calls; the Linux
+// backend does not use COM.
+inline HRESULT CoInitialize(LPUNKNOWN) { return 0; }
+inline void CoUninitialize() {}
+
 // Win32 semaphore calls used by SoundFile. The Linux port does not emulate
 // these objects yet; the no-op shims keep the streaming code compilable.
 inline DWORD WaitForSingleObject(HANDLE, DWORD) { return 0; }
@@ -107,6 +113,8 @@ inline void OutputDebugString(const char* text) { debug(const_cast<char*>(text))
 
 // MSVC CRT helpers used by the decompiled sources.
 inline int _stricmp(const char* lhs, const char* rhs) { return strcasecmp(lhs, rhs); }
+#define strtok_s strtok_r
+
 inline int strncpy_s(char* destination, std::size_t destinationSize,
                      const char* source, std::size_t count)
 {
@@ -127,6 +135,13 @@ inline int strncpy_s(char* destination, std::size_t destinationSize,
     std::memcpy(destination, source, length);
     destination[length] = '\0';
     return 0;
+}
+
+template <std::size_t N>
+inline int strncpy_s(char (&destination)[N], const char* source,
+                     std::size_t count)
+{
+    return strncpy_s(destination, N, source, count);
 }
 
 struct IID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; };
@@ -167,6 +182,11 @@ struct MEMORYSTATUSEX {
 };
 inline void GlobalMemoryStatusEx(MEMORYSTATUSEX* s) { if (s) { s->dwMemoryLoad = 0; s->ullTotalPhys = 0; s->ullAvailPhys = 0; } }
 inline int strcpy_s(char* dst, size_t n, const char* src) { if (!dst || !src || !n) return 1; std::strncpy(dst, src, n); dst[n - 1] = '\0'; return 0; }
+template <std::size_t N>
+inline int strcpy_s(char (&dst)[N], const char* src)
+{
+    return strcpy_s(dst, N, src);
+}
 inline int strcat_s(char* dst, size_t n, const char* src) { if (!dst || !src || !n) return 1; std::strncat(dst, src, n - std::strlen(dst) - 1); return 0; }
 inline int sprintf_s(char* dst, size_t n, const char* fmt, ...) {
     va_list args; va_start(args, fmt);
@@ -178,6 +198,13 @@ inline int sprintf_s(char* dst, size_t n, const char* fmt, ...) {
 #define FORMAT_MESSAGE_ALLOCATE_BUFFER 0x0100
 #define FORMAT_MESSAGE_FROM_SYSTEM 0x1000
 #define FORMAT_MESSAGE_IGNORE_INSERTS 0x0200
+#ifndef MAX_PATH
+#ifdef PATH_MAX
+#define MAX_PATH PATH_MAX
+#else
+#define MAX_PATH 4096
+#endif
+#endif
 inline DWORD FormatMessage(DWORD, void*, DWORD, DWORD, char* dst, DWORD, void*) {
     if (dst) dst[0] = '\0';
     return 0;

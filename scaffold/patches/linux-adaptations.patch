@@ -1830,3 +1830,25 @@ index 774b8be..e911faa 100644
 
  public:
      virtual ~FileBuffer(); // @417E20
+diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
+index dd6b912..a6a9a8c 100644
+--- a/TOD1/KapowEngineClass.cpp
++++ b/TOD1/KapowEngineClass.cpp
+@@ -77,8 +77,8 @@
+ #include "ProfilerInput.h"
+ #include "RealtimeFolder.h"
+ #include "BuiltinType.h"
+-#include "PlaceHolder.h"
+-#include "CharacterPlaceHolder.h"
++#include "Placeholder.h"
++#include "CharacterPlaceholder.h"
+ #include "HavocPlaceHolder.h"
+ #include "GoodiePlaceHolder.h"
+ #include "WeaponPlaceHolder.h"
+@@ -1423,4 +1423,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+ #ifdef INCLUDE_FIXES
+     LogDump::LogA("Uninitialise game callback called!\n");
+ #endif
+-}
+\ No newline at end of file
++}
