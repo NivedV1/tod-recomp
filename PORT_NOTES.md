@@ -285,3 +285,27 @@ makes the pointer type available without pulling in `Camera.h`.
   config path. The Windows process-enumeration guard is intentionally not
   emulated. `KapowEngineClass::Init` remains unported; the loop is a
   placeholder.
+
+## 15. Renderer state mapping and VirtualHud
+
+- Observed via REA:
+  - `0x44da50` (`ev_2d94d9cfcc6ac2f751793679db92d4ea73fb6dc69674dc0cb9d5821db644cc4d`):
+    `EnableFog` stores a byte and sets D3D render state `0x1c` (FOGENABLE).
+  - `0x44e1a0` (`ev_e6116716259e4c682c2076dc48e8b5c7a82b7ed1b8801711cd477dcde5ffb7fa`):
+    `EnableAlphaTest` sets D3D render state `0x0f` (ALPHATESTENABLE).
+  - `0x44e1e0` (`ev_bad48d7fa4e9d86464eccc37727d05bfa0a9e47abe5de4fcdb58f28e747e17e1`):
+    `SetAlphaTestThreshold` stores a float and sets `0x18` (ALPHAREF).
+  - `0x44f9d0` (`ev_24f45c680cc0eb1bd768a92c7226bf16ce5d7154b930be9a426222993ef9fd28`):
+    `Clear` maps flag bit 0 to the colour buffer and bit 1 to depth/stencil.
+  - `0x44e580` (`ev_171b005dcf39c8e9fb4e5f215b660570d47081be1168c61c4bb91a0c4139475d`):
+    `SetProjection` computes a half-FOV tangent and a projection matrix.
+  - `0x451920` (`ev_9605d3b7f37d4a97d691036c9ccfc29d523b25f6508bcd82d6a9a1d721e23508`):
+    `RenderTriangle2D` stages three vertices and a packed colour.
+- Derived: the OGL backend mirrors these render states with `GL_FOG`,
+  `GL_ALPHA_TEST`/`glAlphaFunc`, `glPolygonOffset`, texture filter parameters
+  and immediate-mode line/triangle/quad rendering. `SetProjection` was
+  inspected but not implemented in this batch.
+- `VirtualHud.cpp` now selects `g_GfxInternal_OGL->m_ViewportResolution` under
+  `PLATFORM_LINUX`, replacing the MSVC-only brace assignment with an explicit
+  `Vector4f(...)`; 107 neutral sources now compile and the clean build has 144
+  objects. Pseudocode is Ghidra output, not original source.

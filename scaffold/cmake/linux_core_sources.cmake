@@ -106,4 +106,5 @@ set(TOD_CORE_SOURCES
     TOD1/AnimLayer.cpp
     TOD1/AssetManager.cpp
     TOD1/ScriptDatabase.cpp
+    TOD1/VirtualHud.cpp
 )

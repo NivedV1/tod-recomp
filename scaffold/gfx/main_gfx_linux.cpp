@@ -52,15 +52,26 @@ int main()
                 running = false;
         }
 
+        gfx.BeginScene();
         gfx.EnableZTest(false);
-        gfx.Clear(0.1f + 0.05f * t, 0.2f, 0.3f, 1.0f);
+        gfx.EnableAlphaTest(false);
+        gfx.EnableFog(false);
+        gfx.SetZBias(0);
+        gfx.Clear(3, ColorRGB(0.1f + 0.05f * t, 0.2f, 0.3f, 1.0f));
         glLoadIdentity();
 
         texture.Bind();
         mesh.Draw();
         gfx.DrawTestTriangle();
 
-        gfx.EndScene();
+        const ColorRGB lineColor(1.0f, 1.0f, 0.2f, 1.0f);
+        gfx.RenderLine2D(Vector2f(-0.9f, -0.9f), Vector2f(0.9f, -0.9f), lineColor);
+        gfx.RenderTriangle2D(Vector2f(0.0f, 0.6f), Vector2f(-0.2f, 0.3f),
+                             Vector2f(0.2f, 0.3f), lineColor);
+        gfx.RenderQuad(Vector3f(-0.1f, -0.2f, 0.0f), Vector3f(-0.1f, -0.3f, 0.0f),
+                       Vector3f(0.1f, -0.2f, 0.0f), Vector3f(0.1f, -0.3f, 0.0f), lineColor);
+
+        gfx.Present();
         t += 0.05f;
         SDL_Delay(16);
     }

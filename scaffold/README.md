@@ -43,15 +43,16 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **106 sources**: allocators, string/type
+`tod_core` is an OBJECT library of **107 sources**: allocators, string/type
 containers, assets/entities, logging, decals, fonts, effects, memory manager,
-animation, characters, vehicles, save points, and script threads/database. It
-does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp`, the 12
-deferred renderer/input/DirectSound classes or any DirectX implementation.
+animation, characters, vehicles, save points, script threads/database and the
+virtual HUD. It does **not** include `Platform.cpp`, `File.cpp`,
+`GfxInternal*.cpp`, the 11 deferred input/DirectSound classes or any DirectX
+implementation.
 
-Result: 106 core object files (129 total with shims and smoke tests) compile on
+Result: 107 core object files (144 total with shims and smoke tests) compile on
 Linux with no Windows headers and no DirectX SDK. The neutral subset of M1 is
-complete; the 12 remaining classified-neutral candidates are M3/M4 work.
+complete; the 11 remaining classified-neutral candidates are M4 work.
 
 Local source patches applied while growing the target (each is a real porting
 fix, not a workaround to keep hidden):
@@ -130,8 +131,11 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   against SDL2 and GL via `i686-linux-gnu-pkg-config`.
 - `Texture_OGL` wraps `glGenTextures`/`glTexImage2D`; `MeshBuffer_OGL` wraps
   interleaved vertex/index buffers (`glGenBuffers`, `glDrawElements`).
-  `GfxInternal_OGL` now also maps the first D3D9 render states (Z test/write,
-  alpha blend, culling, lighting, wireframe) and `EndScene`.
+  `GfxInternal_OGL` also maps D3D9 render states (Z test/write, alpha blend,
+  culling, lighting, wireframe), fog, alpha test/threshold, Z bias, mip/filter
+  state, flag-based `Clear`, `BeginScene`/`Present` and line/triangle/quad
+  primitives. `VirtualHud` reads `m_ViewportResolution` from the GL backend on
+  Linux. Framebuffers, effects and shaders remain unmapped.
 - `gfx_smoke` now uploads a checkerboard texture, draws a VBO quad and an
   immediate-mode triangle.
 - This is **not** the full renderer: framebuffers, effects, shaders and the

@@ -1,6 +1,6 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete, M1 neutral subset complete (106 of 118 compile; 12 deferred to M3/M4).
+Status: M0 complete, M1 neutral subset complete (107 of 118 compile; 11 deferred to M4).
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
 steps 4 (OpenGL), 5 (audio/input), 6 (video) and 7 (assets) have started;
 step 8 is not started.
@@ -11,13 +11,13 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 106 sources |
+| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 107 sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 143 object files |
+| Clean build | 144 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -85,18 +85,18 @@ is complete — see `SOURCE_BINARY_MAP.md`).
       excluded under `PLATFORM_LINUX`. Use `-m32` (32-bit pointer assumptions)
       and temporary `-fpermissive`; disabled `ASSERT_CLASS_SIZE` until layouts
       are reconciled.
-- [x] Build `tod_core` OBJECT target: **106 sources compile** (allocators,
+- [x] Build `tod_core` OBJECT target: **107 sources compile** (allocators,
       type/string containers, assets/entities, logging, decals, fonts, effects,
       memory manager, animation, characters, vehicles, save points, script
-      threads/database) with no Windows headers or DX SDK.
-- [x] The remaining 12 classified-neutral candidates are deferred to M3/M4:
-      renderer/input (3) and DirectSound/Win32 game-facing audio (9).
+      threads/database, virtual HUD) with no Windows headers or DX SDK.
+- [x] The remaining 11 classified-neutral candidates are deferred to M4:
+      input (3) and DirectSound/Win32 game-facing audio (8).
 - [ ] `SoundFile.cpp` is misclassified as neutral: its headers pull in
       DirectSound types and Win32 semaphores (`WaitForSingleObject`,
       `ReleaseSemaphore`). Deferred to step 6 with the other game-facing
       audio paths.
-- [ ] `VirtualHud.cpp` needs the `g_GfxInternal_Dx9` global and an MSVC-only
-      `Vector4f` brace initializer. Deferred to step 4 (renderer).
+- [x] `VirtualHud.cpp` now uses the OGL viewport resolution under
+      `PLATFORM_LINUX` and an explicit `Vector4f(...)` construction.
 - [x] Add CI (GitHub Actions, Ubuntu) to guard the build. Apply the Linux
       adaptations patch before copying the scaffold files.
 - [x] Compile the next batch: `AuxQuadTree`, `BaseAsset`, `DataType`,
@@ -147,10 +147,13 @@ full engine.
 - [x] Replace the 3-line `GfxInternal_OGL` stub with an SDL2/OpenGL backend
       owning a GL context, with clear/swap/viewport and a `gfx_smoke` test.
 - [ ] Map the full engine-facing `GfxInternal` interface onto `GfxInternal_OGL`.
-- [ ] Port `GfxInternal_Dx9.cpp` (2,635 lines) function by function:
-      render layers, framebuffers, `GFXEffect`, screenshot dump. First render
-      states (Z test/write, blend, cull, lighting, wireframe) and basic
-      texture/VBO primitives are already mapped in the OpenGL backend.
+- [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
+      flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
+      mip/filter state and 2D/3D primitives. REA evidence is recorded in
+      `PORT_NOTES.md`; `gfx_smoke` exercises them.
+- [ ] Port the remaining `GfxInternal_Dx9.cpp` (2,635 lines) functions:
+      render layers, framebuffers, `GFXEffect`, screenshot dump, effects and
+      text rendering.
 - [ ] Replace DirectXMath types (`XMMATRIX`) with GLM or a small local math
       layer matching column-major conventions.
 - [ ] Implement shaders for the fixed-function effects used by the game;

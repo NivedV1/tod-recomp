@@ -19,6 +19,9 @@ public:
     void Clear(float r, float g, float b, float a);
     void SwapBuffers();
     void SetViewport(int x, int y, int width, int height);
+
+    // Engine-facing viewport resolution, mirroring GfxInternal_Dx9's field.
+    ScreenResolution m_ViewportResolution;
     void SetClearColor(float r, float g, float b, float a);
 
     // First render-state methods mirroring GfxInternal_Dx9.
@@ -30,6 +33,25 @@ public:
     void SetCullMode(unsigned int mode);
     void SetRenderStateWireframe(bool enabled);
     void EndScene();
+
+    // Additional engine-facing methods mapped from GfxInternal_Dx9.
+    bool BeginScene();
+    void Present();
+    void Clear(unsigned char flags, const ColorRGB& color);
+    void EnableFog(bool enabled);
+    void SetFogProperties(unsigned int mode, const ColorRGB& color,
+                          float start, float end, float density);
+    void EnableAlphaTest(bool enabled);
+    void SetAlphaTestThreshold(float threshold);
+    void SetZBias(unsigned int bias);
+    void SetMipMapping(bool enabled);
+    void SetFilterMode(unsigned int mode);
+    void SetMipMapBias(float bias);
+    void RenderLine2D(const Vector2f& start, const Vector2f& end, const ColorRGB& color);
+    void RenderTriangle2D(const Vector2f& top, const Vector2f& bottomLeft,
+                          const Vector2f& bottomRight, const ColorRGB& color);
+    void RenderQuad(const Vector3f& tl, const Vector3f& bl,
+                    const Vector3f& tr, const Vector3f& br, const ColorRGB& color);
 
     // Convenience primitive for the smoke test; real meshes use MeshBuffer_OGL.
     void DrawTestTriangle();

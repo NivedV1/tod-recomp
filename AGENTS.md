@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 106/118 neutral sources, clean build 143 objects).
+Snapshot: 2026-12-04 (M1 at 107/118 neutral sources, clean build 144 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -47,9 +47,9 @@ Local-only, **outside the repo**:
 ## 3. Current state
 
 - M0 (tooling + mapping): **complete**.
-- M1 (CMake + neutral sources): **neutral subset complete** — 106/118 candidates
-  compile. The remaining 12 need renderer/input/audio work and are deferred:
-  `VirtualHud`, `GfxInternal_OGL` (M3); `Control`, `ControlSetup`,
+- M1 (CMake + neutral sources): **neutral subset complete** — 107/118 candidates
+  compile. The remaining 11 need input/audio work and are deferred:
+  `GfxInternal_OGL` (M3); `Control`, `ControlSetup`,
   `InputKeyboard` (M4); `BuiltinType`, `SoundFile`, `SoundAsset`,
   `SoundEmitter`, `SoundSlot`, `StreamedWAV`, `SceneSaveLoad` (M4/M6).
 - M2 (SDL2 platform + POSIX file): native `main()` now mirrors the observed
@@ -57,13 +57,15 @@ Local-only, **outside the repo**:
   is implemented for POSIX, `tod_native` runs headlessly. `KapowEngineClass::Init`
   is still unported, so the game loop is a placeholder.
 - M3 (OpenGL): `GfxInternal_OGL` has context/clear/swap/viewport, render states,
-  `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws a textured quad and triangle.
+  fog/alpha-test/z-bias/filter methods and 2D primitives mapped from Dx9,
+  `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws textured and primitive
+  geometry. `VirtualHud` now compiles against the OGL viewport.
 - M4 (audio/input/video): `Audio_Linux`, SDL2 keyboard/mouse wrappers and
   FFmpeg `Video_Linux` exist with smoke tests; game-facing classes not ported.
 - M5 (assets): `.naz` footer and payload rotation understood; entry-header
   mapping still open.
 - M6 (game logic/TODOs): not started.
-- Clean build: **143 object files**. CI is active; check the latest run before reporting done.
+- Clean build: **144 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order

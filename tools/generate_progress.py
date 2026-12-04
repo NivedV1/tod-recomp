@@ -67,13 +67,16 @@ def main():
 
     ogl_lines = 0
     ogl_implemented = False
+    ogl_text = ""
     if args.tod_tools:
-        ogl = Path(args.tod_tools) / "TOD1/GfxInternal_OGL.cpp"
+        ogl = Path(args.tod_tools) / "gfx/GfxInternal_OGL.cpp"
         if ogl.exists():
             ogl_text = ogl.read_text(encoding="utf-8", errors="replace")
             ogl_lines = len(ogl_text.splitlines())
             ogl_implemented = "GfxInternal_OGL::GfxInternal_OGL" in ogl_text
     renderer_done = 2 if ogl_implemented else 0
+    if ogl_implemented and "EnableAlphaTest" in ogl_text:
+        renderer_done = 4
     audio_input_done = ((ROOT / "scaffold/audio/Audio_Linux.cpp").exists() and
                         (ROOT / "scaffold/input/InputKeyboard_Linux.cpp").exists())
     video_done = (ROOT / "scaffold/video/Video_Linux.cpp").exists()
