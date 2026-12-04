@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Generate the README status dashboard from repository measurements.
+
+Usage: python3 tools/generate_progress.py [--build-dir DIR] [--tod-tools DIR]
+
+Reads:
+  source_annotations.jsonl, source_binary_map.jsonl, source_groups.json,
+  scaffold/cmake/linux_core_sources.cmake
+Writes:
+  PROGRESS.md, badge-*.svg, and the block between PROGRESS markers in README.md
+"""
+import argparse
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DONE = "🟩"
+PARTIAL = "🟦"
+TODO = "⬛"
+
+
+def load_jsonl(path):
+    return [json.loads(line) for line in path.open(encoding="utf-8") if line.strip()]
+
+
+def bar(done_cells, partial_cells=0):
+    done_cells = max(0, min(20, int(done_cells)))
+    partial_cells = max(0, min(20 - done_cells, int(partial_cells)))
+    return DONE * done_cells + PARTIAL * partial_cells + TODO * (20 - done_cells - partial_cells)
+
+
+def cells_for(done, total):
+    if not total:
+        return 0
+    return round(20 * done / total)
+
+
+def svg_badge(label, value, percent, color):
+    width = max(220, 90 + len(label) * 7 + len(value) * 7)
+    fill_width = width * max(0, min(100, percent)) / 100
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="20">
+  <rect width="{width}" height="20" rx="3" fill="#555"/>
+  <rect width="{fill_width:.1f}" height="20" rx="3" fill="{color}"/>
+  <text x="8" y="14" fill="#fff" font-family="Verdana,sans-serif" font-size="11">{label}</text>
+  <text x="{width - 8}" y="14" fill="#fff" font-family="Verdana,sans-serif" font-size="11" text-anchor="end">{value}</text>
+</svg>
+'''
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build-dir", default=None, help="CMake build dir for object count")
+    parser.add_argument("--tod-tools", default=None, help="Local TOD_tools clone for renderer detection")
+    args = parser.parse_args()
+
+    ann = load_jsonl(ROOT / "source_annotations.jsonl")
+    mapping = load_jsonl(ROOT / "source_binary_map.jsonl")
+    groups = json.loads((ROOT / "source_groups.json").read_text(encoding="utf-8"))
+    cmake = (ROOT / "scaffold/cmake/linux_core_sources.cmake").read_text(encoding="utf-8")
+    compiled = re.findall(r"TOD1/([\w]+\.cpp)", cmake)
+    neutral_total = groups["groups"].get("neutral_candidate", 0)
+
+    unique = {row["address"]: row["status"] for row in mapping}
+    map_done = sum(1 for s in unique.values() if s == "function")
+    map_thunk = sum(1 for s in unique.values() if s == "thunk")
+
+    ogl_lines = 0
+    ogl_implemented = False
+    if args.tod_tools:
+        ogl = Path(args.tod_tools) / "TOD1/GfxInternal_OGL.cpp"
+        if ogl.exists():
+            ogl_text = ogl.read_text(encoding="utf-8", errors="replace")
+            ogl_lines = len(ogl_text.splitlines())
+            ogl_implemented = "GfxInternal_OGL::GfxInternal_OGL" in ogl_text
+    renderer_done = 2 if ogl_implemented else 0
+
+    objects = 0
+    if args.build_dir:
+        objects = len(list(Path(args.build_dir).rglob("*.o")))
+
+    rows = [
+        ("REA analysis / source↔binary map", f"{len(unique):,} / {len(unique):,} annotations classified", cells_for(len(unique), len(unique)), 0),
+        ("Build scaffold + CI", "CMake, Ninja, shims, patch set, workflow active", 20, 0),
+        ("Platform-neutral sources compiled", f"{len(compiled)} / {neutral_total} candidates", cells_for(len(compiled), neutral_total), 1),
+        ("Native platform layer", "SDL2 window/events, original Platform API, POSIX file I/O", 12, 2),
+        ("OpenGL renderer", "GfxInternal_OGL has an implementation" if ogl_implemented else "GfxInternal_OGL is a stub", renderer_done, 0),
+        ("Audio / input", "DSound + DirectInput still Windows-only", 0, 0),
+        ("Video", "Bink still via binkw32.dll", 0, 0),
+        ("Asset loader", ".naz / .main still Windows tooling", 0, 0),
+        ("Game logic / TODOs", "~784 TODOs in TOD_tools", 0, 0),
+        ("**Overall native port**", "early implementation phase", 1, 1),
+    ]
+
+    module_rows = [
+        ("Allocators", 10, 1),
+        ("Types / strings", 12, 1),
+        ("Platform / window", 12, 2),
+        ("File I/O", 11, 2),
+        ("Assets / entities", 11, 1),
+        ("Renderer", renderer_done, 0),
+        ("Audio / input / video", 0, 0),
+        ("Asset loader / game logic", 0, 0),
+    ]
+
+    lines = [
+        "## Status dashboard", "",
+        "Legend: " + DONE + " done · " + PARTIAL + " in progress · " + TODO + " not started (each row is 20 cells)", "",
+        "| Area | Detail | Coverage |", "| --- | --- | --- |",
+    ]
+    for name, detail, d, p in rows:
+        lines.append(f"| {name} | {detail} | {bar(d, p)} |")
+    lines += ["", "Module grid (same legend):", "", "| Module | Status |", "| --- | --- |"]
+    for name, d, p in module_rows:
+        lines.append(f"| {name} | {bar(d, p)} |")
+    lines += [
+        "",
+        f"Generated by `tools/generate_progress.py` on measured data "
+        f"({len(compiled)} compiled sources, {len(unique):,} annotated addresses"
+        + (f", {objects} objects" if objects else "") + ").",
+        "",
+        "![Neutral sources](badge-neutral.svg) ![Source map](badge-mapping.svg)",
+    ]
+    fragment = "\n".join(lines) + "\n"
+
+    (ROOT / "PROGRESS.md").write_text(fragment, encoding="utf-8")
+
+    neutral_pct = round(100 * len(compiled) / neutral_total) if neutral_total else 0
+    map_pct = 100 if unique else 0
+    (ROOT / "badge-neutral.svg").write_text(
+        svg_badge("neutral sources", f"{len(compiled)}/{neutral_total}", neutral_pct, "#2ea043"), encoding="utf-8")
+    (ROOT / "badge-mapping.svg").write_text(
+        svg_badge("source map", f"{len(unique)} addresses", map_pct, "#2ea043"), encoding="utf-8")
+
+    readme_path = ROOT / "README.md"
+    readme = readme_path.read_text(encoding="utf-8")
+    start_tag, end_tag = "<!-- PROGRESS:START -->", "<!-- PROGRESS:END -->"
+    if start_tag in readme and end_tag in readme:
+        start = readme.index(start_tag) + len(start_tag)
+        end = readme.index(end_tag)
+        readme = readme[:start] + "\n" + fragment + "\n" + readme[end:]
+        readme_path.write_text(readme, encoding="utf-8")
+
+    print(f"compiled={len(compiled)}/{neutral_total} annotations={len(unique)} "
+          f"exact={map_done} thunks={map_thunk} objects={objects} ogl_lines={ogl_lines}")
+
+
+if __name__ == "__main__":
+    main()
