@@ -1,0 +1,14 @@
+# Local-only material — never commit
+*.exe
+*.msi
+*.cab
+*.naz
+*.rar
+*.7z
+Program Files/
+DirectX9/
+unpacked_no_dvd/
+TOD_tools/
+uploads/
+procedures.jsonl
+REA_TOD_*.json

@@ -1,0 +1,156 @@
+# Total Overdose — native Linux port / RE working notes
+
+## 1. Target identity
+
+- Binary: `Program Files/Eidos/Total Overdose/TOD.exe`
+- SHA-256: `02621b5814a7a3c304f419c9b1e71fb49eeecfaf1f85e528c3e9b5d14b354f2d`
+- Format: PE32, x86, image base `0x400000`, 10,395,648 bytes
+- PE sections (REA `binary_overview`, `ev_1bbcd7e84f06ed4d...`):
+  - `.text` `0x401000–0x9b3000` (~6 MB), `.rdata` `0x9b3000–0xa08000`,
+    `.data` `0xa08000–0xa63000`, `.rsrc` `0xa63000–0xa70000`
+  - second `.text` `0xa70000–0xf8b000` (~5 MB), `.init`, `.data`
+  - **`.securom` `0x1250000–0x1330000` (917 KB)**
+
+## 2. REA findings (observed vs inferred)
+
+**Observed**
+- Only **293 procedures** are defined: 243 external imports + 50 local functions;
+  most local functions are at `0x12bxxxx`/`0x13xxxxx`, i.e. inside `.securom`
+  (REA `list_procedures`, `ev_d6ba3ac7252df0f...`).
+- Imports are declared from the `.securom` region: IAT at `0x12517b8`;
+  `DSOUND.dll` (ordinal 1), `DINPUT8.dll!DirectInput8Create`, plus KERNEL32,
+  USER32, d3d9, binkw32 (`inspect_pe_imports`, `ev_ba85e6c1b7f2...`).
+- Engine strings **are** visible: `Software\Eidos\Total Overdose` @`0x9b53d0`,
+  `Direct3DCreate9` @`0xa07ad8`, `_BinkOpen@8` @`0xa07a68`,
+  `StreamedSoundBuffer...` @`0x9b5af8` (`search_strings`, `ev_a79a7a480cc0...`).
+- No Ghidra xrefs resolve to those strings (`xrefs`, `ev_df85a1bbc3de...`,
+  `ev_3825fa1c5c50...`).
+- Known source addresses from the decompilation project (`Platform::QuitGame`
+  @`0x43b930`, `WinMain` @`0x43cb40`) have **no procedure** in this artifact
+  (REA `analyze_function` `procedure_not_found`).
+- The few functions in the first `.text` decompile to self-modifying/jumptable
+  garbage, e.g. `FUN_004425c0` (`procedure_pseudo_code`, `ev_b44c4f56a8d9...`).
+
+**Inferred (high confidence)**
+- The shipped disc EXE is **SecuROM-packed**: engine code in `.text` is
+  encrypted/obfuscated at rest and only materialises in memory at runtime.
+  Static RE of this file alone will not yield game logic.
+- Direct DEcompilation of *this* file is therefore the wrong starting point.
+  Use either a DRM-free binary (GOG) or the existing decompiled source.
+
+**Unknown / not established**
+- Behaviour of the runtime-unpacked code (no execution was performed).
+
+## 2b. Breakthrough: user-supplied unpacked EXE (2026-12-04)
+
+File: `unpacked_no_dvd/TOD.exe` (extracted from the supplied password-protected
+`total-overdose-v10-english-no-dvdfixed-exe.rar.7z`; inner RAR extracted with
+`unrar`; the `reloaded.nfo` member could not be read by `unrar-free` because of
+solid-archive support, but `TOD.exe` extracted correctly).
+
+- SHA-256: `d0335df01150f56d4cc01d390ebc618da2d5a6bb138129f58431fb6f4c3ffab1`
+- Size: 18,032,384 bytes; PE32 x86, image base `0x400000`
+- REA `binary_overview`: **24,498 procedures**, 11,783 strings (vs 293 / 9,447
+  for the SecuROM-packed disc EXE). Same first 8 sections; `.securom` grew from
+  917 KB to 3.2 MB — consistent with a no-DVD build carrying a code cave.
+- Ghidra needed a longer startup: `ghidra.startup_timeout_ms` raised from
+  330,000 to 900,000 via `update_analysis_settings` before re-opening.
+- **Validated source ↔ binary**: `Platform::QuitGame` source
+  (`TOD_tools/TOD1/Platform.cpp:53-56`, `m_QuitRequested = true`) matches
+  REA pseudocode at `0x43b930`:
+  `*(undefined1 *)(in_ECX + 0x2e) = 1;` — exact offset/value match.
+- Sample of 14 annotated addresses: 9 resolve as procedures, 3 are thunks to
+  relocated bodies (e.g. `WinMain` @`0x43cb40` → `thunk_FUN_0094e080`,
+  `FileBufferImpl` @`0x438180` → `thunk_FUN_01311ae0`), 4 do not resolve
+  (`0x43b9c0`, `0x436f40`, `0x421320`, `0x477630`, `0x41fe80`).
+  This is expected for a no-DVD patch that rewrote parts of the image; use
+  source annotations as hints, not guarantees.
+- TOD_tools contains 3,881 unique `// @XXXXXX` address annotations.
+
+**Consequence**: step 1 of the port plan ("get an analysable reference binary")
+is now satisfied. REA can be used for real function-level work on this target.
+
+## 3. Existing decompilation source (cloned)
+
+`TOD_tools/` = `Michael0ne/TOD_tools` @ `47d5832` (2024-08-15), shallow clone.
+
+- `TOD1/` — 708 C++ files, ~71k lines; `restools/` ~4.2k lines;
+  `debugmenu/` 61 lines; `tests/` present.
+- Source is annotated with original addresses (`// @43B930`), so it was derived
+  from an *analysable* build, not the packed disc EXE.
+- `TOD1/Platform.cpp:699` has `WinMain`; `Platform.h` is Win32-typed
+  (`HWND`, `HINSTANCE`, `WPARAM`, registry, sticky keys).
+- 25 files use Win32 types; 48 files reference DirectX/D3D/DirectInput/DSound;
+  only 2 mention GLFW/OpenGL/`PLATFORM_LINUX`.
+- `TOD1/GfxInternal_OGL.cpp` is **2 lines** — `GfxInternal_OGL.h` declares a
+  class but there is no renderer. `GfxInternal.h` hard-depends on
+  `GfxInternal_Dx9.h` and DirectXMath.
+- `stdafx.h` documents `PLATFORM_LINUX` as intended but unimplemented.
+- ~784 TODO comments; no CMake/premake, only `.vcxproj` + Visual Studio 2022.
+- Build hook mode compiles a `dinput8.dll` that calls the original game;
+  standalone `TOD1.exe` mode exists but is incomplete.
+
+## 4. What a native port actually needs (ordered)
+
+1. **Get an analysable reference binary** (DRM-free GOG copy, user-owned) and
+   re-run REA on it. Expect thousands of functions instead of 50; use address
+   annotations in `TOD_tools` to map source ↔ binary.
+2. **Build system**: add CMake, SDL2 + OpenGL/Vulkan + FFmpeg (Bink) deps;
+   replace bundled DX9 SDK, vorbis/ogg/png binaries as needed. Define
+   `PLATFORM_LINUX` and split Win32 code behind an abstraction.
+3. **Platform layer**: `File.cpp` (POSIX VFS, case sensitivity, paths),
+   `Platform.cpp` (SDL2 window/events, no registry, no sticky keys),
+   `WindowProc` → SDL event loop.
+4. **Renderer**: implement `GfxInternal_OGL` against the D3D9 class interface
+   in `GfxInternal_Dx9.h`; shaders/fixed-function, mesh buffers, textures,
+   framebuffer, effect system. This is the largest single chunk.
+5. **Audio/input**: replace DSound + DieselPowerImplementation with SDL2 audio
+   (or PipeWire) and SDL2 input; keep Diesel mixer semantics.
+6. **Assets/IO**: use `naztozip`/`restools` (or reimplement in Python) to unpack
+   `.naz` and `.main`; provide a native resource loader.
+7. **Game logic**: validate remaining decompiled functions against the
+   analysable binary; fix ~784 TODOs incrementally with tests.
+8. **Video**: decode Bink via FFmpeg `libavcodec` (bink decoder), drop
+   `binkw32.dll`.
+
+This is a multi-year, team-scale effort if done from scratch. REA automates the
+*analysis* steps (finding functions, xrefs, pseudocode, matching source to
+binary) but cannot generate the missing render/audio implementations or the
+game logic that was never decompiled.
+
+## 5. Faster path to playing on Linux (not native)
+
+- Lutris Wine installer exists for the GOG release; set audio to DirectSound.
+- Disc copy has SecuROM, which historically fails under Wine
+  ("required security module cannot be activated").
+- This machine: gcc/g++/git/python3/ffmpeg present; **no Wine, Proton or CMake**.
+- 691 GB free on `/mnt/usb_hdd`.
+
+## 6. Learning path (RE + recompilation)
+
+1. Read `TOD_tools/TOD1/stdafx.h` (feature flags) and `Platform.cpp` (WinMain,
+   message loop) — small, real examples of decompiled Win32 code.
+2. Use REA on an unprotected binary: `binary_overview` → `list_procedures` →
+   `search_procedures` → `analyze_function` → `procedure_pseudo_code` →
+   `xrefs`. Compare a function against its `TOD_tools` source.
+3. Practise on small unprotected modules first (e.g. `TotalOverdose.exe`,
+   `DieselPowerImplementation.dll`) before the 10 MB engine.
+4. Keep a finding ledger: evidence ID, claim, confidence (observed/derived/
+   inferred), limits, unknowns. Never treat pseudocode as original source.
+
+## 7. Legal boundary
+
+Personal, local use only; own a game copy. Do not redistribute extracted assets,
+DRM-circumvention tools, or copied binaries. SecuROM circumvention law varies by
+jurisdiction. `TOD_tools` itself requires owning the game.
+
+## 8. Current state / next decision
+
+- Done: directory analysed; REA opened both EXEs and established the SecuROM
+  packing blocker; `TOD_tools` cloned and audited; user-supplied no-DVD EXE
+  unpacked and analysed (24,498 functions) with source↔binary validation;
+  evidence exported to `REA_TOD_evidence.json`.
+- Not done: no code changes to the port yet; no Linux build; no asset extraction.
+- Decide next: (a) CMake + `PLATFORM_LINUX` scaffold in `TOD_tools`,
+  (b) bulk source↔binary mapping using the 3,881 address annotations,
+  (c) native `.naz` extractor, (d) Wine/GOG play setup.
