@@ -43,14 +43,14 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **107 sources**: allocators, string/type
+`tod_core` is an OBJECT library of **113 sources**: allocators, string/type
 containers, assets/entities, logging, decals, fonts, effects, memory manager,
-animation, characters, vehicles, save points, script threads/database and the
-virtual HUD. It does **not** include `Platform.cpp`, `File.cpp`,
-`GfxInternal*.cpp`, the 11 deferred input/DirectSound classes or any DirectX
-implementation.
+animation, characters, vehicles, save points, script threads/database, the
+virtual HUD and six game-facing sound/save classes. It does **not** include
+`Platform.cpp`, `File.cpp`, `GfxInternal*.cpp`, the 5 deferred classes or any
+DirectX implementation.
 
-Result: 107 core object files (153 total with shims and smoke tests) compile on
+Result: 113 core object files (161 total with shims and smoke tests) compile on
 Linux with no Windows headers and no DirectX SDK. The neutral subset of M1 is
 complete; the 11 remaining classified-neutral candidates are M4 work.
 
@@ -144,15 +144,21 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 
 ## Step 5: SDL2 audio and input (started)
 
-- `audio/Audio_Linux.h/.cpp` opens an SDL2 audio device and generates a
-  configurable tone; `audio_smoke.cpp` verifies it with the dummy driver.
+- `audio/Audio_Linux.h/.cpp` opens an SDL2 audio device, generates a
+  configurable tone and plays loaded PCM (`LoadPCM`, optional looping);
+  `audio_smoke.cpp` verifies the device and `pcm_smoke.cpp` plays a WAV loaded
+  with `SDL_LoadWAV`.
 - `input/InputKeyboard_Linux.cpp` and `InputMouse_Linux.cpp` implement the
   original `Input::Keyboard`/`Input::Mouse` APIs using SDL keyboard and mouse
   state; DInput interface pointers are placeholder `void*` values.
 - `input/InputGamepad_Linux.cpp` wraps `SDL_GameController`; `gamepad_smoke`
   verifies clean startup with no controllers attached.
-- CMake targets `tod_audio`, `tod_input` (OBJECT), `audio_smoke` and
-  `gamepad_smoke`.
+- `stdafx_linux.h` supplies placeholder DirectSound types and no-op semaphore
+  calls so the game-facing sound classes parse. These are **not functional**:
+  `SoundFile`, `SoundAsset`, `SoundEmitter`, `SoundSlot`, `StreamedWAV` and
+  `SceneSaveLoad` compile but produce no sound.
+- CMake targets `tod_audio`, `tod_input` (OBJECT), `audio_smoke`, `pcm_smoke`
+  and `gamepad_smoke`.
 - The game-facing `StreamedSoundBuffer` and Diesel Power paths are not ported
   yet; these are only the device/input layers.
 

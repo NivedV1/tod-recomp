@@ -68,7 +68,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 153
+          test "$count" -ge 161
 
       - name: Smoke test the native entry point
         run: |
@@ -89,6 +89,12 @@ jobs:
 
       - name: Smoke test the SDL2 audio device
         run: SDL_AUDIODRIVER=dummy timeout 3 ./build-linux/audio_smoke
+
+      - name: Smoke test WAV playback through Audio_Linux
+        run: |
+          ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=660:duration=0.4 \
+            -c:a pcm_s16le -ar 44100 -ac 2 -y /tmp/tod_test.wav
+          SDL_AUDIODRIVER=dummy ./build-linux/pcm_smoke /tmp/tod_test.wav
 
       - name: Smoke test the SDL2 gamepad wrapper
         run: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-linux/gamepad_smoke

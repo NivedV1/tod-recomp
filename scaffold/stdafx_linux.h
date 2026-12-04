@@ -54,6 +54,45 @@ using LPWSTR = wchar_t*;
 using LPCSTR = const char*;
 using LPUNKNOWN = void*;
 using ATOM = uint16_t;
+using LPDWORD = DWORD*;
+
+// DirectSound types that occur in the headers of the game-facing sound
+// classes. These are placeholders: no audio is produced through them. The
+// working Linux audio path is Audio_Linux; these shims only let the classes
+// parse so their DSound calls can be identified and replaced.
+struct WAVEFORMATEX
+{
+    uint16_t wFormatTag;
+    uint16_t nChannels;
+    uint32_t nSamplesPerSec;
+    uint32_t nAvgBytesPerSec;
+    uint16_t nBlockAlign;
+    uint16_t wBitsPerSample;
+    uint16_t cbSize;
+};
+using LPWAVEFORMATEX = WAVEFORMATEX*;
+constexpr uint16_t WAVE_FORMAT_PCM = 1;
+struct IDirectSound {};
+struct IDirectSoundBuffer {};
+struct IDirectSound3DBuffer {};
+using LPDIRECTSOUND = IDirectSound*;
+using LPDIRECTSOUNDBUFFER = IDirectSoundBuffer*;
+using LPDIRECTSOUND3DBUFFER = IDirectSound3DBuffer*;
+struct DSBUFFERDESC
+{
+    uint32_t dwSize;
+    uint32_t dwFlags;
+    uint32_t dwBufferBytes;
+    uint32_t dwReserved;
+    LPWAVEFORMATEX lpwfxFormat;
+};
+enum { DSSCL_NORMAL = 1, DSSCL_PRIORITY = 2, DSSCL_EXCLUSIVE = 3, DSSCL_WRITEPRIMARY = 4 };
+constexpr DWORD INFINITE = 0xFFFFFFFFu;
+
+// Win32 semaphore calls used by SoundFile. The Linux port does not emulate
+// these objects yet; the no-op shims keep the streaming code compilable.
+inline DWORD WaitForSingleObject(HANDLE, DWORD) { return 0; }
+inline BOOL ReleaseSemaphore(HANDLE, LONG, LONG*) { return 1; }
 
 // Win32's OutputDebugString is used by the engine logging code. Forward it to
 // the engine's own debug() logger on Linux; debug() is declared later in

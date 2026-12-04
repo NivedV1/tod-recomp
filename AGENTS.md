@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 107/118 neutral sources, clean build 153 objects).
+Snapshot: 2026-12-04 (M1 at 113/118 neutral sources, clean build 161 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -47,11 +47,11 @@ Local-only, **outside the repo**:
 ## 3. Current state
 
 - M0 (tooling + mapping): **complete**.
-- M1 (CMake + neutral sources): **neutral subset complete** — 107/118 candidates
-  compile. The remaining 11 need input/audio work and are deferred:
-  `GfxInternal_OGL` (M3); `Control`, `ControlSetup`,
-  `InputKeyboard` (M4); `BuiltinType`, `SoundFile`, `SoundAsset`,
-  `SoundEmitter`, `SoundSlot`, `StreamedWAV`, `SceneSaveLoad` (M4/M6).
+- M1 (CMake + neutral sources): 113/118 candidates compile after M4 audio
+  shims. The remaining 5 are `GfxInternal_OGL` (M3), `BuiltinType` (M4/M6),
+  `Control`, `ControlSetup` and `InputKeyboard` (M4 input). The six sound/
+  save classes compile with **placeholder** DSound types and no-op semaphore
+  shims — compiling them is not a functional port.
 - M2 (SDL2 platform + POSIX file): native `main()` now mirrors the observed
   CRT/`WinMain` sequence using `Platform_Linux`; `FileBuffer::ExtractFilePath`
   is implemented for POSIX, `tod_native` runs headlessly. `KapowEngineClass::Init`
@@ -60,14 +60,15 @@ Local-only, **outside the repo**:
   fog/alpha-test/z-bias/filter methods and 2D primitives mapped from Dx9,
   `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws textured and primitive
   geometry. `VirtualHud` now compiles against the OGL viewport.
-- M4 (audio/input/video): `Audio_Linux`, SDL2 keyboard/mouse/gamepad wrappers,
-  FFmpeg `Video_Linux`, `MoviePlayer_Linux` (RGBA frames → `Texture_OGL`) and
-  `movie_smoke` exist; game-facing DieselPower/DSound and `MoviePlayer` classes
-  still need porting.
+- M4 (audio/input/video): `Audio_Linux` now plays loaded PCM/WAV data;
+  SDL2 keyboard/mouse/gamepad wrappers, FFmpeg `Video_Linux`,
+  `MoviePlayer_Linux` (RGBA frames → `Texture_OGL`) and `pcm_smoke`/
+  `movie_smoke` exist. Game-facing DieselPower/DSound and `MoviePlayer`
+  classes still need real implementations.
 - M5 (assets): `.naz` footer and payload rotation understood; entry-header
   mapping still open.
 - M6 (game logic/TODOs): not started.
-- Clean build: **153 object files**. CI is active; check the latest run before reporting done.
+- Clean build: **161 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order

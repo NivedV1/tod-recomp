@@ -1381,6 +1381,16 @@ index 3deffde..f5528b0 100644
              defrag->Deallocate(chunkind + (chunkind >> 31));
  
              ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData = nullptr;
+diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
+index 0df6dfb..3fb35aa 100644
+--- a/TOD1/SoundSlot.cpp
++++ b/TOD1/SoundSlot.cpp
+@@ -1,4 +1,5 @@
+ #include "SoundSlot.h"
++#include <algorithm>
+ #include "StringType.h"
+ #include "NumberType.h"
+ #include "TruthType.h"
 diff --git a/TOD1/StreamedSoundBuffer.cpp b/TOD1/StreamedSoundBuffer.cpp
 index 92fd62d..4b792fc 100644
 --- a/TOD1/StreamedSoundBuffer.cpp

@@ -330,3 +330,25 @@ makes the pointer type available without pulling in `Camera.h`.
 - Build: 153 objects. `movie_smoke` decoded 3 frames from a generated 64x48
   clip into a 64x48 texture and drew it; `gamepad_smoke` exited 0. The clean
   build threshold was raised to 153.
+
+## 17. Game-facing sound classes and PCM playback
+
+- Observed via REA:
+  - `0x40f470` (`ev_d080fbd0ddd1c2a98b1acba7d83b229237e0b21d439eb8b6f72d33db42c8cb9`):
+    `StreamedWAV::OpenSoundFile` branches on WAV header flags and selects one
+    of two readers.
+  - `0x89d970` (`ev_c781883788003812b0f9964c5c16f0b06d3c0dab8449cf79a8fff916f2b02cc9`):
+    `SoundSlot::Play_Impl` manipulates a sound object through many virtual
+    calls (offsets `0x14`, `0x1c`, `0x5c`, `0x6c`, `0x74`, `0x7c`, `0x84`),
+    consistent with the DieselPower interface rather than plain file playback.
+- Derived: `Audio_Linux::LoadPCM` is a device-level replacement for raw PCM
+  playback, not for the whole stream/3D system. `pcm_smoke` loaded a generated
+  0.4 s 44.1 kHz stereo WAV with `SDL_LoadWAV` and played it successfully.
+- Compile-only work: `SoundFile`, `SoundAsset`, `SoundEmitter`, `SoundSlot`,
+  `StreamedWAV` and `SceneSaveLoad` now compile after adding placeholder
+  DirectSound types, `WAVE_FORMAT_PCM`, no-op `WaitForSingleObject`/
+  `ReleaseSemaphore` shims, and `<algorithm>` in `SoundSlot.cpp`. **No sound is
+  produced by these classes**; the shims are explicitly non-functional and
+  must be replaced with real `Audio_Linux` streaming.
+- Build: 113 neutral sources, 161 objects. Patch covers 34 tracked files and
+  passes `git apply --check` against upstream `47d5832`.

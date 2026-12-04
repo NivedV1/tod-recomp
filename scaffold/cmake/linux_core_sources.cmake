@@ -107,4 +107,10 @@ set(TOD_CORE_SOURCES
     TOD1/AssetManager.cpp
     TOD1/ScriptDatabase.cpp
     TOD1/VirtualHud.cpp
+    TOD1/SoundFile.cpp
+    TOD1/SoundAsset.cpp
+    TOD1/SoundEmitter.cpp
+    TOD1/SoundSlot.cpp
+    TOD1/StreamedWAV.cpp
+    TOD1/SceneSaveLoad.cpp
 )

@@ -154,6 +154,12 @@ target_compile_options(audio_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
 target_link_directories(audio_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
 target_link_libraries(audio_smoke PRIVATE ${SDL2_LIBRARIES})
 
+add_executable(pcm_smoke audio/pcm_smoke.cpp audio/Audio_Linux.cpp)
+target_include_directories(pcm_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
+target_compile_options(pcm_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
+target_link_directories(pcm_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
+target_link_libraries(pcm_smoke PRIVATE ${SDL2_LIBRARIES})
+
 add_executable(gamepad_smoke input/gamepad_smoke.cpp input/InputGamepad_Linux.cpp)
 target_include_directories(gamepad_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
 target_compile_options(gamepad_smoke PRIVATE ${SDL2_CFLAGS_OTHER})

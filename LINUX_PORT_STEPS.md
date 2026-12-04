@@ -1,6 +1,8 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete, M1 neutral subset complete (107 of 118 compile; 11 deferred to M4).
+Status: M0 complete; 113 of 118 neutral sources compile. The 5 remaining
+candidates need renderer/input work, and the compiled sound classes still need
+real DSound/DieselPower implementations.
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
 steps 4 (OpenGL), 5 (audio/input), 6 (video) and 7 (assets) have started;
 step 8 is not started.
@@ -17,7 +19,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 153 object files |
+| Clean build | 161 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -85,16 +87,17 @@ is complete — see `SOURCE_BINARY_MAP.md`).
       excluded under `PLATFORM_LINUX`. Use `-m32` (32-bit pointer assumptions)
       and temporary `-fpermissive`; disabled `ASSERT_CLASS_SIZE` until layouts
       are reconciled.
-- [x] Build `tod_core` OBJECT target: **107 sources compile** (allocators,
+- [x] Build `tod_core` OBJECT target: **113 sources compile** (allocators,
       type/string containers, assets/entities, logging, decals, fonts, effects,
       memory manager, animation, characters, vehicles, save points, script
-      threads/database, virtual HUD) with no Windows headers or DX SDK.
-- [x] The remaining 11 classified-neutral candidates are deferred to M4:
-      input (3) and DirectSound/Win32 game-facing audio (8).
-- [ ] `SoundFile.cpp` is misclassified as neutral: its headers pull in
-      DirectSound types and Win32 semaphores (`WaitForSingleObject`,
-      `ReleaseSemaphore`). Deferred to step 6 with the other game-facing
-      audio paths.
+      threads/database, virtual HUD, game-facing sound classes) with no
+      Windows headers or DX SDK.
+- [x] The remaining 5 classified-neutral candidates are `GfxInternal_OGL`,
+      `BuiltinType`, `Control`, `ControlSetup` and `InputKeyboard`.
+- [x] `SoundFile`, `SoundAsset`, `SoundEmitter`, `SoundSlot`, `StreamedWAV` and
+      `SceneSaveLoad` compile using placeholder DirectSound types and no-op
+      semaphore shims. These are **not functional** ports; real streams and
+      3D sound remain in step 5.
 - [x] `VirtualHud.cpp` now uses the OGL viewport resolution under
       `PLATFORM_LINUX` and an explicit `Vector4f(...)` construction.
 - [x] Add CI (GitHub Actions, Ubuntu) to guard the build. Apply the Linux
@@ -166,7 +169,8 @@ the correct resolution, with no `d3d9.dll` dependency.
 
 ## Step 5 — Audio and input
 
-- [x] Add `Audio_Linux` (SDL2 audio device + tone generator) and `audio_smoke`.
+- [x] Add `Audio_Linux` (SDL2 audio device + tone generator), PCM playback
+      (`LoadPCM`) and `audio_smoke` / `pcm_smoke`.
 - [ ] Replace the game's `DSOUND.dll` calls (streamed sound buffers, 3D sound)
       with `Audio_Linux`; preserve `StreamedSoundBuffer` semantics seen in
       strings at `0x9b5af8`/`0x9b6088`.
@@ -175,8 +179,9 @@ the correct resolution, with no `d3d9.dll` dependency.
 - [x] Replace `DInput8.dll`/`DirectInput8Create` with SDL2-backed
       `Input::Keyboard`/`Input::Mouse` implementations.
 - [x] Add `InputGamepad_Linux` on SDL2 `SDL_GameController` with `gamepad_smoke`.
-- [ ] Port the game-facing sound stream classes; `audio_smoke` only proves the
-      device works.
+- [ ] Port the game-facing sound stream classes to actually use `Audio_Linux`.
+      The six classes compile against placeholder DSound/semaphore shims and
+      do not produce sound yet; `pcm_smoke` only proves the device path works.
 
 **Done when:** sound plays, music streams, and input reaches game logic with
 no Windows audio/input DLLs.
