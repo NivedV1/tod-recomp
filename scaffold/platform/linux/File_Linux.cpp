@@ -2,6 +2,7 @@
 // FileBufferImpl buffered-reader path is ported separately; these free
 // functions are what most game code calls for path/directory operations.
 #include "File.h"
+#include "ZipArch.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -602,4 +603,267 @@ void FileBufferImpl::FindGameDir()
         GameDiscFound = IsDirectoryValid(discDirectory.c_str());
         SetGameWorkingDir(GameDiscFound ? discDirectory.c_str() : cwd);
     }
+}
+
+// ---------------------------------------------------------------------------
+// FileBuffer / SaveFileHelper members that upstream defines in File.cpp. The
+// POSIX layer keeps the same public surface so game code links unchanged.
+// ---------------------------------------------------------------------------
+
+char FileBuffer::ReadString(String& outStr)
+{
+    if (ReadIfNotEOF())
+        return false;
+
+    char _charread = ReadBlock();
+    if (_charread == -1)
+        return true;
+
+    while (true)
+    {
+        if (_charread == '\n')
+        {
+            char _endsym = ReadBlock();
+            if (_endsym != '\r' && _endsym != -1)
+                ReadBlockDecreasePosition();
+            return true;
+        }
+
+        if (_charread == '\r')
+            break;
+
+        char buf[2] = { _charread, NULL };
+        outStr.Append(buf);
+
+        _charread = ReadBlock();
+        if (_charread == -1)
+            return true;
+    }
+
+    char _endsym = ReadBlock();
+    if (_endsym != '\n' && _endsym != -1)
+        ReadBlockDecreasePosition();
+    return true;
+}
+
+void FileBuffer::SetPosAligned(unsigned char alignind)
+{
+    Seek(~(AlignmentArray[alignind] - 1) & (AlignmentArray[alignind] + GetPosition() - 1));
+}
+
+int FileBuffer::ReadIntLittleToBigEndian()
+{
+    unsigned char b3 = ReadBlock();
+    unsigned char b1 = ReadBlock();
+    unsigned char b2 = ReadBlock();
+
+    return b3 + ((b1 + ((b2 + ((unsigned char)ReadBlock() << 8)) << 8)) << 8);
+}
+
+short FileBuffer::ReadShortLittleToBigEndian()
+{
+    return ReadBlock() + ((unsigned char)ReadBlock() << 8);
+}
+
+String* FileBuffer::ExtractFileDir(String& outStr, const char* path)
+{
+    char buf[1024] = {};
+    char buf_[1024] = {};
+    ExtractFilePath(path, buf, buf_, buf_);
+
+    outStr = buf;
+    return &outStr;
+}
+
+String* FileBuffer::ExtractFileName(String& outStr, const char* path)
+{
+    char buf[1024] = {};
+    char buf_[1024] = {};
+
+    if (path && *path)
+    {
+        ExtractFilePath(path, buf_, buf, buf_);
+        outStr = buf;
+        return &outStr;
+    }
+    return NULL;
+}
+
+void FileBuffer::FindDirectoryMappedFileAndDelete(const char* const filename)
+{
+    String tempStr;
+    GetPathFromDirectoryMappings(tempStr, filename);
+    FileBufferImpl::DeleteFileFromGameDir(tempStr.m_Str);
+}
+
+time_t FileBuffer::GetFileTimestamp(const char* filename)
+{
+    String pathStr;
+    GetPathFromDirectoryMappings(pathStr, filename);
+    int zipslot = NULL;
+    ZipArch::FileInfo zipFileInfo;
+
+    if (ZipArch::SlotId <= 0 || !ZipArch::FindFile(pathStr.m_Str, zipFileInfo, &zipslot))
+        return GetFileTimestamp_Impl(pathStr.m_Str);
+
+    return GetFileTimestamp_Impl(FileBufferImpl::ZipFilesArray[0]->m_WorkingDir.m_Str);
+}
+
+time_t FileBuffer::GetFileTimestamp_Impl(const char* path)
+{
+    struct stat info;
+    if (::stat(path, &info) != 0)
+        return 0;
+    return info.st_mtime;
+}
+
+ULARGE_INTEGER FileBuffer::GetStorageFreeSpace()
+{
+    return FileBufferImpl::GetStorageFreeSpace();
+}
+
+bool FileBuffer::IsDirectoryValid(const char* const path)
+{
+    String pathStr;
+    GetPathFromDirectoryMappings(pathStr, path);
+    return FileBufferImpl::IsDirectoryValid(pathStr.m_Str);
+}
+
+bool FileBuffer::IsFileValid(const char* const file)
+{
+    String fileStr;
+    GetPathFromDirectoryMappings(fileStr, file);
+    return FileBufferImpl::IsFileValid(fileStr.m_Str);
+}
+
+void FileBuffer::CreateNewDirectory(const char* const dir)
+{
+    String dirStr;
+    GetPathFromDirectoryMappings(dirStr, dir);
+    FileBufferImpl::CreateNewDirectory(dirStr.m_Str);
+}
+
+bool FileBuffer::SearchScriptFile(const char* const searchpath, const char* const scriptfilename,
+                                  String& zipname)
+{
+    if (ZipArch::SlotId > 0)
+    {
+        int slotind;
+        ZipArch::FileInfo zipfileinfo;
+        char path[512] = {};
+
+        strcpy(path, searchpath);
+        strcat(path, scriptfilename);
+
+        if (ZipArch::FindFile(path, zipfileinfo, &slotind))
+            return true;
+    }
+
+    String mappedpath;
+    GetPathFromDirectoryMappings(mappedpath, searchpath);
+    return FileBufferImpl::FindFileRecursive(mappedpath.m_Str, scriptfilename, zipname);
+}
+
+SaveFileHelper::~SaveFileHelper()
+{
+    MESSAGE_CLASS_DESTROYED(SaveFileHelper);
+    delete[] m_Buffer;
+}
+
+bool SaveFileHelper::WriteBuffers()
+{
+    return true;
+}
+
+char SaveFileHelper::ReadBlock()
+{
+    if (m_CurrentPos >= m_BufferSize)
+        return -1;
+
+    m_CurrentPos++;
+    return m_Buffer[m_CurrentPos - 1];
+}
+
+int SaveFileHelper::ReadBlockAndGetPosition()
+{
+    return m_CurrentPos >= m_BufferSize ? -1 : (int)m_Buffer[m_CurrentPos];
+}
+
+char SaveFileHelper::_WriteBufferBlockAndInsertNewLine(char _newlinesym)
+{
+    if (m_CurrentPos + 1 > m_BufferSize)
+    {
+        m_Buffer = (char*)MemoryManager::Realloc(m_Buffer, m_CurrentPos + 1, false);
+        m_BufferSize = m_CurrentPos + 1;
+    }
+
+    m_Buffer[m_CurrentPos++] = _newlinesym;
+    return true;
+}
+
+int SaveFileHelper::Read(void* _buffer, unsigned int _numbytestoread)
+{
+    unsigned int readbuffsize = m_BufferSize - m_CurrentPos;
+    if (_numbytestoread < readbuffsize)
+        readbuffsize = _numbytestoread;
+
+    memcpy(_buffer, &m_Buffer[m_CurrentPos], readbuffsize);
+    m_CurrentPos += readbuffsize;
+    return readbuffsize;
+}
+
+int SaveFileHelper::WriteBuffer(const char* _buf)
+{
+    unsigned int i = 0;
+    if (*_buf)
+        while (_buf[++i]);
+    return WriteBufferWithSize(_buf, i);
+}
+
+int SaveFileHelper::WriteBufferWithSize(const char* _buf, int _size)
+{
+    if (m_CurrentPos + _size > m_BufferSize)
+    {
+        m_Buffer = (char*)MemoryManager::Realloc(m_Buffer, m_CurrentPos + _size, false);
+        m_BufferSize = m_CurrentPos + _size;
+    }
+
+    memcpy(&m_Buffer[m_CurrentPos], _buf, _size);
+    m_CurrentPos += _size;
+    return _size;
+}
+
+int SaveFileHelper::Seek(int _pos)
+{
+    m_CurrentPos = (unsigned int)_pos <= m_BufferSize ? _pos : m_BufferSize;
+    return NULL;
+}
+
+char SaveFileHelper::_WriteBufferAndSetToStart()
+{
+    m_CurrentPos = NULL;
+    return true;
+}
+
+char SaveFileHelper::WriteFromBuffer()
+{
+    m_CurrentPos = m_BufferSize;
+    return true;
+}
+
+int SaveFileHelper::GetPosition() const
+{
+    return m_CurrentPos;
+}
+
+char SaveFileHelper::ReadBlockDecreasePosition()
+{
+    if (m_CurrentPos)
+        m_CurrentPos--;
+    return true;
+}
+
+char SaveFileHelper::ReadIfNotEOF()
+{
+    return m_CurrentPos >= m_BufferSize;
 }

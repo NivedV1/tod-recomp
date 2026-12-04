@@ -37,6 +37,24 @@ target_include_directories(tod_engine_init PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
 )
 
+# Scene-graph objects needed by the initializer. These compile with the
+# DirectXMath element-access helpers in Types.h but are not yet linked into
+# tod_native (Input, audio, FrameBuffer and FileBuffer symbols remain).
+add_library(tod_engine_scene OBJECT
+    TOD1/Node.cpp
+    TOD1/Camera.cpp
+    TOD1/RenderList.cpp
+    TOD1/CollisionList.cpp
+    TOD1/ModelAsset.cpp
+    TOD1/Light.cpp
+)
+target_compile_options(tod_engine_scene PRIVATE -msse2)
+target_include_directories(tod_engine_scene PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+)
+
 # Step 3: SDL2 platform layer + POSIX file helpers.
 find_package(PkgConfig REQUIRED)
 # The whole tree is built with -m32, so query the 32-bit SDL2 installation.
@@ -91,6 +109,7 @@ add_executable(tod_native
     TOD1/StackBasedSubAllocator.cpp
     TOD1/SystemSubAllocator.cpp
     TOD1/Defragmentator.cpp
+    TOD1/ZipArch.cpp
 )
 target_include_directories(tod_native PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1

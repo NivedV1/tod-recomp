@@ -599,10 +599,98 @@ index a24bca1..61f4479 100644
  }
  
 diff --git a/TOD1/Camera.cpp b/TOD1/Camera.cpp
-index 2dfe607..59b9b60 100644
+index 2dfe607..4aa672f 100644
 --- a/TOD1/Camera.cpp
 +++ b/TOD1/Camera.cpp
-@@ -196,7 +196,7 @@ void Camera::UpdateCameraMatrix()
+@@ -54,37 +54,29 @@ void Camera::GetMatrix(DirectX::XMMATRIX& outmat) const
+     DirectX::XMMATRIX nodeMatrix;
+     GetWorldMatrix(nodeMatrix);
+ 
+-    outmat.r[0] =
+-    {
+-     (((nodeMatrix.r[3].m128_f32[0] * 0) + (nodeMatrix.r[2].m128_f32[0] * 0)) + (nodeMatrix.r[1].m128_f32[0] * 0)) + (nodeMatrix.r[0].m128_f32[0] * 0),
+-     (((nodeMatrix.r[3].m128_f32[1] * 0) + (nodeMatrix.r[2].m128_f32[1] * 0)) + (nodeMatrix.r[1].m128_f32[1] * 0)) + (nodeMatrix.r[0].m128_f32[1] * 0),
+-     (((nodeMatrix.r[1].m128_f32[2] * 0) + (nodeMatrix.r[3].m128_f32[2] * 0)) + (nodeMatrix.r[0].m128_f32[2] * 1)) + (nodeMatrix.r[2].m128_f32[2] * 0),
+-     (((nodeMatrix.r[1].m128_f32[3] * 0) + (nodeMatrix.r[0].m128_f32[3] * 1)) + (nodeMatrix.r[3].m128_f32[3] * 0)) + (nodeMatrix.r[2].m128_f32[3] * 0)
+-    };
+-
+-    outmat.r[1] =
+-    {
+-     (((0 * nodeMatrix.r[0].m128_f32[0]) + (0 * nodeMatrix.r[3].m128_f32[0])) + (0 * nodeMatrix.r[2].m128_f32[0])) + (1 * nodeMatrix.r[1].m128_f32[0]),
+-     (((0 * nodeMatrix.r[2].m128_f32[1]) + (1 * nodeMatrix.r[1].m128_f32[1])) + (0 * nodeMatrix.r[3].m128_f32[1])) + (0 * nodeMatrix.r[0].m128_f32[1]),
+-     (((0 * nodeMatrix.r[2].m128_f32[2]) + (1 * nodeMatrix.r[1].m128_f32[2])) + (0 * nodeMatrix.r[3].m128_f32[2])) + (0 * nodeMatrix.r[0].m128_f32[2]),
+-     (((0 * nodeMatrix.r[2].m128_f32[3]) + (1 * nodeMatrix.r[1].m128_f32[3])) + (0 * nodeMatrix.r[3].m128_f32[3])) + (0 * nodeMatrix.r[0].m128_f32[3])
+-    };
+-
+-    outmat.r[2] =
+-    {
+-     (((0 * nodeMatrix.r[0].m128_f32[0]) + (0 * nodeMatrix.r[3].m128_f32[0])) + (1 * nodeMatrix.r[2].m128_f32[0])) + (0 * nodeMatrix.r[1].m128_f32[0]),
+-     (((0 * nodeMatrix.r[1].m128_f32[1]) + (1 * nodeMatrix.r[2].m128_f32[1])) + (0 * nodeMatrix.r[3].m128_f32[1])) + (0 * nodeMatrix.r[0].m128_f32[1]),
+-     (((0 * nodeMatrix.r[1].m128_f32[2]) + (1 * nodeMatrix.r[2].m128_f32[2])) + (0 * nodeMatrix.r[3].m128_f32[2])) + (0 * nodeMatrix.r[0].m128_f32[2]),
+-     (((0 * nodeMatrix.r[1].m128_f32[3]) + (1 * nodeMatrix.r[2].m128_f32[3])) + (0 * nodeMatrix.r[3].m128_f32[3])) + (0 * nodeMatrix.r[0].m128_f32[3])
+-    };
+-
+-    outmat.r[3] =
+-    {
+-     (((0 * nodeMatrix.r[0].m128_f32[0]) + (1 * nodeMatrix.r[3].m128_f32[0])) + ((0 - m_Offset) * nodeMatrix.r[2].m128_f32[0])) + (0 * nodeMatrix.r[1].m128_f32[0]),
+-     (((0 * nodeMatrix.r[1].m128_f32[1]) + ((0 - m_Offset) * nodeMatrix.r[2].m128_f32[1])) + (1 * nodeMatrix.r[3].m128_f32[1])) + (0 * nodeMatrix.r[0].m128_f32[1]),
+-     (((0 * nodeMatrix.r[1].m128_f32[2]) + ((0 - m_Offset) * nodeMatrix.r[2].m128_f32[2])) + (1 * nodeMatrix.r[3].m128_f32[2])) + (0 * nodeMatrix.r[0].m128_f32[2]),
+-     (((0 * nodeMatrix.r[1].m128_f32[3]) + ((0 - m_Offset) * nodeMatrix.r[2].m128_f32[3])) + (1 * nodeMatrix.r[3].m128_f32[3])) + (0 * nodeMatrix.r[0].m128_f32[3])
+-    };
++    outmat.r[0] = DirectX::XMVectorSet(
++        (((XMMatrixComp(nodeMatrix, 3, 0) * 0) + (XMMatrixComp(nodeMatrix, 2, 0) * 0)) + (XMMatrixComp(nodeMatrix, 1, 0) * 0)) + (XMMatrixComp(nodeMatrix, 0, 0) * 0),
++        (((XMMatrixComp(nodeMatrix, 3, 1) * 0) + (XMMatrixComp(nodeMatrix, 2, 1) * 0)) + (XMMatrixComp(nodeMatrix, 1, 1) * 0)) + (XMMatrixComp(nodeMatrix, 0, 1) * 0),
++        (((XMMatrixComp(nodeMatrix, 1, 2) * 0) + (XMMatrixComp(nodeMatrix, 3, 2) * 0)) + (XMMatrixComp(nodeMatrix, 0, 2) * 1)) + (XMMatrixComp(nodeMatrix, 2, 2) * 0),
++        (((XMMatrixComp(nodeMatrix, 1, 3) * 0) + (XMMatrixComp(nodeMatrix, 0, 3) * 1)) + (XMMatrixComp(nodeMatrix, 3, 3) * 0)) + (XMMatrixComp(nodeMatrix, 2, 3) * 0));
++
++    outmat.r[1] = DirectX::XMVectorSet(
++        (((0 * XMMatrixComp(nodeMatrix, 0, 0)) + (0 * XMMatrixComp(nodeMatrix, 3, 0))) + (0 * XMMatrixComp(nodeMatrix, 2, 0))) + (1 * XMMatrixComp(nodeMatrix, 1, 0)),
++        (((0 * XMMatrixComp(nodeMatrix, 2, 1)) + (1 * XMMatrixComp(nodeMatrix, 1, 1))) + (0 * XMMatrixComp(nodeMatrix, 3, 1))) + (0 * XMMatrixComp(nodeMatrix, 0, 1)),
++        (((0 * XMMatrixComp(nodeMatrix, 2, 2)) + (1 * XMMatrixComp(nodeMatrix, 1, 2))) + (0 * XMMatrixComp(nodeMatrix, 3, 2))) + (0 * XMMatrixComp(nodeMatrix, 0, 2)),
++        (((0 * XMMatrixComp(nodeMatrix, 2, 3)) + (1 * XMMatrixComp(nodeMatrix, 1, 3))) + (0 * XMMatrixComp(nodeMatrix, 3, 3))) + (0 * XMMatrixComp(nodeMatrix, 0, 3)));
++
++    outmat.r[2] = DirectX::XMVectorSet(
++        (((0 * XMMatrixComp(nodeMatrix, 0, 0)) + (0 * XMMatrixComp(nodeMatrix, 3, 0))) + (1 * XMMatrixComp(nodeMatrix, 2, 0))) + (0 * XMMatrixComp(nodeMatrix, 1, 0)),
++        (((0 * XMMatrixComp(nodeMatrix, 1, 1)) + (1 * XMMatrixComp(nodeMatrix, 2, 1))) + (0 * XMMatrixComp(nodeMatrix, 3, 1))) + (0 * XMMatrixComp(nodeMatrix, 0, 1)),
++        (((0 * XMMatrixComp(nodeMatrix, 1, 2)) + (1 * XMMatrixComp(nodeMatrix, 2, 2))) + (0 * XMMatrixComp(nodeMatrix, 3, 2))) + (0 * XMMatrixComp(nodeMatrix, 0, 2)),
++        (((0 * XMMatrixComp(nodeMatrix, 1, 3)) + (1 * XMMatrixComp(nodeMatrix, 2, 3))) + (0 * XMMatrixComp(nodeMatrix, 3, 3))) + (0 * XMMatrixComp(nodeMatrix, 0, 3)));
++
++    outmat.r[3] = DirectX::XMVectorSet(
++        (((0 * XMMatrixComp(nodeMatrix, 0, 0)) + (1 * XMMatrixComp(nodeMatrix, 3, 0))) + ((0 - m_Offset) * XMMatrixComp(nodeMatrix, 2, 0))) + (0 * XMMatrixComp(nodeMatrix, 1, 0)),
++        (((0 * XMMatrixComp(nodeMatrix, 1, 1)) + ((0 - m_Offset) * XMMatrixComp(nodeMatrix, 2, 1))) + (1 * XMMatrixComp(nodeMatrix, 3, 1))) + (0 * XMMatrixComp(nodeMatrix, 0, 1)),
++        (((0 * XMMatrixComp(nodeMatrix, 1, 2)) + ((0 - m_Offset) * XMMatrixComp(nodeMatrix, 2, 2))) + (1 * XMMatrixComp(nodeMatrix, 3, 2))) + (0 * XMMatrixComp(nodeMatrix, 0, 2)),
++        (((0 * XMMatrixComp(nodeMatrix, 1, 3)) + ((0 - m_Offset) * XMMatrixComp(nodeMatrix, 2, 3))) + (1 * XMMatrixComp(nodeMatrix, 3, 3))) + (0 * XMMatrixComp(nodeMatrix, 0, 3)));
+ }
+ 
+ float Camera::GetOffset() const
+@@ -146,7 +138,7 @@ void Camera::GetCameraPos(Vector3f* pos)
+     DirectX::XMMATRIX mat;
+     GetMatrix(mat);
+ 
+-    *pos = { mat.r[3].m128_f32[0], mat.r[3].m128_f32[1], mat.r[3].m128_f32[2] };
++    *pos = { XMMatrixComp(mat, 3, 0), XMMatrixComp(mat, 3, 1), XMMatrixComp(mat, 3, 2) };
+ }
+ 
+ void Camera::Project(float* params)
+@@ -181,12 +173,12 @@ void Camera::UpdateCameraMatrix()
+ 
+     g_GfxInternal->SetBufferViewMatrixByIndex(sceneMatrix, -1);
+ 
+-    sceneMatrix.r[0].m128_f32[3] = 0;
+-    sceneMatrix.r[1].m128_f32[3] = 0;
+-    sceneMatrix.r[2].m128_f32[3] = 0;
+-    sceneMatrix.r[3].m128_f32[3] = 0;
++    XMMatrixComp(sceneMatrix, 0, 3) = 0;
++    XMMatrixComp(sceneMatrix, 1, 3) = 0;
++    XMMatrixComp(sceneMatrix, 2, 3) = 0;
++    XMMatrixComp(sceneMatrix, 3, 3) = 0;
+ 
+-    g_GfxInternal->SetBufferViewMatrixByIndex(GfxInternal_Dx9::IdentityMatrix, 27);
++    g_GfxInternal->SetBufferViewMatrixByIndex(DirectX::XMMatrixIdentity(), 27);
+     g_GfxInternal->SetBufferViewMatrixByIndex(sceneMatrix, 21);
+     g_GfxInternal->SetBufferViewMatrixByIndex(sceneMatrix, 22);
+ 
+@@ -196,7 +188,7 @@ void Camera::UpdateCameraMatrix()
      g_GfxInternal->GetScreenResolution(screenRes);
  
  #ifdef INCLUDE_FIXES
@@ -611,6 +699,37 @@ index 2dfe607..59b9b60 100644
  #else
      const float aspectRatio = GfxInternal::IsWideScreen() ? 1.7777778f : 1.3333334f;
  #endif
+@@ -209,14 +201,14 @@ void Camera::UpdateCameraMatrix()
+ 
+     GetMatrix(sceneMatrix);
+     const DirectX::XMVECTOR rotationLengthVector = DirectX::XMVector4Length(rotationVector);
+-    const float rotInvNormalised = 1.f / rotationLengthVector.m128_f32[0];
++    const float rotInvNormalised = 1.f / XMVectorComp(rotationLengthVector, 0);
+ 
+-    rotationVector.m128_f32[0] *= rotInvNormalised;
+-    rotationVector.m128_f32[1] *= rotInvNormalised;
+-    rotationVector.m128_f32[2] *= rotInvNormalised;
+-    rotationVector.m128_f32[3] *= rotInvNormalised;
++    XMVectorComp(rotationVector, 0) *= rotInvNormalised;
++    XMVectorComp(rotationVector, 1) *= rotInvNormalised;
++    XMVectorComp(rotationVector, 2) *= rotInvNormalised;
++    XMVectorComp(rotationVector, 3) *= rotInvNormalised;
+ 
+-    const Vector4f cameraPos(sceneMatrix.r[3].m128_f32[0], sceneMatrix.r[3].m128_f32[1], sceneMatrix.r[3].m128_f32[2], sceneMatrix.r[3].m128_f32[3]);
++    const Vector4f cameraPos(XMMatrixComp(sceneMatrix, 3, 0), XMMatrixComp(sceneMatrix, 3, 1), XMMatrixComp(sceneMatrix, 3, 2), XMMatrixComp(sceneMatrix, 3, 3));
+ 
+     m_CameraMatrix.SetupMatrix(cameraPos, *(Orientation*)&rotationVector, fov, nearClip, m_FarClip);
+ }
+diff --git a/TOD1/CollisionList.cpp b/TOD1/CollisionList.cpp
+index 1860d12..c191c9e 100644
+--- a/TOD1/CollisionList.cpp
++++ b/TOD1/CollisionList.cpp
+@@ -1,4 +1,5 @@
+ #include "CollisionList.h"
++#include <algorithm>
+ #include "Entity.h"
+ #include "Scene.h"
+ #include "BuiltinType.h"
 diff --git a/TOD1/DieselPowerSound.h b/TOD1/DieselPowerSound.h
 index 59f98ae..3cb7cdd 100644
 --- a/TOD1/DieselPowerSound.h
@@ -1583,6 +1702,23 @@ index dd6b912..a6a9a8c 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/Light.cpp b/TOD1/Light.cpp
+index bb71c14..1f2d4a1 100644
+--- a/TOD1/Light.cpp
++++ b/TOD1/Light.cpp
+@@ -307,7 +307,12 @@ Light_Properties::Light_Properties()
+ 
+ Light_Properties::~Light_Properties()
+ {
++#ifdef PLATFORM_LINUX
++    // GfxInternal_Dx9 (and its scene light registry) is not part of the
++    // Linux renderer bridge yet, so there is nothing to unregister from.
++#else
+     g_GfxInternal_Dx9->RemoveLightFromScene(this);
++#endif
+ }
+ 
+ void Light_Properties::SetPosition(const Vector3f& position)
 diff --git a/TOD1/MemoryCards.cpp b/TOD1/MemoryCards.cpp
 index c62e4ce..c107703 100644
 --- a/TOD1/MemoryCards.cpp
@@ -1625,6 +1761,120 @@ index 79f8200..7e72658 100644
  
  class SkinnedMeshBuffer;
  
+diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
+index 5cb12f7..c904f2f 100644
+--- a/TOD1/Node.cpp
++++ b/TOD1/Node.cpp
+@@ -1,4 +1,5 @@
+ #include "Node.h"
++#include <algorithm>
+ #include "Fragment.h"
+ #include "AssetManager.h"
+ #include "LogDump.h"
+@@ -327,9 +328,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+ 
+     outPos =
+     {
+-        (inPos.x * matTransposed.r[0].m128_f32[0]) + (inPos.y * matTransposed.r[1].m128_f32[0]) + (inPos.z * matTransposed.r[2].m128_f32[0]) + matTransposed.r[3].m128_f32[0],
+-        (inPos.y * matTransposed.r[1].m128_f32[1]) + (inPos.x * matTransposed.r[0].m128_f32[1]) + (inPos.z * matTransposed.r[2].m128_f32[1]) + matTransposed.r[3].m128_f32[1],
+-        (inPos.y * matTransposed.r[1].m128_f32[2]) + (inPos.x * matTransposed.r[0].m128_f32[2]) + (inPos.z * matTransposed.r[2].m128_f32[2]) + matTransposed.r[3].m128_f32[2],
++        (inPos.x * XMMatrixComp(matTransposed, 0, 0)) + (inPos.y * XMMatrixComp(matTransposed, 1, 0)) + (inPos.z * XMMatrixComp(matTransposed, 2, 0)) + XMMatrixComp(matTransposed, 3, 0),
++        (inPos.y * XMMatrixComp(matTransposed, 1, 1)) + (inPos.x * XMMatrixComp(matTransposed, 0, 1)) + (inPos.z * XMMatrixComp(matTransposed, 2, 1)) + XMMatrixComp(matTransposed, 3, 1),
++        (inPos.y * XMMatrixComp(matTransposed, 1, 2)) + (inPos.x * XMMatrixComp(matTransposed, 0, 2)) + (inPos.z * XMMatrixComp(matTransposed, 2, 2)) + XMMatrixComp(matTransposed, 3, 2),
+         (inPos.a)
+     };
+ }
+@@ -340,16 +341,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+     m_Parent->GetWorldMatrix(mat);
+ 
+     DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
+-    rotVector.m128_f32[0] = 0.f - rotVector.m128_f32[0];
+-    rotVector.m128_f32[1] = 0.f - rotVector.m128_f32[1];
+-    rotVector.m128_f32[2] = 0.f - rotVector.m128_f32[2];
++    XMVectorComp(rotVector, 0) = 0.f - XMVectorComp(rotVector, 0);
++    XMVectorComp(rotVector, 1) = 0.f - XMVectorComp(rotVector, 1);
++    XMVectorComp(rotVector, 2) = 0.f - XMVectorComp(rotVector, 2);
+ 
+     const DirectX::XMVECTOR finalRotationVector =
+     {
+-        (orientation.z * rotVector.m128_f32[0]) + (rotVector.m128_f32[3] * orientation.w) + (orientation.x * rotVector.m128_f32[2]) - (orientation.y * rotVector.m128_f32[1]),
+-        (orientation.z * rotVector.m128_f32[1]) + (rotVector.m128_f32[3] * orientation.x) + (orientation.y * rotVector.m128_f32[2]) - (orientation.w * rotVector.m128_f32[2]),
+-        (orientation.z * rotVector.m128_f32[2]) + (rotVector.m128_f32[3] * orientation.y) + (orientation.w * rotVector.m128_f32[1]) - (orientation.x * rotVector.m128_f32[0]),
+-        (orientation.z * rotVector.m128_f32[3]) - (rotVector.m128_f32[2] * orientation.y) + (orientation.x * rotVector.m128_f32[1]) - (orientation.w * rotVector.m128_f32[0])
++        (orientation.z * XMVectorComp(rotVector, 0)) + (XMVectorComp(rotVector, 3) * orientation.w) + (orientation.x * XMVectorComp(rotVector, 2)) - (orientation.y * XMVectorComp(rotVector, 1)),
++        (orientation.z * XMVectorComp(rotVector, 1)) + (XMVectorComp(rotVector, 3) * orientation.x) + (orientation.y * XMVectorComp(rotVector, 2)) - (orientation.w * XMVectorComp(rotVector, 2)),
++        (orientation.z * XMVectorComp(rotVector, 2)) + (XMVectorComp(rotVector, 3) * orientation.y) + (orientation.w * XMVectorComp(rotVector, 1)) - (orientation.x * XMVectorComp(rotVector, 0)),
++        (orientation.z * XMVectorComp(rotVector, 3)) - (XMVectorComp(rotVector, 2) * orientation.y) + (orientation.x * XMVectorComp(rotVector, 1)) - (orientation.w * XMVectorComp(rotVector, 0))
+     };
+ 
+     SetOrient(finalRotationVector);
+@@ -470,9 +471,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+ 
+         outPos =
+         {
+-            (((inPos.x * mat.r[0].m128_f32[0]) + (inPos.y * mat.r[1].m128_f32[0])) + (mat.r[2].m128_f32[0])) + mat.r[3].m128_f32[0],
+-            (((inPos.y * mat.r[1].m128_f32[1]) + (inPos.x * mat.r[0].m128_f32[1])) + (mat.r[2].m128_f32[1])) + mat.r[3].m128_f32[1],
+-            (((inPos.y * mat.r[1].m128_f32[2]) + (inPos.x * mat.r[0].m128_f32[2])) + (mat.r[2].m128_f32[2])) + mat.r[3].m128_f32[2],
++            (((inPos.x * XMMatrixComp(mat, 0, 0)) + (inPos.y * XMMatrixComp(mat, 1, 0))) + (XMMatrixComp(mat, 2, 0))) + XMMatrixComp(mat, 3, 0),
++            (((inPos.y * XMMatrixComp(mat, 1, 1)) + (inPos.x * XMMatrixComp(mat, 0, 1))) + (XMMatrixComp(mat, 2, 1))) + XMMatrixComp(mat, 3, 1),
++            (((inPos.y * XMMatrixComp(mat, 1, 2)) + (inPos.x * XMMatrixComp(mat, 0, 2))) + (XMMatrixComp(mat, 2, 2))) + XMMatrixComp(mat, 3, 2),
+             inPos.a
+         };
+     }
+@@ -1571,13 +1572,13 @@ void Node::SetOrientation(const Orientation& orient)
+     Orientation currentOrientation = BuiltinType::Orient;
+ 
+     if (m_Position)
+-        memcpy(finalMatrix.r[0].m128_f32, &m_Position->m_Orientation, sizeof(Orientation));
++        memcpy(&XMMatrixComp(finalMatrix, 0, 0), &m_Position->m_Orientation, sizeof(Orientation));
+     else
+-        memcpy(finalMatrix.r[0].m128_f32, &BuiltinType::Orient, sizeof(Orientation));
++        memcpy(&XMMatrixComp(finalMatrix, 0, 0), &BuiltinType::Orient, sizeof(Orientation));
+ 
+-    finalMatrix.r[1].m128_f32[0] = -finalMatrix.r[0].m128_f32[0];
+-    finalMatrix.r[1].m128_f32[1] = -finalMatrix.r[0].m128_f32[1];
+-    finalMatrix.r[1].m128_f32[2] = -finalMatrix.r[0].m128_f32[2];
++    XMMatrixComp(finalMatrix, 1, 0) = -XMMatrixComp(finalMatrix, 0, 0);
++    XMMatrixComp(finalMatrix, 1, 1) = -XMMatrixComp(finalMatrix, 0, 1);
++    XMMatrixComp(finalMatrix, 1, 2) = -XMMatrixComp(finalMatrix, 0, 2);
+ 
+     if (m_Position)
+         currentOrientation = m_Position->m_Orientation;
+@@ -1686,9 +1687,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+     DirectX::XMMATRIX mat;
+     m_Position->GetMatrix(mat);
+ 
+-    const float x = (inOffset.z * mat.r[2].m128_f32[0]) + (inOffset.y * mat.r[1].m128_f32[0]) + (inOffset.x * mat.r[0].m128_f32[0]);
+-    const float y = (inOffset.z * mat.r[2].m128_f32[1]) + (inOffset.y * mat.r[1].m128_f32[1]) + (inOffset.x * mat.r[0].m128_f32[1]);
+-    const float z = (inOffset.z * mat.r[2].m128_f32[2]) + (inOffset.y * mat.r[1].m128_f32[2]) + (inOffset.x * mat.r[0].m128_f32[2]);
++    const float x = (inOffset.z * XMMatrixComp(mat, 2, 0)) + (inOffset.y * XMMatrixComp(mat, 1, 0)) + (inOffset.x * XMMatrixComp(mat, 0, 0));
++    const float y = (inOffset.z * XMMatrixComp(mat, 2, 1)) + (inOffset.y * XMMatrixComp(mat, 1, 1)) + (inOffset.x * XMMatrixComp(mat, 0, 1));
++    const float z = (inOffset.z * XMMatrixComp(mat, 2, 2)) + (inOffset.y * XMMatrixComp(mat, 1, 2)) + (inOffset.x * XMMatrixComp(mat, 0, 2));
+     const float a = 0.f;
+ 
+     outDir = { x, y, z, a };
+@@ -1706,9 +1707,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+     m_Position->GetMatrix(matOriginal);
+     DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
+ 
+-    const float x = (inOffset.y * mat.r[1].m128_f32[0]) + (inOffset.z * mat.r[2].m128_f32[0]) + (inOffset.x * mat.r[0].m128_f32[0]);
+-    const float y = (inOffset.y * mat.r[1].m128_f32[1]) + (inOffset.z * mat.r[2].m128_f32[1]) + (inOffset.x * mat.r[0].m128_f32[1]);
+-    const float z = (inOffset.y * mat.r[1].m128_f32[2]) + (inOffset.z * mat.r[2].m128_f32[2]) + (inOffset.x * mat.r[0].m128_f32[2]);
++    const float x = (inOffset.y * XMMatrixComp(mat, 1, 0)) + (inOffset.z * XMMatrixComp(mat, 2, 0)) + (inOffset.x * XMMatrixComp(mat, 0, 0));
++    const float y = (inOffset.y * XMMatrixComp(mat, 1, 1)) + (inOffset.z * XMMatrixComp(mat, 2, 1)) + (inOffset.x * XMMatrixComp(mat, 0, 1));
++    const float z = (inOffset.y * XMMatrixComp(mat, 1, 2)) + (inOffset.z * XMMatrixComp(mat, 2, 2)) + (inOffset.x * XMMatrixComp(mat, 0, 2));
+     const float a = inOffset.a;
+     outDir = { x, y, z, a };
+ }
+@@ -2000,7 +2001,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+     DirectX::XMMATRIX mat;
+     GetWorldMatrix(mat);
+ 
+-    pos = *(Vector4f*)&mat.r[3].m128_f32;
++    pos = *(Vector4f*)&XMMatrixComp(mat, 3, 0);
+ }
+ 
+ void Node::StoreProperty(const int index, const void* param, DataType* type)
 diff --git a/TOD1/Node.h b/TOD1/Node.h
 index 367c42d..8816723 100644
 --- a/TOD1/Node.h
@@ -1718,6 +1968,34 @@ index 9d6f34b..9a44c8f 100644
  
      memcpy(outResult, result, sizeof(result) * Size);
  }
+diff --git a/TOD1/RenderList.cpp b/TOD1/RenderList.cpp
+index 1424435..f29039e 100644
+--- a/TOD1/RenderList.cpp
++++ b/TOD1/RenderList.cpp
+@@ -87,7 +87,7 @@ void RenderList::PushModelMatrix(const DirectX::XMMATRIX& mat)
+ 
+     for (unsigned int r = 0; r < 4; ++r)
+         for (unsigned int c = 0; c < 3; ++c)
+-            *(float*)&m_ParamsArray[m_CurrentParamIndex++] = mat.r[r].m128_f32[c];
++            *(float*)&m_ParamsArray[m_CurrentParamIndex++] = XMMatrixComp(mat, r, c);
+ }
+ 
+ void RenderList::PopMatrix(DirectX::XMMATRIX& mat)
+@@ -96,10 +96,10 @@ void RenderList::PopMatrix(DirectX::XMMATRIX& mat)
+     m_PrevParamIndex = m_CurrentParamIndex - matargsize;
+ 
+     mat = *(DirectX::XMMATRIX*)&m_ParamsArray[m_PrevParamIndex];
+-    mat.r[0].m128_f32[3] = 0;
+-    mat.r[1].m128_f32[3] = 0;
+-    mat.r[2].m128_f32[3] = 0;
+-    mat.r[3].m128_f32[3] = 1;
++    XMMatrixComp(mat, 0, 3) = 0;
++    XMMatrixComp(mat, 1, 3) = 0;
++    XMMatrixComp(mat, 2, 3) = 0;
++    XMMatrixComp(mat, 3, 3) = 1;
+ 
+     m_PrevParamIndex += matargsize;
+     m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
 index bc9fc0a..f6a3da9 100644
 --- a/TOD1/ScriptDatabase.h
@@ -2006,10 +2284,41 @@ index 4788020..7bac3db 100644
      Orientation         LatestOrient;
  };
 diff --git a/TOD1/Types.h b/TOD1/Types.h
-index 7cfde4a..81f0d9a 100644
+index 7cfde4a..c8e4fbb 100644
 --- a/TOD1/Types.h
 +++ b/TOD1/Types.h
-@@ -154,7 +154,7 @@ struct Vector4 {
+@@ -1,6 +1,30 @@
+ #pragma once
+ #include "directxmath/include/DirectXMath.h"
+ 
++// GCC/Clang represent DirectX::XMVECTOR as a plain __m128, which has no
++// m128_f32 member. The decompiled sources index vectors and matrices through
++// that MSVC-only member, so these helpers provide equivalent element access
++// (they also compile with MSVC).
++inline float& XMVectorComp(DirectX::XMVECTOR& vector, int index)
++{
++    return reinterpret_cast<float*>(&vector)[index];
++}
++
++inline const float& XMVectorComp(const DirectX::XMVECTOR& vector, int index)
++{
++    return reinterpret_cast<const float*>(&vector)[index];
++}
++
++inline float& XMMatrixComp(DirectX::XMMATRIX& matrix, int row, int column)
++{
++    return reinterpret_cast<float*>(&matrix)[row * 4 + column];
++}
++
++inline const float& XMMatrixComp(const DirectX::XMMATRIX& matrix, int row, int column)
++{
++    return reinterpret_cast<const float*>(&matrix)[row * 4 + column];
++}
++
+ template <typename T>
+ struct Vector2 {
+     T x;
+@@ -154,7 +178,7 @@ struct Vector4 {
          return Vector4<T>(rhs.x - x, rhs.y - y, rhs.z - z, rhs.a - a);
      }
  
@@ -2018,7 +2327,7 @@ index 7cfde4a..81f0d9a 100644
      {
          return Vector4<T>(x * scalar, y * scalar, z * scalar, a * scalar);
      }
-@@ -242,10 +242,16 @@ struct Quaternion {
+@@ -242,10 +266,16 @@ struct Quaternion {
  
      Quaternion(const DirectX::XMVECTOR& rhs)
      {
@@ -2035,7 +2344,7 @@ index 7cfde4a..81f0d9a 100644
      }
  
      inline Quaternion<T>& Inverse()
-@@ -253,8 +259,8 @@ struct Quaternion {
+@@ -253,8 +283,8 @@ struct Quaternion {
          x = (T)0 - x;
          y = (T)0 - y;
          z = (T)0 - z;

@@ -14,14 +14,14 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — current 32-bit build has 170 objects; `tod_core` compiles 116 neutral sources |
+| Linux CMake scaffold (`scaffold/`) | Done — current 32-bit build has 178 objects; `tod_core` compiles 117 neutral sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
-| Current build | 170 object files; initializer and renderer bridge compile as separate objects |
-| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native` (179 engine symbols still unresolved), but a local `.main` block now reads correctly through native `FileBuffer` |
+| Current build | 178 object files; initializer, scene-graph and renderer bridge compile as separate objects |
+| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native` (aggregate relocatable link still has 189 engine symbols unresolved), but a local `.main` block reads correctly through native `FileBuffer` |
 
 ## Ground rules
 
@@ -172,6 +172,12 @@ full engine.
       text rendering.
 - [ ] Replace DirectXMath types (`XMMATRIX`) with GLM or a small local math
       layer matching column-major conventions.
+- [x] Port the MSVC-only `XMVECTOR::m128_f32` indexing used by the scene graph
+      (`Node`, `Camera`, `RenderList`) to `XMVectorComp`/`XMMatrixComp`
+      helpers in `Types.h`; those objects now compile in `tod_engine_scene`.
+- [x] Implement the `FileBuffer`/`SaveFileHelper` members that upstream defines
+      in `File.cpp` in the POSIX `File_Linux.cpp` layer, so the file API links
+      natively.
 - [ ] Implement shaders for the fixed-function effects used by the game;
       start with unlit textured meshes, then effects.
 - [ ] Add a visual smoke test: render one mesh from an unpacked asset and
@@ -252,8 +258,8 @@ level path works.
 | Milestone | Meaning | Status | Rough effort |
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
-| M1 | CMake + platform-neutral subset builds | **In progress** — 116/118 candidates compile; current build has 170 objects | 1–2 weeks |
-| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer compiles separately but needs 179 unresolved engine symbols linked | 2–4 weeks |
+| M1 | CMake + platform-neutral subset builds | **In progress** — 117/118 candidates compile; current build has 178 objects | 1–2 weeks |
+| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer and scene objects compile separately but need 189 engine symbols linked | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
 | M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
 | M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; a local `.main` block reads through native `FileBuffer`; `LoadResourceBlock` unvalidated | months |
@@ -266,9 +272,13 @@ or un-decompiled game logic.
 ## Immediate next action
 
 Continue M3 with the engine-facing GfxInternal bridge needed by
-`KapowEngineClass::Init`. The initializer now compiles in isolation, but a
-partial object aggregation still has 179 engine symbols unresolved (chiefly
-Scene, StreamedSoundBuffers, AssetManager, Input and DataType). Once those
-link, wire `InitialiseGame` into `tod_native`, then drive
+`KapowEngineClass::Init`. The initializer, scene graph (`Node`, `Camera`,
+`RenderList`, `CollisionList`, `ModelAsset`, `Light`) and POSIX file API now
+compile; the aggregate relocatable link still has 189 engine symbols
+unresolved, chiefly `FrameBuffer` (19), `Input` (19), `StreamedSoundBuffers`
+(13), `CollisionProbe` (4) and `LoadScreenInfo` (4). Next, port the original
+`Input` classes onto the SDL2 input layer, add the missing `FrameBuffer`
+submission/constructor methods, and back `StreamedSoundBuffers` with the Linux
+audio device. Then wire `InitialiseGame` into `tod_native`, drive
 `AssetManager::LoadResourceBlock` on the validated local `.main` block and
 render a textured asset. Keep game data local.
