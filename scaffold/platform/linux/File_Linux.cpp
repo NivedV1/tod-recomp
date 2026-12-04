@@ -7,9 +7,14 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <map>
+#include <mutex>
 #include <string>
 
 namespace
@@ -29,12 +34,362 @@ namespace
         }
         path = resolved.c_str();
     }
+
+    constexpr int BinaryRead = FILE_READ_DATA | 0x20;
+    constexpr int NazFooterSize = 22;
+    constexpr int NazEntrySize = 46;
+    constexpr uint32_t NazEntryMagic = 0x0406F370;
+    constexpr int LocalHeaderSize = 30;
+
+    struct ArchiveEntry
+    {
+        int offset;
+        int size;
+    };
+
+    struct Archive
+    {
+        std::string path;
+        std::map<std::string, ArchiveEntry> entries;
+    };
+
+    std::vector<Archive> archives;
+    std::mutex archiveMutex;
+    std::mutex fileCountMutex;
+
+    uint16_t ReadLE16(const unsigned char* bytes)
+    {
+        return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
+    }
+
+    uint32_t ReadLE32(const unsigned char* bytes)
+    {
+        return ReadLE16(bytes) | (static_cast<uint32_t>(ReadLE16(bytes + 2)) << 16);
+    }
+
+    std::string ArchiveName(std::string name)
+    {
+        for (char& ch : name)
+        {
+            if (ch == '\\')
+                ch = '/';
+            else if (ch >= 'A' && ch <= 'Z')
+                ch += 'a' - 'A';
+        }
+        const auto first = name.find_first_not_of('/');
+        return first == std::string::npos ? std::string() : name.substr(first);
+    }
+
+    int WriteFormatted(IFile& file, const char* format, va_list args)
+    {
+        if (!format)
+            return -1;
+        char buffer[1024];
+        const int length = std::vsnprintf(buffer, sizeof(buffer), format, args);
+        if (length < 0 || length >= static_cast<int>(sizeof(buffer)))
+            return -1;
+        for (int index = 0; index < length; ++index)
+            if (!file._WriteBufferBlockAndInsertNewLine(buffer[index]))
+                return -1;
+        return length;
+    }
 }
 
 FileBufferImpl* FileBufferImpl::ZipFilesArray[FILE_MAX_ZIP_FILES] = {};
 bool FileBufferImpl::GameDiscFound = false;
 String FileBufferImpl::WorkingDirectory;
 String FileBufferImpl::GameWorkingDirectory;
+unsigned int FileBuffer::FilesOpen = 0;
+HANDLE FileBuffer::FilesSemaphoreArray[FILE_MAX_ZIP_FILES] = {};
+std::vector<StringTuple> FileBuffer::DirectoryMappingsList;
+unsigned int FileBuffer::AlignmentArray[3] = {1, 1, 4};
+
+IFile::IFile() = default;
+IFile::~IFile() = default;
+
+int IFile::_vsnprintf(IFile* file, const char* format, ...)
+{
+    if (!file)
+        return -1;
+    va_list args;
+    va_start(args, format);
+    const int result = WriteFormatted(*file, format, args);
+    va_end(args);
+    return result;
+}
+
+int IFile::WriteFormattedVarlistDataToBuffer(char* buffer, va_list args)
+{
+    return WriteFormatted(*this, buffer, args);
+}
+
+int IFile::_scanf(IFile*, const char*, ...)
+{
+    errno = ENOSYS;
+    return -1;
+}
+
+int IFile::_scanf_impl(char*, int*) { return IFile::_scanf(nullptr, nullptr); }
+const char* IFile::GetFileName() const { return ""; }
+
+void FileBuffer::OpenZip(const char* zipName)
+{
+    FileBufferImpl file(zipName, BinaryRead, true);
+    if (!file.WriteFromBufferAndSetToEnd())
+        return;
+    const int end = file.GetPosition() - NazFooterSize;
+    if (end < 0)
+        return;
+
+    unsigned char footer[NazFooterSize];
+    file.Seek(end);
+    if (file.Read(footer, sizeof(footer)) != sizeof(footer) ||
+        ReadLE32(footer) != FILE_ZIP_MAGIC_HEADER || ReadLE16(footer + 8) != ReadLE16(footer + 10))
+        return;
+    const auto directoryOffset = ReadLE32(footer + 16);
+    const auto directorySize = ReadLE32(footer + 12);
+    const auto count = ReadLE16(footer + 10);
+    if (directoryOffset > static_cast<unsigned int>(end) ||
+        (directorySize != 0 && directorySize != end - directoryOffset) ||
+        count > (end - directoryOffset) / NazEntrySize)
+        return;
+
+    Archive archive;
+    std::error_code error;
+    archive.path = std::filesystem::absolute(file.m_WorkingDir.m_Str, error).string();
+    if (error)
+        return;
+
+    file.Seek(directoryOffset);
+    for (unsigned int index = 0; index < count; ++index)
+    {
+        unsigned char header[NazEntrySize];
+        if (end - file.GetPosition() < NazEntrySize ||
+            file.Read(header, sizeof(header)) != sizeof(header) || ReadLE32(header) != NazEntryMagic)
+            return;
+
+        const int nameSize = ReadLE16(header + 20);
+        const int extraSize = ReadLE16(header + 22);
+        const int commentSize = ReadLE16(header + 24);
+        const int next = nameSize + extraSize + commentSize;
+        const int headerEnd = file.GetPosition();
+        if (next > end - headerEnd)
+            return;
+
+        const uint32_t size = ReadLE32(header + 12);
+        const uint64_t start = static_cast<uint64_t>(ReadLE32(header + 34)) +
+                               LocalHeaderSize + nameSize + extraSize;
+        if (start > directoryOffset || size > directoryOffset - start)
+            return;
+
+        const bool stored = ReadLE16(header + 44) == 0 && size == ReadLE32(header + 16);
+        if (stored && !(ReadLE16(header + 42) & 1) && nameSize > 0)
+        {
+            std::string name(nameSize, '\0');
+            if (file.Read(name.data(), nameSize) != nameSize)
+                return;
+            for (char& ch : name)
+            {
+                const auto byte = static_cast<unsigned char>(ch);
+                ch = static_cast<char>((byte << 2) | (byte >> 6));
+            }
+            name.resize(std::strlen(name.c_str()));
+            name = ArchiveName(std::move(name));
+            if (!name.empty())
+                archive.entries.emplace(std::move(name), ArchiveEntry{static_cast<int>(start),
+                                                                      static_cast<int>(size)});
+        }
+        file.Seek(headerEnd + next);
+    }
+    if (file.GetPosition() != end)
+        return;
+
+    std::lock_guard<std::mutex> lock(archiveMutex);
+    const auto found = std::find_if(archives.begin(), archives.end(), [&](const Archive& entry)
+    {
+        return entry.path == archive.path;
+    });
+    if (found == archives.end() && archives.size() < FILE_MAX_ZIP_FILES)
+        archives.push_back(std::move(archive));
+}
+
+void FileBuffer::ReadZipDirectories(const char* fileSystem)
+{
+    const std::string filenames(fileSystem ? fileSystem : "");
+    auto start = filenames.find_first_not_of(" ,");
+    while (start != std::string::npos)
+    {
+        const auto end = filenames.find_first_of(" ,", start);
+        OpenZip(filenames.substr(start, end - start).c_str());
+        start = filenames.find_first_not_of(" ,", end);
+    }
+}
+
+FileBuffer::FileBuffer(const char* filename, int access, bool eager)
+    : m_FileHandle(nullptr), m_FileReadAttribute((access >> 7) & 1), m_ReadFromZip(false),
+      m_SeekPosition(0), m_OffsetInZip(0), m_SizeInZip(0), m_ZipSlot(-1),
+      m_ExecuteAttribute((access & 0x20) != 0), m_ZipFileHandle(nullptr)
+{
+    GetPathFromDirectoryMappings(m_FileName, filename);
+    if (m_FileName.m_Length != 0 && (access & FILE_READ_DATA))
+    {
+        const auto key = ArchiveName(m_FileName.m_Str);
+        std::lock_guard<std::mutex> lock(archiveMutex);
+        for (const auto& archive : archives)
+        {
+            const auto found = archive.entries.find(key);
+            if (found == archive.entries.end())
+                continue;
+            const auto& entry = found->second;
+            auto* file = new FileBufferImpl(archive.path.c_str(), access, true);
+            if (!file->SetReadRange(entry.offset, entry.size))
+            {
+                delete file;
+                continue;
+            }
+            m_ReadFromZip = true;
+            m_SizeInZip = entry.size;
+            m_FileHandle = file;
+            break;
+        }
+    }
+    if (!m_FileHandle)
+        m_FileHandle = new FileBufferImpl(m_FileName.m_Str, access, eager);
+    CountOpenFile();
+}
+
+FileBuffer::~FileBuffer()
+{
+    if (m_CountedOpen)
+    {
+        const std::lock_guard<std::mutex> lock(fileCountMutex);
+        --FilesOpen;
+    }
+    delete m_FileHandle;
+}
+
+void FileBuffer::CountOpenFile()
+{
+    if (!m_CountedOpen && IsFileOpen())
+    {
+        const std::lock_guard<std::mutex> lock(fileCountMutex);
+        ++FilesOpen;
+        m_CountedOpen = true;
+    }
+}
+
+bool FileBuffer::IsFileOpen() const { return m_FileHandle && m_FileHandle->m_File; }
+int FileBuffer::GetPosition() const { return m_FileHandle->GetPosition(); }
+const char* FileBuffer::GetFileName() const { return m_FileName.m_Str; }
+HANDLE FileBuffer::GetFileHandle() { return m_ReadFromZip ? nullptr : m_FileHandle->m_File; }
+
+char FileBuffer::ReadBlock() { return static_cast<char>(m_FileHandle->ReadBlock()); }
+
+int FileBuffer::ReadBlockAndGetPosition()
+{
+    const int position = GetPosition();
+    const int byte = m_FileHandle->ReadBlock();
+    Seek(position);
+    return byte;
+}
+
+char FileBuffer::ReadIfNotEOF() { return m_FileHandle->_437790(); }
+char FileBuffer::ReadBlockDecreasePosition() { return m_FileHandle->ReadBlockDecreasePosition(); }
+int FileBuffer::Seek(int position) { return m_FileHandle->Seek(position); }
+char FileBuffer::_WriteBufferAndSetToStart() { return Seek(0) >= 0; }
+char FileBuffer::WriteFromBuffer() { return m_FileHandle->WriteFromBufferAndSetToEnd(); }
+
+unsigned int FileBuffer::GetSize()
+{
+    const int position = GetPosition();
+    if (!WriteFromBuffer())
+        return 0;
+    const int size = GetPosition();
+    Seek(position);
+    return size;
+}
+
+int FileBuffer::Read(void* output, unsigned int size)
+{
+    return size <= INT_MAX ? m_FileHandle->Read(output, static_cast<int>(size)) : -1;
+}
+
+int FileBuffer::WriteBufferWithSize(const char* buffer, int size)
+{
+    const int result = m_FileHandle->WriteBuffer(buffer, size);
+    CountOpenFile();
+    return result;
+}
+
+int FileBuffer::WriteBuffer(const char* buffer)
+{
+    if (!buffer)
+        return -1;
+    const auto size = std::strlen(buffer);
+    return size <= INT_MAX ? WriteBufferWithSize(buffer, static_cast<int>(size)) : -1;
+}
+
+char FileBuffer::_WriteBufferBlockAndInsertNewLine(char byte)
+{
+    const char result = m_FileHandle->_WriteBufferBlockAndInsertNewLine(byte);
+    CountOpenFile();
+    return result;
+}
+
+int FileBuffer::_vsnprintf(FileBuffer* file, const char* format, ...)
+{
+    if (!file)
+        return -1;
+    va_list args;
+    va_start(args, format);
+    const int result = WriteFormatted(*file, format, args);
+    va_end(args);
+    return result;
+}
+
+int FileBuffer::WriteFormattedVarlistDataToBuffer(char* buffer, va_list args)
+{
+    return WriteFormatted(*this, buffer, args);
+}
+
+int FileBuffer::_scanf(FileBuffer*, const char*, ...) { return IFile::_scanf(nullptr, nullptr); }
+int FileBuffer::_scanf_impl(char* format, int* args) { return IFile::_scanf_impl(format, args); }
+
+void FileBuffer::AddDirectoryMappingsListEntry(const char* from, const char* to)
+{
+    if (from && *from && to)
+        DirectoryMappingsList.emplace_back(from, to);
+}
+
+String& FileBuffer::GetPathFromDirectoryMappings(String& output, const char* path)
+{
+    std::string mapped(path ? path : "");
+    for (const auto& entry : DirectoryMappingsList)
+    {
+        const auto size = entry.m_String_1.m_Length;
+        if (size == 0 || mapped.compare(0, size, entry.m_String_1.m_Str) != 0)
+            continue;
+        if (mapped.size() != size && mapped[size] != '/' && mapped[size] != '\\' &&
+            !entry.m_String_1.EndsWith('/') && !entry.m_String_1.EndsWith('\\'))
+            continue;
+        mapped.replace(0, size, entry.m_String_2.m_Str);
+        break;
+    }
+    output = mapped.c_str();
+    return output;
+}
+
+bool FileBuffer::FindFileEverywhere(const char* path, const int access)
+{
+    String mapped;
+    GetPathFromDirectoryMappings(mapped, path);
+    const auto key = ArchiveName(mapped.m_Str);
+    const std::lock_guard<std::mutex> lock(archiveMutex);
+    for (const auto& archive : archives)
+        if (archive.entries.find(key) != archive.entries.end())
+            return true;
+    return FileBufferImpl::IsFileExists(mapped.m_Str, access);
+}
 
 bool FileBufferImpl::IsFileExists(const char* const file, const int)
 {

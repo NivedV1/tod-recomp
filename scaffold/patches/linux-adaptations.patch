@@ -1802,16 +1802,31 @@ index c0b9dd7..ae3c891 100644
  extern void debug(char* message, ...);
  
 diff --git a/TOD1/File.h b/TOD1/File.h
-index 774b8be..b21b388 100644
+index 774b8be..e911faa 100644
 --- a/TOD1/File.h
 +++ b/TOD1/File.h
-@@ -33,6 +33,9 @@ protected:
+@@ -33,6 +33,13 @@ protected:
      char* m_Buffer;
      char* m_BufferBegin;
      char* m_BufferEnd;
 +#ifdef PLATFORM_LINUX
 +    bool m_OwnsFile;
++    int m_ReadOffset;
++    int m_ReadSize;
++    bool SetReadRange(int offset, int size);
++    int BytesReadable() const;
 +#endif
 
  protected:
      FileBufferImpl(const char* _filename, int _desiredaccess, bool _createifnotfound); // @438180
+@@ -159,6 +166,10 @@ protected:
+
+ private:
+     static time_t GetFileTimestamp_Impl(const char* path); // @437C90
++#ifdef PLATFORM_LINUX
++    bool m_CountedOpen = false;
++    void CountOpenFile();
++#endif
+
+ public:
+     virtual ~FileBuffer(); // @417E20

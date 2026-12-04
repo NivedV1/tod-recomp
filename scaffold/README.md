@@ -120,8 +120,17 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 - Static Windows reference checks show that `GetPosition` (`0x436df0`)
   returns the stored position and `ReadBlock` (`0x4370c0`) refills the
   128 KiB buffer when exhausted. The local 32-bit regression check covered
-  path lookup, mixed reads, seeks, EOF, CRLF, and writes. The engine archive
-  lookup and file wrapper still need to be connected.
+  path lookup, mixed reads, seeks, EOF, CRLF, and writes.
+- The Linux `FileBuffer` wrapper mounts stored `.naz` entries with `OpenZip`
+  or `ReadZipDirectories` and looks them up by name. Each open entry has a
+  position relative to its payload and a read limit at the end of that
+  payload. The Windows wrapper at `0x417980` also checks the entry size before
+  reading. The index layout comes from the converter analysis documented in
+  `NAZ_FORMAT.md`.
+- A 32-bit local check mounted a synthetic archive and the local
+  `uk_sounds.naz`, and read a stored Ogg entry through the original
+  `FileBuffer` interface. Standard ZIP support, localized archive selection,
+  and game startup mounting remain open.
 - `tod_timer` provides the original `Timer` API on Linux. Run `timer_smoke`
   to check elapsed-time units and x86 cycle calibration.
 - CMake targets: `tod_platform` (OBJECT), `tod_core` (OBJECT) and `tod_smoke`

@@ -41,7 +41,8 @@ FileBufferImpl::FileBufferImpl(const char* _filename, int _desiredaccess, bool _
       m_FilePosition(0), m_CreationDisposition(0), m_DesiredAccess_2(0),
       m_CreateIfNotFound(_createifnotfound), m_ExecuteAttribute((_desiredaccess & BinaryAccess) != 0),
       m_Read((_desiredaccess & FILE_READ_DATA) != 0), m_Buffer(nullptr),
-      m_BufferBegin(nullptr), m_BufferEnd(nullptr), m_OwnsFile(false)
+      m_BufferBegin(nullptr), m_BufferEnd(nullptr), m_OwnsFile(false),
+      m_ReadOffset(0), m_ReadSize(-1)
 {
     if (!_filename || !*_filename)
         return;
@@ -76,7 +77,11 @@ HANDLE FileBufferImpl::CreateFile_()
     int fd = ::open(m_WorkingDir.m_Str, flags | O_CLOEXEC, 0644);
     if (m_Read && fd < 0 && m_GameWorkingDir.m_Length != 0 &&
         std::strcmp(m_WorkingDir.m_Str, m_GameWorkingDir.m_Str) != 0)
+    {
         fd = ::open(m_GameWorkingDir.m_Str, flags | O_CLOEXEC, 0644);
+        if (fd >= 0)
+            m_WorkingDir = m_GameWorkingDir;
+    }
     if (fd < 0)
         return nullptr;
 
@@ -106,6 +111,8 @@ void FileBufferImpl::ReleaseFileHandle()
         ::lseek(FdOf(m_File), m_FilePosition, SEEK_SET);
     m_File = nullptr;
     m_FilePosition = 0;
+    m_ReadOffset = 0;
+    m_ReadSize = -1;
     m_BufferBegin = m_BufferEnd = m_Buffer;
 }
 
@@ -121,6 +128,8 @@ void FileBufferImpl::FlushAndClose(HANDLE handle)
     m_File = nullptr;
     m_OwnsFile = false;
     m_FilePosition = 0;
+    m_ReadOffset = 0;
+    m_ReadSize = -1;
     m_BufferBegin = m_BufferEnd = m_Buffer;
 }
 
@@ -141,9 +150,32 @@ void FileBufferImpl::_436E70()
     m_BufferBegin = m_BufferEnd = m_Buffer;
 }
 
+bool FileBufferImpl::SetReadRange(int offset, int size)
+{
+    struct stat info;
+    if (!m_File || !m_Read || offset < 0 || size < 0 || size > INT_MAX - offset ||
+        ::fstat(FdOf(m_File), &info) < 0 || offset + size > info.st_size)
+        return false;
+
+    m_ReadOffset = offset;
+    m_ReadSize = size;
+    m_FilePosition = 0;
+    _436E70();
+    return true;
+}
+
+int FileBufferImpl::BytesReadable() const
+{
+    return m_ReadSize < 0 ? INT_MAX - m_FilePosition :
+        std::max(0, m_ReadSize - m_FilePosition);
+}
+
 void FileBufferImpl::ReadBlock_Internal()
 {
     if (!m_File || !m_Read)
+        return;
+    const int size = std::min(FILE_BUFFER_SIZE, BytesReadable());
+    if (size == 0)
         return;
     if (!m_Buffer)
     {
@@ -151,8 +183,7 @@ void FileBufferImpl::ReadBlock_Internal()
         if (!m_Buffer)
             return;
     }
-    const auto size = std::min(FILE_BUFFER_SIZE, INT_MAX - m_FilePosition);
-    const ssize_t bytes = ReadAt(FdOf(m_File), m_Buffer, size, m_FilePosition);
+    const ssize_t bytes = ReadAt(FdOf(m_File), m_Buffer, size, m_ReadOffset + m_FilePosition);
     m_BufferBegin = m_Buffer;
     m_BufferEnd = bytes > 0 ? m_Buffer + bytes : m_Buffer;
 }
@@ -208,8 +239,11 @@ int FileBufferImpl::Read(LPVOID out, int count)
         if (copied == count)
             return copied;
 
-        const int remaining = std::min(count - copied, INT_MAX - m_FilePosition);
-        const ssize_t result = ReadAt(FdOf(m_File), bytes + copied, remaining, m_FilePosition);
+        const int remaining = std::min(count - copied, BytesReadable());
+        if (remaining == 0)
+            return copied;
+        const ssize_t result = ReadAt(FdOf(m_File), bytes + copied, remaining,
+                                      m_ReadOffset + m_FilePosition);
         if (result < 0)
             return copied ? copied : -1;
         m_FilePosition += result;
@@ -270,6 +304,9 @@ char FileBufferImpl::_WriteBufferBlockAndInsertNewLine(char byte)
 
 char FileBufferImpl::WriteFromBufferAndSetToEnd()
 {
+    if (m_ReadSize >= 0)
+        return Seek(m_ReadSize) >= 0;
+
     struct stat info;
     if (!m_File || ::fstat(FdOf(m_File), &info) < 0 || info.st_size > INT_MAX)
         return false;
@@ -281,14 +318,20 @@ char FileBufferImpl::ReadBlockDecreasePosition()
     if (!m_File || !m_Read || m_FilePosition == 0)
         return false;
     int position = m_FilePosition - 1;
-    if (!m_ExecuteAttribute && position > 0)
+    if (!m_ExecuteAttribute && position > 0 && (m_ReadSize < 0 || position < m_ReadSize))
     {
         char bytes[2];
-        if (ReadAt(FdOf(m_File), bytes, sizeof(bytes), position - 1) == sizeof(bytes) &&
+        if (ReadAt(FdOf(m_File), bytes, sizeof(bytes), m_ReadOffset + position - 1) == sizeof(bytes) &&
             bytes[0] == '\r' && bytes[1] == '\n')
             --position;
     }
     return Seek(position) >= 0;
+}
+
+bool FileBuffer::WriteBuffers()
+{
+    return IsFileOpen() && !m_ReadFromZip &&
+        (m_FileHandle->m_Read || ::fsync(FdOf(m_FileHandle->m_File)) == 0);
 }
 
 char FileBufferImpl::_437790()
