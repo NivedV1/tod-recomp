@@ -34,6 +34,7 @@ if(SDL2_I686_PKG_CONFIG)
     set(PKG_CONFIG_EXECUTABLE ${SDL2_I686_PKG_CONFIG})
 endif()
 pkg_check_modules(SDL2 REQUIRED sdl2)
+pkg_check_modules(GL REQUIRED gl)
 
 add_library(tod_platform OBJECT
     platform/linux/Platform_Linux.cpp
@@ -55,6 +56,28 @@ target_compile_options(tod_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
 target_link_directories(tod_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
 target_link_libraries(tod_smoke PRIVATE ${SDL2_LIBRARIES})
 
+# Step 4: OpenGL backend (window/context/clear/swap; full engine mapping pending).
+add_library(tod_gfx_opengl OBJECT gfx/GfxInternal_OGL.cpp)
+target_include_directories(tod_gfx_opengl PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+    ${SDL2_INCLUDE_DIRS}
+    ${GL_INCLUDE_DIRS}
+)
+target_compile_options(tod_gfx_opengl PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
+
+add_executable(gfx_smoke gfx/main_gfx_linux.cpp gfx/GfxInternal_OGL.cpp)
+target_include_directories(gfx_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+    ${SDL2_INCLUDE_DIRS}
+    ${GL_INCLUDE_DIRS}
+)
+target_compile_options(gfx_smoke PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
+target_link_directories(gfx_smoke PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS})
+target_link_libraries(gfx_smoke PRIVATE ${SDL2_LIBRARIES} ${GL_LIBRARIES})
+
 # Later steps add these targets as the backend implementations land:
-#   tod_gfx_opengl (GfxInternal_OGL)
 #   tod_native_exe (main + game loop)

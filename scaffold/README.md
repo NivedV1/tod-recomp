@@ -100,6 +100,19 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 - Headless CI uses `SDL_VIDEODRIVER=dummy`; the smoke test then skips the GL
   context and still verifies window/config/event plumbing.
 
+## Step 4: OpenGL backend (started)
+
+- `gfx/GfxInternal_OGL.h/.cpp` replace the 3-line stub with a real SDL2/OpenGL
+  backend: window + GL context creation, FSAA attributes, clear colour,
+  `glClear`, `glViewport` and buffer swap.
+- `gfx/main_gfx_linux.cpp` is a rendering smoke test: animated clear colour,
+  exits on quit/Escape/Q.
+- CMake targets: `tod_gfx_opengl` (OBJECT) and `gfx_smoke` (executable), linked
+  against SDL2 and GL via `i686-linux-gnu-pkg-config`.
+- This is **not** the full renderer: meshes, textures, framebuffers, effects
+  and the `GfxInternal` engine-facing API still need to be mapped against the
+  validated D3D9 functions in `SOURCE_BINARY_MAP.md`.
+
 ## Known shim limitations
 
 - `CRITICAL_SECTION`, `ULARGE_INTEGER`, `MEMORYSTATUSEX` are dummy types.

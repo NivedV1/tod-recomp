@@ -41,6 +41,10 @@ jobs:
           cp scaffold/platform/linux/main_linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/File_Linux.cpp TOD_tools/TOD1/File_Linux.cpp
           cp scaffold/platform/linux/FileBuffer_Linux.cpp TOD_tools/TOD1/FileBuffer_Linux.cpp
+          mkdir -p TOD_tools/gfx
+          cp scaffold/gfx/* TOD_tools/gfx/
+          cp scaffold/gfx/GfxInternal_OGL.h TOD_tools/TOD1/GfxInternal_OGL.h
+          cp scaffold/gfx/GfxInternal_OGL.cpp TOD_tools/TOD1/GfxInternal_OGL.cpp
           git -C TOD_tools apply ../scaffold/patches/linux-adaptations.patch
 
       - name: Configure and build
@@ -52,11 +56,16 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 79
+          test "$count" -ge 82
 
       - name: Smoke test the native platform layer
         run: |
           SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 3 ./build-linux/tod_smoke || test "$?" -eq 124
+
+      - name: Smoke test the OpenGL backend
+        continue-on-error: true
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout 2 ./build-linux/gfx_smoke || test "$?" -eq 124
 
       - name: Regenerate progress dashboard
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'

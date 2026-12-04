@@ -2,7 +2,8 @@
 
 Status: M0 complete, M1 in progress (73 of 118 neutral sources compile natively).
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
-steps 4–8 are not started. Last updated 2026-12-04.
+step 4 (OpenGL renderer) has started; steps 5–8 are not started.
+Last updated 2026-12-04.
 
 ## Progress summary
 
@@ -12,9 +13,11 @@ steps 4–8 are not started. Last updated 2026-12-04.
 | Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 73 object files |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
-| SDL2 / OpenGL / FFmpeg dev packages | Not installed yet |
-| SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly — 79 object files in a clean build |
-| Full engine `Platform`/`FileBufferImpl` port, OpenGL renderer, asset loader | Not started |
+| SDL2 + OpenGL dev packages | Installed (32-bit); FFmpeg dev headers still pending |
+| SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
+| OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
+| Clean build | 82 object files |
+| Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
 
@@ -115,8 +118,9 @@ full engine.
 
 ## Step 4 — Renderer (largest single chunk)
 
-- [ ] `GfxInternal_OGL.cpp` is currently 2 lines; implement
-      `GfxInternal_OGL` against the interface declared in `GfxInternal.h`.
+- [x] Replace the 3-line `GfxInternal_OGL` stub with an SDL2/OpenGL backend
+      owning a GL context, with clear/swap/viewport and a `gfx_smoke` test.
+- [ ] Map the full engine-facing `GfxInternal` interface onto `GfxInternal_OGL`.
 - [ ] Port `GfxInternal_Dx9.cpp` (2,635 lines) function by function:
       render layers, clear flags/colors, framebuffer, mesh buffers, textures,
       `GFXEffect`, screenshot dump.
