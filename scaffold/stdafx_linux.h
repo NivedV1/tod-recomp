@@ -54,6 +54,12 @@ using LPCSTR = const char*;
 using LPUNKNOWN = void*;
 using ATOM = uint16_t;
 
+// Win32's OutputDebugString is used by the engine logging code. Forward it to
+// the engine's own debug() logger on Linux; debug() is declared later in
+// stdafx.h, so repeat the declaration here.
+void debug(char* message, ...);
+inline void OutputDebugString(const char* text) { debug(const_cast<char*>(text)); }
+
 struct IID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; };
 
 #ifndef CALLBACK

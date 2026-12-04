@@ -43,14 +43,16 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **89 sources** with the shallowest header
-graph: allocators, string/type containers, and simple asset/entity classes. It
-does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp` or any
+`tod_core` is an OBJECT library of **92 sources** with the shallowest header
+graph: allocators, string/type containers, simple asset/entity classes, logging
+and streamed-sound asset metadata. It does **not** include `Platform.cpp`,
+`File.cpp`, `GfxInternal*.cpp`, `SoundFile.cpp` or any
 DirectX/DirectSound/DirectInput implementation.
 
-Result: 89 object files compile on Linux with no Windows headers and no
-DirectX SDK. This is milestone M1 (partial, 89/118 neutral candidates) — a
-configurable native build target, not yet a running game.
+Result: 92 core object files (115 total with shims and smoke tests) compile on
+Linux with no Windows headers and no DirectX SDK. This is milestone M1
+(partial, 92/118 neutral candidates) — a configurable native build target, not
+yet a running game.
 
 Local source patches applied while growing the target (each is a real porting
 fix, not a workaround to keep hidden):
@@ -63,6 +65,11 @@ fix, not a workaround to keep hidden):
       are guarded.
 - `TOD1/Node.h`, `ModelAsset.h`, `GfxInternal_Dx9.h` — Windows-style
       `directxmath\include\DirectXMath.h` paths changed to forward slashes.
+
+Two untracked shims are copied by CI rather than patched into upstream files:
+`scaffold/thirdparty/ogg/config_types.h` supplies the generated header missing
+from the bundled libogg, and `stdafx_linux.h` forwards `OutputDebugString` to
+the engine's `debug()` logger.
 
 ## Classification
 

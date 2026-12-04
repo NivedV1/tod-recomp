@@ -89,4 +89,7 @@ set(TOD_CORE_SOURCES
     TOD1/Model.cpp
     TOD1/SkinnedMeshBuffer.cpp
     TOD1/TextureAsset.cpp
+    TOD1/StreamedSoundInfoAsset.cpp
+    TOD1/EditorCamera.cpp
+    TOD1/LogDump.cpp
 )

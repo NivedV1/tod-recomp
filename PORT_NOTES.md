@@ -190,3 +190,28 @@ compile of `TextureAsset.cpp` fails at that declaration. A forward declaration
 makes the pointer type available without pulling in `Camera.h`.
 `TextureAsset.cpp`, `FragmentAsset.cpp`, `Model.cpp` and
 `SkinnedMeshBuffer.cpp` compile in the Linux core target after the change.
+
+## 11. Logging, editor camera and streamed-sound metadata
+
+- Observed from the clean Linux build: `EditorCamera.cpp`, `LogDump.cpp` and
+  `StreamedSoundInfoAsset.cpp` compile once two missing declarations are
+  supplied. No REA claims are made in this batch; no decompiled function body
+  was changed.
+- Derived from compiler diagnostics:
+  - the bundled libogg 1.1.2 headers include `<ogg/config_types.h>`, which is
+    not present in `TOD_tools` and is not installed on the build host. The
+    scaffold now supplies a fixed-width `scaffold/thirdparty/ogg/config_types.h`
+    copied into `ThirdParty/ogg/`; it declares only the six `ogg_*int*_t`
+    typedefs used by the bundled headers.
+  - `LogDump.cpp` calls Win32 `OutputDebugString`; the Linux shim forwards it
+    to the engine's `debug()` logger.
+- Blocker: `SoundFile.cpp` was classified as a neutral candidate, but its
+  header closure (`StreamedWAV.h` → `StreamedSoundBuffer.h` →
+  `DieselPowerSound.h`) requires DirectSound types (`LPDIRECTSOUNDBUFFER`,
+  `IDirectSound`, `DSBUFFERDESC`, `DSSCL_*`) and `SoundFile.cpp` itself uses
+  `WaitForSingleObject`/`ReleaseSemaphore`. It is excluded from `tod_core` and
+  deferred to the game-facing audio work in step 6.
+- Attempted and rejected: classifying sources by their transitive local
+  header closure. Common headers pull in D3D9 types and reclassify 104 of 155
+  sources, including 73 that already compile natively; the change was reverted
+  rather than corrupting the measured denominator.

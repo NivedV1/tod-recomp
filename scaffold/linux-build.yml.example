@@ -34,6 +34,8 @@ jobs:
           cp scaffold/CMakeLists.txt TOD_tools/CMakeLists.txt
           cp scaffold/cmake/linux_core_sources.cmake TOD_tools/cmake/linux_core_sources.cmake
           cp scaffold/stdafx_linux.h TOD_tools/TOD1/stdafx_linux.h
+          mkdir -p TOD_tools/ThirdParty/ogg
+          cp scaffold/thirdparty/ogg/config_types.h TOD_tools/ThirdParty/ogg/config_types.h
           cp scaffold/sal.h TOD_tools/TOD1/sal.h
           cp scaffold/windef.h TOD_tools/TOD1/windef.h
           mkdir -p TOD_tools/platform/linux
@@ -64,7 +66,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 112
+          test "$count" -ge 115
 
       - name: Smoke test the native platform layer
         run: |
