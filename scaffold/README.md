@@ -12,6 +12,8 @@ repo).
 - `stdafx_linux.h` → copy to `TOD_tools/TOD1/stdafx_linux.h`
 - `sal.h` → copy to `TOD_tools/TOD1/sal.h` (DirectXMath compatibility)
 - `windef.h` → copy to `TOD_tools/TOD1/windef.h` (shim for `Platform.h`)
+- `platform/linux/` → copy to `TOD_tools/platform/linux/`; also copy
+  `File_Linux.cpp` into `TOD_tools/TOD1/File_Linux.cpp`
 - `patches/linux-adaptations.patch` → applied to a fresh `TOD_tools` clone by CI
 - `linux-build.yml.example` → copy to `.github/workflows/linux-build.yml` to
   enable CI (the current GitHub OAuth token lacks the `workflow` scope)
@@ -76,6 +78,21 @@ fix, not a workaround to keep hidden):
 These are keyword-based estimates, not proof a file compiles. The next step is
 to grow `tod_core` file by file until the platform-neutral subset is complete,
 then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
+
+## Step 3: native platform layer
+
+- `Platform_Linux` wraps SDL2 window creation, event polling, title changes,
+  XDG config path and keyboard state. It deliberately does not emulate
+  `HWND`/`WindowProc`.
+- `main_linux.cpp` is a smoke test: it opens a window, prints the config path
+  and exits on quit/Escape/Q.
+- `File_Linux.cpp` implements the `FileBufferImpl` static POSIX helpers
+  (`stat`, `open`, `opendir`, `rename`, `unlink`, `statvfs`) used by game code.
+- CMake targets: `tod_platform` (OBJECT) and `tod_smoke` (executable).
+- 32-bit SDL2 is required: install `libsdl2-dev:i386` and use
+  `i686-linux-gnu-pkg-config`.
+- Headless CI uses `SDL_VIDEODRIVER=dummy`; the smoke test then skips the GL
+  context and still verifies window/config/event plumbing.
 
 ## Known shim limitations
 

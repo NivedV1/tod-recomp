@@ -11,7 +11,7 @@ DRM-circumvention material are stored here.**
 | --- | --- | --- |
 | M0 — tooling + source/binary mapping | **Complete** | `SOURCE_BINARY_MAP.md`, `REA_TOD_unpacked_evidence.json` (local only) |
 | M1 — CMake + neutral subset builds | **In progress** | 73 of 118 candidate sources compile to object files |
-| M2 — SDL2 window, POSIX filesystem, config | Not started | — |
+| M2 — SDL2 window, POSIX filesystem, config | In progress | `Platform_Linux`, `File_Linux.cpp`, `tod_smoke` |
 | M3 — OpenGL renderer | Not started | — |
 | M4 — audio/input/video | Not started | — |
 | M5 — native asset loading | Not started | — |
@@ -27,9 +27,12 @@ Highlights:
   `Platform::QuitGame` was validated line-by-line against REA pseudocode.
 - A 32-bit CMake target (`tod_core`) builds 73 sources (allocators, type
   containers, simple assets/entities) on Linux with no Windows headers or
-  DirectX SDK. A GitHub Actions workflow is included as
-  `scaffold/linux-build.yml.example`; copy it to `.github/workflows/` to enable
-  CI (requires a token with the `workflow` scope).
+  DirectX SDK. GitHub Actions CI is active at
+  `.github/workflows/linux-build.yml`; it builds the native targets and runs a
+  headless SDL2 smoke test.
+- Step 3 is underway: `Platform_Linux` (SDL2 window/events/XDG config),
+  `File_Linux.cpp` (POSIX `FileBufferImpl` helpers) and a working
+  `tod_smoke` executable.
 - All 152 `.cpp` files were grouped by API usage: 118 neutral candidates,
   27 D3D9, 5 Win32, 2 input/sound.
 
@@ -47,7 +50,7 @@ Highlights:
 | `tools/extract_annotations.py` | Extract address annotations from `TOD_tools` |
 | `tools/map_sources.py` | Join annotations with REA procedure inventory |
 | `tools/classify_sources.py` | Classify sources into Linux-porting buckets |
-| `scaffold/` | CMake, `stdafx_linux.h`, `sal.h` — first native build scaffold |
+| `scaffold/` | CMake, `stdafx_linux.h`, `sal.h`, `windef.h`, platform layer and patches |
 
 ## How the port is being done
 
@@ -95,5 +98,6 @@ source, and is treated as untrusted data.
 
 1. Grow `tod_core` from 73 to the full 118-file neutral subset.
 2. Add GitHub Actions CI for the native build.
-3. Implement `tod_platform` (SDL2 window/events + POSIX `File`).
+3. Finish `tod_platform`: map the original `Platform` class methods onto
+   `Platform_Linux` and complete `FileBufferImpl` buffered I/O.
 4. Implement `GfxInternal_OGL` against the validated function map.

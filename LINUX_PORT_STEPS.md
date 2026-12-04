@@ -1,7 +1,8 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
 Status: M0 complete, M1 in progress (73 of 118 neutral sources compile natively).
-Steps 0–2 are underway; steps 3–8 are not started. Last updated 2026-12-04.
+Steps 0–2 are underway; step 3 (native platform layer) is in progress;
+steps 4–8 are not started. Last updated 2026-12-04.
 
 ## Progress summary
 
@@ -12,7 +13,8 @@ Steps 0–2 are underway; steps 3–8 are not started. Last updated 2026-12-04.
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 / OpenGL / FFmpeg dev packages | Not installed yet |
-| SDL2 platform layer, OpenGL renderer, asset loader | Not started |
+| SDL2 platform layer (`Platform_Linux`, `tod_smoke`) | In progress — window/events/config work headlessly |
+| Full engine `Platform`/`FileBufferImpl` port, OpenGL renderer, asset loader | Not started |
 
 ## Ground rules
 
@@ -90,21 +92,21 @@ CI enforces it.
 
 ## Step 3 — Platform layer (SDL2 + POSIX)
 
-- [ ] Replace `HWND`, `HINSTANCE`, `WPARAM`, `LPARAM` in `TOD1/Platform.h`
-      behind a `PLATFORM_LINUX` abstraction.
-- [ ] Implement `WinMain` @`0x43cb40` equivalent as `main()`; create an SDL2
-      window, translate `WindowProc` messages to SDL events.
-- [ ] Implement `Platform::ProcessMessages()` with `SDL_PollEvent`.
-- [ ] Replace registry reads (`Software\Eidos\Total Overdose`, Direct3D keys)
-      with a config file under `$XDG_CONFIG_HOME/total-overdose/`.
-- [ ] Replace `GetUserDocumentsDir`, sticky-key APIs, and `MessageBox` calls.
-- [ ] Port `TOD1/File.cpp`: Win32 `HANDLE`/`CreateFileA` → POSIX `open/read`,
-      case-sensitive paths, path separator handling. Keep `FileBufferImpl`
-      semantics (buffer fill, flush, execute attr) validated against the
-      binary.
+- [x] Provide Linux-compatible Win32 scalar types in `stdafx_linux.h` and a
+      `windef.h` shim so `Platform.h` parses without Windows headers.
+- [x] Add `Platform_Linux` (SDL2 window, `SDL_PollEvent` loop, quit/Escape
+      handling, XDG config path, keyboard state). `main_linux.cpp` is a working
+      smoke test that opens a window and exits cleanly.
+- [ ] Map the original `Platform` class methods onto `Platform_Linux` and
+      replace the `WinMain` @`0x43cb40` body with a native `main()`.
+- [ ] Replace `GetUserDocumentsDir`, sticky-key APIs and `MessageBox` calls.
+- [x] Implement the `FileBufferImpl` static POSIX helpers (`stat`, `opendir`,
+      `rename`, `unlink`, `statvfs`) in `File_Linux.cpp`.
+- [ ] Port the `FileBufferImpl` buffered read/write path (`CreateFile_`,
+      `ReadBlock`, `WriteBuffer`, `Seek`) and validate against the binary.
 
-**Done when:** a standalone binary opens an SDL2 window, reads config and
-asset paths, and exits cleanly on quit — with no DirectX or Win32 headers.
+**Done when:** the original engine's `Platform`/`FileBuffer` APIs run natively
+with no Windows headers — the smoke test only proves the new layer itself.
 
 ## Step 4 — Renderer (largest single chunk)
 

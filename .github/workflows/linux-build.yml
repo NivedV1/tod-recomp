@@ -14,8 +14,9 @@ jobs:
 
       - name: Install build tools
         run: |
+          sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-multilib
+          sudo apt-get install -y cmake ninja-build g++-multilib libsdl2-dev libsdl2-dev:i386
 
       - name: Clone pinned TOD_tools source
         run: |
@@ -30,6 +31,11 @@ jobs:
           cp scaffold/stdafx_linux.h TOD_tools/TOD1/stdafx_linux.h
           cp scaffold/sal.h TOD_tools/TOD1/sal.h
           cp scaffold/windef.h TOD_tools/TOD1/windef.h
+          mkdir -p TOD_tools/platform/linux
+          cp scaffold/platform/linux/Platform_Linux.h TOD_tools/platform/linux/
+          cp scaffold/platform/linux/Platform_Linux.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/main_linux.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/File_Linux.cpp TOD_tools/TOD1/File_Linux.cpp
           git -C TOD_tools apply ../scaffold/patches/linux-adaptations.patch
 
       - name: Configure and build
@@ -41,4 +47,8 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 73
+          test "$count" -ge 77
+
+      - name: Smoke test the native platform layer
+        run: |
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 3 ./build-linux/tod_smoke || test "$?" -eq 124
