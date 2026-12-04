@@ -1,0 +1,3256 @@
+{
+  "root": "../TOD_tools/TOD1",
+  "cpp_files": 152,
+  "groups": {
+    "neutral_candidate": 118,
+    "d3d9": 27,
+    "win32": 5,
+    "dinput_dsound": 2
+  },
+  "sources": [
+    {
+      "file": "AllocatorBase.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 173
+    },
+    {
+      "file": "AnimLayer.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 958
+    },
+    {
+      "file": "AnimSlot.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 279
+    },
+    {
+      "file": "AnimationAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 189
+    },
+    {
+      "file": "AssetManager.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 1434
+    },
+    {
+      "file": "AuxQuadTree.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 222
+    },
+    {
+      "file": "BaseAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 348
+    },
+    {
+      "file": "BestFitAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 611
+    },
+    {
+      "file": "Bone.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 54
+    },
+    {
+      "file": "BuiltinType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 911
+    },
+    {
+      "file": "Bullet.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 160
+    },
+    {
+      "file": "Camera.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 9,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 269
+    },
+    {
+      "file": "Character.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 865
+    },
+    {
+      "file": "CharacterPlaceholder.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 731
+    },
+    {
+      "file": "Cloth.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 289
+    },
+    {
+      "file": "CollisionBox.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 99
+    },
+    {
+      "file": "CollisionList.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 3,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 66
+    },
+    {
+      "file": "CollisionProbe.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 440
+    },
+    {
+      "file": "CollisionSphere.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 78
+    },
+    {
+      "file": "ColorType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 33
+    },
+    {
+      "file": "Control.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 342
+    },
+    {
+      "file": "ControlSetup.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 411
+    },
+    {
+      "file": "CutsceneAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 38
+    },
+    {
+      "file": "CutscenePlayer.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 280
+    },
+    {
+      "file": "DataType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 557
+    },
+    {
+      "file": "DecalManager.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 122
+    },
+    {
+      "file": "Defragmentator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 283
+    },
+    {
+      "file": "DictType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 85
+    },
+    {
+      "file": "DieselPowerSound.cpp",
+      "group": "win32",
+      "hits": {
+        "win32": 1,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 205
+    },
+    {
+      "file": "DumpTable.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 140
+    },
+    {
+      "file": "DynamicSurroundGeometry.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 302
+    },
+    {
+      "file": "EditorCamera.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 65
+    },
+    {
+      "file": "Entity.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 307
+    },
+    {
+      "file": "EntityType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 337
+    },
+    {
+      "file": "File.cpp",
+      "group": "win32",
+      "hits": {
+        "win32": 2,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 1925
+    },
+    {
+      "file": "FirstFitSubAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 438
+    },
+    {
+      "file": "Fog.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 102
+    },
+    {
+      "file": "Folder.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 357
+    },
+    {
+      "file": "Font.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 177
+    },
+    {
+      "file": "FontAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 37
+    },
+    {
+      "file": "Fragment.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 37
+    },
+    {
+      "file": "FragmentAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 274
+    },
+    {
+      "file": "FrameBasedSubAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 189
+    },
+    {
+      "file": "FrameBuffer.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 7,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 1768
+    },
+    {
+      "file": "GEKeyFrame.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 154
+    },
+    {
+      "file": "GFXEffect.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 190
+    },
+    {
+      "file": "GeometryEffect.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 286
+    },
+    {
+      "file": "GfxInternal.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 7,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 464
+    },
+    {
+      "file": "GfxInternal_Dx9.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 9,
+        "d3d9": 456,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 2636
+    },
+    {
+      "file": "GfxInternal_OGL.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 3
+    },
+    {
+      "file": "GoodiePlaceHolder.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 141
+    },
+    {
+      "file": "Group.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 23
+    },
+    {
+      "file": "GuideBox.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 74
+    },
+    {
+      "file": "HavocPlaceHolder.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 183
+    },
+    {
+      "file": "IndexBuffer.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 14,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 152
+    },
+    {
+      "file": "InputGameController.cpp",
+      "group": "dinput_dsound",
+      "hits": {
+        "win32": 4,
+        "d3d9": 0,
+        "dinput_dsound": 2,
+        "opengl": 0
+      },
+      "lines": 656
+    },
+    {
+      "file": "InputKeyboard.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 168
+    },
+    {
+      "file": "InputMouse.cpp",
+      "group": "win32",
+      "hits": {
+        "win32": 1,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 264
+    },
+    {
+      "file": "IntegerType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 211
+    },
+    {
+      "file": "KapowEngineClass.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 3,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 1426
+    },
+    {
+      "file": "LensFlare.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 232
+    },
+    {
+      "file": "LensFlareManager.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 106
+    },
+    {
+      "file": "Light.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 2,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 397
+    },
+    {
+      "file": "ListType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 100
+    },
+    {
+      "file": "LoadScreenInfo.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 116
+    },
+    {
+      "file": "LoadScreenNode.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 90
+    },
+    {
+      "file": "LogDump.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 86
+    },
+    {
+      "file": "MemoryCard.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 234
+    },
+    {
+      "file": "MemoryCards.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 486
+    },
+    {
+      "file": "MemoryManager.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 259
+    },
+    {
+      "file": "Mesh.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 109
+    },
+    {
+      "file": "MeshBuffer.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 94
+    },
+    {
+      "file": "MeshBuffer_Dx9.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 69,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 131
+    },
+    {
+      "file": "MeshColorAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 33
+    },
+    {
+      "file": "MockupBox.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 374
+    },
+    {
+      "file": "Model.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 438
+    },
+    {
+      "file": "ModelAsset.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 177
+    },
+    {
+      "file": "MotionAnimSlot.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 380
+    },
+    {
+      "file": "MotionLayer.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 135
+    },
+    {
+      "file": "MovieAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 33
+    },
+    {
+      "file": "MoviePlayer.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 3,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 416
+    },
+    {
+      "file": "MutableTextureBuffer.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 177
+    },
+    {
+      "file": "Navigator.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 6,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 670
+    },
+    {
+      "file": "Node.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 29,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 2533
+    },
+    {
+      "file": "NodeLogical.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 16
+    },
+    {
+      "file": "NodeSpatial.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 47
+    },
+    {
+      "file": "NothingType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 11
+    },
+    {
+      "file": "NumberType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 231
+    },
+    {
+      "file": "OverdoseVehicle.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 610
+    },
+    {
+      "file": "Particle.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 38
+    },
+    {
+      "file": "ParticleSystem.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 2,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 572
+    },
+    {
+      "file": "PhysSystem.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 88
+    },
+    {
+      "file": "Placeholder.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 126
+    },
+    {
+      "file": "Platform.cpp",
+      "group": "win32",
+      "hits": {
+        "win32": 38,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 836
+    },
+    {
+      "file": "PoolSubAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 140
+    },
+    {
+      "file": "Probes.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 34
+    },
+    {
+      "file": "ProfilerInput.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 239
+    },
+    {
+      "file": "Progress.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 237
+    },
+    {
+      "file": "QuadTree.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 175
+    },
+    {
+      "file": "QuaternionType.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 9,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 508
+    },
+    {
+      "file": "Random.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 75
+    },
+    {
+      "file": "RealtimeFolder.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 18
+    },
+    {
+      "file": "RenderList.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 6,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 258
+    },
+    {
+      "file": "RigidBody.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 232
+    },
+    {
+      "file": "SavePoint.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 188
+    },
+    {
+      "file": "Scene.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 1314
+    },
+    {
+      "file": "SceneSaveLoad.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 378
+    },
+    {
+      "file": "Scratchpad.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 18
+    },
+    {
+      "file": "ScriptDatabase.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 2480
+    },
+    {
+      "file": "ScriptThread.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 578
+    },
+    {
+      "file": "SequentialSubAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 141
+    },
+    {
+      "file": "Shadow.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 205
+    },
+    {
+      "file": "SignPost.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 45
+    },
+    {
+      "file": "SingletonSubAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 98
+    },
+    {
+      "file": "SkinnedMeshBuffer.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 26
+    },
+    {
+      "file": "SkyBox.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 83
+    },
+    {
+      "file": "SoundAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 164
+    },
+    {
+      "file": "SoundEmitter.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 369
+    },
+    {
+      "file": "SoundFile.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 111
+    },
+    {
+      "file": "SoundSlot.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 928
+    },
+    {
+      "file": "Sprite.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 4,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 693
+    },
+    {
+      "file": "StackBasedSubAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 145
+    },
+    {
+      "file": "StaticLighting.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 266
+    },
+    {
+      "file": "StreamedSoundBuffer.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 3,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 665
+    },
+    {
+      "file": "StreamedSoundBuffers.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 5,
+        "d3d9": 2,
+        "dinput_dsound": 2,
+        "opengl": 0
+      },
+      "lines": 603
+    },
+    {
+      "file": "StreamedSoundInfoAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 38
+    },
+    {
+      "file": "StreamedWAV.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 407
+    },
+    {
+      "file": "StretchModel.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 43
+    },
+    {
+      "file": "StringType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 43
+    },
+    {
+      "file": "StringsPool.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 191
+    },
+    {
+      "file": "StructType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 42
+    },
+    {
+      "file": "Surface.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 199
+    },
+    {
+      "file": "SurroundGeometry.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 245
+    },
+    {
+      "file": "SystemSubAllocator.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 144
+    },
+    {
+      "file": "TextAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 149
+    },
+    {
+      "file": "TextBox.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 2,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 775
+    },
+    {
+      "file": "TextSlot.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 140
+    },
+    {
+      "file": "Texture.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 34,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 293
+    },
+    {
+      "file": "TextureAsset.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 91
+    },
+    {
+      "file": "Timer.cpp",
+      "group": "win32",
+      "hits": {
+        "win32": 2,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 77
+    },
+    {
+      "file": "Track.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 182
+    },
+    {
+      "file": "TrackPoint.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 36
+    },
+    {
+      "file": "TransactionBuffer.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 41
+    },
+    {
+      "file": "TruthType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 131
+    },
+    {
+      "file": "VectorType.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 366
+    },
+    {
+      "file": "VertexBuffer.cpp",
+      "group": "d3d9",
+      "hits": {
+        "win32": 0,
+        "d3d9": 42,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 153
+    },
+    {
+      "file": "VirtualHud.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 115
+    },
+    {
+      "file": "WayPoint.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 22
+    },
+    {
+      "file": "WeaponPlaceHolder.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 163
+    },
+    {
+      "file": "Wind.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 117
+    },
+    {
+      "file": "ZipArch.cpp",
+      "group": "neutral_candidate",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 39
+    },
+    {
+      "file": "main.cpp",
+      "group": "dinput_dsound",
+      "hits": {
+        "win32": 3,
+        "d3d9": 0,
+        "dinput_dsound": 3,
+        "opengl": 0
+      },
+      "lines": 150
+    }
+  ],
+  "headers": [
+    {
+      "file": "AllocatorBase.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 93
+    },
+    {
+      "file": "AnimLayer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 235
+    },
+    {
+      "file": "AnimSlot.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 93
+    },
+    {
+      "file": "AnimationAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 94
+    },
+    {
+      "file": "AssetManager.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 247
+    },
+    {
+      "file": "AuxQuadTree.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 78
+    },
+    {
+      "file": "BaseAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 226
+    },
+    {
+      "file": "BestFitAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 69
+    },
+    {
+      "file": "BinkWrapper.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 299
+    },
+    {
+      "file": "Bone.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 36
+    },
+    {
+      "file": "BuiltinType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 225
+    },
+    {
+      "file": "Bullet.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 93
+    },
+    {
+      "file": "Camera.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 61
+    },
+    {
+      "file": "Character.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 304
+    },
+    {
+      "file": "CharacterPlaceholder.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 331
+    },
+    {
+      "file": "Cloth.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 93
+    },
+    {
+      "file": "CollisionBox.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 65
+    },
+    {
+      "file": "CollisionList.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 34
+    },
+    {
+      "file": "CollisionProbe.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 125
+    },
+    {
+      "file": "CollisionSphere.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 42
+    },
+    {
+      "file": "ColorType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 24
+    },
+    {
+      "file": "Control.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 70
+    },
+    {
+      "file": "ControlSetup.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 96
+    },
+    {
+      "file": "CutsceneAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 51
+    },
+    {
+      "file": "CutscenePlayer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 157
+    },
+    {
+      "file": "DataType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 133
+    },
+    {
+      "file": "DecalManager.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 76
+    },
+    {
+      "file": "Defragmentator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 85
+    },
+    {
+      "file": "DictType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 36
+    },
+    {
+      "file": "DieselPowerSound.h",
+      "hits": {
+        "win32": 2,
+        "d3d9": 0,
+        "dinput_dsound": 1,
+        "opengl": 0
+      },
+      "lines": 163
+    },
+    {
+      "file": "DumpTable.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 86
+    },
+    {
+      "file": "DynamicSurroundGeometry.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 149
+    },
+    {
+      "file": "EditorCamera.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 46
+    },
+    {
+      "file": "Entity.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 76
+    },
+    {
+      "file": "EntityType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 115
+    },
+    {
+      "file": "File.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 279
+    },
+    {
+      "file": "FirstFitSubAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 52
+    },
+    {
+      "file": "Fog.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 76
+    },
+    {
+      "file": "Folder.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 67
+    },
+    {
+      "file": "Font.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 94
+    },
+    {
+      "file": "FontAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 34
+    },
+    {
+      "file": "Fragment.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 28
+    },
+    {
+      "file": "FragmentAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 75
+    },
+    {
+      "file": "FrameBasedSubAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 39
+    },
+    {
+      "file": "FrameBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 3,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 187
+    },
+    {
+      "file": "GEKeyFrame.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 83
+    },
+    {
+      "file": "GFXEffect.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 78
+    },
+    {
+      "file": "GeometryEffect.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 171
+    },
+    {
+      "file": "GfxInternal.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 5,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 129
+    },
+    {
+      "file": "GfxInternal_Dx9.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 42,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 475
+    },
+    {
+      "file": "GfxInternal_OGL.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 1
+      },
+      "lines": 31
+    },
+    {
+      "file": "Globals.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 135
+    },
+    {
+      "file": "GoodiePlaceHolder.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 72
+    },
+    {
+      "file": "Group.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 19
+    },
+    {
+      "file": "GuideBox.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 47
+    },
+    {
+      "file": "HavocPlaceHolder.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 117
+    },
+    {
+      "file": "IndexBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 3,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 54
+    },
+    {
+      "file": "InputGameController.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 3,
+        "opengl": 0
+      },
+      "lines": 91
+    },
+    {
+      "file": "InputKeyboard.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 2,
+        "opengl": 0
+      },
+      "lines": 48
+    },
+    {
+      "file": "InputMouse.h",
+      "hits": {
+        "win32": 1,
+        "d3d9": 0,
+        "dinput_dsound": 2,
+        "opengl": 0
+      },
+      "lines": 71
+    },
+    {
+      "file": "IntegerType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 29
+    },
+    {
+      "file": "KapowEngineClass.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 186
+    },
+    {
+      "file": "LensFlare.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 64
+    },
+    {
+      "file": "LensFlareManager.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 52
+    },
+    {
+      "file": "Light.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 166
+    },
+    {
+      "file": "ListType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 29
+    },
+    {
+      "file": "LoadScreenInfo.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 30
+    },
+    {
+      "file": "LoadScreenNode.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 37
+    },
+    {
+      "file": "LogDump.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 20
+    },
+    {
+      "file": "Math.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 39
+    },
+    {
+      "file": "MemoryCard.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 58
+    },
+    {
+      "file": "MemoryCards.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 92
+    },
+    {
+      "file": "MemoryManager.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 42
+    },
+    {
+      "file": "Mesh.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 91
+    },
+    {
+      "file": "MeshBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 39
+    },
+    {
+      "file": "MeshBuffer_Dx9.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 77
+    },
+    {
+      "file": "MeshColorAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 28
+    },
+    {
+      "file": "MockupBox.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 107
+    },
+    {
+      "file": "Model.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 173
+    },
+    {
+      "file": "ModelAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 85
+    },
+    {
+      "file": "MotionAnimSlot.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 247
+    },
+    {
+      "file": "MotionLayer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 49
+    },
+    {
+      "file": "MovieAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 29
+    },
+    {
+      "file": "MoviePlayer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 138
+    },
+    {
+      "file": "MutableTextureBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 27
+    },
+    {
+      "file": "Navigator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 112
+    },
+    {
+      "file": "Node.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 6,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 353
+    },
+    {
+      "file": "NodeLogical.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 18
+    },
+    {
+      "file": "NodeSpatial.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 22
+    },
+    {
+      "file": "NothingType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 20
+    },
+    {
+      "file": "NumberType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 30
+    },
+    {
+      "file": "OverdoseVehicle.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 172
+    },
+    {
+      "file": "Particle.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 57
+    },
+    {
+      "file": "ParticleSystem.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 202
+    },
+    {
+      "file": "PhysSystem.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 64
+    },
+    {
+      "file": "Placeholder.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 46
+    },
+    {
+      "file": "Platform.h",
+      "hits": {
+        "win32": 12,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 117
+    },
+    {
+      "file": "PoolSubAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 33
+    },
+    {
+      "file": "Probes.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 52
+    },
+    {
+      "file": "ProfilerInput.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 110
+    },
+    {
+      "file": "Progress.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 92
+    },
+    {
+      "file": "QuadTree.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 107
+    },
+    {
+      "file": "QuaternionType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 30
+    },
+    {
+      "file": "Random.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 19
+    },
+    {
+      "file": "RealtimeFolder.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 26
+    },
+    {
+      "file": "RenderList.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 3,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 226
+    },
+    {
+      "file": "RigidBody.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 123
+    },
+    {
+      "file": "SavePoint.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 73
+    },
+    {
+      "file": "Scene.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 260
+    },
+    {
+      "file": "SceneSaveLoad.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 94
+    },
+    {
+      "file": "Scratchpad.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 28
+    },
+    {
+      "file": "ScriptDatabase.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 292
+    },
+    {
+      "file": "ScriptThread.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 165
+    },
+    {
+      "file": "SequentialSubAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 37
+    },
+    {
+      "file": "Shadow.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 92
+    },
+    {
+      "file": "SignPost.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 34
+    },
+    {
+      "file": "SingletonSubAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 28
+    },
+    {
+      "file": "SkinnedMeshBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 67
+    },
+    {
+      "file": "SkyBox.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 43
+    },
+    {
+      "file": "SoundAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 52
+    },
+    {
+      "file": "SoundEmitter.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 141
+    },
+    {
+      "file": "SoundFile.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 43
+    },
+    {
+      "file": "SoundSlot.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 190
+    },
+    {
+      "file": "Sprite.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 214
+    },
+    {
+      "file": "StackBasedSubAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 39
+    },
+    {
+      "file": "StaticLighting.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 154
+    },
+    {
+      "file": "StreamedSoundBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 2,
+        "opengl": 0
+      },
+      "lines": 185
+    },
+    {
+      "file": "StreamedSoundBuffers.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 5,
+        "opengl": 0
+      },
+      "lines": 160
+    },
+    {
+      "file": "StreamedSoundInfoAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 26
+    },
+    {
+      "file": "StreamedWAV.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 99
+    },
+    {
+      "file": "StretchModel.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 22
+    },
+    {
+      "file": "StringType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 25
+    },
+    {
+      "file": "StringsPool.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 147
+    },
+    {
+      "file": "StructType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 43
+    },
+    {
+      "file": "Surface.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 45
+    },
+    {
+      "file": "SurroundGeometry.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 91
+    },
+    {
+      "file": "SystemSubAllocator.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 30
+    },
+    {
+      "file": "TextAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 50
+    },
+    {
+      "file": "TextBox.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 150
+    },
+    {
+      "file": "TextSlot.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 42
+    },
+    {
+      "file": "Texture.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 5,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 54
+    },
+    {
+      "file": "TextureAsset.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 65
+    },
+    {
+      "file": "Timer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 24
+    },
+    {
+      "file": "Track.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 139
+    },
+    {
+      "file": "TrackPoint.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 28
+    },
+    {
+      "file": "TransactionBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 49
+    },
+    {
+      "file": "TruthType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 28
+    },
+    {
+      "file": "Types.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 266
+    },
+    {
+      "file": "VectorType.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 30
+    },
+    {
+      "file": "VertexBuffer.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 1,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 66
+    },
+    {
+      "file": "VirtualHud.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 51
+    },
+    {
+      "file": "WayPoint.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 20
+    },
+    {
+      "file": "WeaponPlaceHolder.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 86
+    },
+    {
+      "file": "Wind.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 50
+    },
+    {
+      "file": "ZipArch.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 29
+    },
+    {
+      "file": "resource.h",
+      "hits": {
+        "win32": 0,
+        "d3d9": 0,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 18
+    },
+    {
+      "file": "stdafx.h",
+      "hits": {
+        "win32": 2,
+        "d3d9": 2,
+        "dinput_dsound": 0,
+        "opengl": 0
+      },
+      "lines": 168
+    }
+  ]
+}

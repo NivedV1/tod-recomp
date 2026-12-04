@@ -1,6 +1,7 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: research phase. Last updated 2026-12-04.
+Status: step 2 started — a 32-bit `tod_core` target compiles 10 sources natively.
+Last updated 2026-12-04.
 
 ## Ground rules
 
