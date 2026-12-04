@@ -197,10 +197,13 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 - `Texture_OGL::UpdateRGBA` uploads decoded frames; `MoviePlayer_Linux` ties
   `Video_Linux` to the texture, and `movie_smoke` renders the decoded clip on
   an offscreen GL context.
+- `tod_native --intro` plays the initial 112-second cutscene and its Ogg
+  soundtrack directly from `videos00.naz` and `sounds.naz`; press Escape to
+  stop it early. Run from the game directory or pass `--game-dir`.
 - CMake targets `tod_video` (OBJECT), `video_smoke` and `movie_smoke`, linked
   against SDL2, GL, `libavcodec`, `libavformat`, `libavutil` and `libswscale`.
 - `binkw32.dll` imports in the game's `MoviePlayer` still need replacing;
-  no game videos have been extracted or committed.
+  the standalone intro path is a Linux adapter and does not fix scene loading.
 
 ## Step 8: native entry point
 
@@ -213,6 +216,9 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   `videos01.naz`. Run it from the game directory, from the parent of the
   disc layout, or with `--game-dir "/path/to/game files"`. With an explicit
   directory, archive lookup uses that directory.
+- Run `tod_native --game-dir "/path/to/game files" --intro` to open the
+  initial cutscene in a 640x360 SDL/OpenGL window with its soundtrack. This
+  standalone playback bypasses the currently failing engine scene loader.
 - Add `--check-asset "path/inside/archive"` to run the same mount sequence,
   open the named file through `FileBuffer`, and check that its first byte
   can be read when it has data. It reports the source and size and exits

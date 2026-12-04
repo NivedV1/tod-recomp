@@ -218,8 +218,12 @@ no Windows audio/input DLLs.
       `sws_scale`, with `video_smoke` verifying a generated test clip.
 - [x] Add `Texture_OGL::UpdateRGBA` and `MoviePlayer_Linux`, which uploads
       decoded frames into an OpenGL texture; `movie_smoke` renders a clip.
+- [x] Add `tod_native --intro` to play the initial 112-second Bink cutscene
+      and Ogg soundtrack straight from the mounted game archives; Escape stops
+      playback. The local run opened the 640x360, 30 fps clip with audio.
 - [ ] Wire the native adapter into the game's `MoviePlayer` class.
-- [ ] Test with one `.naz` video (e.g. `videos00.naz`) extracted locally.
+- [ ] Route normal game startup through the intro adapter and remove the
+      engine's Bink imports.
 
 **Done when:** an FMV plays in the native build at correct frame rate.
 

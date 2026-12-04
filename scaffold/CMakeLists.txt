@@ -113,16 +113,30 @@ add_executable(tod_native
     platform/linux/main_native.cpp
     platform/linux/Debug_Linux.cpp
     TOD1/GfxInternal_OGL.cpp
+    gfx/Texture_OGL.cpp
+    gfx/MeshBuffer_OGL.cpp
+    video/Intro_Linux.cpp
+    video/MoviePlayer_Linux.cpp
+    audio/AudioStream_Linux.cpp
 )
 target_include_directories(tod_native PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/audio
+    ${CMAKE_CURRENT_SOURCE_DIR}/gfx
+    ${CMAKE_CURRENT_SOURCE_DIR}/video
     ${SDL2_INCLUDE_DIRS}
     ${GL_INCLUDE_DIRS}
+    ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS}
+    ${SWSCALE_INCLUDE_DIRS} ${SWR_INCLUDE_DIRS}
 )
-target_compile_options(tod_native PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
-target_link_directories(tod_native PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS})
+target_compile_options(tod_native PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER}
+    ${AVCODEC_CFLAGS_OTHER} ${AVFORMAT_CFLAGS_OTHER} ${AVUTIL_CFLAGS_OTHER}
+    ${SWSCALE_CFLAGS_OTHER} ${SWR_CFLAGS_OTHER})
+target_link_directories(tod_native PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS}
+    ${AVCODEC_LIBRARY_DIRS} ${AVFORMAT_LIBRARY_DIRS} ${AVUTIL_LIBRARY_DIRS}
+    ${SWSCALE_LIBRARY_DIRS} ${SWR_LIBRARY_DIRS})
 target_link_libraries(tod_native PRIVATE
     $<TARGET_OBJECTS:tod_core>
     $<TARGET_OBJECTS:tod_engine_init>
@@ -130,11 +144,15 @@ target_link_libraries(tod_native PRIVATE
     $<TARGET_OBJECTS:tod_engine_renderer>
     $<TARGET_OBJECTS:tod_input>
     $<TARGET_OBJECTS:tod_platform>
+    $<TARGET_OBJECTS:tod_video>
+    $<TARGET_OBJECTS:tod_audio>
     tod_timer
     PkgConfig::ZLIB
     ${VORBISFILE_LIBRARY}
     ${SDL2_LIBRARIES}
     ${GL_LIBRARIES}
+    ${AVCODEC_LIBRARIES} ${AVFORMAT_LIBRARIES} ${AVUTIL_LIBRARIES}
+    ${SWSCALE_LIBRARIES} ${SWR_LIBRARIES}
 )
 
 add_executable(tod_smoke platform/linux/main_linux.cpp platform/linux/Platform_Linux.cpp)

@@ -12,9 +12,20 @@ namespace
 {
     constexpr int kOutputRate = 44100;
 
-    bool DecodeAudioFile(const char* path, std::vector<uint8_t>& output)
+    bool DecodeAudioFile(const char* path, AVIOContext* input, std::vector<uint8_t>& output)
     {
         AVFormatContext* format = nullptr;
+        output.clear();
+        if (input)
+        {
+            format = avformat_alloc_context();
+            if (!format)
+                return false;
+            format->pb = input;
+            format->flags |= AVFMT_FLAG_CUSTOM_IO;
+        }
+        else if (!path)
+            return false;
         if (avformat_open_input(&format, path, nullptr, nullptr) < 0)
             return false;
         if (avformat_find_stream_info(format, nullptr) < 0)
@@ -66,8 +77,7 @@ namespace
 
         AVFrame* frame = av_frame_alloc();
         AVPacket* packet = av_packet_alloc();
-        output.clear();
-        bool ok = true;
+        const bool ok = frame && packet;
 
         auto appendConverted = [&](AVFrame* source) {
             const int maximum = swr_get_out_samples(resampler, source ? source->nb_samples : 4096);
@@ -126,7 +136,13 @@ AudioStream_Linux::~AudioStream_Linux()
 bool AudioStream_Linux::Open(const char* path)
 {
     Stop();
-    return DecodeAudioFile(path, m_PCM);
+    return DecodeAudioFile(path, nullptr, m_PCM);
+}
+
+bool AudioStream_Linux::Open(AVIOContext& input)
+{
+    Stop();
+    return DecodeAudioFile(nullptr, &input, m_PCM);
 }
 
 bool AudioStream_Linux::Play(bool loop)

@@ -5,6 +5,7 @@
 #include <vector>
 
 class Audio_Linux;
+struct AVIOContext;
 
 // Device-level replacement for a streamed sound buffer: decodes a game audio
 // file to 44.1 kHz stereo PCM and plays it as an Audio_Linux voice.
@@ -15,6 +16,7 @@ public:
     ~AudioStream_Linux();
 
     bool Open(const char* path);
+    bool Open(AVIOContext& input);
     bool Play(bool loop = false);
     void Stop();
     bool IsPlaying() const { return m_Voice >= 0; }

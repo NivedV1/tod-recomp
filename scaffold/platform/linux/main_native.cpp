@@ -8,9 +8,11 @@
 //   discover the game directory and mount the default archives;
 //   InitialiseGame(cmdline).
 //
+// --intro plays the opening Bink/Ogg directly from the mounted game archives.
 // --engine enables the linked initializer while startup is being validated.
 #include "Timer.h"
 #include "File.h"
+#include "Intro_Linux.h"
 #include "KapowEngineClass.h"
 #include "Platform.h"
 #include "Platform_Linux.h"
@@ -80,11 +82,17 @@ int main(int argc, char** argv)
     const char* gameDirectory = nullptr;
     const char* assetToCheck = nullptr;
     bool runEngine = false;
+    bool playIntro = false;
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--engine") == 0)
         {
             runEngine = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--intro") == 0)
+        {
+            playIntro = true;
             continue;
         }
         const bool gameDirectoryOption = std::strcmp(argv[i], "--game-dir") == 0;
@@ -128,6 +136,13 @@ int main(int argc, char** argv)
 
     if (assetToCheck)
         return CheckAsset(assetToCheck);
+
+    if (playIntro)
+    {
+        const int result = PlayIntro();
+        SDL_Quit();
+        return result;
+    }
 
     if (runEngine)
     {
