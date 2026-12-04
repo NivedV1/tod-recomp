@@ -22,27 +22,63 @@ Snapshot: 2026-12-04 (M1 at 116/118 neutral sources, clean build 167 objects).
 
 ## 2. Where things live
 
-Paths are relative to this repo (`tod-recomp-repo/`).
+Workspace root: `/mnt/usb_hdd/Tod_recomp/`; this repo is its `tod-recomp-repo/`
+subdirectory. Paths below are relative to this repo unless prefixed with `../`.
+
+### In the repo (committed, no game data)
 
 | Path | Purpose |
 | --- | --- |
 | `README.md` | Overview + auto-generated status dashboard (between `<!-- PROGRESS:START -->` / `<!-- PROGRESS:END -->`) |
+| `PROGRESS.md`, `badge-*.svg` | Generated dashboard copy and badges |
 | `LINUX_PORT_STEPS.md` | Authoritative ordered port plan and acceptance criteria |
-| `PORT_NOTES.md` | REA findings on the shipped EXE, evidence IDs, legal boundary |
+| `PORT_NOTES.md` | Maintained REA findings ledger, evidence IDs, legal boundary |
 | `SOURCE_BINARY_MAP.md` / `source_binary_map.jsonl` | 3,881 annotated addresses classified against the unpacked EXE |
-| `NAZ_FORMAT.md` / `tools/naz_inspect.py` | Reverse-engineered `.naz` footer/payload facts and inspector |
-| `source_groups.json` | 152 `.cpp` files grouped by API usage |
-| `scaffold/` | CMake, Linux shims, patches, native `main`, platform/audio/input/video/gfx implementations, Ogg config shim, CI recipe |
-| `tools/generate_progress.py` | Regenerates `PROGRESS.md`, SVG badges and the README dashboard |
+| `NAZ_FORMAT.md` | Complete `.naz` footer, entry-header and data layout plus validation notes |
+| `source_annotations.jsonl`, `source_groups.json` | Extracted `// @XXXXXX` annotations and 152 `.cpp` files grouped by API usage |
+| `scaffold/` | CMake + source list, Linux shims (`stdafx_linux.h`, `sal.h`, `windef.h`), patches, native `main`, platform/audio/input/video/gfx implementations, Ogg config shim, CI recipe |
+| `tools/` | All maintained scripts: `extract_annotations.py`, `map_sources.py`, `classify_sources.py`, `naz_inspect.py`, `naz_extract.py`, `test_naz_extract.py`, `generate_progress.py` |
 | `.github/workflows/linux-build.yml` | Active CI (copy of `scaffold/linux-build.yml.example`) |
 
-Local-only, **outside the repo**:
+### Workspace root (`../`) — local only, never commit
 
-- `../TOD_tools/` — shallow clone of `Michael0ne/TOD_tools` at `47d5832`,
-  patched locally with scaffold files and `scaffold/patches/linux-adaptations.patch`.
-- `../unpacked_no_dvd/TOD.exe` — DRM-free reference binary (24,498 functions).
-- `../Program Files/Eidos/Total Overdose/` — original archives and EXE.
-- `../build-linux/` — CMake/Ninja build directory.
+| Path | Purpose |
+| --- | --- |
+| `TOD_tools/` | Actual build tree: upstream clone plus local porting edits (details below) |
+| `build-linux/` | CMake/Ninja build tree: `tod_core` objects and all smoke executables |
+| `unpacked_no_dvd/` | `TOD.exe` (DRM-free reference, 24,498 functions) and its `.rar` |
+| `Program Files/Eidos/Total Overdose/` | Shipped `TOD.exe`, `TotalOverdose.exe`, localized `.naz` archives (`uk/de/es/fr/it_sounds`, `videos00/01`, `blocks`), `binkw32.dll`, `DieselPowerImplementation.dll`, `dpconfig.dpc` |
+| `DirectX9/`, `Binary/` | Installer payloads: DirectX CABs / `dxsetup.exe`, and Wise installer script binaries (`Binary.*`) |
+| `setup*.msi`, `setup.exe`, `launcher.exe`, `setup.ini`, `Autorun.inf` | Original disc installer and launcher (English, French, German, Italian, Spanish) |
+| `PORT_NOTES.md` | Earlier standalone notes on the **shipped packed EXE**; the maintained ledger is this repo's `PORT_NOTES.md` |
+| `procedures.jsonl` (24,499 rows), `procedures.err` | REA procedure inventory consumed by `tools/map_sources.py` |
+| `source_annotations.jsonl`, `source_binary_map.jsonl` | Byte-identical copies of the repo inputs; regenerate from the repo versions if needed |
+| `tools/` | Two older copies of `extract_annotations.py` / `map_sources.py`; prefer the versions in this repo |
+| `REA_*.json` | REA evidence / investigation / snapshot bundles for the shipped EXE, the unpacked EXE, M1–M4, and `naztozip.exe`; untrusted target content, never commit |
+| `decompiled_pseudocode/` | `AssetManager_LoadResourceBlock.pseudocode.c` + evidence bundle for local review; ignored by `../.gitignore` |
+| `.remember/`, `TOD_tools/.remember/` | Agent session memory and logs, not project source; do not treat as documentation |
+
+### `../TOD_tools/` in detail
+
+- Upstream `Michael0ne/TOD_tools` at `47d5832`. It is **not** a pristine clone:
+  36 tracked files are locally modified (all captured in
+  `scaffold/patches/linux-adaptations.patch`) and the Linux files are untracked.
+  Run `git -C ../TOD_tools status --short` before editing and never overwrite
+  unfamiliar local changes.
+- `TOD1/` holds the original decompiled sources plus Linux shims
+  (`stdafx_linux.h`, `sal.h`, `windef.h`, `File_Linux.cpp`,
+  `FileBuffer_Linux.cpp`, `Timer_Linux.cpp`); `audio/`, `gfx/`, `input/`,
+  `video/` and `platform/linux/` hold the SDL2/OGL/FFmpeg implementations and
+  smoke programs; `cmake/linux_core_sources.cmake` is the compiled source list.
+- `restools/` (`AssetBlockReader`, `GenericResourceReader`, ...) is a useful
+  reference for M5 `.main` blocks; `naztozip.exe` is the REA target behind
+  `NAZ_FORMAT.md`; `database.bin`, `properties.txt`, `commands.txt` and
+  `docs/entities_database.md` are upstream data/docs; `ThirdParty/` bundles
+  ogg/vorbis, directxmath/directxtex, libpng and zlib sources.
+- CMake targets: `tod_core`, `tod_timer`, `tod_platform`, `tod_gfx_opengl`,
+  `tod_audio`, `tod_input`, `tod_video`; executables `tod_native`, `tod_smoke`,
+  `timer_smoke`, `gfx_smoke`, `audio_smoke`, `pcm_smoke`, `stream_smoke`,
+  `gamepad_smoke`, `video_smoke`, `movie_smoke`. Binaries land in `../build-linux/`.
 
 ## 3. Current state
 
@@ -68,8 +104,9 @@ Local-only, **outside the repo**:
   Game-facing DieselPower/DSound classes and 3D/pitch controls remain unported.
 - M5 (assets): `.naz` fully mapped; `naz_extract.py` lists/extracts real
   archives (validated with OGG and Bink assets). `AssetManager::LoadResourceBlock`
-  exists in source, but native `.main` loading is unvalidated; extracted assets
-  must never be committed.
+  exists in source, but native `.main` loading is unvalidated; its REA pseudocode
+  is at `../decompiled_pseudocode/` (local only). Extracted assets must never be
+  committed.
 - M6 (game logic/TODOs): not started.
 - Clean build: **167 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
@@ -180,12 +217,18 @@ A task is done only when:
 # classify sources
 python3 tools/classify_sources.py ../TOD_tools/TOD1 source_groups.json
 
-# source↔binary mapping (needs a procedure inventory from REA first)
+# source↔binary mapping (REA procedure inventory is ../procedures.jsonl)
 python3 tools/extract_annotations.py ../TOD_tools/TOD1 source_annotations.jsonl
-python3 tools/map_sources.py source_annotations.jsonl procedures.jsonl source_binary_map.jsonl
+python3 tools/map_sources.py source_annotations.jsonl ../procedures.jsonl source_binary_map.jsonl
 
-# .naz inspection
-python3 tools/naz_inspect.py "../Program Files/Eidos/Total Overdose/uk_sounds.naz" --decrypt-prefix 4096
+# .naz inspection and extraction (keep extracted assets outside the repo)
+python3 tools/naz_inspect.py "../Program Files/Eidos/Total Overdose/uk_sounds.naz" --entries 5
+python3 tools/naz_extract.py "../Program Files/Eidos/Total Overdose/videos00.naz" --list
+python3 tools/naz_extract.py "../Program Files/Eidos/Total Overdose/videos00.naz" --extract 1 --output /tmp/naz-out
+python3 tools/test_naz_extract.py
+
+# local build tree state before editing or regenerating the patch
+git -C ../TOD_tools status --short
 
 # CI recipe (dry run locally)
 see scaffold/linux-build.yml.example
