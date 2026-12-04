@@ -17,7 +17,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 144 object files |
+| Clean build | 153 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -174,19 +174,23 @@ the correct resolution, with no `d3d9.dll` dependency.
       sound engine) — maintain gain, occlusion and stream mixing.
 - [x] Replace `DInput8.dll`/`DirectInput8Create` with SDL2-backed
       `Input::Keyboard`/`Input::Mouse` implementations.
-- [ ] Add gamepad support (`SDL_Joystick`) and port the game-facing sound
-      stream classes; `audio_smoke` only proves the device works.
+- [x] Add `InputGamepad_Linux` on SDL2 `SDL_GameController` with `gamepad_smoke`.
+- [ ] Port the game-facing sound stream classes; `audio_smoke` only proves the
+      device works.
 
 **Done when:** sound plays, music streams, and input reaches game logic with
 no Windows audio/input DLLs.
 
 ## Step 6 — Video
 
-- [ ] Drop `binkw32.dll` and its imports (`_BinkOpen@8`, `_BinkDoFrame@4`,
-      `_BinkNextFrame@4`, `_BinkCopyToBuffer@28`, `_BinkClose@4`) in `MoviePlayer`.
+- [ ] Drop `binkw32.dll` imports in the game's `MoviePlayer` class itself: REA
+      shows `_BinkOpen@8` in `OpenMovie` and `_BinkDoFrame@4` /
+      `_BinkCopyToBuffer@28` / `_BinkNextFrame_4` in `FrameInfo::ProcessFrame`.
 - [x] Add `Video_Linux`: FFmpeg decode (including Bink) to RGBA frames via
       `sws_scale`, with `video_smoke` verifying a generated test clip.
-- [ ] Connect RGBA frames to `Texture_OGL` and the game's `MoviePlayer`.
+- [x] Add `Texture_OGL::UpdateRGBA` and `MoviePlayer_Linux`, which uploads
+      decoded frames into an OpenGL texture; `movie_smoke` renders a clip.
+- [ ] Wire the native adapter into the game's `MoviePlayer` class.
 - [ ] Test with one `.naz` video (e.g. `videos00.naz`) extracted locally.
 
 **Done when:** an FMV plays in the native build at correct frame rate.

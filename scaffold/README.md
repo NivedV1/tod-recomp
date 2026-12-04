@@ -50,7 +50,7 @@ virtual HUD. It does **not** include `Platform.cpp`, `File.cpp`,
 `GfxInternal*.cpp`, the 11 deferred input/DirectSound classes or any DirectX
 implementation.
 
-Result: 107 core object files (144 total with shims and smoke tests) compile on
+Result: 107 core object files (153 total with shims and smoke tests) compile on
 Linux with no Windows headers and no DirectX SDK. The neutral subset of M1 is
 complete; the 11 remaining classified-neutral candidates are M4 work.
 
@@ -149,9 +149,12 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 - `input/InputKeyboard_Linux.cpp` and `InputMouse_Linux.cpp` implement the
   original `Input::Keyboard`/`Input::Mouse` APIs using SDL keyboard and mouse
   state; DInput interface pointers are placeholder `void*` values.
-- CMake targets `tod_audio`, `tod_input` (OBJECT) and `audio_smoke`.
-- The game-facing `StreamedSoundBuffer`, Diesel Power and `MoviePlayer` paths
-  are not ported yet; this is only the device/input layer.
+- `input/InputGamepad_Linux.cpp` wraps `SDL_GameController`; `gamepad_smoke`
+  verifies clean startup with no controllers attached.
+- CMake targets `tod_audio`, `tod_input` (OBJECT), `audio_smoke` and
+  `gamepad_smoke`.
+- The game-facing `StreamedSoundBuffer` and Diesel Power paths are not ported
+  yet; these are only the device/input layers.
 
 ## Step 6: FFmpeg video (started)
 
@@ -160,10 +163,13 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   converts them to RGBA with `sws_scale` for upload to `Texture_OGL`.
   FFmpeg's `binkvideo` decoder is available in the installed libraries.
 - `video/video_smoke.cpp` decodes every frame of a file and reports the count.
-- CMake targets `tod_video` (OBJECT) and `video_smoke`, linked against
-  `libavcodec`, `libavformat`, `libavutil` and `libswscale` (32-bit).
-- `binkw32.dll` imports in `TOD.exe` still need to be replaced by this path in
-  `MoviePlayer`; no game videos have been extracted or committed.
+- `Texture_OGL::UpdateRGBA` uploads decoded frames; `MoviePlayer_Linux` ties
+  `Video_Linux` to the texture, and `movie_smoke` renders the decoded clip on
+  an offscreen GL context.
+- CMake targets `tod_video` (OBJECT), `video_smoke` and `movie_smoke`, linked
+  against SDL2, GL, `libavcodec`, `libavformat`, `libavutil` and `libswscale`.
+- `binkw32.dll` imports in the game's `MoviePlayer` still need replacing;
+  no game videos have been extracted or committed.
 
 ## Step 8: native entry point
 

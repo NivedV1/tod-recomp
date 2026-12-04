@@ -307,5 +307,26 @@ makes the pointer type available without pulling in `Camera.h`.
   inspected but not implemented in this batch.
 - `VirtualHud.cpp` now selects `g_GfxInternal_OGL->m_ViewportResolution` under
   `PLATFORM_LINUX`, replacing the MSVC-only brace assignment with an explicit
-  `Vector4f(...)`; 107 neutral sources now compile and the clean build has 144
-  objects. Pseudocode is Ghidra output, not original source.
+  `Vector4f(...)`; 107 neutral sources now compile and the clean build had 144
+  objects at that point. Pseudocode is Ghidra output, not original source.
+
+## 16. Video-to-texture and gamepad layer
+
+- Observed via REA:
+  - `0x442f50` (`ev_50ac5f43cc2a3554c825612cc7113881136c15726aff650a41a5a63c93967c40`):
+    `MoviePlayer::OpenMovie` calls `_BinkOpen_8` and `_BinkGetError_0`.
+  - `0x442a90` (`ev_3a59706c0f8091d1255d852899b85dd491069bd374ac129c2243c7afb0243776`):
+    `FrameInfo::ProcessFrame` calls `_BinkDoFrame_4`, `_BinkCopyToBuffer_28`,
+    `_BinkNextFrame_4` and `_BinkWait_4`.
+  - `0x88ac60` (`ev_7a3e32d2878e5dc9b2390ecd2978d55035e73cc8c9f24ced3864718f50e65e51`):
+    `MoviePlayer::Update` changes allocation/playback flags but contains no
+    decode loop of its own.
+- Derived: a native analogue can replace the Bink calls with FFmpeg decoding
+  and texture upload; this does **not** mean the game-facing `MoviePlayer`
+  class is ported. `MoviePlayer_Linux::NextFrame` feeds `Video_Linux` RGBA
+  frames into `Texture_OGL::UpdateRGBA` (glTexSubImage2D reuse or recreate).
+- `InputGamepad_Linux` wraps `SDL_GameController`; on this headless host it
+  reports zero controllers and opens none. No physical gamepad was tested.
+- Build: 153 objects. `movie_smoke` decoded 3 frames from a generated 64x48
+  clip into a 64x48 texture and drew it; `gamepad_smoke` exited 0. The clean
+  build threshold was raised to 153.

@@ -27,6 +27,21 @@ bool Texture_OGL::Create(unsigned int width, unsigned int height, const void* rg
     return true;
 }
 
+bool Texture_OGL::UpdateRGBA(unsigned int width, unsigned int height, const void* rgba)
+{
+    if (!width || !height || !rgba)
+        return false;
+
+    if (m_Texture && m_Width == width && m_Height == height)
+    {
+        glBindTexture(GL_TEXTURE_2D, m_Texture);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
+                        GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        return true;
+    }
+    return Create(width, height, rgba);
+}
+
 void Texture_OGL::Bind(unsigned int stage) const
 {
     if (!m_Texture)

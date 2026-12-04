@@ -138,6 +138,7 @@ target_compile_options(tod_audio PRIVATE ${SDL2_CFLAGS_OTHER})
 add_library(tod_input OBJECT
     input/InputKeyboard_Linux.cpp
     input/InputMouse_Linux.cpp
+    input/InputGamepad_Linux.cpp
 )
 target_include_directories(tod_input PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
@@ -152,6 +153,12 @@ target_include_directories(audio_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
 target_compile_options(audio_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
 target_link_directories(audio_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
 target_link_libraries(audio_smoke PRIVATE ${SDL2_LIBRARIES})
+
+add_executable(gamepad_smoke input/gamepad_smoke.cpp input/InputGamepad_Linux.cpp)
+target_include_directories(gamepad_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
+target_compile_options(gamepad_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
+target_link_directories(gamepad_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
+target_link_libraries(gamepad_smoke PRIVATE ${SDL2_LIBRARIES})
 
 # Step 6: FFmpeg video decoder (Bink is supported by FFmpeg).
 add_library(tod_video OBJECT video/Video_Linux.cpp)
@@ -175,6 +182,38 @@ target_link_directories(video_smoke PRIVATE
     ${AVCODEC_LIBRARY_DIRS} ${AVFORMAT_LIBRARY_DIRS}
     ${AVUTIL_LIBRARY_DIRS} ${SWSCALE_LIBRARY_DIRS})
 target_link_libraries(video_smoke PRIVATE
+    ${AVCODEC_LIBRARIES} ${AVFORMAT_LIBRARIES}
+    ${AVUTIL_LIBRARIES} ${SWSCALE_LIBRARIES})
+
+# Step 10: feed decoded video frames into the OpenGL texture path.
+add_executable(movie_smoke
+    video/movie_smoke.cpp
+    video/MoviePlayer_Linux.cpp
+    video/Video_Linux.cpp
+    gfx/GfxInternal_OGL.cpp
+    gfx/Texture_OGL.cpp
+    gfx/MeshBuffer_OGL.cpp
+)
+target_include_directories(movie_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/gfx
+    ${CMAKE_CURRENT_SOURCE_DIR}/video
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+    ${SDL2_INCLUDE_DIRS} ${GL_INCLUDE_DIRS}
+    ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
+    ${AVUTIL_INCLUDE_DIRS} ${SWSCALE_INCLUDE_DIRS}
+)
+target_compile_options(movie_smoke PRIVATE
+    ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER}
+    ${AVCODEC_CFLAGS_OTHER} ${AVFORMAT_CFLAGS_OTHER}
+    ${AVUTIL_CFLAGS_OTHER} ${SWSCALE_CFLAGS_OTHER})
+target_link_directories(movie_smoke PRIVATE
+    ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS}
+    ${AVCODEC_LIBRARY_DIRS} ${AVFORMAT_LIBRARY_DIRS}
+    ${AVUTIL_LIBRARY_DIRS} ${SWSCALE_LIBRARY_DIRS})
+target_link_libraries(movie_smoke PRIVATE
+    ${SDL2_LIBRARIES} ${GL_LIBRARIES}
     ${AVCODEC_LIBRARIES} ${AVFORMAT_LIBRARIES}
     ${AVUTIL_LIBRARIES} ${SWSCALE_LIBRARIES})
 

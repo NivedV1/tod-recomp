@@ -68,7 +68,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 144
+          test "$count" -ge 153
 
       - name: Smoke test the native entry point
         run: |
@@ -90,11 +90,19 @@ jobs:
       - name: Smoke test the SDL2 audio device
         run: SDL_AUDIODRIVER=dummy timeout 3 ./build-linux/audio_smoke
 
+      - name: Smoke test the SDL2 gamepad wrapper
+        run: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-linux/gamepad_smoke
+
       - name: Smoke test the FFmpeg video decoder
         run: |
           ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=64x48:rate=10 \
             -t 0.5 -pix_fmt yuv420p -y /tmp/tod_test_video.mp4
           ./build-linux/video_smoke /tmp/tod_test_video.mp4
+
+      - name: Smoke test video frames uploaded to OpenGL
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy \
+            ./build-linux/movie_smoke /tmp/tod_test_video.mp4
 
       - name: Regenerate progress dashboard
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'

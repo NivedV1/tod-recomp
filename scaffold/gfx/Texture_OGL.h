@@ -11,6 +11,8 @@ public:
     ~Texture_OGL();
 
     bool Create(unsigned int width, unsigned int height, const void* rgba);
+    // Upload a decoded video frame: reuses the texture when the size matches.
+    bool UpdateRGBA(unsigned int width, unsigned int height, const void* rgba);
     void Bind(unsigned int stage = 0) const;
     void Destroy();
 
