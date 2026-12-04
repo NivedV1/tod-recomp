@@ -238,11 +238,11 @@ no Windows audio/input DLLs.
       `stream_smoke` and a Bink video uploads via `movie_smoke`.
 - [x] Add `tools/test_naz_extract.py` synthetic round-trip test to CI. Never
       commit extracted data.
-- [ ] Validate the existing `AssetManager::LoadResourceBlock` against the
-      reference. A local `overdose.main` block (entry 498 of `blocks.naz`) now
-      reads correctly through native `FileBuffer`. The intro scene reaches
-      `LoadResourceBlock`, reports property and command checksum mismatches,
-      and faults during instantiation. The fingerprint path remains untested.
+- [x] Parse the shared and localized intro `.main` blocks from the mounted
+      archive. The local run processed all 15 shared and 9 localized records.
+- [ ] Validate asset semantics against the reference. Property and command
+      checksum mismatches remain; after block loading, the scene reaches render
+      with no active camera. The fingerprint path remains untested.
 - [ ] Handle localized `uk/de/es/fr/it_sounds.naz` selection by language
       setting from Step 3.
 
@@ -270,7 +270,7 @@ level path works.
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
 | M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
-| M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; a local `.main` block reads through native `FileBuffer`; `LoadResourceBlock` unvalidated | months |
+| M5 | Assets loaded natively | **In progress** — shared/localized intro `.main` records parse; checksum mismatches remain and the scene has no active camera | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,

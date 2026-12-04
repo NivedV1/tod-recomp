@@ -98,7 +98,7 @@ def main():
         ("OpenGL renderer", "OGL state/clear/present and a subset of framebuffer commands; scene rendering pending" if ogl_implemented else "GfxInternal_OGL is a stub", renderer_done, 0),
         ("Audio / input", "SDL2 audio, PCM + FFmpeg streaming voices, keyboard/mouse/gamepad" if stream_done else ("SDL2 audio + PCM playback, keyboard/mouse/gamepad; game sound paths pending" if audio_input_done else "DSound + DirectInput still Windows-only"), (5 if stream_done else (4 if pcm_done else (3 if gamepad_done else 2))) if audio_input_done else 0, 1 if audio_input_done else 0),
         ("Video", "Standalone intro cutscene plays from .naz with soundtrack; engine MoviePlayer pending" if movie_done else ("FFmpeg decoder to RGBA" if video_done else "Bink still via binkw32.dll"), 6 if movie_done else (2 if video_done else 0), 1 if video_done else 0),
-        ("Asset loader", "Native FileBuffer opens archived .main blocks; intro scene reaches the resource loader" if naz_extract_done else ".naz / .main still Windows tooling", 3 if naz_extract_done else 0, 1 if naz_extract_done else 0),
+        ("Asset loader", "Shared and localized intro .main blocks parse; scene startup reaches render but has no active camera" if naz_extract_done else ".naz / .main still Windows tooling", 6 if naz_extract_done else 0, 1 if naz_extract_done else 0),
         ("Game logic / TODOs", "~784 TODOs in TOD_tools", 0, 0),
         ("**Overall native port**", "early implementation phase", 1, 1),
     ]
@@ -111,7 +111,7 @@ def main():
         ("Assets / entities", 11, 1),
         ("Renderer", renderer_done, 0),
         ("Audio / input / video", (5 if stream_done else (4 if pcm_done else (3 if gamepad_done else 2))) + (3 if movie_done else (2 if video_done else 0)), 1 + (1 if video_done else 0)),
-        ("Asset loader / game logic", 3 if naz_extract_done else 0, 1 if naz_extract_done else 0),
+        ("Asset loader / game logic", 6 if naz_extract_done else 0, 1 if naz_extract_done else 0),
     ]
 
     lines = [

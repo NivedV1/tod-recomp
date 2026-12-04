@@ -491,7 +491,7 @@ index e819da4..0839563 100644
      static void             CreateInstance(); // @900980
      static AnimationAsset*  Create(); // @900EF0
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..3a07771 100644
+index 047aed2..3e940b1 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -572,6 +572,61 @@ index 047aed2..3a07771 100644
          if (foundEntityRef != m_EntityIdsMap->end())
          {
              //  TODO: rewrite.
+@@ -1050,8 +1051,9 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+ 
+ void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
+ {
+-    m_ResourcesInstancesList.insert(m_ResourcesInstancesList.begin(), index, {});
+-    m_ResourcesInstancesList.push_back(element);
++    if (index >= m_ResourcesInstancesList.size())
++        m_ResourcesInstancesList.resize(index + 1, nullptr);
++    m_ResourcesInstancesList[index] = element;
+     m_HasDanglingEntities = 1;
+ }
+ 
+@@ -1431,4 +1433,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+         else
+             AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/TOD1/BaseAsset.cpp b/TOD1/BaseAsset.cpp
+index eac0df0..fcae864 100644
+--- a/TOD1/BaseAsset.cpp
++++ b/TOD1/BaseAsset.cpp
+@@ -61,7 +61,9 @@ Asset::~Asset()
+ {
+     MESSAGE_CLASS_DESTROYED(Asset);
+ 
+-    if (m_GlobalResourceId > 0)
++    if (g_AssetManager && m_GlobalResourceId >= 0 &&
++        static_cast<size_t>(m_GlobalResourceId) < g_AssetManager->m_ResourcesInstancesList.size() &&
++        g_AssetManager->m_ResourcesInstancesList[m_GlobalResourceId] == this)
+         g_AssetManager->m_ResourcesInstancesList[m_GlobalResourceId] = nullptr;
+ 
+     --TotalResourcesCreated;
+@@ -197,7 +199,12 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
+     if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
+         *(uint32_t*)assetPtr = (uint32_t)AssetInstance::Assets[*(uint32_t*)assetPtr]->m_ResourceTypeMethods;
+ 
+-    assetBuffer->ParseAssetData((const uint8_t**)((uint32_t*)assetPtr + 4), 0, 0, -1);
++    // The compiled asset's resource-name relative offset is the second DWORD
++    // in its record (record + 4). Pass the in-record pointer field itself:
++    // OffsetToPtr uses the address of that field as the relative-offset base.
++    auto* resourcePathField = reinterpret_cast<const uint8_t**>(
++        reinterpret_cast<uint8_t*>(assetPtr) + sizeof(uint32_t));
++    assetBuffer->ParseAssetData(resourcePathField, 0, 0, -1);
+ 
+     if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
+         assetPtr->m_GlobalResourceId = g_AssetManager->AddAssetReference(assetPtr);
+@@ -345,4 +352,4 @@ void AssetLoader::LoadAssetByName(const char* const name)
+         m_AssetPtr = g_AssetManager->LoadNativeResource(respath.m_Str);
+ 
+     g_AssetManager->IncreaseResourceReferenceCount(m_AssetPtr);
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/BuiltinType.cpp b/TOD1/BuiltinType.cpp
 index a24bca1..61f4479 100644
 --- a/TOD1/BuiltinType.cpp
@@ -932,6 +987,118 @@ index 5aceb5d..7663f90 100644
  
      static void         MakeCharactersMap(GlyphInfo& GlyphsInfo);   //  @938E10
  
+diff --git a/TOD1/FontAsset.cpp b/TOD1/FontAsset.cpp
+index acb7f6f..12be238 100644
+--- a/TOD1/FontAsset.cpp
++++ b/TOD1/FontAsset.cpp
+@@ -1,4 +1,48 @@
+ #include "FontAsset.h"
++#include "AssetManager.h"
++
++#ifdef PLATFORM_LINUX
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t FontRecordEnd(const FontAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(FontAsset);
++
++        const auto* path = asset->m_ResourcePath;
++        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
++        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, 0x10000) + 1);
++
++        int32_t relative = 0;
++        std::memcpy(&relative, base + 0x24, sizeof(relative));
++        if (relative != 0 && relative != INT32_MIN)
++        {
++            const int64_t target = 0x24ll + relative;
++            if (target >= 0 && target + 0x48 <= 0x10000)
++            {
++                uint32_t glyphCount = 0;
++                std::memcpy(&glyphCount, base + target + 0x44, sizeof(glyphCount));
++                if (glyphCount <= 0x1000)
++                {
++                    // Source-derived AssetBlockReader layout: Font=0x64,
++                    // GfxTexture=0x2c, Glyph=0x20, plus a 20-byte tail.
++                    const size_t fontEnd = static_cast<size_t>(target) + 0x64 + 0x2c +
++                                           static_cast<size_t>(glyphCount) * 0x20 + 20;
++                    end = std::max(end, fontEnd);
++                }
++            }
++        }
++        return end;
++    }
++}
++#endif
+ 
+ AssetInstance* FontAsset::Instance;
+ 
+@@ -18,6 +62,20 @@ AssetInstance* FontAsset::GetInstancePtr() const
+ #pragma message(TODO_IMPLEMENTATION)
+ void FontAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtrk)
+ {
++#ifdef PLATFORM_LINUX
++    if (assetInfoPtrk->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = FontRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetInfoPtrk->InstanceDataSize = std::max(assetInfoPtrk->InstanceDataSize,
++                                                   static_cast<int>(alignedExtent));
++    }
++#else
++    (void)assetInfoPtrk;
++#endif
+ }
+ 
+ void FontAsset::CreateInstance()
+@@ -34,4 +92,4 @@ void FontAsset::CreateInstance()
+ FontAsset* FontAsset::Create()
+ {
+     return new FontAsset;
+-}
+\ No newline at end of file
++}
+diff --git a/TOD1/FragmentAsset.cpp b/TOD1/FragmentAsset.cpp
+index c387d21..3ea18f2 100644
+--- a/TOD1/FragmentAsset.cpp
++++ b/TOD1/FragmentAsset.cpp
+@@ -71,14 +71,16 @@ AssetInstance* FragmentAsset::GetInstancePtr() const
+ void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
+ {
+     const uint8_t* assetPtr = (uint8_t*)this;
+-    assetInfoPtr->ParseInfo(&assetPtr, &assetInfoPtr, sizeof(FragmentAsset), 1, -1);
++    CompiledAssetInfo* assetInfoDataPtr = nullptr;
++    assetInfoPtr->ParseInfo(&assetPtr, &assetInfoDataPtr, sizeof(FragmentAsset), 1, -1);
+ 
+     if (assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO ||
+         assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ONE ||
+         assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::TWO)
+-        _851430(assetInfoPtr, &assetInfoPtr);
++        _851430(assetInfoPtr, &assetInfoDataPtr);
+ 
+-    assetInfoPtr->_85E160((uint8_t**)&FragmentData, (uint8_t**)&assetInfoPtr, 2, -1);
++    assetInfoPtr->_85E160((uint8_t**)&FragmentData,
++                          (uint8_t**)&assetInfoPtr->AssetDataPtr, 2, -1);
+ 
+     if (assetInfoPtr->AssetType != CompiledAssetInfo::tAssetType::THREE)
+         return;
+@@ -271,4 +273,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
+         MemoryManager::ReleaseMemory((void*)(ALIGN_4BYTES(unk)), false);
+ 
+     fragmentInfo->_4069F0();
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/GfxInternal.h b/TOD1/GfxInternal.h
 index 53908e0..48e79b7 100644
 --- a/TOD1/GfxInternal.h
@@ -1674,10 +1841,20 @@ index 5d010e9..4a6066d 100644
 \ No newline at end of file
 +#endif
 diff --git a/TOD1/Globals.h b/TOD1/Globals.h
-index c5d84eb..7854e23 100644
+index c5d84eb..f33f005 100644
 --- a/TOD1/Globals.h
 +++ b/TOD1/Globals.h
-@@ -77,7 +77,11 @@ namespace Utils
+@@ -43,6 +43,9 @@ namespace Utils
+ 
+     static int CalcCRC32(const char* str, const size_t len) // @4657C0
+     {
++        if (!str || len == 0)
++            return 0;
++
+         int32_t crc = NULL;
+         const char* buffer = str;
+         uint8_t blockIndex = 0;
+@@ -77,7 +80,11 @@ namespace Utils
          FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, 0, (DWORD)hr, 0, errorstr, 0, 0);
      }
  
@@ -1689,7 +1866,7 @@ index c5d84eb..7854e23 100644
  
      struct UniqueId
      {
-@@ -100,7 +104,11 @@ namespace Utils
+@@ -100,7 +107,11 @@ namespace Utils
          static UniqueId  Instance; // @A3D8A8
      };
  
@@ -1701,7 +1878,7 @@ index c5d84eb..7854e23 100644
  
      static void  GetBuildNumberString(char* str) // @401000
      {
-@@ -119,6 +127,10 @@ namespace Utils
+@@ -119,6 +130,10 @@ namespace Utils
  
      static bool IsSSESupported()
      {
@@ -1712,14 +1889,15 @@ index c5d84eb..7854e23 100644
          int sse = 0;
  
          __asm   push eax
-@@ -131,5 +143,6 @@ namespace Utils
+@@ -131,5 +146,6 @@ namespace Utils
          __asm   pop eax
  
          return sse;
 +#endif
      }
- }
+-}
 \ No newline at end of file
++}
 diff --git a/TOD1/IndexBuffer.cpp b/TOD1/IndexBuffer.cpp
 index e544623..69fb440 100644
 --- a/TOD1/IndexBuffer.cpp
@@ -2256,6 +2434,30 @@ index 70687f2..0d9407f 100644
      void                    _930D30();  //  @930D30
      void                    _930FA0();  //  @930FA0
  };
+diff --git a/TOD1/QuadTree.cpp b/TOD1/QuadTree.cpp
+index 5251329..2f1abc3 100644
+--- a/TOD1/QuadTree.cpp
++++ b/TOD1/QuadTree.cpp
+@@ -53,8 +53,10 @@ int16_t QuadTree::_89A3E0()
+     }
+     else
+     {
+-        Scene::_A120E8 = Scene::MainQuadTreeNodes[Scene::_A120E8].field_0[0];
+-        return Scene::_A120E8;
++        const int16_t currentIndex = Scene::_A120E8;
++        const int16_t nextIndex = Scene::MainQuadTreeNodes[currentIndex].field_0[0];
++        Scene::_A120E8 = nextIndex < 0 ? -1 : static_cast<int16_t>(nextIndex + 1);
++        return currentIndex;
+     }
+ }
+ 
+@@ -172,4 +174,4 @@ void QuadTreeNode::UpdateSiblings()
+             Parent = nullptr;
+         }
+     }
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/QuaternionType.cpp b/TOD1/QuaternionType.cpp
 index 9d6f34b..4f15bd6 100644
 --- a/TOD1/QuaternionType.cpp
@@ -2333,6 +2535,37 @@ index 1424435..f29039e 100644
  
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
+diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
+index 97ad82f..cefb530 100644
+--- a/TOD1/Scene.cpp
++++ b/TOD1/Scene.cpp
+@@ -1101,7 +1101,9 @@ void Scene::Load(const char* sceneName)
+                     continue;
+                 }
+ 
+-                delete frgm->FragmentData;
++                frgm->FragmentData->~FragmentInfo();
++                MemoryManager::ReleaseMemory(frgm->FragmentData, false);
++                frgm->FragmentData = nullptr;
+             }
+         }
+     }
+@@ -1240,6 +1242,8 @@ void Scene::FreeRewindBuffer()
+ 
+         delete m_RewindBuffer1;
+         delete m_RewindBuffer2;
++        m_RewindBuffer1 = nullptr;
++        m_RewindBuffer2 = nullptr;
+     }
+ }
+ 
+@@ -1311,4 +1315,4 @@ void Scene::Register()
+ Scene* Scene::Create(AllocatorIndex)
+ {
+     return new Scene();
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
 index bc9fc0a..f6a3da9 100644
 --- a/TOD1/ScriptDatabase.h
@@ -2367,6 +2600,34 @@ index 3deffde..f5528b0 100644
              defrag->Deallocate(chunkind + (chunkind >> 31));
  
              ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData = nullptr;
+diff --git a/TOD1/SequentialSubAllocator.cpp b/TOD1/SequentialSubAllocator.cpp
+index da34c8c..62ff4a5 100644
+--- a/TOD1/SequentialSubAllocator.cpp
++++ b/TOD1/SequentialSubAllocator.cpp
+@@ -34,14 +34,14 @@ void* SequentialSubAllocator::AllocateAligned(size_t size, size_t alignment, con
+     const size_t alignedObjectSize = ALIGN_4BYTESUP(size);
+ 
+     //  NOTE: no more free space, return nothing.
+-    if (freeAlignedAddress + size + ObjectSize > (uint32_t)ValidRegionEnd)
++    if (freeAlignedAddress + ObjectSize + alignedObjectSize > (uint32_t)ValidRegionEnd)
+         return nullptr;
+ 
+     if (RegionBegin == RegionBegin_1)
+         RegionBegin_1 = (uint8_t*)freeAlignedAddress;
+ 
+     field_38 = freeAlignedAddress;
+-    RegionBegin = (uint8_t*)freeAlignedAddress;
++    RegionBegin = (uint8_t*)(freeAlignedAddress + ObjectSize + alignedObjectSize);
+ 
+     ++AllocationsTotal;
+ 
+@@ -138,4 +138,4 @@ int SequentialSubAllocator::GetMemoryReserved()
+ void SequentialSubAllocator::stub36()
+ {
+     return;
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
 index 0df6dfb..3fb35aa 100644
 --- a/TOD1/SoundSlot.cpp
@@ -2401,6 +2662,139 @@ index 17d947a..c304388 100644
      ScreenResolution screenres;
      g_GfxInternal->GetScreenResolution(screenres);
      screenres =
+diff --git a/TOD1/StackBasedSubAllocator.cpp b/TOD1/StackBasedSubAllocator.cpp
+index 2060fd4..e520090 100644
+--- a/TOD1/StackBasedSubAllocator.cpp
++++ b/TOD1/StackBasedSubAllocator.cpp
+@@ -16,36 +16,29 @@ void* StackBasedSubAllocator::Allocate_A(size_t size, const char* const fileName
+     return AllocateAligned(size, 8, fileName, fileLineNumber);
+ }
+ 
+-#define ALIGN_TYPED(ptr, alignment, type) (type*)((~(alignment - 1) & (type)(ptr + alignment - 1)))
+-#define ALIGN_TYPED8(ptr) (uint8_t*)((~(8 - 1) & (uint8_t)(ptr + 8 - 1)))
+-
+ void* StackBasedSubAllocator::AllocateAligned(size_t size, size_t alignment, const char* const fileName, const unsigned int fileLineNumber)
+ {
+-    //uint8_t* alignedspace = (uint8_t*)((~(alignment - 1) & (uint32_t)(StackCurrentPtr->DataPtr + alignment - 1)));
+-    uint8_t* alignedspace = ALIGN_TYPED(StackCurrentPtr->DataPtr, alignment, uint8_t);
+-    if ((size_t)(StackDataEndPtr - alignedspace) < size)
++    if (!StackCurrentPtr || alignment == 0 || (alignment & (alignment - 1)) != 0)
+         return nullptr;
+ 
+-    StackElement* newelement = (StackElement*)(alignedspace + (uint32_t)StackCurrentPtr - StackCurrentPtr->DataPtr);
+-    newelement->Previous = StackCurrentPtr->Previous;
+-    newelement->Next = StackCurrentPtr->Next;
+-    newelement->DataPtr = StackCurrentPtr->DataPtr;
+-    StackCurrentPtr = newelement;
+-
+-    if (StackCurrentPtr->Previous)
+-        StackCurrentPtr->Previous->Next = StackCurrentPtr;
+-    else
+-        StackBeginPtr = StackCurrentPtr;
++    const size_t alignedSize = ALIGN_4BYTESUP(size);
++    const uintptr_t cursor = reinterpret_cast<uintptr_t>(StackCurrentPtr->Next);
++    const uintptr_t payloadAddress = (cursor + sizeof(StackElement) + alignment - 1) &
++                                    ~(static_cast<uintptr_t>(alignment) - 1);
++    const uintptr_t headerAddress = payloadAddress - sizeof(StackElement);
++    if (payloadAddress > reinterpret_cast<uintptr_t>(StackDataEndPtr) ||
++        alignedSize > reinterpret_cast<uintptr_t>(StackDataEndPtr) - payloadAddress)
++        return nullptr;
+ 
+-    newelement = (StackElement*)(StackCurrentPtr->DataPtr + ALIGN_4BYTESUP(size));
+-    newelement->Next = nullptr;
+-    newelement->Previous = StackCurrentPtr;
+-    StackCurrentPtr->Next = newelement;
+-    StackCurrentPtr = newelement;
++    auto* allocation = reinterpret_cast<StackElement*>(headerAddress);
++    allocation->Previous = StackCurrentPtr;
++    allocation->DataPtr = reinterpret_cast<uint8_t*>(payloadAddress);
++    allocation->Next = reinterpret_cast<StackElement*>(payloadAddress + alignedSize);
++    StackCurrentPtr->Next = allocation;
++    StackCurrentPtr = allocation;
+ 
+     ElementsInStack++;
+-
+-    return newelement->Previous->DataPtr;
++    return allocation->DataPtr;
+ }
+ 
+ void StackBasedSubAllocator::Free(void* ptr)
+@@ -53,9 +46,14 @@ void StackBasedSubAllocator::Free(void* ptr)
+     if (!ptr)
+         return;
+ 
+-    --ElementsInStack;
+-    StackCurrentPtr->Next = nullptr;
+-    StackCurrentPtr = StackCurrentPtr->Previous;
++    if (!StackCurrentPtr || StackCurrentPtr == StackBeginPtr || StackCurrentPtr->DataPtr != ptr)
++        return;
++
++    StackElement* released = StackCurrentPtr;
++    StackCurrentPtr = released->Previous;
++    StackCurrentPtr->Next = released;
++    if (ElementsInStack)
++        --ElementsInStack;
+ }
+ 
+ void StackBasedSubAllocator::FreeAligned(void* ptr)
+@@ -74,18 +72,17 @@ void* StackBasedSubAllocator::Realloc(void* oldptr, size_t newsize, const char*
+         return nullptr;
+     }
+ 
+-    --ElementsInStack;
+-    StackCurrentPtr->Previous->Next = nullptr;
+-    StackCurrentPtr = StackCurrentPtr->Previous;
++    if (!StackCurrentPtr || StackCurrentPtr == StackBeginPtr || StackCurrentPtr->DataPtr != oldptr)
++        return nullptr;
+ 
+-    StackElement* newelementptr = (StackElement*)(StackCurrentPtr->DataPtr + ALIGN_4BYTESUP(newsize));
+-    newelementptr->Next = nullptr;
+-    newelementptr->Previous = StackCurrentPtr;
+-    StackCurrentPtr->Next = newelementptr;
+-    StackCurrentPtr = newelementptr;
+-    ElementsInStack++;
++    const size_t alignedSize = ALIGN_4BYTESUP(newsize);
++    const uintptr_t payloadAddress = reinterpret_cast<uintptr_t>(oldptr);
++    if (payloadAddress > reinterpret_cast<uintptr_t>(StackDataEndPtr) ||
++        alignedSize > reinterpret_cast<uintptr_t>(StackDataEndPtr) - payloadAddress)
++        return nullptr;
+ 
+-    return newelementptr->Previous->DataPtr;
++    StackCurrentPtr->Next = reinterpret_cast<StackElement*>(payloadAddress + alignedSize);
++    return oldptr;
+ }
+ 
+ uint32_t StackBasedSubAllocator::GetDataSize(uint32_t* ptr)
+@@ -108,15 +105,16 @@ void StackBasedSubAllocator::SetNameAndAllocatedSpaceParams(void* bufferptr, con
+     Allocator::SetNameAndAllocatedSpaceParams(bufferptr, name, size);
+ 
+     StackCurrentPtr = (StackElement*)AllocatedSpacePtr;
+-    StackBeginPtr = (StackElement*)AllocatedSpacePtr;
++    StackBeginPtr = StackCurrentPtr;
+     StackDataEndPtr = (uint8_t*)AllocatedSpacePtr + AllocatedSpaceSize;
+-    *((uint32_t*)AllocatedSpacePtr) = NULL;
+-    StackCurrentPtr->Next = nullptr;
++    StackCurrentPtr->Previous = nullptr;
++    StackCurrentPtr->DataPtr = (uint8_t*)AllocatedSpacePtr + sizeof(StackElement);
++    StackCurrentPtr->Next = reinterpret_cast<StackElement*>(StackCurrentPtr->DataPtr);
+ }
+ 
+ const int StackBasedSubAllocator::GetFreeMemory() const
+ {
+-    return (uint32_t)StackCurrentPtr - (uint32_t)StackBeginPtr + DataSize;
++    return static_cast<int>(StackDataEndPtr - reinterpret_cast<uint8_t*>(StackCurrentPtr->Next));
+ }
+ 
+ const char* const StackBasedSubAllocator::GetAllocatorName() const
+@@ -141,5 +139,5 @@ const int StackBasedSubAllocator::GetBiggestUsedMemoryBlock() const
+ 
+ const int StackBasedSubAllocator::GetAvailableMemory() const
+ {
+-    return (uint32_t)StackDataEndPtr - ALIGN_16BYTESUP((uint32_t)StackCurrentPtr);
+-}
+\ No newline at end of file
++    return static_cast<int>(StackDataEndPtr - reinterpret_cast<uint8_t*>(StackCurrentPtr->Next));
++}
 diff --git a/TOD1/StreamedSoundBuffer.cpp b/TOD1/StreamedSoundBuffer.cpp
 index 92fd62d..4b792fc 100644
 --- a/TOD1/StreamedSoundBuffer.cpp
@@ -2618,6 +3012,238 @@ index f52544d..4cc16e9 100644
      virtual int         GetChannelsNumber() const;   //  @442810
      virtual void        DumpInfo();  //  @444C00
      virtual void        StopFirstChannelSound(); //  @443E00
+diff --git a/TOD1/StreamedSoundInfoAsset.cpp b/TOD1/StreamedSoundInfoAsset.cpp
+index bd99b06..c97ef87 100644
+--- a/TOD1/StreamedSoundInfoAsset.cpp
++++ b/TOD1/StreamedSoundInfoAsset.cpp
+@@ -1,6 +1,46 @@
+ #include "StreamedSoundInfoAsset.h"
++#include "AssetManager.h"
+ #include "SoundFile.h"
+ 
++#ifdef PLATFORM_LINUX
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t StreamedSoundRecordEnd(const StreamedSoundInfoAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(StreamedSoundInfoAsset);
++
++        const auto* path = asset->m_ResourcePath;
++        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
++        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, 0x10000) + 1);
++
++        int32_t relative = 0;
++        std::memcpy(&relative, base + 0x20, sizeof(relative));
++        if (relative != 0 && relative != INT32_MIN)
++        {
++            const int64_t target = 0x20ll + relative;
++            if (target >= 0 && target + 0x2c <= 0x10000)
++            {
++                // Source-derived serialized SoundFile layout: the embedded
++                // String length is at +0x28 and SoundFile occupies 0x3c bytes.
++                uint32_t filenameLength = 0;
++                std::memcpy(&filenameLength, base + target + 0x28, sizeof(filenameLength));
++                if (filenameLength <= 0x10000 - 0x3c)
++                    end = std::max(end, static_cast<size_t>(target) + 0x3c + filenameLength);
++            }
++        }
++        return end;
++    }
++}
++#endif
++
+ AssetInstance* StreamedSoundInfoAsset::Instance;
+ 
+ StreamedSoundInfoAsset::StreamedSoundInfoAsset() : Asset(false)
+@@ -15,6 +55,24 @@ AssetInstance* StreamedSoundInfoAsset::GetInstancePtr() const
+     return Instance;
+ }
+ 
++void StreamedSoundInfoAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
++{
++#ifdef PLATFORM_LINUX
++    if (assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = StreamedSoundRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
++                                                  static_cast<int>(alignedExtent));
++    }
++#else
++    (void)assetInfoPtr;
++#endif
++}
++
+ void StreamedSoundInfoAsset::CreateInstance()
+ {
+     Instance = new AssetInstance("streamedsoundinfo", (CREATOR)Create);
+@@ -35,4 +93,4 @@ StreamedSoundInfoAsset* StreamedSoundInfoAsset::Create()
+ StreamedSoundInfoAsset::~StreamedSoundInfoAsset()
+ {
+     MESSAGE_CLASS_DESTROYED(StreamedSoundInfoAsset);
+-}
+\ No newline at end of file
++}
+diff --git a/TOD1/StreamedSoundInfoAsset.h b/TOD1/StreamedSoundInfoAsset.h
+index 07e649c..d50dc3d 100644
+--- a/TOD1/StreamedSoundInfoAsset.h
++++ b/TOD1/StreamedSoundInfoAsset.h
+@@ -19,8 +19,10 @@ public:
+     virtual ~StreamedSoundInfoAsset();  //  @85CD60
+     virtual AssetInstance* GetInstancePtr() const override;
+ 
++    virtual void ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
++
+     static void             CreateInstance(); // @85C8D0
+     static StreamedSoundInfoAsset* Create(); // @85CDA0
+ };
+ 
+-ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
+\ No newline at end of file
++ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
+diff --git a/TOD1/StringsPool.cpp b/TOD1/StringsPool.cpp
+index 5cf92f0..40e57ec 100644
+--- a/TOD1/StringsPool.cpp
++++ b/TOD1/StringsPool.cpp
+@@ -2,6 +2,15 @@
+ 
+ String::String(const char* const str)
+ {
++    if (!str)
++    {
++        m_Length = 0;
++        m_Flags = STRING_BITMASK_SHORT;
++        m_Str = &m_ShortStr;
++        m_ShortStr = NULL;
++        return;
++    }
++
+     m_Length = strlen(str);
+     m_Flags = (STRING_BITMASK_DEFAULT ^ (m_Length + (m_Length >> 2))) & STRING_BITMASK_ONLY_SIZE ^ STRING_BITMASK_DEFAULT;
+     m_Str = &m_ShortStr;
+@@ -188,4 +197,4 @@ StringTuple::StringTuple(const char* str1, const char* str2)
+ 
+     m_String_1 = str1;
+     m_String_2 = str2;
+-}
+\ No newline at end of file
++}
+diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
+index c9ca67a..87e966b 100644
+--- a/TOD1/TextAsset.cpp
++++ b/TOD1/TextAsset.cpp
+@@ -1,5 +1,49 @@
+ #include "TextAsset.h"
+ 
++#ifdef PLATFORM_LINUX
++#include "AssetManager.h"
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t TextRecordEnd(const TextAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(TextAsset);
++
++        const auto* path = asset->m_ResourcePath;
++        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
++        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, 0x10000) + 1);
++
++        const auto includeList = [&](size_t pointerOffset, size_t countOffset, size_t stride)
++        {
++            int32_t relative = 0;
++            uint32_t count = 0;
++            std::memcpy(&relative, base + pointerOffset, sizeof(relative));
++            std::memcpy(&count, base + countOffset, sizeof(count));
++            if (relative == 0 || relative == INT32_MIN || count > 0x10000 / stride)
++                return;
++            const int64_t target = static_cast<int64_t>(pointerOffset) + relative;
++            if (target >= 0 && target < 0x10000)
++                end = std::max(end, static_cast<size_t>(target) + count * stride);
++        };
++
++        // Source-derived serialized arrays from AssetBlockReader: list 1 has
++        // 32-bit entries, text indices have 16-bit entries, and list 3 stores
++        // 32-bit entries despite its byte pointer declaration.
++        includeList(0x20, 0x24, sizeof(uint32_t));
++        includeList(0x30, 0x34, sizeof(uint16_t));
++        includeList(0x40, 0x44, sizeof(uint32_t));
++        return end;
++    }
++}
++#endif
++
+ char* TextAsset::_A3CE80;
+ int TextAsset::_A3CE84;
+ AssetInstance* TextAsset::Instance;
+@@ -9,6 +53,24 @@ AssetInstance* TextAsset::GetInstancePtr() const
+     return Instance;
+ }
+ 
++void TextAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
++{
++#ifdef PLATFORM_LINUX
++    if (assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = TextRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
++                                                  static_cast<int>(alignedExtent));
++    }
++#else
++    (void)assetInfoPtr;
++#endif
++}
++
+ void TextAsset::CreateInstance()
+ {
+     Instance = new AssetInstance("textres", (CREATOR)Create);
+@@ -146,4 +208,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
+         else
+             gamestring[i] = (unsigned short)instring[i];
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/TOD1/TextAsset.h b/TOD1/TextAsset.h
+index cbae474..29eedef 100644
+--- a/TOD1/TextAsset.h
++++ b/TOD1/TextAsset.h
+@@ -26,6 +26,7 @@ private:
+     TextAsset();    //  @862380
+ 
+ public:
++    virtual void        ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
+     void                GetIdentifierByIndex(String& outString, const unsigned int ind) const;  //  @8A9E70
+     void                GetTextContents(String& outString, const unsigned int ind) const;   //  @6F89E0
+     void                GetGameString(const unsigned short indicieslistindex, unsigned short* outString, const unsigned int maxlength, const bool contents) const;    //  @861800
+@@ -47,4 +48,4 @@ public:
+     static AssetInstance*   Instance; //  @A3CE7C
+ };
+ 
+-ASSERT_CLASS_SIZE(TextAsset, 88);
+\ No newline at end of file
++ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
 index 9a2c0fd..22df273 100644
 --- a/TOD1/TextBox.cpp
@@ -2798,6 +3424,89 @@ index 7134d00..652b768 100644
  }
  
  void Texture::InitTexturesMap()
+diff --git a/TOD1/TextureAsset.cpp b/TOD1/TextureAsset.cpp
+index ce24c51..eed1ca5 100644
+--- a/TOD1/TextureAsset.cpp
++++ b/TOD1/TextureAsset.cpp
+@@ -1,6 +1,46 @@
+ #include "TextureAsset.h"
+ #include "GfxInternal.h"
+ 
++#ifdef PLATFORM_LINUX
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t TextureRecordEnd(const TextureAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(TextureAsset);
++
++        const auto* path = asset->m_ResourcePath;
++        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
++        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, 0x10000) + 1);
++
++        const auto includeRelative = [&](size_t fieldOffset, size_t structureSize)
++        {
++            int32_t relative = 0;
++            std::memcpy(&relative, base + fieldOffset, sizeof(relative));
++            if (relative == 0 || relative == INT32_MIN)
++                return;
++            const int64_t target = static_cast<int64_t>(fieldOffset) + relative;
++            if (target >= 0 && target < 0x10000)
++                end = std::max(end, static_cast<size_t>(target) + structureSize);
++        };
++
++        // Source-derived compiled layouts: TextureInfo is 0x54 bytes and
++        // GfxTexture is 0x2c bytes (AssetBlockReader.h). Their record-relative
++        // offsets are embedded at TextureAsset +0x20 and +0x28.
++        includeRelative(0x20, 0x54);
++        includeRelative(0x28, 0x2c);
++        return end;
++    }
++}
++#endif
++
+ AssetInstance* TextureAsset::Instance;
+ 
+ TextureAsset::TextureAsset() : Asset(false)
+@@ -50,6 +90,24 @@ void TextureAsset::GetResourcesDir(String& outDir, PlatformId platformId) const
+ #pragma message(TODO_IMPLEMENTATION)
+ void TextureAsset::ApplyAssetData(CompiledAssetInfo* assetdata)
+ {
++#ifdef PLATFORM_LINUX
++    // This adapter computes the extent needed to walk the serialized header.
++    // Full D3D texture creation remains unsupported on Linux. Asset::Instantiate
++    // has already resolved m_ResourcePath, while these two embedded pointers
++    // remain record-relative until a renderer-side texture loader is added.
++    if (assetdata->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = TextureRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetdata->InstanceDataSize = std::max(assetdata->InstanceDataSize,
++                                               static_cast<int>(alignedExtent));
++    }
++#else
++    (void)assetdata;
++#endif
+ }
+ 
+ char TextureAsset::SetResourcePlaceholder()
+@@ -88,4 +146,4 @@ TextureAsset* TextureAsset::Create()
+ TextureAsset::Tex::~Tex()
+ {
+     MESSAGE_CLASS_DESTROYED(Tex);
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/Track.h b/TOD1/Track.h
 index 4788020..7bac3db 100644
 --- a/TOD1/Track.h
