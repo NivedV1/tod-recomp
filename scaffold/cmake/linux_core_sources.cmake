@@ -55,4 +55,23 @@ set(TOD_CORE_SOURCES
     TOD1/Placeholder.cpp
     TOD1/IntegerType.cpp
     TOD1/NumberType.cpp
+    TOD1/CutsceneAsset.cpp
+    TOD1/PhysSystem.cpp
+    TOD1/Fragment.cpp
+    TOD1/LensFlareManager.cpp
+    TOD1/MotionLayer.cpp
+    TOD1/CharacterPlaceholder.cpp
+    TOD1/CutscenePlayer.cpp
+    TOD1/DynamicSurroundGeometry.cpp
+    TOD1/EntityType.cpp
+    TOD1/MotionAnimSlot.cpp
+    TOD1/ProfilerInput.cpp
+    TOD1/RigidBody.cpp
+    TOD1/StaticLighting.cpp
+    TOD1/TextSlot.cpp
+    TOD1/VectorType.cpp
+    TOD1/AnimSlot.cpp
+    TOD1/Fog.cpp
+    TOD1/GeometryEffect.cpp
+    TOD1/LensFlare.cpp
 )

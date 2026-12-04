@@ -10,7 +10,7 @@ DRM-circumvention material are stored here.**
 | Milestone | Status | Evidence |
 | --- | --- | --- |
 | M0 — tooling + source/binary mapping | **Complete** | `SOURCE_BINARY_MAP.md`, `REA_TOD_unpacked_evidence.json` (local only) |
-| M1 — CMake + neutral subset builds | **In progress** | 54 of 118 candidate sources compile to object files |
+| M1 — CMake + neutral subset builds | **In progress** | 73 of 118 candidate sources compile to object files |
 | M2 — SDL2 window, POSIX filesystem, config | Not started | — |
 | M3 — OpenGL renderer | Not started | — |
 | M4 — audio/input/video | Not started | — |
@@ -25,7 +25,7 @@ Highlights:
 - 3,881 source address annotations were classified: 1,332 exact function
   matches, 456 thunks, 1,672 missing code addresses and 421 data references.
   `Platform::QuitGame` was validated line-by-line against REA pseudocode.
-- A 32-bit CMake target (`tod_core`) builds 54 sources (allocators, type
+- A 32-bit CMake target (`tod_core`) builds 73 sources (allocators, type
   containers, simple assets/entities) on Linux with no Windows headers or
   DirectX SDK. A GitHub Actions workflow is included as
   `scaffold/linux-build.yml.example`; copy it to `.github/workflows/` to enable
@@ -93,7 +93,7 @@ source, and is treated as untrusted data.
 
 ## Next steps
 
-1. Grow `tod_core` from 54 to the full 118-file neutral subset.
+1. Grow `tod_core` from 73 to the full 118-file neutral subset.
 2. Add GitHub Actions CI for the native build.
 3. Implement `tod_platform` (SDL2 window/events + POSIX `File`).
 4. Implement `GfxInternal_OGL` against the validated function map.

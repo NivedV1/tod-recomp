@@ -20,9 +20,19 @@
 using BYTE = uint8_t;
 using WORD = uint16_t;
 using DWORD = uint32_t;
+using UINT = uint32_t;
+using UINT16 = uint16_t;
 using UINT32 = uint32_t;
 using UINT64 = uint64_t;
 using INT64 = int64_t;
+using WPARAM = uintptr_t;
+using LPARAM = intptr_t;
+using LRESULT = intptr_t;
+
+struct tagPOINT { int32_t x; int32_t y; };
+struct STICKYKEYS { DWORD cbSize; DWORD dwFlags; };
+struct TOGGLEKEYS { DWORD cbSize; DWORD dwFlags; };
+struct FILTERKEYS { DWORD cbSize; DWORD dwFlags; DWORD iWaitMSec; DWORD iDelayMSec; DWORD iRepeatMSec; DWORD iBounceMSec; };
 using BOOL = int;
 using HRESULT = long;
 using LONG = int32_t;
@@ -96,6 +106,7 @@ using IDirect3DIndexBuffer9 = void*;
 using D3DFORMAT = uint32_t;
 using D3DPRIMITIVETYPE = uint32_t;
 using D3DCOLOR = uint32_t;
+struct D3DMATRIX { float m[4][4]; };
 
 #define ZeroMemory(dst, len) std::memset((dst), 0, (len))
 #define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -113,3 +124,4 @@ inline void* _aligned_malloc(size_t size, size_t alignment) {
 inline void _aligned_free(void* p) { std::free(p); }
 
 using std::tolower;
+#define _strdup strdup

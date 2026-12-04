@@ -11,6 +11,7 @@ repo).
 - `cmake/linux_core_sources.cmake` → copy to `TOD_tools/cmake/linux_core_sources.cmake`
 - `stdafx_linux.h` → copy to `TOD_tools/TOD1/stdafx_linux.h`
 - `sal.h` → copy to `TOD_tools/TOD1/sal.h` (DirectXMath compatibility)
+- `windef.h` → copy to `TOD_tools/TOD1/windef.h` (shim for `Platform.h`)
 - `patches/linux-adaptations.patch` → applied to a fresh `TOD_tools` clone by CI
 - `linux-build.yml.example` → copy to `.github/workflows/linux-build.yml` to
   enable CI (the current GitHub OAuth token lacks the `workflow` scope)
@@ -39,13 +40,13 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **54 sources** with the shallowest header
+`tod_core` is an OBJECT library of **73 sources** with the shallowest header
 graph: allocators, string/type containers, and simple asset/entity classes. It
 does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp` or any
 DirectX/DirectSound/DirectInput implementation.
 
-Result: 54 object files compile cleanly on Linux with no Windows headers and no
-DirectX SDK. This is milestone M1 (partial, 54/118 neutral candidates) — a
+Result: 73 object files compile cleanly on Linux with no Windows headers and no
+DirectX SDK. This is milestone M1 (partial, 73/118 neutral candidates) — a
 configurable native build target, not yet a running game.
 
 Local source patches applied while growing the target (each is a real porting
