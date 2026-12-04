@@ -5,6 +5,36 @@ Eidos / Deadline Games). This repository contains notes, analysis reports and
 build scaffolding only — **no game binaries, archives, extracted assets or
 DRM-circumvention material are stored here.**
 
+## Status dashboard
+
+Legend: 🟩 done · 🟦 in progress · ⬛ not started (each row is 20 cells)
+
+| Area | Detail | Coverage |
+| --- | --- | --- |
+| REA analysis / source↔binary map | 3,881 / 3,881 annotations classified | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
+| Build scaffold + CI | CMake, Ninja, shims, patch set, workflow active | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
+| Platform-neutral sources compiled | 73 / 118 candidates (62%) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛ |
+| Native platform layer | SDL2 window/events, original `Platform` API, POSIX file I/O | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦⬛⬛⬛⬛⬛⬛ |
+| OpenGL renderer | `GfxInternal_OGL` is still a stub | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Audio / input | DSound + DirectInput still Windows-only | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Video | Bink still via `binkw32.dll` | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Asset loader | `.naz` / `.main` still Windows tooling | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Game logic / TODOs | ~784 TODOs in `TOD_tools` | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+
+Module grid (same legend):
+
+| Module | Status |
+| --- | --- |
+| Allocators | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Types / strings | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛ |
+| Platform / window | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦⬛⬛⬛⬛⬛⬛ |
+| File I/O | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦⬛⬛⬛⬛⬛⬛⬛ |
+| Assets / entities | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Renderer | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Audio / input / video | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Asset loader / game logic | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+
 ## Current progress (2026-12-04)
 
 | Milestone | Status | Evidence |
