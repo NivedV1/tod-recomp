@@ -37,7 +37,9 @@ pkg_check_modules(SDL2 REQUIRED sdl2)
 
 add_library(tod_platform OBJECT
     platform/linux/Platform_Linux.cpp
+    platform/linux/Platform_Engine_Linux.cpp
     TOD1/File_Linux.cpp
+    TOD1/FileBuffer_Linux.cpp
 )
 target_include_directories(tod_platform PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1

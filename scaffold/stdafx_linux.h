@@ -110,6 +110,18 @@ struct D3DMATRIX { float m[4][4]; };
 
 #define ZeroMemory(dst, len) std::memset((dst), 0, (len))
 #define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+
+#define FILE_READ_DATA 0x0001
+#define FILE_WRITE_DATA 0x0002
+#define FILE_READ_EA 0x0008
+#define OPEN_EXISTING 3
+#define CREATE_ALWAYS 2
+#define INVALID_HANDLE_VALUE reinterpret_cast<HANDLE>(-1)
+
+inline void InitializeCriticalSection(CRITICAL_SECTION*) {}
+inline void EnterCriticalSection(CRITICAL_SECTION*) {}
+inline void LeaveCriticalSection(CRITICAL_SECTION*) {}
+inline void DeleteCriticalSection(CRITICAL_SECTION*) {}
 inline void* _aligned_offset_malloc_dbg(size_t size, size_t alignment, size_t offset, const char*, int) {
     void* p = nullptr;
     if (posix_memalign(&p, alignment, size + offset) != 0) return nullptr;

@@ -13,7 +13,7 @@ steps 4–8 are not started. Last updated 2026-12-04.
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 / OpenGL / FFmpeg dev packages | Not installed yet |
-| SDL2 platform layer (`Platform_Linux`, `tod_smoke`) | In progress — window/events/config work headlessly |
+| SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly — 79 object files in a clean build |
 | Full engine `Platform`/`FileBufferImpl` port, OpenGL renderer, asset loader | Not started |
 
 ## Ground rules
@@ -97,16 +97,21 @@ CI enforces it.
 - [x] Add `Platform_Linux` (SDL2 window, `SDL_PollEvent` loop, quit/Escape
       handling, XDG config path, keyboard state). `main_linux.cpp` is a working
       smoke test that opens a window and exits cleanly.
-- [ ] Map the original `Platform` class methods onto `Platform_Linux` and
-      replace the `WinMain` @`0x43cb40` body with a native `main()`.
+- [x] Map the original `Platform` class API onto `Platform_Linux`
+      (`Platform_Engine_Linux.cpp`). `WinMain` @`0x43cb40` is still Windows-only.
+- [ ] Replace the `WinMain` @`0x43cb40` body with a native `main()`.
 - [ ] Replace `GetUserDocumentsDir`, sticky-key APIs and `MessageBox` calls.
 - [x] Implement the `FileBufferImpl` static POSIX helpers (`stat`, `opendir`,
       `rename`, `unlink`, `statvfs`) in `File_Linux.cpp`.
-- [ ] Port the `FileBufferImpl` buffered read/write path (`CreateFile_`,
-      `ReadBlock`, `WriteBuffer`, `Seek`) and validate against the binary.
+- [x] Port the `FileBufferImpl` buffered read/write path (`CreateFile_`,
+      `ReadBlock`, `Read`, `WriteBuffer`, `Seek`, `FlushAndClose`) in
+      `FileBuffer_Linux.cpp` using POSIX fd I/O.
+- [ ] Validate these functions against the binary and cover zip/`FileBuffer`
+      paths not yet implemented.
 
 **Done when:** the original engine's `Platform`/`FileBuffer` APIs run natively
-with no Windows headers — the smoke test only proves the new layer itself.
+with no Windows headers — the smoke test proves the new layer itself, not the
+full engine.
 
 ## Step 4 — Renderer (largest single chunk)
 

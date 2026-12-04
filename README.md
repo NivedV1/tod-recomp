@@ -11,7 +11,7 @@ DRM-circumvention material are stored here.**
 | --- | --- | --- |
 | M0 — tooling + source/binary mapping | **Complete** | `SOURCE_BINARY_MAP.md`, `REA_TOD_unpacked_evidence.json` (local only) |
 | M1 — CMake + neutral subset builds | **In progress** | 73 of 118 candidate sources compile to object files |
-| M2 — SDL2 window, POSIX filesystem, config | In progress | `Platform_Linux`, `File_Linux.cpp`, `tod_smoke` |
+| M2 — SDL2 window, POSIX filesystem, config | In progress | `Platform_Linux`, original `Platform` API, POSIX `FileBufferImpl`, smoke test |
 | M3 — OpenGL renderer | Not started | — |
 | M4 — audio/input/video | Not started | — |
 | M5 — native asset loading | Not started | — |
@@ -30,9 +30,10 @@ Highlights:
   DirectX SDK. GitHub Actions CI is active at
   `.github/workflows/linux-build.yml`; it builds the native targets and runs a
   headless SDL2 smoke test.
-- Step 3 is underway: `Platform_Linux` (SDL2 window/events/XDG config),
-  `File_Linux.cpp` (POSIX `FileBufferImpl` helpers) and a working
-  `tod_smoke` executable.
+- Step 3 is largely implemented: `Platform_Linux` (SDL2 window/events/XDG
+  config), the original `Platform` class API mapped to it, POSIX
+  `FileBufferImpl` statics and buffered I/O, and a working `tod_smoke`
+  executable. A clean build produces 79 object files.
 - All 152 `.cpp` files were grouped by API usage: 118 neutral candidates,
   27 D3D9, 5 Win32, 2 input/sound.
 
@@ -98,6 +99,6 @@ source, and is treated as untrusted data.
 
 1. Grow `tod_core` from 73 to the full 118-file neutral subset.
 2. Add GitHub Actions CI for the native build.
-3. Finish `tod_platform`: map the original `Platform` class methods onto
-   `Platform_Linux` and complete `FileBufferImpl` buffered I/O.
+3. Complete `tod_platform`: native `main()` replacing `WinMain`, remaining
+   `FileBuffer`/zip paths, and behaviour checks against REA.
 4. Implement `GfxInternal_OGL` against the validated function map.

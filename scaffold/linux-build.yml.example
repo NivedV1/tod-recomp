@@ -34,8 +34,10 @@ jobs:
           mkdir -p TOD_tools/platform/linux
           cp scaffold/platform/linux/Platform_Linux.h TOD_tools/platform/linux/
           cp scaffold/platform/linux/Platform_Linux.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/Platform_Engine_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/main_linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/File_Linux.cpp TOD_tools/TOD1/File_Linux.cpp
+          cp scaffold/platform/linux/FileBuffer_Linux.cpp TOD_tools/TOD1/FileBuffer_Linux.cpp
           git -C TOD_tools apply ../scaffold/patches/linux-adaptations.patch
 
       - name: Configure and build
@@ -47,7 +49,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 77
+          test "$count" -ge 79
 
       - name: Smoke test the native platform layer
         run: |

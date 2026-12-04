@@ -88,7 +88,13 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   and exits on quit/Escape/Q.
 - `File_Linux.cpp` implements the `FileBufferImpl` static POSIX helpers
   (`stat`, `open`, `opendir`, `rename`, `unlink`, `statvfs`) used by game code.
-- CMake targets: `tod_platform` (OBJECT) and `tod_smoke` (executable).
+- `Platform_Engine_Linux.cpp` implements the original `Platform` class API
+  (`QuitGame`, `ProcessMessages`, window/title/cursor helpers, language
+  detection, message boxes) by delegating to `Platform_Linux`.
+- `FileBuffer_Linux.cpp` implements the buffered I/O path (`CreateFile_`,
+  `ReadBlock`, `Read`, `WriteBuffer`, `Seek`, `FlushAndClose`) with POSIX fd.
+- CMake targets: `tod_platform` (OBJECT), `tod_core` (OBJECT) and `tod_smoke`
+  (executable); a clean build produces 79 object files.
 - 32-bit SDL2 is required: install `libsdl2-dev:i386` and use
   `i686-linux-gnu-pkg-config`.
 - Headless CI uses `SDL_VIDEODRIVER=dummy`; the smoke test then skips the GL
