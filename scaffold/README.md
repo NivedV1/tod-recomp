@@ -10,6 +10,7 @@ repo).
 - `CMakeLists.txt` → copy to `TOD_tools/CMakeLists.txt`
 - `cmake/linux_core_sources.cmake` → copy to `TOD_tools/cmake/linux_core_sources.cmake`
 - `stdafx_linux.h` → copy to `TOD_tools/TOD1/stdafx_linux.h`
+- `sal.h` → copy to `TOD_tools/TOD1/sal.h` (DirectXMath compatibility)
 
 Applying the scaffold also makes three small edits to
 `TOD_tools/TOD1/stdafx.h`:
@@ -35,13 +36,26 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of 10 sources with the shallowest header graph:
-the allocators and `StringsPool.cpp`. It does **not** include `Platform.cpp`,
-`File.cpp`, `GfxInternal*.cpp` or any DirectX/DirectSound/DirectInput code.
+`tod_core` is an OBJECT library of **36 sources** with the shallowest header
+graph: allocators, string/type containers, and simple asset/entity classes. It
+does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp` or any
+DirectX/DirectSound/DirectInput implementation.
 
-Result: 10 object files compile cleanly on Linux with no Windows headers and no
-DirectX SDK. This is milestone M1 (partial) — a configureable native build
-target, not yet a running game.
+Result: 36 object files compile cleanly on Linux with no Windows headers and no
+DirectX SDK. This is milestone M1 (partial, 36/118 neutral candidates) — a
+configurable native build target, not yet a running game.
+
+Local source patches applied while growing the target (each is a real porting
+fix, not a workaround to keep hidden):
+
+- `TOD1/Types.h` — `Quaternion(XMVECTOR)` uses `reinterpret_cast<const float*>`
+      on Linux because GCC's `XMVECTOR` is `__m128` without the MSVC
+      `m128_f32` union; also fixed a pre-existing `a`/`w` typo in `Inverse()`.
+- `TOD1/Globals.h` — MSVC inline assembly in `IsSSESupported()` returns `true`
+      on Linux; `__cdecl` function pointer and `__declspec(selectany)` static
+      are guarded.
+- `TOD1/Node.h`, `ModelAsset.h`, `GfxInternal_Dx9.h` — Windows-style
+      `directxmath\include\DirectXMath.h` paths changed to forward slashes.
 
 ## Classification
 
@@ -62,9 +76,13 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 ## Known shim limitations
 
 - `CRITICAL_SECTION`, `ULARGE_INTEGER`, `MEMORYSTATUSEX` are dummy types.
-- `GlobalMemoryStatusEx` reports zero memory.
-- `strcpy_s`/`strcat_s` are thin wrappers.
+- `GlobalMemoryStatusEx` reports zero memory; `FormatMessage` returns empty.
+- `strcpy_s`/`strcat_s`/`sprintf_s` are thin wrappers.
 - Aligned allocation maps to `posix_memalign`.
+- D3D handle types (`LPDIRECT3DTEXTURE9`, `D3DFORMAT`, etc.) are placeholders
+  so headers can parse; they are not usable renderers.
+- `sal.h` provides empty SAL annotations and GCC equivalents for
+  `__declspec(align/selectany/deprecated)`.
 - `ASSERT_CLASS_SIZE` is disabled; re-enable once layouts are reconciled.
 
 Each of these is a deliberate placeholder to be replaced with real Linux

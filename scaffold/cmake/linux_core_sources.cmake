@@ -11,4 +11,30 @@ set(TOD_CORE_SOURCES
     TOD1/StackBasedSubAllocator.cpp
     TOD1/SystemSubAllocator.cpp
     TOD1/StringsPool.cpp
+    TOD1/Bone.cpp
+    TOD1/DictType.cpp
+    TOD1/DumpTable.cpp
+    TOD1/Group.cpp
+    TOD1/ListType.cpp
+    TOD1/MeshColorAsset.cpp
+    TOD1/MovieAsset.cpp
+    TOD1/NodeLogical.cpp
+    TOD1/NothingType.cpp
+    TOD1/Particle.cpp
+    TOD1/Probes.cpp
+    TOD1/Random.cpp
+    TOD1/RealtimeFolder.cpp
+    TOD1/Scratchpad.cpp
+    TOD1/SignPost.cpp
+    TOD1/SkyBox.cpp
+    TOD1/StringType.cpp
+    TOD1/StructType.cpp
+    TOD1/TextAsset.cpp
+    TOD1/TransactionBuffer.cpp
+    TOD1/WayPoint.cpp
+    TOD1/GEKeyFrame.cpp
+    TOD1/GuideBox.cpp
+    TOD1/NodeSpatial.cpp
+    TOD1/TrackPoint.cpp
+    TOD1/StretchModel.cpp
 )

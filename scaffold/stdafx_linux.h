@@ -13,10 +13,16 @@
 #include <ctime>
 #include <list>
 #include <xmmintrin.h>
+#if defined(__i386__) || defined(__x86_64__)
+#include <x86intrin.h>
+#endif
 
 using BYTE = uint8_t;
 using WORD = uint16_t;
 using DWORD = uint32_t;
+using UINT32 = uint32_t;
+using UINT64 = uint64_t;
+using INT64 = int64_t;
 using BOOL = int;
 using HRESULT = long;
 using LONG = int32_t;
@@ -48,6 +54,9 @@ struct IID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; };
 #ifndef __stdcall
 #define __stdcall
 #endif
+#ifndef __cdecl
+#define __cdecl
+#endif
 
 #define TRUE 1
 #define FALSE 0
@@ -64,6 +73,28 @@ struct MEMORYSTATUSEX {
 inline void GlobalMemoryStatusEx(MEMORYSTATUSEX* s) { if (s) { s->dwMemoryLoad = 0; s->ullTotalPhys = 0; s->ullAvailPhys = 0; } }
 inline int strcpy_s(char* dst, size_t n, const char* src) { if (!dst || !src || !n) return 1; std::strncpy(dst, src, n); dst[n - 1] = '\0'; return 0; }
 inline int strcat_s(char* dst, size_t n, const char* src) { if (!dst || !src || !n) return 1; std::strncat(dst, src, n - std::strlen(dst) - 1); return 0; }
+inline int sprintf_s(char* dst, size_t n, const char* fmt, ...) {
+    va_list args; va_start(args, fmt);
+    int result = std::vsnprintf(dst, n, fmt, args);
+    va_end(args);
+    return result;
+}
+
+#define FORMAT_MESSAGE_ALLOCATE_BUFFER 0x0100
+#define FORMAT_MESSAGE_FROM_SYSTEM 0x1000
+#define FORMAT_MESSAGE_IGNORE_INSERTS 0x0200
+inline DWORD FormatMessage(DWORD, void*, DWORD, DWORD, char* dst, DWORD, void*) {
+    if (dst) dst[0] = '\0';
+    return 0;
+}
+
+using LPDIRECT3DTEXTURE9 = void*;
+using LPDIRECT3DSURFACE9 = void*;
+using LPDIRECT3DVERTEXBUFFER9 = void*;
+using LPDIRECT3DVERTEXDECLARATION9 = void*;
+using IDirect3DIndexBuffer9 = void*;
+using D3DFORMAT = uint32_t;
+using D3DPRIMITIVETYPE = uint32_t;
 inline void* _aligned_offset_malloc_dbg(size_t size, size_t alignment, size_t offset, const char*, int) {
     void* p = nullptr;
     if (posix_memalign(&p, alignment, size + offset) != 0) return nullptr;

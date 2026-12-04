@@ -1,6 +1,6 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete, M1 in progress (10 of 118 neutral sources compile natively).
+Status: M0 complete, M1 in progress (36 of 118 neutral sources compile natively).
 Steps 0–2 are underway; steps 3–8 are not started. Last updated 2026-12-04.
 
 ## Progress summary
@@ -8,7 +8,7 @@ Steps 0–2 are underway; steps 3–8 are not started. Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 10 object files |
+| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 36 object files |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 / OpenGL / FFmpeg dev packages | Not installed yet |
@@ -33,7 +33,7 @@ Steps 0–2 are underway; steps 3–8 are not started. Last updated 2026-12-04.
 | Decompiled source | `../TOD_tools/` | 708 C++ files, ~71k LOC, 3,881 address annotations |
 | Annotation extractor | `tools/extract_annotations.py` | Done — `source_annotations.jsonl` (4,271 annotations) |
 | Mapping script | `tools/map_sources.py` | Done — `source_binary_map.jsonl`, `SOURCE_BINARY_MAP.md` |
-| Build scaffold | `scaffold/` | Done — CMake + `stdafx_linux.h`, copied into local `TOD_tools/` |
+| Build scaffold | `scaffold/` | Done — CMake + `stdafx_linux.h` + `sal.h`, copied into local `TOD_tools/` |
 | Source classifier | `tools/classify_sources.py` | Done — `source_groups.json` |
 | REA notes | `PORT_NOTES.md` | Findings, evidence IDs, legal boundary |
 
@@ -79,12 +79,13 @@ is complete — see `SOURCE_BINARY_MAP.md`).
       excluded under `PLATFORM_LINUX`. Use `-m32` (32-bit pointer assumptions)
       and temporary `-fpermissive`; disabled `ASSERT_CLASS_SIZE` until layouts
       are reconciled.
-- [x] Build a first `tod_core` OBJECT target: **10 sources compile** (allocators
-      + `StringsPool.cpp`) with no Windows headers or DX SDK.
+- [x] Build `tod_core` OBJECT target: **36 sources compile** (allocators,
+      type/string containers, simple assets/entities) with no Windows headers
+      or DX SDK.
 - [ ] Add CI (GitHub Actions, Ubuntu) to guard the build.
 - [ ] Grow `tod_core` from 10 toward the 118 neutral candidates.
 
-**Done when:** the full platform-neutral subset compiles (10/118 done now) and
+**Done when:** the full platform-neutral subset compiles (36/118 done now) and
 CI enforces it.
 
 ## Step 3 — Platform layer (SDL2 + POSIX)
@@ -174,7 +175,7 @@ level path works.
 | Milestone | Meaning | Status | Rough effort |
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
-| M1 | CMake + platform-neutral subset builds | **In progress** — 10/118 sources compile | 1–2 weeks |
+| M1 | CMake + platform-neutral subset builds | **In progress** — 36/118 sources compile | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | Not started | 2–4 weeks |
 | M3 | Renderer draws basic geometry | Not started | months |
 | M4 | Audio/input/video working | Not started | months |
@@ -187,7 +188,7 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-Grow `tod_core` beyond the first 10 sources (allocator/string-pool subset)
+Grow `tod_core` beyond the first 36 sources (allocator/type/asset subset)
 toward the 118 neutral candidates, fixing real porting errors as they surface
 (pointer truncation, Win32 struct layouts, CRT shims). Then add the SDL2
 platform layer and start `GfxInternal_OGL`. See `scaffold/README.md` for the
