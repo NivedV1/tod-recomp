@@ -24,6 +24,7 @@ set(TOD_CORE_SOURCES
     TOD1/Random.cpp
     TOD1/RealtimeFolder.cpp
     TOD1/Scratchpad.cpp
+    TOD1/Scene.cpp
     TOD1/SignPost.cpp
     TOD1/SkyBox.cpp
     TOD1/StringType.cpp
