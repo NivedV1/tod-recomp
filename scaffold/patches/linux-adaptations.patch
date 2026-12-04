@@ -397,10 +397,19 @@ index c0b9dd7..ae3c891 100644
  extern void debug(char* message, ...);
  
 diff --git a/TOD1/GfxInternal.h b/TOD1/GfxInternal.h
-index 53908e0..9db5f16 100644
+index 53908e0..3d237da 100644
 --- a/TOD1/GfxInternal.h
 +++ b/TOD1/GfxInternal.h
-@@ -75,7 +75,7 @@ public:
+@@ -5,6 +5,8 @@
+ #include "MeshBuffer_Dx9.h"
+ #include "Mesh.h"
+
++struct CameraMatrix;
++
+ using Matrix = DirectX::XMMATRIX;
+
+ //  TODO: move this somewhere else.
+@@ -75,7 +77,7 @@ public:
      char                            field_35;
      float                           m_Time_1;
      char                            (* m_SceneCallback)(int);

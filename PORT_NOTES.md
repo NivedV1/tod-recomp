@@ -182,3 +182,11 @@ database header. The compile batch verified these declarations and header fixes.
   previous rate in place if a sample cannot produce a valid rate.
   `timer_smoke` links directly to the implementation and checks units,
   initialization, and cycle calibration.
+
+## 10. Renderer header dependency
+
+`GfxInternal.h` uses `CameraMatrix*` without declaring the type. The Linux
+compile of `TextureAsset.cpp` fails at that declaration. A forward declaration
+makes the pointer type available without pulling in `Camera.h`.
+`TextureAsset.cpp`, `FragmentAsset.cpp`, `Model.cpp` and
+`SkinnedMeshBuffer.cpp` compile in the Linux core target after the change.

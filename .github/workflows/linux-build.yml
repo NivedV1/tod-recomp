@@ -64,7 +64,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 108
+          test "$count" -ge 112
 
       - name: Smoke test the native platform layer
         run: |

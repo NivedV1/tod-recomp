@@ -85,4 +85,8 @@ set(TOD_CORE_SOURCES
     TOD1/FontAsset.cpp
     TOD1/LoadScreenNode.cpp
     TOD1/MemoryCard.cpp
+    TOD1/FragmentAsset.cpp
+    TOD1/Model.cpp
+    TOD1/SkinnedMeshBuffer.cpp
+    TOD1/TextureAsset.cpp
 )
