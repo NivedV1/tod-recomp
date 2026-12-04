@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 106/118 neutral sources, clean build 144 objects).
+Snapshot: 2026-12-04 (M1 at 106/118 neutral sources, clean build 143 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -63,7 +63,7 @@ Local-only, **outside the repo**:
 - M5 (assets): `.naz` footer and payload rotation understood; entry-header
   mapping still open.
 - M6 (game logic/TODOs): not started.
-- Clean build: **144 object files**. CI is active; check the latest run before reporting done.
+- Clean build: **143 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order

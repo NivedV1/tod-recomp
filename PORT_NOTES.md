@@ -280,7 +280,7 @@ makes the pointer type available without pulling in `Camera.h`.
 - `debug()` and `LogDump::LogA()` have native implementations in
   `Debug_Linux.cpp`; `FileBuffer::ExtractFilePath` is implemented in
   `File_Linux.cpp`.
-- Build result: 144 objects; `tod_native` under `SDL_VIDEODRIVER=dummy` runs to
+- Build result: 143 objects; `tod_native` under `SDL_VIDEODRIVER=dummy` runs to
   the 3 s timeout (124) after printing its command line, executable path and
   config path. The Windows process-enumeration guard is intentionally not
   emulated. `KapowEngineClass::Init` remains unported; the loop is a

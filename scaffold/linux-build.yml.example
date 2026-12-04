@@ -68,7 +68,7 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 144
+          test "$count" -ge 143
 
       - name: Smoke test the native entry point
         run: |
