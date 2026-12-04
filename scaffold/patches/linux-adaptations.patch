@@ -12,10 +12,10 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..e1d4e61 100644
+index a936785..22cbb4e 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,78 @@
+@@ -1,3 +1,137 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -96,12 +96,71 @@ index a936785..e1d4e61 100644
 +{
 +    glViewport(x, y, width, height);
 +}
++
++void GfxInternal_OGL::EnableZTest(bool enabled)
++{
++    if (enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
++}
++
++void GfxInternal_OGL::EnableZWrite(bool enabled)
++{
++    glDepthMask(enabled ? GL_TRUE : GL_FALSE);
++}
++
++void GfxInternal_OGL::EnableAlphaChannel(bool enabled)
++{
++    if (enabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
++}
++
++void GfxInternal_OGL::SetBlendMode(unsigned int mode)
++{
++    // 0 = opaque, 1 = src-alpha/one-minus-src-alpha, 2 = additive.
++    if (mode == 2)
++        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
++    else
++        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++}
++
++void GfxInternal_OGL::EnableLighting(bool enabled)
++{
++    if (enabled) glEnable(GL_LIGHTING); else glDisable(GL_LIGHTING);
++}
++
++void GfxInternal_OGL::SetCullMode(unsigned int mode)
++{
++    // 0 = none, 1 = back-face culling.
++    if (mode == 0) { glDisable(GL_CULL_FACE); return; }
++    glEnable(GL_CULL_FACE);
++    glCullFace(mode == 2 ? GL_FRONT : GL_BACK);
++}
++
++void GfxInternal_OGL::SetRenderStateWireframe(bool enabled)
++{
++    glPolygonMode(GL_FRONT_AND_BACK, enabled ? GL_LINE : GL_FILL);
++}
++
++void GfxInternal_OGL::EndScene()
++{
++    SwapBuffers();
++}
++
++void GfxInternal_OGL::DrawTestTriangle()
++{
++    glBegin(GL_TRIANGLES);
++    glColor3f(1.0f, 0.2f, 0.2f);
++    glVertex3f(-0.5f, -0.5f, 0.0f);
++    glColor3f(0.2f, 1.0f, 0.2f);
++    glVertex3f(0.5f, -0.5f, 0.0f);
++    glColor3f(0.2f, 0.2f, 1.0f);
++    glVertex3f(0.0f, 0.5f, 0.0f);
++    glEnd();
++}
 +#endif
 diff --git a/TOD1/GfxInternal_OGL.h b/TOD1/GfxInternal_OGL.h
-index 5d010e9..ad8ee8c 100644
+index 5d010e9..f96d507 100644
 --- a/TOD1/GfxInternal_OGL.h
 +++ b/TOD1/GfxInternal_OGL.h
-@@ -1,31 +1,34 @@
+@@ -1,31 +1,47 @@
  #pragma once
 -#ifdef OPENGL
 -#include "MemoryManager.h"
@@ -131,17 +190,31 @@ index 5d010e9..ad8ee8c 100644
 -    {
 -        return MemoryManager::AllocatorsList[DEFAULT]->Allocate(size, NULL, NULL);
 -    }
-+    void Clear(float r, float g, float b, float a);
-+    void SwapBuffers();
-+    void SetViewport(int x, int y, int width, int height);
-+    void SetClearColor(float r, float g, float b, float a);
- 
+-
 -    void operator delete(void* ptr)
 -    {
 -        if (ptr)
 -            MemoryManager::ReleaseMemory(ptr, false);
 -        ptr = nullptr;
 -    }
++    void Clear(float r, float g, float b, float a);
++    void SwapBuffers();
++    void SetViewport(int x, int y, int width, int height);
++    void SetClearColor(float r, float g, float b, float a);
++
++    // First render-state methods mirroring GfxInternal_Dx9.
++    void EnableZTest(bool enabled);
++    void EnableZWrite(bool enabled);
++    void EnableAlphaChannel(bool enabled);
++    void SetBlendMode(unsigned int mode);
++    void EnableLighting(bool enabled);
++    void SetCullMode(unsigned int mode);
++    void SetRenderStateWireframe(bool enabled);
++    void EndScene();
++
++    // Convenience primitive for the smoke test; real meshes use MeshBuffer_OGL.
++    void DrawTestTriangle();
++
 +    SDL_Window* Window() const { return m_Window; }
 +    SDL_GLContext Context() const { return m_Context; }
 +

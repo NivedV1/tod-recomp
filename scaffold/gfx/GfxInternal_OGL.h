@@ -21,6 +21,19 @@ public:
     void SetViewport(int x, int y, int width, int height);
     void SetClearColor(float r, float g, float b, float a);
 
+    // First render-state methods mirroring GfxInternal_Dx9.
+    void EnableZTest(bool enabled);
+    void EnableZWrite(bool enabled);
+    void EnableAlphaChannel(bool enabled);
+    void SetBlendMode(unsigned int mode);
+    void EnableLighting(bool enabled);
+    void SetCullMode(unsigned int mode);
+    void SetRenderStateWireframe(bool enabled);
+    void EndScene();
+
+    // Convenience primitive for the smoke test; real meshes use MeshBuffer_OGL.
+    void DrawTestTriangle();
+
     SDL_Window* Window() const { return m_Window; }
     SDL_GLContext Context() const { return m_Context; }
 

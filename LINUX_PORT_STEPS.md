@@ -16,7 +16,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL dev packages | Installed (32-bit); FFmpeg dev headers still pending |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 82 object files |
+| Clean build | 86 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -122,8 +122,9 @@ full engine.
       owning a GL context, with clear/swap/viewport and a `gfx_smoke` test.
 - [ ] Map the full engine-facing `GfxInternal` interface onto `GfxInternal_OGL`.
 - [ ] Port `GfxInternal_Dx9.cpp` (2,635 lines) function by function:
-      render layers, clear flags/colors, framebuffer, mesh buffers, textures,
-      `GFXEffect`, screenshot dump.
+      render layers, framebuffers, `GFXEffect`, screenshot dump. First render
+      states (Z test/write, blend, cull, lighting, wireframe) and basic
+      texture/VBO primitives are already mapped in the OpenGL backend.
 - [ ] Replace DirectXMath types (`XMMATRIX`) with GLM or a small local math
       layer matching column-major conventions.
 - [ ] Implement shaders for the fixed-function effects used by the game;

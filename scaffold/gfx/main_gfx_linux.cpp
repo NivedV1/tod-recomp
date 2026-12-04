@@ -1,7 +1,10 @@
 // Smoke test for the native OpenGL backend: opens a GL window, clears it with
 // an animated colour and exits on quit/Escape/Q.
 #include "GfxInternal_OGL.h"
+#include "MeshBuffer_OGL.h"
+#include "Texture_OGL.h"
 
+#include <GL/gl.h>
 #include <cstdio>
 
 int main()
@@ -17,6 +20,25 @@ int main()
         return 1;
     }
 
+    // 4x2 checkerboard uploaded as an OpenGL texture.
+    static const unsigned char checker[32] = {
+        255, 255, 255, 255,  40, 40, 40, 255,  255, 255, 255, 255,  40, 40, 40, 255,
+         40,  40,  40, 255, 255, 255, 255, 255,   40,  40,  40, 255, 255, 255, 255, 255,
+    };
+    Texture_OGL texture;
+    texture.Create(4, 2, checker);
+
+    // Interleaved pos(3)+UV(2) quad, drawn through the VBO wrapper.
+    static const float vertices[] = {
+        -0.6f, -0.4f, 0.0f, 0.0f, 0.0f,
+         0.6f, -0.4f, 0.0f, 4.0f, 0.0f,
+         0.6f,  0.4f, 0.0f, 4.0f, 2.0f,
+        -0.6f,  0.4f, 0.0f, 0.0f, 2.0f,
+    };
+    static const unsigned short indices[] = { 0, 1, 2, 0, 2, 3 };
+    MeshBuffer_OGL mesh;
+    mesh.Upload(vertices, sizeof(vertices), indices, 6);
+
     bool running = true;
     float t = 0.0f;
     while (running)
@@ -30,8 +52,15 @@ int main()
                 running = false;
         }
 
+        gfx.EnableZTest(false);
         gfx.Clear(0.1f + 0.05f * t, 0.2f, 0.3f, 1.0f);
-        gfx.SwapBuffers();
+        glLoadIdentity();
+
+        texture.Bind();
+        mesh.Draw();
+        gfx.DrawTestTriangle();
+
+        gfx.EndScene();
         t += 0.05f;
         SDL_Delay(16);
     }

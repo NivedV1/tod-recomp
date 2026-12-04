@@ -57,7 +57,11 @@ target_link_directories(tod_smoke PRIVATE ${SDL2_LIBRARY_DIRS})
 target_link_libraries(tod_smoke PRIVATE ${SDL2_LIBRARIES})
 
 # Step 4: OpenGL backend (window/context/clear/swap; full engine mapping pending).
-add_library(tod_gfx_opengl OBJECT gfx/GfxInternal_OGL.cpp)
+add_library(tod_gfx_opengl OBJECT
+    gfx/GfxInternal_OGL.cpp
+    gfx/Texture_OGL.cpp
+    gfx/MeshBuffer_OGL.cpp
+)
 target_include_directories(tod_gfx_opengl PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
@@ -67,7 +71,12 @@ target_include_directories(tod_gfx_opengl PRIVATE
 )
 target_compile_options(tod_gfx_opengl PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
 
-add_executable(gfx_smoke gfx/main_gfx_linux.cpp gfx/GfxInternal_OGL.cpp)
+add_executable(gfx_smoke
+    gfx/main_gfx_linux.cpp
+    gfx/GfxInternal_OGL.cpp
+    gfx/Texture_OGL.cpp
+    gfx/MeshBuffer_OGL.cpp
+)
 target_include_directories(gfx_smoke PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty

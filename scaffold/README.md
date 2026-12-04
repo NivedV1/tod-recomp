@@ -109,8 +109,14 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   exits on quit/Escape/Q.
 - CMake targets: `tod_gfx_opengl` (OBJECT) and `gfx_smoke` (executable), linked
   against SDL2 and GL via `i686-linux-gnu-pkg-config`.
-- This is **not** the full renderer: meshes, textures, framebuffers, effects
-  and the `GfxInternal` engine-facing API still need to be mapped against the
+- `Texture_OGL` wraps `glGenTextures`/`glTexImage2D`; `MeshBuffer_OGL` wraps
+  interleaved vertex/index buffers (`glGenBuffers`, `glDrawElements`).
+  `GfxInternal_OGL` now also maps the first D3D9 render states (Z test/write,
+  alpha blend, culling, lighting, wireframe) and `EndScene`.
+- `gfx_smoke` now uploads a checkerboard texture, draws a VBO quad and an
+  immediate-mode triangle.
+- This is **not** the full renderer: framebuffers, effects, shaders and the
+  complete `GfxInternal` engine-facing API still need to be mapped against the
   validated D3D9 functions in `SOURCE_BINARY_MAP.md`.
 
 ## Known shim limitations

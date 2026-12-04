@@ -75,4 +75,63 @@ void GfxInternal_OGL::SetViewport(int x, int y, int width, int height)
 {
     glViewport(x, y, width, height);
 }
+
+void GfxInternal_OGL::EnableZTest(bool enabled)
+{
+    if (enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+}
+
+void GfxInternal_OGL::EnableZWrite(bool enabled)
+{
+    glDepthMask(enabled ? GL_TRUE : GL_FALSE);
+}
+
+void GfxInternal_OGL::EnableAlphaChannel(bool enabled)
+{
+    if (enabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+}
+
+void GfxInternal_OGL::SetBlendMode(unsigned int mode)
+{
+    // 0 = opaque, 1 = src-alpha/one-minus-src-alpha, 2 = additive.
+    if (mode == 2)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    else
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
+void GfxInternal_OGL::EnableLighting(bool enabled)
+{
+    if (enabled) glEnable(GL_LIGHTING); else glDisable(GL_LIGHTING);
+}
+
+void GfxInternal_OGL::SetCullMode(unsigned int mode)
+{
+    // 0 = none, 1 = back-face culling.
+    if (mode == 0) { glDisable(GL_CULL_FACE); return; }
+    glEnable(GL_CULL_FACE);
+    glCullFace(mode == 2 ? GL_FRONT : GL_BACK);
+}
+
+void GfxInternal_OGL::SetRenderStateWireframe(bool enabled)
+{
+    glPolygonMode(GL_FRONT_AND_BACK, enabled ? GL_LINE : GL_FILL);
+}
+
+void GfxInternal_OGL::EndScene()
+{
+    SwapBuffers();
+}
+
+void GfxInternal_OGL::DrawTestTriangle()
+{
+    glBegin(GL_TRIANGLES);
+    glColor3f(1.0f, 0.2f, 0.2f);
+    glVertex3f(-0.5f, -0.5f, 0.0f);
+    glColor3f(0.2f, 1.0f, 0.2f);
+    glVertex3f(0.5f, -0.5f, 0.0f);
+    glColor3f(0.2f, 0.2f, 1.0f);
+    glVertex3f(0.0f, 0.5f, 0.0f);
+    glEnd();
+}
 #endif
