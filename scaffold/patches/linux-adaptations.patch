@@ -1801,3 +1801,17 @@ index c0b9dd7..ae3c891 100644
  
  extern void debug(char* message, ...);
  
+diff --git a/TOD1/File.h b/TOD1/File.h
+index 774b8be..b21b388 100644
+--- a/TOD1/File.h
++++ b/TOD1/File.h
+@@ -33,6 +33,9 @@ protected:
+     char* m_Buffer;
+     char* m_BufferBegin;
+     char* m_BufferEnd;
++#ifdef PLATFORM_LINUX
++    bool m_OwnsFile;
++#endif
+
+ protected:
+     FileBufferImpl(const char* _filename, int _desiredaccess, bool _createifnotfound); // @438180

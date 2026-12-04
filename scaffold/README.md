@@ -113,6 +113,15 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   detection, message boxes) by delegating to `Platform_Linux`.
 - `FileBuffer_Linux.cpp` implements the buffered I/O path (`CreateFile_`,
   `ReadBlock`, `Read`, `WriteBuffer`, `Seek`, `FlushAndClose`) with POSIX fd.
+- Loose-file reads resolve names against the working and game directories.
+  Byte reads, bulk reads, and seeks share one logical position. Text reads
+  translate CRLF and retain the position in bytes on disk. The Linux reader
+  also handles a file opened on descriptor zero.
+- Static Windows reference checks show that `GetPosition` (`0x436df0`)
+  returns the stored position and `ReadBlock` (`0x4370c0`) refills the
+  128 KiB buffer when exhausted. The local 32-bit regression check covered
+  path lookup, mixed reads, seeks, EOF, CRLF, and writes. The engine archive
+  lookup and file wrapper still need to be connected.
 - `tod_timer` provides the original `Timer` API on Linux. Run `timer_smoke`
   to check elapsed-time units and x86 cycle calibration.
 - CMake targets: `tod_platform` (OBJECT), `tod_core` (OBJECT) and `tod_smoke`

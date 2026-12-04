@@ -10,6 +10,26 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <string>
+
+namespace
+{
+    void ResolvePath(String& path, const String& directory)
+    {
+        path.ConvertBackslashes();
+        if (path.StartsWith('/') || directory.m_Length == 0)
+            return;
+
+        std::string resolved(directory.m_Str);
+        if (path.m_Length != 0)
+        {
+            if (resolved.back() != '/')
+                resolved += '/';
+            resolved += path.m_Str;
+        }
+        path = resolved.c_str();
+    }
+}
 
 FileBufferImpl* FileBufferImpl::ZipFilesArray[FILE_MAX_ZIP_FILES] = {};
 bool FileBufferImpl::GameDiscFound = false;
@@ -18,8 +38,20 @@ String FileBufferImpl::GameWorkingDirectory;
 
 bool FileBufferImpl::IsFileExists(const char* const file, const int)
 {
+    if (!file || !*file)
+        return false;
+
     struct stat st;
-    return file && stat(file, &st) == 0 && S_ISREG(st.st_mode);
+    String path(file);
+    GetWorkingDirRelativePath(path);
+    if (::stat(path.m_Str, &st) == 0 && S_ISREG(st.st_mode))
+        return true;
+
+    if (GameWorkingDirectory.m_Length == 0)
+        return false;
+    path = file;
+    GetGameWorkingDirRelativePath(path);
+    return ::stat(path.m_Str, &st) == 0 && S_ISREG(st.st_mode);
 }
 
 bool FileBufferImpl::IsFileValid(const char* const file)
@@ -86,26 +118,27 @@ void FileBufferImpl::SetWorkingDir(const char* const str)
     if (str)
     {
         WorkingDirectory = str;
-        ::chdir(str);
+        WorkingDirectory.ConvertBackslashes();
     }
 }
 
 void FileBufferImpl::SetGameWorkingDir(const char* const str)
 {
     if (str)
+    {
         GameWorkingDirectory = str;
+        GameWorkingDirectory.ConvertBackslashes();
+    }
 }
 
 void FileBufferImpl::GetWorkingDirRelativePath(String& path)
 {
-    char cwd[4096] = {};
-    if (::getcwd(cwd, sizeof(cwd)))
-        path = cwd;
+    ResolvePath(path, WorkingDirectory);
 }
 
 void FileBufferImpl::GetGameWorkingDirRelativePath(String& path)
 {
-    path = GameWorkingDirectory.m_Str;
+    ResolvePath(path, GameWorkingDirectory);
 }
 
 ULARGE_INTEGER FileBufferImpl::GetStorageFreeSpace()
@@ -209,8 +242,9 @@ void FileBufferImpl::FindGameDir()
     char cwd[4096] = {};
     if (::getcwd(cwd, sizeof(cwd)))
     {
-        GameWorkingDirectory = cwd;
-        WorkingDirectory = cwd;
+        SetWorkingDir(cwd);
+        const std::string discDirectory = std::string(cwd) + "/Program Files/Eidos/Total Overdose";
+        GameDiscFound = IsDirectoryValid(discDirectory.c_str());
+        SetGameWorkingDir(GameDiscFound ? discDirectory.c_str() : cwd);
     }
-    GameDiscFound = IsDirectoryValid("Program Files/Eidos/Total Overdose");
 }
