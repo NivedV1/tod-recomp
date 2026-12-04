@@ -127,7 +127,7 @@ target_include_directories(tod_gfx_opengl PRIVATE
     ${SDL2_INCLUDE_DIRS}
     ${GL_INCLUDE_DIRS}
 )
-target_compile_options(tod_gfx_opengl PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
+target_compile_options(tod_gfx_opengl PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER} -msse2)
 
 # Engine-facing Linux GfxInternal adapter. It forwards the current supported
 # state/clear/present surface to GfxInternal_OGL; framebuffer command execution
@@ -155,7 +155,7 @@ target_include_directories(gfx_smoke PRIVATE
     ${SDL2_INCLUDE_DIRS}
     ${GL_INCLUDE_DIRS}
 )
-target_compile_options(gfx_smoke PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER})
+target_compile_options(gfx_smoke PRIVATE ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER} -msse2)
 target_link_directories(gfx_smoke PRIVATE ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS})
 target_link_libraries(gfx_smoke PRIVATE ${SDL2_LIBRARIES} ${GL_LIBRARIES})
 
@@ -262,7 +262,7 @@ target_include_directories(movie_smoke PRIVATE
 target_compile_options(movie_smoke PRIVATE
     ${SDL2_CFLAGS_OTHER} ${GL_CFLAGS_OTHER}
     ${AVCODEC_CFLAGS_OTHER} ${AVFORMAT_CFLAGS_OTHER}
-    ${AVUTIL_CFLAGS_OTHER} ${SWSCALE_CFLAGS_OTHER})
+    ${AVUTIL_CFLAGS_OTHER} ${SWSCALE_CFLAGS_OTHER} -msse2)
 target_link_directories(movie_smoke PRIVATE
     ${SDL2_LIBRARY_DIRS} ${GL_LIBRARY_DIRS}
     ${AVCODEC_LIBRARY_DIRS} ${AVFORMAT_LIBRARY_DIRS}

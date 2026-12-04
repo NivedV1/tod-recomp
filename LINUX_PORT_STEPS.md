@@ -156,8 +156,13 @@ full engine.
 - [x] Replace the 3-line `GfxInternal_OGL` stub with an SDL2/OpenGL backend
       owning a GL context, with clear/swap/viewport and a `gfx_smoke` test.
 - [ ] Map the full engine-facing `GfxInternal` interface onto `GfxInternal_OGL`.
-- [ ] Connect the `GfxInternal_Engine_Linux` bridge to real framebuffer command
-      execution and game mesh drawing; its current clear/present path is partial.
+- [x] Dispatch `FrameBuffer` command lists from the Linux bridge: layer
+      viewport/clear/projection, model/view matrices, render state, 2D/3D
+      primitives and indexed mesh/vertex-buffer draws. The upstream
+      `FrameBuffer::_436BF0` trigger and game-side command submission are still
+      empty, so this path is not yet reachable from `Scene::Render`.
+- [ ] Implement `FrameBuffer::_436BF0` and game-side mesh/command submission so
+      the dispatcher is actually reached from `Scene::Render`.
 - [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
       flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
       mip/filter state and 2D/3D primitives. REA evidence is recorded in

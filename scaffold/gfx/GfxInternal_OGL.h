@@ -55,6 +55,26 @@ public:
                           const Vector2f& bottomRight, const ColorRGB& color);
     void RenderQuad(const Vector3f& tl, const Vector3f& bl,
                     const Vector3f& tr, const Vector3f& br, const ColorRGB& color);
+    void RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
+                      const Vector2f& tr, const Vector2f& br, const ColorRGB& color);
+    void RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
+                        const Vector3f& bottomRight, const ColorRGB& color);
+    void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);
+
+    // Camera matrices, source-derived from GfxInternal_Dx9. D3D9 stores
+    // row-vector matrices; GL is fed the transposed equivalents.
+    void SetWorldMatrix(const DirectX::XMMATRIX& matrix);
+    void SetViewMatrix(const DirectX::XMMATRIX& matrix);
+    void SetProjection(float fov, float aspectRatio, float nearPlane, float farPlane);
+
+    // Fixed-function mesh draws used by the framebuffer command dispatcher.
+    // `fvf` uses the D3DFVF bit values (XYZ=0x2, NORMAL=0x10, DIFFUSE=0x40,
+    // TEX1=0x100, TEX2=0x200); `stride` is in bytes.
+    void DrawIndexedMesh(const void* vertexData, unsigned int stride, unsigned int fvf,
+                         const unsigned short* indices, unsigned int indexCount,
+                         int primitiveTypeIndex);
+    void DrawPrimitiveMesh(const void* vertexData, unsigned int vertexCount,
+                           unsigned int stride, unsigned int fvf, int primitiveTypeIndex);
 
     // Convenience primitive for the smoke test; real meshes use MeshBuffer_OGL.
     void DrawTestTriangle();
@@ -68,6 +88,13 @@ private:
     bool          m_OwnsWindow;
     bool          m_OwnsContext;
     float         m_ClearR, m_ClearG, m_ClearB, m_ClearA;
+
+    DirectX::XMMATRIX m_WorldMatrix;
+    DirectX::XMMATRIX m_ViewMatrix;
+    DirectX::XMMATRIX m_ProjectionMatrix;
+    unsigned int      m_ZBias;
+
+    void ApplyModelView();
 };
 
 extern GfxInternal_OGL* g_GfxInternal_OGL;

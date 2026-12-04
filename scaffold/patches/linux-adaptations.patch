@@ -659,6 +659,35 @@ index 59f98ae..3cb7cdd 100644
      virtual void GetPosition(float& x, float& y, float& z) {};
      virtual void stub57() {};
      virtual void stub58() {};
+diff --git a/TOD1/File.h b/TOD1/File.h
+index 774b8be..e911faa 100644
+--- a/TOD1/File.h
++++ b/TOD1/File.h
+@@ -33,6 +33,13 @@ protected:
+     char* m_Buffer;
+     char* m_BufferBegin;
+     char* m_BufferEnd;
++#ifdef PLATFORM_LINUX
++    bool m_OwnsFile;
++    int m_ReadOffset;
++    int m_ReadSize;
++    bool SetReadRange(int offset, int size);
++    int BytesReadable() const;
++#endif
+ 
+ protected:
+     FileBufferImpl(const char* _filename, int _desiredaccess, bool _createifnotfound); // @438180
+@@ -159,6 +166,10 @@ protected:
+ 
+ private:
+     static time_t GetFileTimestamp_Impl(const char* path); // @437C90
++#ifdef PLATFORM_LINUX
++    bool m_CountedOpen = false;
++    void CountOpenFile();
++#endif
+ 
+ public:
+     virtual ~FileBuffer(); // @417E20
 diff --git a/TOD1/Font.cpp b/TOD1/Font.cpp
 index 6ecce1d..5803475 100644
 --- a/TOD1/Font.cpp
@@ -838,10 +867,10 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..3bae05f 100644
+index a936785..bd12847 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,267 @@
+@@ -1,3 +1,512 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -849,16 +878,129 @@ index a936785..3bae05f 100644
 +
 +#ifdef PLATFORM_LINUX
 +#include <GL/gl.h>
++#include <cmath>
 +#include <cstdio>
 +
 +GfxInternal_OGL* g_GfxInternal_OGL = nullptr;
++static SDL_Window* platformWindow = nullptr;
++static SDL_GLContext platformContext = nullptr;
++
++namespace
++{
++    constexpr unsigned int kFvfXyz     = 0x002u;
++    constexpr unsigned int kFvfXyzRhw  = 0x004u;
++    constexpr unsigned int kFvfNormal  = 0x010u;
++    constexpr unsigned int kFvfDiffuse = 0x040u;
++    constexpr unsigned int kFvfTex1    = 0x100u;
++    constexpr unsigned int kFvfTex2    = 0x200u;
++
++    GLenum PrimitiveMode(int primitiveTypeIndex)
++    {
++        // IndexBuffer::PrimitiveTypes order.
++        switch (primitiveTypeIndex)
++        {
++        case 0:  return GL_TRIANGLE_STRIP;
++        case 2:  return GL_TRIANGLE_FAN;
++        case 3:  return GL_POINTS;
++        case 4:  return GL_LINES;
++        case 5:  return GL_LINE_STRIP;
++        default: return GL_TRIANGLES;
++        }
++    }
++
++    struct MeshArrayState
++    {
++        bool normal;
++        bool color;
++        bool tex0;
++        bool tex1;
++    };
++
++    // Binds client-side arrays for the D3D FVF layout emitted by
++    // MeshBuffer::FillFromMesh: position, optional normal, optional diffuse,
++    // optional UV pairs. `stride` is in bytes.
++    MeshArrayState BindMeshArrays(const char* base, unsigned int stride, unsigned int fvf)
++    {
++        MeshArrayState state{false, false, false, false};
++        unsigned int offset = 0;
++
++        const unsigned int positionFloats = (fvf & kFvfXyzRhw) ? 4u : 3u;
++        glEnableClientState(GL_VERTEX_ARRAY);
++        glVertexPointer(static_cast<GLint>(positionFloats), GL_FLOAT,
++                        static_cast<GLsizei>(stride), base + offset);
++        offset += positionFloats * sizeof(float);
++
++        if (fvf & kFvfNormal)
++        {
++            glEnableClientState(GL_NORMAL_ARRAY);
++            glNormalPointer(GL_FLOAT, static_cast<GLsizei>(stride), base + offset);
++            state.normal = true;
++            offset += 3 * sizeof(float);
++        }
++        if (fvf & kFvfDiffuse)
++        {
++            glEnableClientState(GL_COLOR_ARRAY);
++            glColorPointer(4, GL_BGRA, static_cast<GLsizei>(stride), base + offset);
++            state.color = true;
++            offset += sizeof(unsigned int);
++        }
++        if (fvf & kFvfTex1)
++        {
++            glEnableClientState(GL_TEXTURE_COORD_ARRAY);
++            glTexCoordPointer(2, GL_FLOAT, static_cast<GLsizei>(stride), base + offset);
++            state.tex0 = true;
++            offset += 2 * sizeof(float);
++        }
++        if (fvf & kFvfTex2)
++        {
++            glClientActiveTexture(GL_TEXTURE1);
++            glEnableClientState(GL_TEXTURE_COORD_ARRAY);
++            glTexCoordPointer(2, GL_FLOAT, static_cast<GLsizei>(stride), base + offset);
++            glClientActiveTexture(GL_TEXTURE0);
++            state.tex1 = true;
++        }
++
++        return state;
++    }
++
++    void UnbindMeshArrays(const MeshArrayState& state)
++    {
++        glDisableClientState(GL_VERTEX_ARRAY);
++        if (state.normal) glDisableClientState(GL_NORMAL_ARRAY);
++        if (state.color)  glDisableClientState(GL_COLOR_ARRAY);
++        if (state.tex0)   glDisableClientState(GL_TEXTURE_COORD_ARRAY);
++        if (state.tex1)
++        {
++            glClientActiveTexture(GL_TEXTURE1);
++            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
++            glClientActiveTexture(GL_TEXTURE0);
++        }
++    }
++
++    void LoadGlMatrix(GLenum mode, const DirectX::XMMATRIX& matrix)
++    {
++        DirectX::XMMATRIX transposed = DirectX::XMMatrixTranspose(matrix);
++        glMatrixMode(mode);
++        glLoadMatrixf(reinterpret_cast<const GLfloat*>(&transposed));
++    }
++}
++
++void GfxInternal_OGL::SetPlatformWindow(SDL_Window* window, SDL_GLContext context)
++{
++    platformWindow = window;
++    platformContext = context;
++}
 +
 +GfxInternal_OGL::GfxInternal_OGL(const ScreenResolution& resolution,
 +                                 unsigned int, unsigned int,
 +                                 unsigned int FSAA, unsigned int)
-+    : m_Window(nullptr), m_Context(nullptr),
++    : m_ViewportResolution(resolution), m_Windowed(true),
++      m_Window(nullptr), m_Context(nullptr), m_OwnsWindow(false), m_OwnsContext(false),
 +      m_ClearR(0.0f), m_ClearG(0.0f), m_ClearB(0.0f), m_ClearA(1.0f),
-+      m_ViewportResolution(resolution)
++      m_WorldMatrix(DirectX::XMMatrixIdentity()),
++      m_ViewMatrix(DirectX::XMMatrixIdentity()),
++      m_ProjectionMatrix(DirectX::XMMatrixIdentity()),
++      m_ZBias(0)
 +{
 +    if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
 +    {
@@ -873,29 +1015,44 @@ index a936785..3bae05f 100644
 +    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 +    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 +
-+    m_Window = SDL_CreateWindow("Total Overdose",
-+                                SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-+                                static_cast<int>(resolution.x), static_cast<int>(resolution.y),
-+                                SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
++    m_Window = platformWindow;
++    m_Context = platformContext;
++    if (!m_Window)
++    {
++        m_Window = SDL_CreateWindow("Total Overdose",
++                                    SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
++                                    static_cast<int>(resolution.x), static_cast<int>(resolution.y),
++                                    SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
++        m_OwnsWindow = m_Window != nullptr;
++    }
 +    if (!m_Window)
 +    {
 +        std::fprintf(stderr, "[GfxInternal_OGL] window failed: %s\n", SDL_GetError());
 +        return;
 +    }
 +
-+    m_Context = SDL_GL_CreateContext(m_Window);
 +    if (!m_Context)
++    {
++        m_Context = SDL_GL_CreateContext(m_Window);
++        m_OwnsContext = m_Context != nullptr;
++    }
++    if (!m_Context)
++    {
 +        std::fprintf(stderr, "[GfxInternal_OGL] GL context failed: %s\n", SDL_GetError());
++        return;
++    }
 +
++    SDL_GL_MakeCurrent(m_Window, m_Context);
++    SDL_SetWindowSize(m_Window, static_cast<int>(resolution.x), static_cast<int>(resolution.y));
 +    SetViewport(0, 0, static_cast<int>(resolution.x), static_cast<int>(resolution.y));
 +    g_GfxInternal_OGL = this;
 +}
 +
 +GfxInternal_OGL::~GfxInternal_OGL()
 +{
-+    if (m_Context)
++    if (m_Context && m_OwnsContext)
 +        SDL_GL_DeleteContext(m_Context);
-+    if (m_Window)
++    if (m_Window && m_OwnsWindow)
 +        SDL_DestroyWindow(m_Window);
 +    if (g_GfxInternal_OGL == this)
 +        g_GfxInternal_OGL = nullptr;
@@ -908,6 +1065,7 @@ index a936785..3bae05f 100644
 +
 +void GfxInternal_OGL::Clear(float r, float g, float b, float a)
 +{
++    if (!m_Context) return;
 +    SetClearColor(r, g, b, a);
 +    glClearColor(m_ClearR, m_ClearG, m_ClearB, m_ClearA);
 +    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -915,18 +1073,30 @@ index a936785..3bae05f 100644
 +
 +void GfxInternal_OGL::SwapBuffers()
 +{
-+    if (m_Window)
++    if (m_Window && m_Context)
 +        SDL_GL_SwapWindow(m_Window);
 +}
 +
 +void GfxInternal_OGL::SetViewport(int x, int y, int width, int height)
 +{
-+    glViewport(x, y, width, height);
++    if (m_Context)
++        glViewport(x, y, width, height);
 +    if (width > 0 && height > 0)
 +    {
 +        m_ViewportResolution.x = static_cast<unsigned int>(width);
 +        m_ViewportResolution.y = static_cast<unsigned int>(height);
 +    }
++}
++
++bool GfxInternal_OGL::SetScreenResolution(unsigned int width, unsigned int height)
++{
++    if (!m_Window || !width || !height)
++        return false;
++    SDL_SetWindowSize(m_Window, static_cast<int>(width), static_cast<int>(height));
++    m_ViewportResolution.x = width;
++    m_ViewportResolution.y = height;
++    SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
++    return true;
 +}
 +
 +void GfxInternal_OGL::EnableZTest(bool enabled)
@@ -1039,6 +1209,7 @@ index a936785..3bae05f 100644
 +
 +void GfxInternal_OGL::SetZBias(unsigned int bias)
 +{
++    m_ZBias = bias;
 +    if (bias == 0)
 +    {
 +        glDisable(GL_POLYGON_OFFSET_FILL);
@@ -1111,12 +1282,115 @@ index a936785..3bae05f 100644
 +    glVertex3f(0.0f, 0.5f, 0.0f);
 +    glEnd();
 +}
++
++void GfxInternal_OGL::RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
++                                   const Vector2f& tr, const Vector2f& br,
++                                   const ColorRGB& color)
++{
++    glColor4f(color.r, color.g, color.b, color.a);
++    glBegin(GL_QUADS);
++    glVertex2f(tl.x, tl.y);
++    glVertex2f(bl.x, bl.y);
++    glVertex2f(tr.x, tr.y);
++    glVertex2f(br.x, br.y);
++    glEnd();
++}
++
++void GfxInternal_OGL::RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
++                                     const Vector3f& bottomRight, const ColorRGB& color)
++{
++    glColor4f(color.r, color.g, color.b, color.a);
++    glBegin(GL_TRIANGLES);
++    glVertex3f(top.x, top.y, top.z);
++    glVertex3f(bottomLeft.x, bottomLeft.y, bottomLeft.z);
++    glVertex3f(bottomRight.x, bottomRight.y, bottomRight.z);
++    glEnd();
++}
++
++void GfxInternal_OGL::RenderLine(const Vector3f& start, const Vector3f& end,
++                                 const ColorRGB& color)
++{
++    glColor4f(color.r, color.g, color.b, color.a);
++    glBegin(GL_LINES);
++    glVertex3f(start.x, start.y, start.z);
++    glVertex3f(end.x, end.y, end.z);
++    glEnd();
++}
++
++void GfxInternal_OGL::ApplyModelView()
++{
++    if (!m_Context)
++        return;
++    // D3D row-vector composition: world transform first, then view transform.
++    const DirectX::XMMATRIX modelView = DirectX::XMMatrixMultiply(m_WorldMatrix, m_ViewMatrix);
++    LoadGlMatrix(GL_MODELVIEW, modelView);
++}
++
++void GfxInternal_OGL::SetWorldMatrix(const DirectX::XMMATRIX& matrix)
++{
++    m_WorldMatrix = matrix;
++    ApplyModelView();
++}
++
++void GfxInternal_OGL::SetViewMatrix(const DirectX::XMMATRIX& matrix)
++{
++    m_ViewMatrix = matrix;
++    ApplyModelView();
++}
++
++void GfxInternal_OGL::SetProjection(float fov, float aspectRatio, float nearPlane,
++                                    float farPlane)
++{
++    if (!m_Context)
++        return;
++
++    // Source-derived from GfxInternal_Dx9::SetProjection: the engine applies a
++    // 0.75 scale to the vertical FOV and offsets the near plane by the Z bias.
++    const float fovRadians = static_cast<float>(
++        std::atan2(std::tan(0.017453292f * fov * 0.5f * 0.75f), 1.0f)) * 2.0f;
++    const float adjustedNear = (static_cast<float>(m_ZBias) * 0.001f + 1.0f) * nearPlane;
++    const float viewportAspect = m_ViewportResolution.y != 0
++        ? (static_cast<float>(m_ViewportResolution.x) / static_cast<float>(m_ViewportResolution.y))
++        : 1.0f;
++    const float aspect = aspectRatio != 0.0f ? viewportAspect / aspectRatio : viewportAspect;
++
++    m_ProjectionMatrix = DirectX::XMMatrixPerspectiveFovLH(fovRadians, aspect,
++                                                           adjustedNear, farPlane);
++    LoadGlMatrix(GL_PROJECTION, m_ProjectionMatrix);
++}
++
++void GfxInternal_OGL::DrawIndexedMesh(const void* vertexData, unsigned int stride,
++                                      unsigned int fvf, const unsigned short* indices,
++                                      unsigned int indexCount, int primitiveTypeIndex)
++{
++    if (!m_Context || !vertexData || !indices || indexCount == 0)
++        return;
++
++    const MeshArrayState state =
++        BindMeshArrays(static_cast<const char*>(vertexData), stride, fvf);
++    glDrawElements(PrimitiveMode(primitiveTypeIndex), static_cast<GLsizei>(indexCount),
++                   GL_UNSIGNED_SHORT, indices);
++    UnbindMeshArrays(state);
++}
++
++void GfxInternal_OGL::DrawPrimitiveMesh(const void* vertexData, unsigned int vertexCount,
++                                        unsigned int stride, unsigned int fvf,
++                                        int primitiveTypeIndex)
++{
++    if (!m_Context || !vertexData || vertexCount == 0)
++        return;
++
++    const MeshArrayState state =
++        BindMeshArrays(static_cast<const char*>(vertexData), stride, fvf);
++    glDrawArrays(PrimitiveMode(primitiveTypeIndex), 0, static_cast<GLsizei>(vertexCount));
++    UnbindMeshArrays(state);
++}
 +#endif
 diff --git a/TOD1/GfxInternal_OGL.h b/TOD1/GfxInternal_OGL.h
-index 5d010e9..bebdee1 100644
+index 5d010e9..13ca05a 100644
 --- a/TOD1/GfxInternal_OGL.h
 +++ b/TOD1/GfxInternal_OGL.h
-@@ -1,31 +1,71 @@
+@@ -1,31 +1,101 @@
  #pragma once
 -#ifdef OPENGL
 -#include "MemoryManager.h"
@@ -1141,18 +1415,8 @@ index 5d010e9..bebdee1 100644
 +                    unsigned int unused1, unsigned int unused2,
 +                    unsigned int FSAA, unsigned int unused3);
      ~GfxInternal_OGL();
- 
--    void* operator new(size_t size)
--    {
--        return MemoryManager::AllocatorsList[DEFAULT]->Allocate(size, NULL, NULL);
--    }
--
--    void operator delete(void* ptr)
--    {
--        if (ptr)
--            MemoryManager::ReleaseMemory(ptr, false);
--        ptr = nullptr;
--    }
++    static void SetPlatformWindow(SDL_Window* window, SDL_GLContext context);
++
 +    void Clear(float r, float g, float b, float a);
 +    void SwapBuffers();
 +    void SetViewport(int x, int y, int width, int height);
@@ -1191,6 +1455,37 @@ index 5d010e9..bebdee1 100644
 +                          const Vector2f& bottomRight, const ColorRGB& color);
 +    void RenderQuad(const Vector3f& tl, const Vector3f& bl,
 +                    const Vector3f& tr, const Vector3f& br, const ColorRGB& color);
++    void RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
++                      const Vector2f& tr, const Vector2f& br, const ColorRGB& color);
++    void RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
++                        const Vector3f& bottomRight, const ColorRGB& color);
++    void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);
+ 
+-    void* operator new(size_t size)
+-    {
+-        return MemoryManager::AllocatorsList[DEFAULT]->Allocate(size, NULL, NULL);
+-    }
+-
+-    void operator delete(void* ptr)
+-    {
+-        if (ptr)
+-            MemoryManager::ReleaseMemory(ptr, false);
+-        ptr = nullptr;
+-    }
++    // Camera matrices, source-derived from GfxInternal_Dx9. D3D9 stores
++    // row-vector matrices; GL is fed the transposed equivalents.
++    void SetWorldMatrix(const DirectX::XMMATRIX& matrix);
++    void SetViewMatrix(const DirectX::XMMATRIX& matrix);
++    void SetProjection(float fov, float aspectRatio, float nearPlane, float farPlane);
++
++    // Fixed-function mesh draws used by the framebuffer command dispatcher.
++    // `fvf` uses the D3DFVF bit values (XYZ=0x2, NORMAL=0x10, DIFFUSE=0x40,
++    // TEX1=0x100, TEX2=0x200); `stride` is in bytes.
++    void DrawIndexedMesh(const void* vertexData, unsigned int stride, unsigned int fvf,
++                         const unsigned short* indices, unsigned int indexCount,
++                         int primitiveTypeIndex);
++    void DrawPrimitiveMesh(const void* vertexData, unsigned int vertexCount,
++                           unsigned int stride, unsigned int fvf, int primitiveTypeIndex);
 +
 +    // Convenience primitive for the smoke test; real meshes use MeshBuffer_OGL.
 +    void DrawTestTriangle();
@@ -1201,7 +1496,16 @@ index 5d010e9..bebdee1 100644
 +private:
 +    SDL_Window*   m_Window;
 +    SDL_GLContext m_Context;
++    bool          m_OwnsWindow;
++    bool          m_OwnsContext;
 +    float         m_ClearR, m_ClearG, m_ClearB, m_ClearA;
++
++    DirectX::XMMATRIX m_WorldMatrix;
++    DirectX::XMMATRIX m_ViewMatrix;
++    DirectX::XMMATRIX m_ProjectionMatrix;
++    unsigned int      m_ZBias;
++
++    void ApplyModelView();
  };
  
  extern GfxInternal_OGL* g_GfxInternal_OGL;
@@ -1257,6 +1561,28 @@ index c5d84eb..7854e23 100644
      }
  }
 \ No newline at end of file
+diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
+index dd6b912..a6a9a8c 100644
+--- a/TOD1/KapowEngineClass.cpp
++++ b/TOD1/KapowEngineClass.cpp
+@@ -77,8 +77,8 @@
+ #include "ProfilerInput.h"
+ #include "RealtimeFolder.h"
+ #include "BuiltinType.h"
+-#include "PlaceHolder.h"
+-#include "CharacterPlaceHolder.h"
++#include "Placeholder.h"
++#include "CharacterPlaceholder.h"
+ #include "HavocPlaceHolder.h"
+ #include "GoodiePlaceHolder.h"
+ #include "WeaponPlaceHolder.h"
+@@ -1423,4 +1423,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+ #ifdef INCLUDE_FIXES
+     LogDump::LogA("Uninitialise game callback called!\n");
+ #endif
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/MemoryCards.cpp b/TOD1/MemoryCards.cpp
 index c62e4ce..c107703 100644
 --- a/TOD1/MemoryCards.cpp
@@ -1270,6 +1596,23 @@ index c62e4ce..c107703 100644
      }
  }
  
+diff --git a/TOD1/MeshBuffer.h b/TOD1/MeshBuffer.h
+index 22c78cb..e71d714 100644
+--- a/TOD1/MeshBuffer.h
++++ b/TOD1/MeshBuffer.h
+@@ -21,6 +21,12 @@ public:
+     MeshBuffer(Mesh* mutablemesh, const int); // @4617D0
+     ~MeshBuffer(); // @4616F0
+ 
++    // Linux framebuffer dispatcher accessors (kept non-virtual so the object
++    // layout and class-size assertion are unchanged).
++    Mesh*           GetMesh() const { return m_Mesh; }
++    VertexBuffer*   GetVertexBuffer() const { return m_VertexBuffer; }
++    IndexBuffer*    GetIndexBuffer() const { return m_IndexBuffer; }
++
+     void* operator new(size_t size)
+     {
+         return MemoryManager::Released ? nullptr : MemoryManager::AllocatorsList[DEFAULT]->Allocate_A(size, NULL, NULL);
 diff --git a/TOD1/ModelAsset.h b/TOD1/ModelAsset.h
 index 79f8200..7e72658 100644
 --- a/TOD1/ModelAsset.h
@@ -1801,54 +2144,3 @@ index c0b9dd7..ae3c891 100644
  
  extern void debug(char* message, ...);
  
-diff --git a/TOD1/File.h b/TOD1/File.h
-index 774b8be..e911faa 100644
---- a/TOD1/File.h
-+++ b/TOD1/File.h
-@@ -33,6 +33,13 @@ protected:
-     char* m_Buffer;
-     char* m_BufferBegin;
-     char* m_BufferEnd;
-+#ifdef PLATFORM_LINUX
-+    bool m_OwnsFile;
-+    int m_ReadOffset;
-+    int m_ReadSize;
-+    bool SetReadRange(int offset, int size);
-+    int BytesReadable() const;
-+#endif
-
- protected:
-     FileBufferImpl(const char* _filename, int _desiredaccess, bool _createifnotfound); // @438180
-@@ -159,6 +166,10 @@ protected:
-
- private:
-     static time_t GetFileTimestamp_Impl(const char* path); // @437C90
-+#ifdef PLATFORM_LINUX
-+    bool m_CountedOpen = false;
-+    void CountOpenFile();
-+#endif
-
- public:
-     virtual ~FileBuffer(); // @417E20
-diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..a6a9a8c 100644
---- a/TOD1/KapowEngineClass.cpp
-+++ b/TOD1/KapowEngineClass.cpp
-@@ -77,8 +77,8 @@
- #include "ProfilerInput.h"
- #include "RealtimeFolder.h"
- #include "BuiltinType.h"
--#include "PlaceHolder.h"
--#include "CharacterPlaceHolder.h"
-+#include "Placeholder.h"
-+#include "CharacterPlaceholder.h"
- #include "HavocPlaceHolder.h"
- #include "GoodiePlaceHolder.h"
- #include "WeaponPlaceHolder.h"
-@@ -1423,4 +1423,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
- #ifdef INCLUDE_FIXES
-     LogDump::LogA("Uninitialise game callback called!\n");
- #endif
--}
-\ No newline at end of file
-+}

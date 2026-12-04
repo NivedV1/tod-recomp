@@ -8,6 +8,9 @@
 #include "Timer.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <new>
 
 bool GfxInternal::WideScreen = false;
@@ -25,6 +28,107 @@ namespace
     {
         return g_GfxInternal_OGL && g_GfxInternal_OGL->Context();
     }
+
+    // D3D9 FVF bits (the Linux shim does not define them).
+    constexpr unsigned int kD3DFVF_XYZ     = 0x002u;
+    constexpr unsigned int kD3DFVF_XYZRHW  = 0x004u;
+    constexpr unsigned int kD3DFVF_NORMAL  = 0x010u;
+    constexpr unsigned int kD3DFVF_DIFFUSE = 0x040u;
+    constexpr unsigned int kD3DFVF_TEX1    = 0x100u;
+    constexpr unsigned int kD3DFVF_TEX2    = 0x200u;
+
+    // Linear reader for RenderList::m_ParamsArray. The upstream Pop* helpers
+    // read from the tail of the buffer, which is inconsistent with the order
+    // in which the Submit* helpers push parameters; this reader follows the
+    // push order instead.
+    struct RenderCursor
+    {
+        const int* params;
+        unsigned int index;
+
+        int Int() { return params[index++]; }
+        unsigned int UInt() { return static_cast<unsigned int>(params[index++]); }
+        float Float()
+        {
+            float value;
+            std::memcpy(&value, &params[index], sizeof(value));
+            ++index;
+            return value;
+        }
+        bool Bool() { return params[index++] != 0; }
+        Vector2f Vec2()
+        {
+            const float x = Float();
+            const float y = Float();
+            return Vector2f(x, y);
+        }
+        Vector3f Vec3()
+        {
+            const float x = Float();
+            const float y = Float();
+            const float z = Float();
+            return Vector3f(x, y, z);
+        }
+        ColorRGB Color()
+        {
+            const float r = Float();
+            const float g = Float();
+            const float b = Float();
+            const float a = Float();
+            return ColorRGB(r, g, b, a);
+        }
+        void Skip(unsigned int count) { index += count; }
+    };
+
+    DirectX::XMMATRIX ReadModelMatrix(RenderCursor& cursor)
+    {
+        // RenderList::PushModelMatrix writes 4 rows x 3 columns; reconstruct
+        // the fourth column (0, 0, 0, 1) exactly as PopMatrix does.
+        DirectX::XMFLOAT4X4 values{};
+        for (unsigned int row = 0; row < 4; ++row)
+        {
+            values.m[row][0] = cursor.Float();
+            values.m[row][1] = cursor.Float();
+            values.m[row][2] = cursor.Float();
+            values.m[row][3] = (row == 3) ? 1.0f : 0.0f;
+        }
+        return DirectX::XMLoadFloat4x4(&values);
+    }
+
+    void DrawMeshBuffer(const MeshBuffer* meshBuffer)
+    {
+        if (!meshBuffer || !g_GfxInternal_OGL)
+            return;
+
+        const VertexBuffer* vertexBuffer = meshBuffer->GetVertexBuffer();
+        const IndexBuffer* indexBuffer = meshBuffer->GetIndexBuffer();
+        if (!vertexBuffer || !indexBuffer || !vertexBuffer->m_BufferPtr || !indexBuffer->m_BufferPtr)
+            return;
+
+        g_GfxInternal_OGL->DrawIndexedMesh(
+            vertexBuffer->m_BufferPtr,
+            static_cast<unsigned int>(vertexBuffer->m_Stride),
+            static_cast<unsigned int>(vertexBuffer->m_FVF),
+            reinterpret_cast<const unsigned short*>(indexBuffer->m_BufferPtr),
+            indexBuffer->m_TotalIndicies,
+            indexBuffer->m_PrimitiveTypeIndex);
+    }
+
+    void DrawVertexBuffer(const VertexBuffer* vertexBuffer, unsigned int startVertex,
+                          unsigned int primitiveCount)
+    {
+        if (!vertexBuffer || !vertexBuffer->m_BufferPtr || !g_GfxInternal_OGL)
+            return;
+
+        // GfxInternal_Dx9::RenderVertexBuffer draws a triangle list.
+        const unsigned int stride = static_cast<unsigned int>(vertexBuffer->m_Stride);
+        const char* base = vertexBuffer->m_BufferPtr + startVertex * stride;
+        g_GfxInternal_OGL->DrawPrimitiveMesh(
+            base, primitiveCount * 3u, stride,
+            static_cast<unsigned int>(vertexBuffer->m_FVF), 1);
+    }
+
+    bool ExecuteRenderList(RenderList& list, int depth);
 }
 
 RenderLayer::RenderLayer(const Vector3f& bufferSize)
@@ -113,6 +217,7 @@ void GfxInternal::Render(Surface*, const bool shouldRender, int first, int last)
         ExecuteRenderBuffer(begin, end, 0);
     }
     g_GfxInternal_OGL->Present();
+    _41F950();
     m_TimeDelta = static_cast<float>(Timer::GetMilliseconds() - m_TimeStart) * 0.001f;
     m_TimeStart = Timer::GetMilliseconds();
 }
@@ -181,7 +286,15 @@ void GfxInternal::_41F950()
     if (!m_RenderLayers)
         return;
     for (unsigned int i = 0; i < m_RenderBufferTotal; ++i)
+    {
+        FrameBuffer* buffer = m_RenderLayers[i]._f10;
+        while (buffer)
+        {
+            buffer->m_Flags.m_FlagBits._5 = false;
+            buffer = buffer->field_58;
+        }
         m_RenderLayers[i]._f10 = nullptr;
+    }
 }
 
 void GfxInternal::ExecuteRenderBuffer(int first, int last, int)
@@ -194,13 +307,292 @@ void GfxInternal::ExecuteRenderBuffer(int first, int last, int)
     for (int i = begin; i <= end; ++i)
     {
         RenderLayer& layer = m_RenderLayers[i];
+        if (!layer._f10 && !layer.ClearFlags)
+            continue;
+
         const auto& origin = layer.ViewportResolution_1;
         const auto& size = layer.ViewportResolution_2;
         if (size.x > 0 && size.y > 0)
             g_GfxInternal_OGL->SetViewport(origin.x, origin.y, size.x, size.y);
         if (layer.ClearFlags)
             g_GfxInternal_OGL->Clear(static_cast<unsigned char>(layer.ClearFlags), layer.ClearColor);
+
+        g_GfxInternal_OGL->SetViewMatrix(layer.ViewMatrix);
+        g_GfxInternal_OGL->SetProjection(layer.ProjectionMatrixParams.Fov,
+                                         layer.ProjectionMatrixParams.XYRatio,
+                                         layer.ProjectionMatrixParams.NearClip,
+                                         layer.ProjectionMatrixParams.FarClip);
+
+        // GfxInternal::_41F8F0 links each new FrameBuffer in front of the
+        // previous one (field_58), so render the newest buffer first.
+        unsigned int chainGuard = 0;
+        for (FrameBuffer* buffer = layer._f10; buffer && chainGuard < 64;
+             buffer = buffer->field_58, ++chainGuard)
+            buffer->CmdCall();
     }
+}
+
+namespace
+{
+    bool ExecuteRenderList(RenderList& list, int depth)
+    {
+        if (!g_GfxInternal_OGL || !list.m_ParamsArray || list.m_CurrentParamIndex == 0)
+            return true;
+
+        RenderCursor cursor{list.m_ParamsArray, 0};
+        const unsigned int end = list.m_CurrentParamIndex;
+
+        while (cursor.index < end)
+        {
+            const unsigned int commandIndex = cursor.index;
+            const RenderList::RenderCommand command =
+                static_cast<RenderList::RenderCommand>(cursor.Int());
+
+            switch (command)
+            {
+            case RenderList::CMD_SETMODELMATRIX:
+                g_GfxInternal_OGL->SetWorldMatrix(ReadModelMatrix(cursor));
+                break;
+            case RenderList::CMD_SETCURRENTTEXTURE:
+            case RenderList::CMD_SETTEXTURESCROLL:
+                cursor.Skip(2);
+                break;
+            case RenderList::CMD_ENABLEENVIRONMENTMAP:
+            case RenderList::CMD_SETENVIRONMENTMAPCOEF:
+                cursor.Skip(1);
+                break;
+            case RenderList::CMD_RENDERTRIANGLE:
+                {
+                    const Vector3f top = cursor.Vec3();
+                    const Vector3f bottomLeft = cursor.Vec3();
+                    const Vector3f bottomRight = cursor.Vec3();
+                    const ColorRGB color = cursor.Color();
+                    g_GfxInternal_OGL->RenderTriangle(top, bottomLeft, bottomRight, color);
+                }
+                break;
+            case RenderList::CMD_RENDERTRIANGLE_2:
+                {
+                    const Vector3f top = cursor.Vec3();
+                    const Vector3f bottomLeft = cursor.Vec3();
+                    const Vector3f bottomRight = cursor.Vec3();
+                    cursor.Skip(12); // three per-vertex colours (unused)
+                    g_GfxInternal_OGL->RenderTriangle(top, bottomLeft, bottomRight,
+                                                      ColorRGB(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                break;
+            case RenderList::CMD_RENDERQUAD:
+                {
+                    const Vector3f topLeft = cursor.Vec3();
+                    const Vector3f bottomLeft = cursor.Vec3();
+                    const Vector3f topRight = cursor.Vec3();
+                    const Vector3f bottomRight = cursor.Vec3();
+                    const ColorRGB color = cursor.Color();
+                    g_GfxInternal_OGL->RenderQuad(topLeft, bottomLeft, topRight, bottomRight, color);
+                }
+                break;
+            case RenderList::CMD_RENDERLINE:
+                {
+                    const Vector3f start = cursor.Vec3();
+                    const Vector3f finish = cursor.Vec3();
+                    const ColorRGB color = cursor.Color();
+                    g_GfxInternal_OGL->RenderLine(start, finish, color);
+                }
+                break;
+            case RenderList::CMD_RENDERLINE2D:
+                {
+                    const Vector2f start = cursor.Vec2();
+                    const Vector2f finish = cursor.Vec2();
+                    const ColorRGB color = cursor.Color();
+                    g_GfxInternal_OGL->RenderLine2D(start, finish, color);
+                }
+                break;
+            case RenderList::CMD_RENDERTRIANGLE2D:
+                {
+                    const Vector2f top = cursor.Vec2();
+                    const Vector2f bottomLeft = cursor.Vec2();
+                    const Vector2f bottomRight = cursor.Vec2();
+                    const ColorRGB color = cursor.Color();
+                    g_GfxInternal_OGL->RenderTriangle2D(top, bottomLeft, bottomRight, color);
+                }
+                break;
+            case RenderList::CMD_RENDERQUAD2D:
+                {
+                    const Vector2f topLeft = cursor.Vec2();
+                    const Vector2f bottomLeft = cursor.Vec2();
+                    const Vector2f topRight = cursor.Vec2();
+                    const Vector2f bottomRight = cursor.Vec2();
+                    const ColorRGB color = cursor.Color();
+                    g_GfxInternal_OGL->RenderQuad2D(topLeft, bottomLeft, topRight, bottomRight, color);
+                }
+                break;
+            case RenderList::CMD_RENDERQUAD2D_2:
+                cursor.Skip(24);
+                break;
+            case RenderList::CMD_RENDERFULLSCREENTEXTURE:
+                cursor.Skip(1);
+                break;
+            case RenderList::CMD_RENDERVERTEXBUFFER:
+                {
+                    const VertexBuffer* vertexBuffer =
+                        reinterpret_cast<const VertexBuffer*>(static_cast<intptr_t>(cursor.Int()));
+                    const unsigned int startVertex = cursor.UInt();
+                    const unsigned int primitiveCount = cursor.UInt();
+                    DrawVertexBuffer(vertexBuffer, startVertex, primitiveCount);
+                }
+                break;
+            case RenderList::CMD_RENDERMESHBUFFER:
+                {
+                    const MeshBuffer* meshBuffer =
+                        reinterpret_cast<const MeshBuffer*>(static_cast<intptr_t>(cursor.Int()));
+                    DrawMeshBuffer(meshBuffer);
+                }
+                break;
+            case RenderList::CMD_RENDERMESHCOLORBUFFER:
+                cursor.Skip(1);
+                break;
+            case RenderList::CMD_STARTCHARACTERRENDER:
+            case RenderList::CMD_ENDCHARACTERRENDER:
+                break;
+            case RenderList::CMD_RENDERSKINNEDMESHBUFFER:
+                {
+                    const SkinnedMeshBuffer* skinned =
+                        reinterpret_cast<const SkinnedMeshBuffer*>(static_cast<intptr_t>(cursor.Int()));
+                    if (skinned)
+                        DrawMeshBuffer(skinned->m_MeshBuffer);
+                }
+                break;
+            case RenderList::CMD_SETBONEMATRIX:
+                cursor.Skip(13);
+                break;
+            case RenderList::CMD_BEGINTEXT:
+                cursor.Skip(6);
+                break;
+            case RenderList::CMD_RENDERTEXT:
+                cursor.Skip(9);
+                break;
+            case RenderList::CMD_RENDERTEXT2:
+                cursor.Skip(17);
+                break;
+            case RenderList::CMD_ENDTEXT:
+                break;
+            case RenderList::CMD_BEGINSHADOW:
+                cursor.Skip(1);
+                break;
+            case RenderList::CMD_RENDERSHADOW:
+                cursor.Skip(18);
+                break;
+            case RenderList::CMD_ENDSHADOW:
+                break;
+            case RenderList::CMD_CALL:
+                {
+                    FrameBuffer* buffer =
+                        reinterpret_cast<FrameBuffer*>(static_cast<intptr_t>(cursor.Int()));
+                    if (buffer && depth < 8)
+                        buffer->CmdCall();
+                }
+                break;
+            case RenderList::CMD_ENABLELIGHTING:
+                g_GfxInternal_OGL->EnableLighting(cursor.Bool());
+                break;
+            case RenderList::CMD_ENABLELIGHT:
+                cursor.Skip(2);
+                break;
+            case RenderList::CMD_ENABLEZWRITE:
+                g_GfxInternal_OGL->EnableZWrite(cursor.Bool());
+                break;
+            case RenderList::CMD_ENABLEZTEST:
+                g_GfxInternal_OGL->EnableZTest(cursor.Bool());
+                break;
+            case RenderList::CMD_ENABLEFOG:
+                g_GfxInternal_OGL->EnableFog(cursor.Bool());
+                break;
+            case RenderList::CMD_SETFOGPROPERTIES:
+                {
+                    const unsigned int mode = cursor.UInt();
+                    const ColorRGB color = cursor.Color();
+                    const float start = cursor.Float();
+                    const float finish = cursor.Float();
+                    g_GfxInternal_OGL->SetFogProperties(mode, color, start, finish, 0.0f);
+                }
+                break;
+            case RenderList::CMD_SETFILTERMODE:
+                g_GfxInternal_OGL->SetFilterMode(cursor.UInt());
+                break;
+            case RenderList::CMD_SETCULLMODE:
+                g_GfxInternal_OGL->SetCullMode(cursor.UInt());
+                break;
+            case RenderList::CMD_SETZBIAS:
+                g_GfxInternal_OGL->SetZBias(cursor.UInt());
+                break;
+            case RenderList::CMD_SETBLENDMODE:
+                g_GfxInternal_OGL->SetBlendMode(cursor.UInt());
+                break;
+            case RenderList::CMD_SETOPACITY:
+                cursor.Skip(1);
+                break;
+            case RenderList::CMD_SETVIEWPORT:
+                {
+                    const int x = cursor.Int();
+                    const int y = cursor.Int();
+                    const int width = cursor.Int();
+                    const int height = cursor.Int();
+                    g_GfxInternal_OGL->SetViewport(x, y, width, height);
+                }
+                break;
+            case RenderList::CMD_SETPROJECTION:
+                {
+                    const float fov = cursor.Float();
+                    const float aspect = cursor.Float();
+                    const float nearPlane = cursor.Float();
+                    const float farPlane = cursor.Float();
+                    g_GfxInternal_OGL->SetProjection(fov, aspect, nearPlane, farPlane);
+                }
+                break;
+            case RenderList::CMD_SETMIPMAPBIAS:
+                g_GfxInternal_OGL->SetMipMapBias(cursor.Float());
+                break;
+            case RenderList::CMD_ENABLEMIPMAPPING:
+                g_GfxInternal_OGL->SetMipMapping(cursor.Bool());
+                break;
+            case RenderList::CMD_SETTEXTUREADDRESSMODE:
+                cursor.Skip(2);
+                break;
+            case RenderList::CMD_SETRENDERTARGET:
+                cursor.Skip(1);
+                break;
+            case RenderList::CMD_ENABLEALPHACHANNEL:
+                g_GfxInternal_OGL->EnableAlphaChannel(cursor.Bool());
+                break;
+            case RenderList::CMD_SETALPHATESTTHRESHHOLD:
+                g_GfxInternal_OGL->SetAlphaTestThreshold(cursor.Float());
+                break;
+            case RenderList::CMD_ENABLEALPHATEST:
+                g_GfxInternal_OGL->EnableAlphaTest(cursor.Bool());
+                break;
+            default:
+                std::fprintf(stderr,
+                             "[GfxInternal] unsupported render command %u at index %u; stopping list\n",
+                             static_cast<unsigned int>(command), commandIndex);
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
+void FrameBuffer::CmdCall()
+{
+    m_Flags.m_FlagBits._5 = 0;
+
+    ExecuteRenderCommand(m_RenderBuffer[1]);
+    ExecuteRenderCommand(m_RenderBuffer[0]);
+    ExecuteRenderCommand(m_RenderBuffer[2]);
+}
+
+void FrameBuffer::ExecuteRenderCommand(RenderList& buf) const
+{
+    ExecuteRenderList(buf, 0);
 }
 
 FrameBuffer* GfxInternal::_41F8F0(FrameBuffer* buffer, unsigned int index)
