@@ -1188,10 +1188,10 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..bd12847 100644
+index a936785..6ffe71c 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,512 @@
+@@ -1,3 +1,545 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -1303,6 +1303,15 @@ index a936785..bd12847 100644
 +        DirectX::XMMATRIX transposed = DirectX::XMMatrixTranspose(matrix);
 +        glMatrixMode(mode);
 +        glLoadMatrixf(reinterpret_cast<const GLfloat*>(&transposed));
++    }
++
++    unsigned int ActiveTextureStage()
++    {
++        GLint activeTexture = GL_TEXTURE0;
++        glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
++        if (activeTexture < GL_TEXTURE0 || activeTexture >= GL_TEXTURE0 + 8)
++            return 0;
++        return static_cast<unsigned int>(activeTexture - GL_TEXTURE0);
 +    }
 +}
 +
@@ -1464,7 +1473,8 @@ index a936785..bd12847 100644
 +
 +void GfxInternal_OGL::EndScene()
 +{
-+    SwapBuffers();
++    // D3D9 callers present separately after EndScene; swapping here would
++    // consume two back buffers per frame.
 +}
 +
 +bool GfxInternal_OGL::BeginScene()
@@ -1542,20 +1552,43 @@ index a936785..bd12847 100644
 +
 +void GfxInternal_OGL::SetMipMapping(bool enabled)
 +{
-+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-+                    enabled ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
++    const unsigned int stage = ActiveTextureStage();
++    m_TextureStageStates[stage].mipMapping = enabled;
++    ApplyTextureStageState(stage);
 +}
 +
 +void GfxInternal_OGL::SetFilterMode(unsigned int mode)
 +{
-+    const GLint filter = mode ? GL_LINEAR : GL_NEAREST;
-+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
++    const unsigned int stage = ActiveTextureStage();
++    m_TextureStageStates[stage].filterMode = mode ? 1u : 0u;
++    ApplyTextureStageState(stage);
 +}
 +
 +void GfxInternal_OGL::SetMipMapBias(float bias)
 +{
-+    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, bias);
++    const unsigned int stage = ActiveTextureStage();
++    m_TextureStageStates[stage].mipMapBias = bias;
++    ApplyTextureStageState(stage);
++}
++
++void GfxInternal_OGL::ApplyTextureStageState(unsigned int stage)
++{
++    if (stage >= 8)
++        return;
++
++    GLint previousActiveTexture = GL_TEXTURE0;
++    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
++    glActiveTexture(GL_TEXTURE0 + stage);
++
++    const auto& state = m_TextureStageStates[stage];
++    const GLint baseFilter = state.filterMode ? GL_LINEAR : GL_NEAREST;
++    const GLint minFilter = !state.mipMapping ? baseFilter :
++        (state.filterMode ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, baseFilter);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
++    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, state.mipMapBias);
++
++    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
 +}
 +
 +void GfxInternal_OGL::RenderLine2D(const Vector2f& start, const Vector2f& end,
@@ -1587,8 +1620,8 @@ index a936785..bd12847 100644
 +    glBegin(GL_QUADS);
 +    glVertex3f(tl.x, tl.y, tl.z);
 +    glVertex3f(bl.x, bl.y, bl.z);
-+    glVertex3f(tr.x, tr.y, tr.z);
 +    glVertex3f(br.x, br.y, br.z);
++    glVertex3f(tr.x, tr.y, tr.z);
 +    glEnd();
 +}
 +
@@ -1612,8 +1645,8 @@ index a936785..bd12847 100644
 +    glBegin(GL_QUADS);
 +    glVertex2f(tl.x, tl.y);
 +    glVertex2f(bl.x, bl.y);
-+    glVertex2f(tr.x, tr.y);
 +    glVertex2f(br.x, br.y);
++    glVertex2f(tr.x, tr.y);
 +    glEnd();
 +}
 +
@@ -1708,10 +1741,10 @@ index a936785..bd12847 100644
 +}
 +#endif
 diff --git a/TOD1/GfxInternal_OGL.h b/TOD1/GfxInternal_OGL.h
-index 5d010e9..4a6066d 100644
+index 5d010e9..08bc8cb 100644
 --- a/TOD1/GfxInternal_OGL.h
 +++ b/TOD1/GfxInternal_OGL.h
-@@ -1,31 +1,106 @@
+@@ -1,31 +1,115 @@
  #pragma once
 -#ifdef OPENGL
 -#include "MemoryManager.h"
@@ -1741,7 +1774,11 @@ index 5d010e9..4a6066d 100644
 +                    unsigned int FSAA, unsigned int unused3);
      ~GfxInternal_OGL();
 +    static void SetPlatformWindow(SDL_Window* window, SDL_GLContext context);
-+
+ 
+-    void* operator new(size_t size)
+-    {
+-        return MemoryManager::AllocatorsList[DEFAULT]->Allocate(size, NULL, NULL);
+-    }
 +    void Clear(float r, float g, float b, float a);
 +    void SwapBuffers();
 +    void SetViewport(int x, int y, int width, int height);
@@ -1775,6 +1812,7 @@ index 5d010e9..4a6066d 100644
 +    void SetMipMapping(bool enabled);
 +    void SetFilterMode(unsigned int mode);
 +    void SetMipMapBias(float bias);
++    void ApplyTextureStageState(unsigned int stage);
 +    void RenderLine2D(const Vector2f& start, const Vector2f& end, const ColorRGB& color);
 +    void RenderTriangle2D(const Vector2f& top, const Vector2f& bottomLeft,
 +                          const Vector2f& bottomRight, const ColorRGB& color);
@@ -1785,24 +1823,14 @@ index 5d010e9..4a6066d 100644
 +    void RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
 +                        const Vector3f& bottomRight, const ColorRGB& color);
 +    void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);
- 
--    void* operator new(size_t size)
--    {
--        return MemoryManager::AllocatorsList[DEFAULT]->Allocate(size, NULL, NULL);
--    }
--
--    void operator delete(void* ptr)
--    {
--        if (ptr)
--            MemoryManager::ReleaseMemory(ptr, false);
--        ptr = nullptr;
--    }
++
 +    // Camera matrices, source-derived from GfxInternal_Dx9. D3D9 stores
 +    // row-vector matrices; GL is fed the transposed equivalents.
 +    void SetWorldMatrix(const DirectX::XMMATRIX& matrix);
 +    void SetViewMatrix(const DirectX::XMMATRIX& matrix);
 +    void SetProjection(float fov, float aspectRatio, float nearPlane, float farPlane);
-+
+ 
+-    void operator delete(void* ptr)
 +    // Fixed-function mesh draws used by the framebuffer command dispatcher.
 +    // `fvf` uses the D3DFVF bit values (XYZ=0x2, NORMAL=0x10, DIFFUSE=0x40,
 +    // TEX1=0x100, TEX2=0x200); `stride` is in bytes.
@@ -1829,6 +1857,18 @@ index 5d010e9..4a6066d 100644
 +    DirectX::XMMATRIX m_ViewMatrix;
 +    DirectX::XMMATRIX m_ProjectionMatrix;
 +    unsigned int      m_ZBias;
++
++    struct TextureStageState
+     {
+-        if (ptr)
+-            MemoryManager::ReleaseMemory(ptr, false);
+-        ptr = nullptr;
+-    }
++        bool mipMapping = false;
++        unsigned int filterMode = 1;
++        float mipMapBias = 0.0f;
++    };
++    TextureStageState m_TextureStageStates[8]{};
 +
 +    void ApplyModelView();
  };

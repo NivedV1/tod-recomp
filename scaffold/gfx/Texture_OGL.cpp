@@ -1,4 +1,5 @@
 #include "Texture_OGL.h"
+#include "GfxInternal_OGL.h"
 
 Texture_OGL::Texture_OGL() : m_Texture(0), m_Width(0), m_Height(0) {}
 
@@ -44,11 +45,12 @@ bool Texture_OGL::UpdateRGBA(unsigned int width, unsigned int height, const void
 
 void Texture_OGL::Bind(unsigned int stage) const
 {
-    if (!m_Texture)
+    if (!m_Texture || stage >= 8)
         return;
-    if (stage > 0 && stage < 8)
-        glActiveTexture(GL_TEXTURE0 + stage);
+    glActiveTexture(GL_TEXTURE0 + stage);
     glBindTexture(GL_TEXTURE_2D, m_Texture);
+    if (g_GfxInternal_OGL)
+        g_GfxInternal_OGL->ApplyTextureStageState(stage);
 }
 
 void Texture_OGL::Destroy()

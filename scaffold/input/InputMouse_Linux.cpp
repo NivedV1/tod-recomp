@@ -1,10 +1,30 @@
 // SDL2 implementation of the DirectInput mouse wrapper.
 #include "InputMouse.h"
 #include <SDL2/SDL.h>
+#include <atomic>
 #include <cstring>
 
 Input::Mouse* g_InputMouse = nullptr;
-const char* g_MouseButtons[] = { "LEFT", "RIGHT", "MIDDLE", "X1", "X2", "WHEEL_UP", "WHEEL_DOWN" };
+const char* g_MouseButtons[] = {
+    "LEFT", "RIGHT", "MIDDLE", "X1", "X2", "MOUSE_5", "MOUSE_6", "MOUSE_7",
+    "WHEEL_UP", "WHEEL_DOWN"
+};
+
+namespace
+{
+    std::atomic<int> wheelDeltaThisFrame{0};
+
+    int SDLCALL CaptureMouseWheel(void* userdata, SDL_Event* event)
+    {
+        if (userdata != g_InputMouse || !event || event->type != SDL_MOUSEWHEEL)
+            return 1;
+        const int delta = event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED
+                              ? -event->wheel.y
+                              : event->wheel.y;
+        wheelDeltaThisFrame.fetch_add(delta, std::memory_order_relaxed);
+        return 1;
+    }
+}
 
 Input::Mouse::Mouse()
     : m_Position_Z(0), m_FullscreenMousePosition{0, 0}, m_WindowedMousePosition{0, 0},
@@ -14,10 +34,12 @@ Input::Mouse::Mouse()
 {
     std::memset(m_MouseButtons, 0, sizeof(m_MouseButtons));
     g_InputMouse = this;
+    SDL_AddEventWatch(CaptureMouseWheel, this);
 }
 
 Input::Mouse::~Mouse()
 {
+    SDL_DelEventWatch(CaptureMouseWheel, this);
     if (g_InputMouse == this)
         g_InputMouse = nullptr;
 }
@@ -43,6 +65,7 @@ void Input::Mouse::ReleaseWindowCapture()
 void Input::Mouse::ResetButtonsState()
 {
     std::memset(m_MouseButtons, 0, sizeof(m_MouseButtons));
+    m_Position_Z = 0;
 }
 
 void Input::Mouse::Process()
@@ -56,11 +79,17 @@ void Input::Mouse::Process()
     m_MouseButtons[0] = (buttons & SDL_BUTTON(SDL_BUTTON_LEFT)) ? 0x80 : 0;
     m_MouseButtons[1] = (buttons & SDL_BUTTON(SDL_BUTTON_RIGHT)) ? 0x80 : 0;
     m_MouseButtons[2] = (buttons & SDL_BUTTON(SDL_BUTTON_MIDDLE)) ? 0x80 : 0;
+    m_MouseButtons[3] = (buttons & SDL_BUTTON(SDL_BUTTON_X1)) ? 0x80 : 0;
+    m_MouseButtons[4] = (buttons & SDL_BUTTON(SDL_BUTTON_X2)) ? 0x80 : 0;
+    const int wheelDelta = wheelDeltaThisFrame.exchange(0, std::memory_order_relaxed);
+    m_Position_Z = wheelDelta;
+    m_MouseButtons[8] = wheelDelta > 0 ? 0x80 : 0;
+    m_MouseButtons[9] = wheelDelta < 0 ? 0x80 : 0;
 }
 
 const char* Input::Mouse::MouseButtonToStr(unsigned int button)
 {
-    if (button < 7)
+    if (button < 10)
         return g_MouseButtons[button];
     return "MOUSE_UNKNOWN";
 }

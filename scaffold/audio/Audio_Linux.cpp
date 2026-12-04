@@ -3,10 +3,31 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <limits>
 
 namespace
 {
+    class AudioDeviceLock
+    {
+    public:
+        explicit AudioDeviceLock(SDL_AudioDeviceID device) : m_Device(device)
+        {
+            if (m_Device)
+                SDL_LockAudioDevice(m_Device);
+        }
+
+        ~AudioDeviceLock()
+        {
+            if (m_Device)
+                SDL_UnlockAudioDevice(m_Device);
+        }
+
+        AudioDeviceLock(const AudioDeviceLock&) = delete;
+        AudioDeviceLock& operator=(const AudioDeviceLock&) = delete;
+
+    private:
+        SDL_AudioDeviceID m_Device;
+    };
+
     float Clamp(float value, float low, float high)
     {
         return value < low ? low : (value > high ? high : value);
@@ -21,7 +42,7 @@ namespace
 }
 
 Audio_Linux::Audio_Linux()
-    : m_Device(0), m_Volume(1.0f), m_Hertz(440.0f), m_Phase(0.0),
+    : m_Device(0), m_Volume(1.0f), m_Hertz(0.0f), m_Phase(0.0),
       m_NextVoiceId(1), m_PCMVoice(-1)
 {
     std::memset(&m_Spec, 0, sizeof(m_Spec));
@@ -65,11 +86,13 @@ void Audio_Linux::Close()
 
 void Audio_Linux::SetVolume(float volume)
 {
+    AudioDeviceLock lock(m_Device);
     m_Volume = Clamp(volume, 0.0f, 1.0f);
 }
 
 void Audio_Linux::SetTone(float hertz)
 {
+    AudioDeviceLock lock(m_Device);
     m_Hertz = hertz;
 }
 
@@ -95,8 +118,6 @@ int Audio_Linux::AddVoice(const void* data, std::size_t bytes,
     if (!data || !bytes)
         return -1;
 
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 1);
     Voice voice;
     const Uint8* begin = static_cast<const Uint8*>(data);
     voice.data.assign(begin, begin + bytes);
@@ -105,73 +126,57 @@ int Audio_Linux::AddVoice(const void* data, std::size_t bytes,
     voice.pan = Clamp(pan, -1.0f, 1.0f);
     voice.loop = loop;
     voice.active = true;
+    AudioDeviceLock lock(m_Device);
     const int id = m_NextVoiceId++;
     m_Voices[id] = voice;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 0);
     return id;
 }
 
 bool Audio_Linux::RemoveVoice(int id)
 {
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 1);
+    AudioDeviceLock lock(m_Device);
     const bool removed = m_Voices.erase(id) != 0;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 0);
     return removed;
 }
 
 bool Audio_Linux::SetVoiceVolume(int id, float volume)
 {
+    AudioDeviceLock lock(m_Device);
     auto it = m_Voices.find(id);
     if (it == m_Voices.end())
         return false;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 1);
     it->second.volume = Clamp(volume, 0.0f, 1.0f);
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 0);
     return true;
 }
 
 bool Audio_Linux::SetVoicePan(int id, float pan)
 {
+    AudioDeviceLock lock(m_Device);
     auto it = m_Voices.find(id);
     if (it == m_Voices.end())
         return false;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 1);
     it->second.pan = Clamp(pan, -1.0f, 1.0f);
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 0);
     return true;
 }
 
 bool Audio_Linux::StartVoice(int id)
 {
+    AudioDeviceLock lock(m_Device);
     auto it = m_Voices.find(id);
     if (it == m_Voices.end())
         return false;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 1);
     it->second.position = 0;
     it->second.active = true;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 0);
     return true;
 }
 
 bool Audio_Linux::StopVoice(int id)
 {
+    AudioDeviceLock lock(m_Device);
     auto it = m_Voices.find(id);
     if (it == m_Voices.end())
         return false;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 1);
     it->second.active = false;
-    if (m_Device)
-        SDL_PauseAudioDevice(m_Device, 0);
     return true;
 }
 
@@ -183,12 +188,12 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
 
     const int frames = length / static_cast<int>(2 * sizeof(Sint16));
     Sint16* output = reinterpret_cast<Sint16*>(stream);
-    bool anyVoice = false;
 
     for (int frame = 0; frame < frames; ++frame)
     {
         double left = 0.0;
         double right = 0.0;
+        bool anyVoice = false;
         for (auto& entry : self->m_Voices)
         {
             Voice& voice = entry.second;
@@ -220,7 +225,7 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
             right += sampleRight * rightGain;
         }
 
-        if (!anyVoice)
+        if (!anyVoice && self->m_Hertz > 0.0f)
         {
             const Sint16 tone = static_cast<Sint16>(
                 std::sin(self->m_Phase) * 12000.0 * self->m_Volume);

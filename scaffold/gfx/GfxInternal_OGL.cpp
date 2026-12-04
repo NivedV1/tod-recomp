@@ -107,6 +107,15 @@ namespace
         glMatrixMode(mode);
         glLoadMatrixf(reinterpret_cast<const GLfloat*>(&transposed));
     }
+
+    unsigned int ActiveTextureStage()
+    {
+        GLint activeTexture = GL_TEXTURE0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+        if (activeTexture < GL_TEXTURE0 || activeTexture >= GL_TEXTURE0 + 8)
+            return 0;
+        return static_cast<unsigned int>(activeTexture - GL_TEXTURE0);
+    }
 }
 
 void GfxInternal_OGL::SetPlatformWindow(SDL_Window* window, SDL_GLContext context)
@@ -267,7 +276,8 @@ void GfxInternal_OGL::SetRenderStateWireframe(bool enabled)
 
 void GfxInternal_OGL::EndScene()
 {
-    SwapBuffers();
+    // D3D9 callers present separately after EndScene; swapping here would
+    // consume two back buffers per frame.
 }
 
 bool GfxInternal_OGL::BeginScene()
@@ -345,20 +355,43 @@ void GfxInternal_OGL::SetZBias(unsigned int bias)
 
 void GfxInternal_OGL::SetMipMapping(bool enabled)
 {
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                    enabled ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    const unsigned int stage = ActiveTextureStage();
+    m_TextureStageStates[stage].mipMapping = enabled;
+    ApplyTextureStageState(stage);
 }
 
 void GfxInternal_OGL::SetFilterMode(unsigned int mode)
 {
-    const GLint filter = mode ? GL_LINEAR : GL_NEAREST;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    const unsigned int stage = ActiveTextureStage();
+    m_TextureStageStates[stage].filterMode = mode ? 1u : 0u;
+    ApplyTextureStageState(stage);
 }
 
 void GfxInternal_OGL::SetMipMapBias(float bias)
 {
-    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, bias);
+    const unsigned int stage = ActiveTextureStage();
+    m_TextureStageStates[stage].mipMapBias = bias;
+    ApplyTextureStageState(stage);
+}
+
+void GfxInternal_OGL::ApplyTextureStageState(unsigned int stage)
+{
+    if (stage >= 8)
+        return;
+
+    GLint previousActiveTexture = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0 + stage);
+
+    const auto& state = m_TextureStageStates[stage];
+    const GLint baseFilter = state.filterMode ? GL_LINEAR : GL_NEAREST;
+    const GLint minFilter = !state.mipMapping ? baseFilter :
+        (state.filterMode ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, baseFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, state.mipMapBias);
+
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
 }
 
 void GfxInternal_OGL::RenderLine2D(const Vector2f& start, const Vector2f& end,
@@ -390,8 +423,8 @@ void GfxInternal_OGL::RenderQuad(const Vector3f& tl, const Vector3f& bl,
     glBegin(GL_QUADS);
     glVertex3f(tl.x, tl.y, tl.z);
     glVertex3f(bl.x, bl.y, bl.z);
-    glVertex3f(tr.x, tr.y, tr.z);
     glVertex3f(br.x, br.y, br.z);
+    glVertex3f(tr.x, tr.y, tr.z);
     glEnd();
 }
 
@@ -415,8 +448,8 @@ void GfxInternal_OGL::RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
     glBegin(GL_QUADS);
     glVertex2f(tl.x, tl.y);
     glVertex2f(bl.x, bl.y);
-    glVertex2f(tr.x, tr.y);
     glVertex2f(br.x, br.y);
+    glVertex2f(tr.x, tr.y);
     glEnd();
 }
 

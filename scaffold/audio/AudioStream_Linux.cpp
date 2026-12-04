@@ -86,7 +86,7 @@ namespace
             std::vector<std::uint8_t> buffer(static_cast<std::size_t>(maximum) * 4);
             std::uint8_t* destinations[2] = { buffer.data(), nullptr };
             const std::uint8_t** sources = source
-                                               ? const_cast<const std::uint8_t**>(frame->data)
+                                               ? const_cast<const std::uint8_t**>(source->data)
                                                : nullptr;
             const int converted = swr_convert(resampler, destinations, maximum,
                                               sources, source ? source->nb_samples : 0);

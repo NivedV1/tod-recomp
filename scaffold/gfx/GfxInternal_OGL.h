@@ -54,6 +54,7 @@ public:
     void SetMipMapping(bool enabled);
     void SetFilterMode(unsigned int mode);
     void SetMipMapBias(float bias);
+    void ApplyTextureStageState(unsigned int stage);
     void RenderLine2D(const Vector2f& start, const Vector2f& end, const ColorRGB& color);
     void RenderTriangle2D(const Vector2f& top, const Vector2f& bottomLeft,
                           const Vector2f& bottomRight, const ColorRGB& color);
@@ -97,6 +98,14 @@ private:
     DirectX::XMMATRIX m_ViewMatrix;
     DirectX::XMMATRIX m_ProjectionMatrix;
     unsigned int      m_ZBias;
+
+    struct TextureStageState
+    {
+        bool mipMapping = false;
+        unsigned int filterMode = 1;
+        float mipMapBias = 0.0f;
+    };
+    TextureStageState m_TextureStageStates[8]{};
 
     void ApplyModelView();
 };

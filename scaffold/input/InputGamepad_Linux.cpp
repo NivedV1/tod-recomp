@@ -51,7 +51,11 @@ void InputGamepad_Linux::Process()
         SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY,
     };
     for (int i = 0; i < 4; ++i)
-        m_Axes[i] = SDL_GameControllerGetAxis(m_Controller, axes[i]) / 32767.0f;
+    {
+        const Sint16 value = SDL_GameControllerGetAxis(m_Controller, axes[i]);
+        m_Axes[i] = value < 0 ? static_cast<float>(value) / 32768.0f
+                              : static_cast<float>(value) / 32767.0f;
+    }
 }
 
 bool InputGamepad_Linux::IsButtonDown(int button) const

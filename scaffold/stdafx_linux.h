@@ -243,7 +243,16 @@ inline int strcpy_s(char (&dst)[N], const char* src)
 {
     return strcpy_s(dst, N, src);
 }
-inline int strcat_s(char* dst, size_t n, const char* src) { if (!dst || !src || !n) return 1; std::strncat(dst, src, n - std::strlen(dst) - 1); return 0; }
+inline int strcat_s(char* dst, size_t n, const char* src) {
+    if (!dst || !src || !n) return 1;
+    const void* terminator = std::memchr(dst, '\0', n);
+    if (!terminator) { dst[0] = '\0'; return 1; }
+    const size_t dstLength = static_cast<const char*>(terminator) - dst;
+    const size_t srcLength = std::strlen(src);
+    if (srcLength > n - dstLength - 1) { dst[0] = '\0'; return 1; }
+    std::memcpy(dst + dstLength, src, srcLength + 1);
+    return 0;
+}
 inline int sprintf_s(char* dst, size_t n, const char* fmt, ...) {
     va_list args; va_start(args, fmt);
     int result = std::vsnprintf(dst, n, fmt, args);
