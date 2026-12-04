@@ -11,6 +11,9 @@ repo).
 - `cmake/linux_core_sources.cmake` → copy to `TOD_tools/cmake/linux_core_sources.cmake`
 - `stdafx_linux.h` → copy to `TOD_tools/TOD1/stdafx_linux.h`
 - `sal.h` → copy to `TOD_tools/TOD1/sal.h` (DirectXMath compatibility)
+- `patches/linux-adaptations.patch` → applied to a fresh `TOD_tools` clone by CI
+- `linux-build.yml.example` → copy to `.github/workflows/linux-build.yml` to
+  enable CI (the current GitHub OAuth token lacks the `workflow` scope)
 
 Applying the scaffold also makes three small edits to
 `TOD_tools/TOD1/stdafx.h`:

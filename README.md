@@ -27,7 +27,9 @@ Highlights:
   `Platform::QuitGame` was validated line-by-line against REA pseudocode.
 - A 32-bit CMake target (`tod_core`) builds 54 sources (allocators, type
   containers, simple assets/entities) on Linux with no Windows headers or
-  DirectX SDK. GitHub Actions CI verifies the build.
+  DirectX SDK. A GitHub Actions workflow is included as
+  `scaffold/linux-build.yml.example`; copy it to `.github/workflows/` to enable
+  CI (requires a token with the `workflow` scope).
 - All 152 `.cpp` files were grouped by API usage: 118 neutral candidates,
   27 D3D9, 5 Win32, 2 input/sound.
 
