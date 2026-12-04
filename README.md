@@ -89,6 +89,7 @@ Highlights:
 
 | Path | Purpose |
 | --- | --- |
+| `AGENTS.md` | Operating manual for AI agents: work order, rules, reporting format |
 | `README.md` | This file — overview and progress |
 | `LINUX_PORT_STEPS.md` | Detailed 9-step port plan, acceptance criteria, milestones |
 | `PORT_NOTES.md` | REA findings, evidence IDs, observed/inferred/unknown ledger, legal boundary |
