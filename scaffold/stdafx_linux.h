@@ -95,6 +95,10 @@ using LPDIRECT3DVERTEXDECLARATION9 = void*;
 using IDirect3DIndexBuffer9 = void*;
 using D3DFORMAT = uint32_t;
 using D3DPRIMITIVETYPE = uint32_t;
+using D3DCOLOR = uint32_t;
+
+#define ZeroMemory(dst, len) std::memset((dst), 0, (len))
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
 inline void* _aligned_offset_malloc_dbg(size_t size, size_t alignment, size_t offset, const char*, int) {
     void* p = nullptr;
     if (posix_memalign(&p, alignment, size + offset) != 0) return nullptr;

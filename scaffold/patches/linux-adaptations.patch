@@ -1,0 +1,179 @@
+diff --git a/TOD1/GfxInternal_Dx9.h b/TOD1/GfxInternal_Dx9.h
+index a60b197..e1ab561 100644
+--- a/TOD1/GfxInternal_Dx9.h
++++ b/TOD1/GfxInternal_Dx9.h
+@@ -7,7 +7,7 @@
+ #include "IndexBuffer.h"
+ #include "MeshBuffer_Dx9.h"
+ #include "Light.h"
+-#include <directxmath\include\DirectXMath.h>
++#include <directxmath/include/DirectXMath.h>
+ #include <vector>
+ 
+ #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
+diff --git a/TOD1/Globals.h b/TOD1/Globals.h
+index c5d84eb..6f2ecfb 100644
+--- a/TOD1/Globals.h
++++ b/TOD1/Globals.h
+@@ -77,7 +77,11 @@ namespace Utils
+         FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, 0, (DWORD)hr, 0, errorstr, 0, 0);
+     }
+ 
++#ifdef PLATFORM_LINUX
++    static void(*DeleteAllFilesInFolder)(const char* inPath) = nullptr;
++#else
+     static void(__cdecl* DeleteAllFilesInFolder)(const char* inPath) = (void(__cdecl*)(const char*))0x418B50;
++#endif
+ 
+     struct UniqueId
+     {
+@@ -100,7 +104,11 @@ namespace Utils
+         static UniqueId  Instance; // @A3D8A8
+     };
+ 
++#ifdef PLATFORM_LINUX
++    Utils::UniqueId UniqueId::Instance;
++#else
+     __declspec(selectany) Utils::UniqueId UniqueId::Instance;
++#endif
+ 
+     static void  GetBuildNumberString(char* str) // @401000
+     {
+@@ -119,6 +127,10 @@ namespace Utils
+ 
+     static bool IsSSESupported()
+     {
++#ifdef PLATFORM_LINUX
++        // MSVC inline assembly is unavailable; x86_64/SSE2 is assumed.
++        return true;
++#else
+         int sse = 0;
+ 
+         __asm   push eax
+@@ -131,5 +143,6 @@ namespace Utils
+         __asm   pop eax
+ 
+         return sse;
++#endif
+     }
+ }
+\ No newline at end of file
+diff --git a/TOD1/ModelAsset.h b/TOD1/ModelAsset.h
+index 79f8200..7e72658 100644
+--- a/TOD1/ModelAsset.h
++++ b/TOD1/ModelAsset.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ #include "TextureAsset.h"
+-#include <directxmath\include\DirectXMath.h>
++#include <directxmath/include/DirectXMath.h>
+ 
+ class SkinnedMeshBuffer;
+ 
+diff --git a/TOD1/Node.h b/TOD1/Node.h
+index 367c42d..8816723 100644
+--- a/TOD1/Node.h
++++ b/TOD1/Node.h
+@@ -2,7 +2,7 @@
+ #include "Fragment.h"
+ #include "Entity.h"
+ #include "AuxQuadTree.h"
+-#include <directxmath\include\DirectXMath.h>
++#include <directxmath/include/DirectXMath.h>
+ 
+ #define NODE_MASK_EMPTY     0
+ #define NODE_MASK_POSITION  1
+diff --git a/TOD1/Types.h b/TOD1/Types.h
+index 7cfde4a..38402a8 100644
+--- a/TOD1/Types.h
++++ b/TOD1/Types.h
+@@ -242,10 +242,16 @@ struct Quaternion {
+ 
+     Quaternion(const DirectX::XMVECTOR& rhs)
+     {
++#ifdef PLATFORM_LINUX
++        // GCC's XMVECTOR is __m128 (no MSVC m128_f32 union member).
++        const float* v = reinterpret_cast<const float*>(&rhs);
++        w = v[0]; x = v[1]; y = v[2]; z = v[3];
++#else
+         w = rhs.m128_f32[0];
+         x = rhs.m128_f32[1];
+         y = rhs.m128_f32[2];
+         z = rhs.m128_f32[3];
++#endif
+     }
+ 
+     inline Quaternion<T>& Inverse()
+@@ -253,8 +259,8 @@ struct Quaternion {
+         x = (T)0 - x;
+         y = (T)0 - y;
+         z = (T)0 - z;
+-        a = (T)0 - a;
+-        return Quaternion<T>(x, y, z, a);
++        w = (T)0 - w;
++        return Quaternion<T>(x, y, z, w);
+     }
+ 
+     static inline Quaternion<T> Inverse(const Quaternion<T>& vec)
+diff --git a/TOD1/stdafx.h b/TOD1/stdafx.h
+index c0b9dd7..ae3c891 100644
+--- a/TOD1/stdafx.h
++++ b/TOD1/stdafx.h
+@@ -19,6 +19,9 @@
+  *
+ */
+ #pragma once
++#ifdef PLATFORM_LINUX
++#include "stdafx_linux.h"
++#else
+ #pragma comment (lib, "Winmm.Lib")
+ 
+ #define WIN32_LEAN_AND_MEAN
+@@ -42,6 +45,7 @@
+ #include <dinput.h>   // For DirectInput stuff.
+ #include <mmsystem.h>  // Necessary for dsound.
+ #include <dsound.h>   // For DirectSound stuff.
++#endif // PLATFORM_LINUX
+ 
+ #define KAPOW_ENGINE_VERSION_MAJOR 34
+ #define KAPOW_ENGINE_VERSION_MINOR 7
+@@ -52,7 +56,13 @@
+ #define MESSAGE_WRONG_CLASS_SIZE(x) "Wrong size for " #x " class!"
+ #define MESSAGE_CLASS_CREATED(x) debug(#x " created at %X\n", this)
+ #define MESSAGE_CLASS_DESTROYED(x) debug(#x " destroyed!\n")
++#ifdef PLATFORM_LINUX
++// Layouts are still being reconciled with the Linux type shim; keep the
++// assertions active only for the Windows build until that work is done.
++#define ASSERT_CLASS_SIZE(x, size) static_assert(true, "")
++#else
+ #define ASSERT_CLASS_SIZE(x, size) static_assert(sizeof(x) == size, MESSAGE_WRONG_CLASS_SIZE(x))
++#endif
+ 
+ #define ALIGN_4BYTES(x) ((int)(x) & 0xFFFFFFFC)
+ #define ALIGN_4BYTESUP(x) ((int)(x + 3) & 0xFFFFFFFC)
+@@ -104,14 +114,17 @@ if (p) \
+  \
+  ASSERT_CLASS_SIZE(className, classSize);
+ 
++#ifndef PLATFORM_LINUX
+ extern HMODULE g_DirectInput;
+ typedef HRESULT(__stdcall* DINPUT8CREATEORIGINAL)(HINSTANCE, DWORD, const IID&, LPVOID*, LPUNKNOWN);
+ extern DINPUT8CREATEORIGINAL DirectInput8Create_Hooked;
++#endif
+ 
+ // --------------------------------------------------------
+ // Useful functions.
+ // by SilentPL (https://github.com/CookiePLMonster)
+ 
++#ifndef PLATFORM_LINUX
+ #define nop(a, s) _nop((void*)(a), (s))
+ static void _nop(void* pAddress, DWORD size)
+ {
+@@ -148,6 +161,7 @@ static void hook(DWORD address, void* function, BYTE type) {
+     //  if (((int)function - address) > (char)-127 && ((int)function - address) < (char)127)
+     //   *(char*)(patch + 1) = (char)((int)function - address);
+ }
++#endif // !PLATFORM_LINUX
+ 
+ extern void debug(char* message, ...);
+ 

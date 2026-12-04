@@ -36,13 +36,13 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **36 sources** with the shallowest header
+`tod_core` is an OBJECT library of **54 sources** with the shallowest header
 graph: allocators, string/type containers, and simple asset/entity classes. It
 does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp` or any
 DirectX/DirectSound/DirectInput implementation.
 
-Result: 36 object files compile cleanly on Linux with no Windows headers and no
-DirectX SDK. This is milestone M1 (partial, 36/118 neutral candidates) — a
+Result: 54 object files compile cleanly on Linux with no Windows headers and no
+DirectX SDK. This is milestone M1 (partial, 54/118 neutral candidates) — a
 configurable native build target, not yet a running game.
 
 Local source patches applied while growing the target (each is a real porting
@@ -83,6 +83,7 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
   so headers can parse; they are not usable renderers.
 - `sal.h` provides empty SAL annotations and GCC equivalents for
   `__declspec(align/selectany/deprecated)`.
+- `ZeroMemory` and `ARRAYSIZE` are simple macro equivalents.
 - `ASSERT_CLASS_SIZE` is disabled; re-enable once layouts are reconciled.
 
 Each of these is a deliberate placeholder to be replaced with real Linux

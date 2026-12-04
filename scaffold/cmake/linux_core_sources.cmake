@@ -37,4 +37,22 @@ set(TOD_CORE_SOURCES
     TOD1/NodeSpatial.cpp
     TOD1/TrackPoint.cpp
     TOD1/StretchModel.cpp
+    TOD1/AnimationAsset.cpp
+    TOD1/Mesh.cpp
+    TOD1/MutableTextureBuffer.cpp
+    TOD1/SavePoint.cpp
+    TOD1/Surface.cpp
+    TOD1/TruthType.cpp
+    TOD1/ZipArch.cpp
+    TOD1/Bullet.cpp
+    TOD1/CollisionBox.cpp
+    TOD1/Track.cpp
+    TOD1/CollisionSphere.cpp
+    TOD1/ColorType.cpp
+    TOD1/GoodiePlaceHolder.cpp
+    TOD1/HavocPlaceHolder.cpp
+    TOD1/WeaponPlaceHolder.cpp
+    TOD1/Placeholder.cpp
+    TOD1/IntegerType.cpp
+    TOD1/NumberType.cpp
 )
