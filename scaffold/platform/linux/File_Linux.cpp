@@ -167,6 +167,43 @@ bool FileBufferImpl::FindFileRecursive(const char* const dir, const char* const 
     return false;
 }
 
+void FileBuffer::ExtractFilePath(const char* inFilePath, char* outDirectory,
+                                 char* outFileName, char* outFileExtension)
+{
+    if (outDirectory) outDirectory[0] = '\0';
+    if (outFileName) outFileName[0] = '\0';
+    if (outFileExtension) outFileExtension[0] = '\0';
+    if (!inFilePath || !*inFilePath)
+        return;
+
+    const char* slash = std::strrchr(inFilePath, '/');
+    if (!slash)
+        slash = std::strrchr(inFilePath, '\\');
+    if (!slash)
+    {
+        if (outFileName)
+            std::strncpy(outFileName, inFilePath, 15);
+        return;
+    }
+
+    const char* dot = std::strrchr(slash + 1, '.');
+    if (outDirectory)
+    {
+        const std::size_t length = static_cast<std::size_t>(slash - inFilePath + 1);
+        std::memcpy(outDirectory, inFilePath, length);
+        outDirectory[length] = '\0';
+    }
+    if (outFileName)
+    {
+        const std::size_t length = dot ? static_cast<std::size_t>(dot - slash - 1)
+                                       : std::strlen(slash + 1);
+        std::memcpy(outFileName, slash + 1, length);
+        outFileName[length] = '\0';
+    }
+    if (outFileExtension && dot)
+        std::strncpy(outFileExtension, dot + 1, 7);
+}
+
 void FileBufferImpl::FindGameDir()
 {
     char cwd[4096] = {};

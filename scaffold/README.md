@@ -161,6 +161,23 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 - `binkw32.dll` imports in `TOD.exe` still need to be replaced by this path in
   `MoviePlayer`; no game videos have been extracted or committed.
 
+## Step 8: native entry point
+
+- `platform/linux/main_native.cpp` is the native replacement for
+  `TOD1/Platform.cpp::WinMain`. It initialises and calibrates the timer, sets
+  the command line, resolves `/proc/self/exe`, splits the executable path with
+  the POSIX `FileBuffer::ExtractFilePath`, calls
+  `FileBufferImpl::FindGameDir()` and runs an SDL2 event loop through
+  `Platform_Linux`.
+- `platform/linux/Debug_Linux.cpp` implements `debug()` and
+  `LogDump::LogA()` on stderr. `Globals.h` now declares
+  `Utils::UniqueId::Instance` as an inline variable to avoid duplicate symbols
+  when the allocator support sources are linked into `tod_native`.
+- `tod_native` links only the platform shims, timer and a small allocator/
+  string support set; linking the whole `tod_core` would pull in unported
+  `Node` code. `KapowEngineClass::Init` and the game loop are still
+  placeholders.
+
 ## Known shim limitations
 
 - `CRITICAL_SECTION`, `ULARGE_INTEGER`, `MEMORYSTATUSEX` are dummy types.

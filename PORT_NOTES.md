@@ -256,3 +256,32 @@ makes the pointer type available without pulling in `Camera.h`.
   renderer, input or DirectSound work and are deferred to M3/M4.
 - The regenerated patch covers 32 tracked files and again passes
   `git apply --check` against a fresh checkout of upstream `47d5832`.
+
+## 14. Native entry point (M2)
+
+- Observed at the PE entry `0x9536c0`
+  (`ev_56424c938f9a7ef2e5db4d82991f51da147d865662905d0aedad8c212d54f6d3`):
+  the CRT startup records the version, command line and show-window flag, then
+  calls `WinMain(hInstance, 0, cmdline, showCmd)` and exits with its return
+  value. This order is mirrored in `main_native.cpp`.
+- Observed in the decompiled `TOD1/Platform.cpp::WinMain`: timer init, 10 ms
+  sleep, timer calibration, instance/cmdline assignment, executable path split,
+  multi-instance check, `FileBufferImpl::FindGameDir()` and
+  `InitialiseGame(cmdline)`.
+- Limitation: the binary's `WinMain` thunk at `0x43cb40` resolves through IAT
+  slots (`0x012af7b0`, `0x012af1f8`) to code Ghidra did not create a procedure
+  for, so the body could **not** be independently decompiled in this session.
+  The native entry point is validated against the CRT call sequence and the
+  checked-in decompiled source, not against a recovered WinMain body.
+- Derived from link diagnostics: `Utils::UniqueId::Instance` was defined with
+  external linkage in `Globals.h` under `PLATFORM_LINUX`, producing a duplicate
+  symbol once the allocator support sources were linked into `tod_native`; it
+  is now an inline variable.
+- `debug()` and `LogDump::LogA()` have native implementations in
+  `Debug_Linux.cpp`; `FileBuffer::ExtractFilePath` is implemented in
+  `File_Linux.cpp`.
+- Build result: 144 objects; `tod_native` under `SDL_VIDEODRIVER=dummy` runs to
+  the 3 s timeout (124) after printing its command line, executable path and
+  config path. The Windows process-enumeration guard is intentionally not
+  emulated. `KapowEngineClass::Init` remains unported; the loop is a
+  placeholder.

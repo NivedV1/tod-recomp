@@ -17,7 +17,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 129 object files |
+| Clean build | 144 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -120,16 +120,23 @@ CI enforces it.
       handling, XDG config path, keyboard state). `main_linux.cpp` is a working
       smoke test that opens a window and exits cleanly.
 - [x] Map the original `Platform` class API onto `Platform_Linux`
-      (`Platform_Engine_Linux.cpp`). `WinMain` @`0x43cb40` is still Windows-only.
-- [ ] Replace the `WinMain` @`0x43cb40` body with a native `main()`.
+      (`Platform_Engine_Linux.cpp`).
+- [x] Replace the `WinMain` @`0x43cb40` body with a native `main()`
+      (`platform/linux/main_native.cpp`), mirroring the REA-observed CRT entry
+      sequence: timer init/calibration, command line, executable path, game
+      directory and the SDL event loop. `tod_native` runs headlessly.
 - [ ] Replace `GetUserDocumentsDir`, sticky-key APIs and `MessageBox` calls.
+      `GetUserDocumentsDir` and `MessageBox` have native stand-ins; the
+      sticky-key feature is only a static placeholder.
 - [x] Implement the `FileBufferImpl` static POSIX helpers (`stat`, `opendir`,
       `rename`, `unlink`, `statvfs`) in `File_Linux.cpp`.
 - [x] Port the `FileBufferImpl` buffered read/write path (`CreateFile_`,
       `ReadBlock`, `Read`, `WriteBuffer`, `Seek`, `FlushAndClose`) in
       `FileBuffer_Linux.cpp` using POSIX fd I/O.
-- [ ] Validate these functions against the binary and cover zip/`FileBuffer`
-      paths not yet implemented.
+- [x] Implement POSIX `FileBuffer::ExtractFilePath` for the native entry point.
+- [ ] Validate these functions against the binary and cover remaining zip/
+      `FileBuffer` paths; `KapowEngineClass::Init` and the game loop are still
+      unported.
 
 **Done when:** the original engine's `Platform`/`FileBuffer` APIs run natively
 with no Windows headers — the smoke test proves the new layer itself, not the

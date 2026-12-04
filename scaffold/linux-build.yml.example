@@ -43,6 +43,8 @@ jobs:
           cp scaffold/platform/linux/Platform_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/Platform_Engine_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/main_linux.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/main_native.cpp TOD_tools/platform/linux/
+          cp scaffold/platform/linux/Debug_Linux.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/Timer_Linux.cpp TOD_tools/TOD1/
           cp scaffold/platform/linux/timer_smoke.cpp TOD_tools/platform/linux/
           cp scaffold/platform/linux/File_Linux.cpp TOD_tools/TOD1/File_Linux.cpp
@@ -66,7 +68,12 @@ jobs:
         run: |
           count=$(find build-linux -name '*.o' | wc -l)
           echo "Compiled $count object files"
-          test "$count" -ge 129
+          test "$count" -ge 144
+
+      - name: Smoke test the native entry point
+        run: |
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 3 ./build-linux/tod_native \
+            || test "$?" -eq 124
 
       - name: Smoke test the native platform layer
         run: |

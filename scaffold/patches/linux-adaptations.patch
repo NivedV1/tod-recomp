@@ -1031,7 +1031,7 @@ index 5d010e9..f96d507 100644
 \ No newline at end of file
 +#endif
 diff --git a/TOD1/Globals.h b/TOD1/Globals.h
-index c5d84eb..6f2ecfb 100644
+index c5d84eb..7854e23 100644
 --- a/TOD1/Globals.h
 +++ b/TOD1/Globals.h
 @@ -77,7 +77,11 @@ namespace Utils
@@ -1051,7 +1051,7 @@ index c5d84eb..6f2ecfb 100644
      };
  
 +#ifdef PLATFORM_LINUX
-+    Utils::UniqueId UniqueId::Instance;
++    inline Utils::UniqueId UniqueId::Instance;
 +#else
      __declspec(selectany) Utils::UniqueId UniqueId::Instance;
 +#endif

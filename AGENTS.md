@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 106/118 neutral sources, clean build 129 objects).
+Snapshot: 2026-12-04 (M1 at 106/118 neutral sources, clean build 144 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -32,7 +32,7 @@ Paths are relative to this repo (`tod-recomp-repo/`).
 | `SOURCE_BINARY_MAP.md` / `source_binary_map.jsonl` | 3,881 annotated addresses classified against the unpacked EXE |
 | `NAZ_FORMAT.md` / `tools/naz_inspect.py` | Reverse-engineered `.naz` footer/payload facts and inspector |
 | `source_groups.json` | 152 `.cpp` files grouped by API usage |
-| `scaffold/` | CMake, Linux shims, patches, platform/audio/input/video/gfx implementations, Ogg config shim, CI recipe |
+| `scaffold/` | CMake, Linux shims, patches, native `main`, platform/audio/input/video/gfx implementations, Ogg config shim, CI recipe |
 | `tools/generate_progress.py` | Regenerates `PROGRESS.md`, SVG badges and the README dashboard |
 | `.github/workflows/linux-build.yml` | Active CI (copy of `scaffold/linux-build.yml.example`) |
 
@@ -52,8 +52,10 @@ Local-only, **outside the repo**:
   `VirtualHud`, `GfxInternal_OGL` (M3); `Control`, `ControlSetup`,
   `InputKeyboard` (M4); `BuiltinType`, `SoundFile`, `SoundAsset`,
   `SoundEmitter`, `SoundSlot`, `StreamedWAV`, `SceneSaveLoad` (M4/M6).
-- M2 (SDL2 platform + POSIX file): largely implemented; original `Platform`
-  API mapped, `FileBufferImpl` buffered I/O implemented; `tod_smoke` runs headless.
+- M2 (SDL2 platform + POSIX file): native `main()` now mirrors the observed
+  CRT/`WinMain` sequence using `Platform_Linux`; `FileBuffer::ExtractFilePath`
+  is implemented for POSIX, `tod_native` runs headlessly. `KapowEngineClass::Init`
+  is still unported, so the game loop is a placeholder.
 - M3 (OpenGL): `GfxInternal_OGL` has context/clear/swap/viewport, render states,
   `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws a textured quad and triangle.
 - M4 (audio/input/video): `Audio_Linux`, SDL2 keyboard/mouse wrappers and
@@ -61,7 +63,7 @@ Local-only, **outside the repo**:
 - M5 (assets): `.naz` footer and payload rotation understood; entry-header
   mapping still open.
 - M6 (game logic/TODOs): not started.
-- Clean build: **129 object files**. CI is active; check the latest run before reporting done.
+- Clean build: **144 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order

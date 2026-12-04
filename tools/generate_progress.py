@@ -86,7 +86,7 @@ def main():
         ("REA analysis / source↔binary map", f"{len(unique):,} / {len(unique):,} annotations classified", cells_for(len(unique), len(unique)), 0),
         ("Build scaffold + CI", "CMake, Ninja, shims, patch set, workflow active", 20, 0),
         ("Platform-neutral sources compiled", f"{len(compiled)} / {neutral_total} candidates", cells_for(len(compiled), neutral_total), 1),
-        ("Native platform layer", "SDL2 window/events, original Platform API, POSIX file I/O", 12, 2),
+        ("Native platform layer", "SDL2 window/events, native main(), POSIX file I/O; engine init pending", 14, 2),
         ("OpenGL renderer", "GfxInternal_OGL has an implementation" if ogl_implemented else "GfxInternal_OGL is a stub", renderer_done, 0),
         ("Audio / input", "SDL2 audio device and keyboard/mouse wrappers; game sound paths pending" if audio_input_done else "DSound + DirectInput still Windows-only", 2 if audio_input_done else 0, 1 if audio_input_done else 0),
         ("Video", "FFmpeg decoder to RGBA; Bink integration with MoviePlayer pending" if video_done else "Bink still via binkw32.dll", 2 if video_done else 0, 1 if video_done else 0),

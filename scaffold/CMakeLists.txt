@@ -61,6 +61,37 @@ target_include_directories(tod_platform PRIVATE
 target_compile_options(tod_platform PRIVATE ${SDL2_CFLAGS_OTHER})
 target_link_libraries(tod_platform PUBLIC tod_timer)
 
+# Step 8: native entry point mirroring the original WinMain startup sequence.
+add_executable(tod_native
+    platform/linux/main_native.cpp
+    platform/linux/Debug_Linux.cpp
+    TOD1/StringsPool.cpp
+    TOD1/MemoryManager.cpp
+    TOD1/AllocatorBase.cpp
+    TOD1/BestFitAllocator.cpp
+    TOD1/FirstFitSubAllocator.cpp
+    TOD1/FrameBasedSubAllocator.cpp
+    TOD1/PoolSubAllocator.cpp
+    TOD1/SequentialSubAllocator.cpp
+    TOD1/SingletonSubAllocator.cpp
+    TOD1/StackBasedSubAllocator.cpp
+    TOD1/SystemSubAllocator.cpp
+    TOD1/Defragmentator.cpp
+)
+target_include_directories(tod_native PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/TOD1
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty
+    ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/directxmath/include
+    ${SDL2_INCLUDE_DIRS}
+)
+target_compile_options(tod_native PRIVATE ${SDL2_CFLAGS_OTHER})
+target_link_directories(tod_native PRIVATE ${SDL2_LIBRARY_DIRS})
+target_link_libraries(tod_native PRIVATE
+    $<TARGET_OBJECTS:tod_platform>
+    tod_timer
+    ${SDL2_LIBRARIES}
+)
+
 add_executable(tod_smoke platform/linux/main_linux.cpp platform/linux/Platform_Linux.cpp)
 target_include_directories(tod_smoke PRIVATE ${SDL2_INCLUDE_DIRS})
 target_compile_options(tod_smoke PRIVATE ${SDL2_CFLAGS_OTHER})
