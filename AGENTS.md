@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 92/118 neutral sources, clean build 115 objects).
+Snapshot: 2026-12-04 (M1 at 96/118 neutral sources, clean build 119 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -47,9 +47,10 @@ Local-only, **outside the repo**:
 ## 3. Current state
 
 - M0 (tooling + mapping): **complete**.
-- M1 (CMake + neutral sources): **in progress**, 92/118 neutral `.cpp` files compile.
+- M1 (CMake + neutral sources): **in progress**, 96/118 neutral `.cpp` files compile.
   `SoundFile.cpp` is misclassified — its headers need DirectSound and Win32
   semaphore shims, so it is deferred to the game-facing audio work in M4/M6.
+  `VirtualHud.cpp` is deferred to M3: it needs the `g_GfxInternal_Dx9` global.
 - M2 (SDL2 platform + POSIX file): largely implemented; original `Platform`
   API mapped, `FileBufferImpl` buffered I/O implemented; `tod_smoke` runs headless.
 - M3 (OpenGL): `GfxInternal_OGL` has context/clear/swap/viewport, render states,
@@ -59,7 +60,7 @@ Local-only, **outside the repo**:
 - M5 (assets): `.naz` footer and payload rotation understood; entry-header
   mapping still open.
 - M6 (game logic/TODOs): not started.
-- Clean build: **115 object files**. CI is active and green on the last build.
+- Clean build: **119 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order

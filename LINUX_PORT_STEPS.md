@@ -1,6 +1,6 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete, M1 in progress (92 of 118 neutral sources compile natively).
+Status: M0 complete, M1 in progress (96 of 118 neutral sources compile natively).
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
 steps 4 (OpenGL), 5 (audio/input), 6 (video) and 7 (assets) have started;
 step 8 is not started.
@@ -11,13 +11,13 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 92 sources |
+| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 96 sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 115 object files |
+| Clean build | 119 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -85,13 +85,16 @@ is complete — see `SOURCE_BINARY_MAP.md`).
       excluded under `PLATFORM_LINUX`. Use `-m32` (32-bit pointer assumptions)
       and temporary `-fpermissive`; disabled `ASSERT_CLASS_SIZE` until layouts
       are reconciled.
-- [x] Build `tod_core` OBJECT target: **92 sources compile** (allocators,
+- [x] Build `tod_core` OBJECT target: **96 sources compile** (allocators,
       type/string containers, simple assets/entities, logging, streamed-sound
-      asset metadata) with no Windows headers or DX SDK.
+      metadata, decals, fonts, effects, memory manager) with no Windows
+      headers or DX SDK.
 - [ ] `SoundFile.cpp` is misclassified as neutral: its headers pull in
       DirectSound types and Win32 semaphores (`WaitForSingleObject`,
       `ReleaseSemaphore`). Deferred to step 6 with the other game-facing
       audio paths.
+- [ ] `VirtualHud.cpp` needs the `g_GfxInternal_Dx9` global and an MSVC-only
+      `Vector4f` brace initializer. Deferred to step 4 (renderer).
 - [x] Add CI (GitHub Actions, Ubuntu) to guard the build. Apply the Linux
       adaptations patch before copying the scaffold files.
 - [x] Compile the next batch: `AuxQuadTree`, `BaseAsset`, `DataType`,

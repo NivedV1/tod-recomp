@@ -1,3 +1,721 @@
+diff --git a/TOD1/AnimLayer.cpp b/TOD1/AnimLayer.cpp
+index 94378dd..0bb16b1 100644
+--- a/TOD1/AnimLayer.cpp
++++ b/TOD1/AnimLayer.cpp
+@@ -230,14 +230,14 @@ void AnimLayer::SetCrossTarget2(AnimSlot* target)
+     CrossTargets[1] = TargetData(target->TargetAnimation, target->LoopMode, physAttachmentsList);
+ }
+ 
+-const float_t AnimLayer::GetPlayPos1() const
++const float AnimLayer::GetPlayPos1() const
+ {
+     return CrossTargets[0].PlayPos;
+ }
+ 
+-void AnimLayer::SetPlayPos1(const float_t playpos)
++void AnimLayer::SetPlayPos1(const float playpos)
+ {
+-    const float_t currentPlayPos = CrossTargets[0].PlayPos;
++    const float currentPlayPos = CrossTargets[0].PlayPos;
+     if (playpos != currentPlayPos)
+         StoreProperty(17, &currentPlayPos, tNUMBER);
+ 
+@@ -246,15 +246,15 @@ void AnimLayer::SetPlayPos1(const float_t playpos)
+         field_134 = playpos;
+         CrossTargets[0].PlayPos = playpos;
+         if (!CrossTargets[0].LoopMode && playpos >= 1.f)
+-            CrossTargets[0].PlayPos = playpos - (float_t)(uint32_t)playpos;
++            CrossTargets[0].PlayPos = playpos - (float)(uint32_t)playpos;
+     }
+     else
+     {
+-        float_t playPosCopy = playpos;
++        float playPosCopy = playpos;
+         if (playpos > field_134 && TargetAnimNode_1 && !TargetAnimNode_1->LoopMode)
+             playPosCopy -= 1.f;
+ 
+-        float_t playPosAdjusted = ((1.f - TransactionBuffer::_A11C90) * field_134) + (TransactionBuffer::_A11C90 * playPosCopy);
++        float playPosAdjusted = ((1.f - TransactionBuffer::_A11C90) * field_134) + (TransactionBuffer::_A11C90 * playPosCopy);
+         if (!TargetAnimNode_1 || TargetAnimNode_1->LoopMode)
+         {
+             if (playPosAdjusted >= 0.f)
+@@ -277,18 +277,18 @@ void AnimLayer::SetPlayPos1(const float_t playpos)
+ 
+         CrossTargets[0].PlayPos = playPosAdjusted;
+         if (!CrossTargets[0].LoopMode && playPosAdjusted >= 1.f)
+-            CrossTargets[0].PlayPos = playPosAdjusted - (float_t)(uint32_t)playPosAdjusted;
++            CrossTargets[0].PlayPos = playPosAdjusted - (float)(uint32_t)playPosAdjusted;
+     }
+ }
+ 
+-const float_t AnimLayer::GetPlayPos2() const
++const float AnimLayer::GetPlayPos2() const
+ {
+     return CrossTargets[1].PlayPos;
+ }
+ 
+-void AnimLayer::SetPlayPos2(const float_t playpos)
++void AnimLayer::SetPlayPos2(const float playpos)
+ {
+-    const float_t currentPlayPos = CrossTargets[1].PlayPos;
++    const float currentPlayPos = CrossTargets[1].PlayPos;
+     if (playpos != currentPlayPos)
+         StoreProperty(18, &currentPlayPos, tNUMBER);
+ 
+@@ -297,15 +297,15 @@ void AnimLayer::SetPlayPos2(const float_t playpos)
+         field_138 = playpos;
+         CrossTargets[1].PlayPos = playpos;
+         if (!CrossTargets[1].LoopMode && playpos >= 1.f)
+-            CrossTargets[1].PlayPos = playpos - (float_t)(uint32_t)playpos;
++            CrossTargets[1].PlayPos = playpos - (float)(uint32_t)playpos;
+     }
+     else
+     {
+-        float_t playPosCopy = playpos;
++        float playPosCopy = playpos;
+         if (playpos > field_138 && TargetAnimNode_2 && !TargetAnimNode_2->LoopMode)
+             playPosCopy -= 1.f;
+ 
+-        float_t playPosAdjusted = ((1.f - TransactionBuffer::_A11C90) * field_138) + (TransactionBuffer::_A11C90 * playPosCopy);
++        float playPosAdjusted = ((1.f - TransactionBuffer::_A11C90) * field_138) + (TransactionBuffer::_A11C90 * playPosCopy);
+         if (!TargetAnimNode_2 || TargetAnimNode_2->LoopMode)
+         {
+             if (playPosAdjusted >= 0.f)
+@@ -328,16 +328,16 @@ void AnimLayer::SetPlayPos2(const float_t playpos)
+ 
+         CrossTargets[1].PlayPos = playPosAdjusted;
+         if (!CrossTargets[1].LoopMode && playPosAdjusted >= 1.f)
+-            CrossTargets[1].PlayPos = playPosAdjusted - (float_t)(uint32_t)playPosAdjusted;
++            CrossTargets[1].PlayPos = playPosAdjusted - (float)(uint32_t)playPosAdjusted;
+     }
+ }
+ 
+-const float_t AnimLayer::GetCrossBlendFactor() const
++const float AnimLayer::GetCrossBlendFactor() const
+ {
+     return CrossBlendFactor;
+ }
+ 
+-void AnimLayer::SetCrossBlendFactor(const float_t crossblendfactor)
++void AnimLayer::SetCrossBlendFactor(const float crossblendfactor)
+ {
+     if (crossblendfactor != CrossBlendFactor)
+         StoreProperty(19, &CrossBlendFactor, tNUMBER);
+@@ -370,12 +370,12 @@ void AnimLayer::SetCrossBlendFactor(const float_t crossblendfactor)
+     }
+ }
+ 
+-const float_t AnimLayer::GetCrossBlendSpeed() const
++const float AnimLayer::GetCrossBlendSpeed() const
+ {
+     return CrossBlendSpeed;
+ }
+ 
+-void AnimLayer::SetCrossBlendSpeed(const float_t crossblendspeed)
++void AnimLayer::SetCrossBlendSpeed(const float crossblendspeed)
+ {
+     if (crossblendspeed != CrossBlendSpeed)
+         StoreProperty(21, &CrossBlendSpeed, tNUMBER);
+@@ -383,12 +383,12 @@ void AnimLayer::SetCrossBlendSpeed(const float_t crossblendspeed)
+     CrossBlendSpeed = crossblendspeed;
+ }
+ 
+-const float_t AnimLayer::GetTargetCrossBlendFactor() const
++const float AnimLayer::GetTargetCrossBlendFactor() const
+ {
+     return TargetAnimationNodeIndex == 1 ? 1.f - CrossBlendFactor : CrossBlendFactor;
+ }
+ 
+-void AnimLayer::SetTargetCrossBlendFactor(const float_t crossblendfactor)
++void AnimLayer::SetTargetCrossBlendFactor(const float crossblendfactor)
+ {
+     if (TargetAnimationNodeIndex == 1)
+         SetCrossBlendFactor(1.f - crossblendfactor);
+@@ -537,12 +537,12 @@ void AnimLayer::SetClearOverrideTarget2OnBlendFinished(const bool clearoverride)
+     ClearOverrideTargetOnBlendFinished.Target2 = clearoverride;
+ }
+ 
+-const float_t AnimLayer::GetSpeedMultiplier() const
++const float AnimLayer::GetSpeedMultiplier() const
+ {
+     return SpeedMultiplier;
+ }
+ 
+-void AnimLayer::SetSpeedMultiplier(const float_t mult)
++void AnimLayer::SetSpeedMultiplier(const float mult)
+ {
+     if (SpeedMultiplier != mult)
+         StoreProperty(31, &SpeedMultiplier, tNUMBER);
+@@ -587,12 +587,12 @@ void AnimLayer::SyncToPrevious(uint32_t* args)
+ void AnimLayer::SetPlayPos(uint32_t* args)
+ {
+     if (TargetAnimationNodeIndex == 1)
+-        SetPlayPos1((float_t)args[0]);
++        SetPlayPos1((float)args[0]);
+     else
+-        SetPlayPos2((float_t)args[0]);
++        SetPlayPos2((float)args[0]);
+ }
+ 
+-void AnimLayer::GetPlayPos(float_t* args)
++void AnimLayer::GetPlayPos(float* args)
+ {
+     if (TargetAnimationNodeIndex == 1)
+         *args = CrossTargets[0].PlayPos;
+@@ -608,7 +608,7 @@ void AnimLayer::GetVelocity(uint32_t* args)
+     *(Vector4f*)args = velocity;
+ }
+ 
+-void AnimLayer::GetGamePivotStartPos(float_t* args) const
++void AnimLayer::GetGamePivotStartPos(float* args) const
+ {
+     AnimSlot* targetAnim = TargetAnimationNodeIndex == 1 ? TargetAnimNode_1 : TargetAnimNode_2;
+     AnimationAsset* animationAsset = targetAnim->TargetAnimation.GetAsset<AnimationAsset>();
+@@ -620,7 +620,7 @@ void AnimLayer::GetGamePivotStartPos(float_t* args) const
+     *(Vector4f*)args = pivotPos;
+ }
+ 
+-void AnimLayer::GetGamePivotEndPos(float_t* args) const
++void AnimLayer::GetGamePivotEndPos(float* args) const
+ {
+     Vector4f pivotPos;
+     GetGamePivotEndPos_Impl(pivotPos);
+@@ -628,7 +628,7 @@ void AnimLayer::GetGamePivotEndPos(float_t* args) const
+     *(Vector4f*)args = pivotPos;
+ }
+ 
+-void AnimLayer::GetGamePivotStartOrient(float_t* args) const
++void AnimLayer::GetGamePivotStartOrient(float* args) const
+ {
+     Orientation pivotOrient;
+     AnimSlot* animSlot = TargetAnimationNodeIndex == 1 ? TargetAnimNode_1 : TargetAnimNode_2;
+@@ -638,7 +638,7 @@ void AnimLayer::GetGamePivotStartOrient(float_t* args) const
+     *(Orientation*)args = pivotOrient;
+ }
+ 
+-void AnimLayer::GetGamePivotEndOrient(float_t* args) const
++void AnimLayer::GetGamePivotEndOrient(float* args) const
+ {
+     Orientation pivotOrient;
+     AnimSlot* animSlot = TargetAnimationNodeIndex == 1 ? TargetAnimNode_1 : TargetAnimNode_2;
+@@ -696,7 +696,7 @@ void AnimLayer::ClearBlendInOverrideOnBlendFinished(uint32_t* args)
+         SetClearOverrideTarget2OnBlendFinished(*args != 0);
+ }
+ 
+-void AnimLayer::GetOverrideBlendOutPos(float_t* args) const
++void AnimLayer::GetOverrideBlendOutPos(float* args) const
+ {
+     if (TargetAnimationNodeIndex == 1)
+         *(Vector4f*)args = GamePivotPos_2;
+@@ -704,7 +704,7 @@ void AnimLayer::GetOverrideBlendOutPos(float_t* args) const
+         *(Vector4f*)args = GamePivotPos_1;
+ }
+ 
+-void AnimLayer::GetOverrideBlendInPos(float_t* args) const
++void AnimLayer::GetOverrideBlendInPos(float* args) const
+ {
+     if (TargetAnimationNodeIndex == 1)
+         *(Vector4f*)args = GamePivotPos_1;
+@@ -712,7 +712,7 @@ void AnimLayer::GetOverrideBlendInPos(float_t* args) const
+         *(Vector4f*)args = GamePivotPos_2;
+ }
+ 
+-void AnimLayer::SetOverrideBlendOutPos(float_t* args)
++void AnimLayer::SetOverrideBlendOutPos(float* args)
+ {
+     const Vector4f& pivotPos = *(Vector4f*)args;
+     if (TargetAnimationNodeIndex == 1)
+@@ -721,7 +721,7 @@ void AnimLayer::SetOverrideBlendOutPos(float_t* args)
+         SetOverrideGamePivotPos1(pivotPos);
+ }
+ 
+-void AnimLayer::SetOverrideBlendInPos(float_t* args)
++void AnimLayer::SetOverrideBlendInPos(float* args)
+ {
+     const Vector4f& pivotPos = *(Vector4f*)args;
+     if (TargetAnimationNodeIndex == 1)
+@@ -730,7 +730,7 @@ void AnimLayer::SetOverrideBlendInPos(float_t* args)
+         SetOverrideGamePivotPos2(pivotPos);
+ }
+ 
+-void AnimLayer::SetTargetCrossBlendFactor_Impl(const float_t factor)
++void AnimLayer::SetTargetCrossBlendFactor_Impl(const float factor)
+ {
+     if (CrossBlendFactor != factor)
+         StoreProperty(19, &CrossBlendFactor, tNUMBER);
+@@ -835,12 +835,12 @@ void AnimLayer::BlendTo_Impl(AnimSlot* animSlot, const uint32_t event)
+     }
+ }
+ 
+-const float_t AnimLayer::GetWeight() const
++const float AnimLayer::GetWeight() const
+ {
+     return Weight;
+ }
+ 
+-void AnimLayer::SetWeight(const float_t weight)
++void AnimLayer::SetWeight(const float weight)
+ {
+     if (weight != Weight)
+         StoreProperty(14, &Weight, tNUMBER);
+diff --git a/TOD1/AnimLayer.h b/TOD1/AnimLayer.h
+index 954beeb..1cf67ad 100644
+--- a/TOD1/AnimLayer.h
++++ b/TOD1/AnimLayer.h
+@@ -19,7 +19,7 @@ protected:
+         AssetLoader             TargetAsset;
+         uint32_t                LoopMode;
+         std::vector<uint32_t>   PhysAttachmentsList;    //  NOTE: index - phys. attachment index, value - bone index.
+-        float_t                 PlayPos;
++        float                 PlayPos;
+         uint16_t                field_20;
+         uint16_t                field_22;
+         uint32_t                field_24;
+@@ -97,7 +97,7 @@ protected:
+     float                       CrossBlendFactor;
+     float                       CrossBlendSpeed;
+     uint32_t                    TargetAnimationNodeIndex; // NOTE: which of 'TargetAnim_Entity' to use.
+-    float_t                     Weight;
++    float                     Weight;
+     MotionLayer                *MotionLayerNode;
+     uint32_t                    Event;
+     uint32_t                    BlendFinishedEvent;
+@@ -123,10 +123,10 @@ protected:
+     TargetData                  CrossTargets[2];
+ 
+     std::vector<GamePivotInfo>  GamePivotList;
+-    float_t                     field_134;
+-    float_t                     field_138;
+-    float_t                     field_13C;
+-    float_t                     field_140;
++    float                     field_134;
++    float                     field_138;
++    float                     field_13C;
++    float                     field_140;
+ 
+ protected:
+     void                        BlendTo_Impl(AnimSlot* animSlot, const uint32_t event); //  @903C20
+@@ -143,22 +143,22 @@ public:
+     void                        SetIsFrozen(const bool frozen); //  @5010E0
+     const uint32_t              GetTargetAnim() const;  //  @9010A0
+     void                        SetTargetAnim(const uint32_t targetAnim);   //  @9010B0
+-    const float_t               GetWeight() const;  //  @916DF0
+-    void                        SetWeight(const float_t weight);    //  @5AB060
++    const float               GetWeight() const;  //  @916DF0
++    void                        SetWeight(const float weight);    //  @5AB060
+     Node*                       GetCrossTarget1() const;  //    @4A0C70
+     void                        SetCrossTarget1(AnimSlot* target); //  @903560
+     Node*                       GetCrossTarget2() const;  //  @4A66A0
+     void                        SetCrossTarget2(AnimSlot* target);  //  @9037F0
+-    const float_t               GetPlayPos1() const;    //  @900FB0
+-    void                        SetPlayPos1(const float_t playpos); //  @9017A0
+-    const float_t               GetPlayPos2() const;    //  @68B210
+-    void                        SetPlayPos2(const float_t playpos); //  @9018F0
+-    const float_t               GetCrossBlendFactor() const;    //  @5A1D40
+-    void                        SetCrossBlendFactor(const float_t crossblendfactor);    //  @901A30
+-    const float_t               GetCrossBlendSpeed() const; //  @8D50E0
+-    void                        SetCrossBlendSpeed(const float_t crossblendspeed);  //  @501140
+-    const float_t               GetTargetCrossBlendFactor() const;  //  @901030
+-    void                        SetTargetCrossBlendFactor(const float_t crossblendfactor);  //  @50B460
++    const float               GetPlayPos1() const;    //  @900FB0
++    void                        SetPlayPos1(const float playpos); //  @9017A0
++    const float               GetPlayPos2() const;    //  @68B210
++    void                        SetPlayPos2(const float playpos); //  @9018F0
++    const float               GetCrossBlendFactor() const;    //  @5A1D40
++    void                        SetCrossBlendFactor(const float crossblendfactor);    //  @901A30
++    const float               GetCrossBlendSpeed() const; //  @8D50E0
++    void                        SetCrossBlendSpeed(const float crossblendspeed);  //  @501140
++    const float               GetTargetCrossBlendFactor() const;  //  @901030
++    void                        SetTargetCrossBlendFactor(const float crossblendfactor);  //  @50B460
+     const uint32_t              GetEvent() const;   //  @917860
+     void                        SetEvent(const uint32_t event); //  @501180
+     const uint32_t              GetBlendFinishedEvent() const;  //  @4A66B0
+@@ -182,8 +182,8 @@ public:
+     void                        SetClearOverrideTarget1OnBlendFinished(const bool clearoverride); //  @9015C0
+     const bool                  GetClearOverrideTarget2OnBlendFinished() const; //  @901610
+     void                        SetClearOverrideTarget2OnBlendFinished(const bool clearoverride); //  @901620
+-    const float_t               GetSpeedMultiplier() const; //  @501090
+-    void                        SetSpeedMultiplier(const float_t mult); //  @5010A0
++    const float               GetSpeedMultiplier() const; //  @501090
++    void                        SetSpeedMultiplier(const float mult); //  @5010A0
+ 
+     void                        Play(uint32_t* args);   //  @905780
+     void                        BlendTo(uint32_t* args);    //  @9057A0
+@@ -191,22 +191,22 @@ public:
+     void                        Stop(uint32_t* args);   //  @904A90
+     void                        SyncToPrevious(uint32_t* args); //  @904AD0
+     void                        SetPlayPos(uint32_t* args); //  @904B10
+-    void                        GetPlayPos(float_t* args);  //  @9016D0
++    void                        GetPlayPos(float* args);  //  @9016D0
+     void                        GetVelocity(uint32_t* args);    //  @50D240
+-    void                        GetGamePivotStartPos(float_t* args) const;    //  @9054B0
+-    void                        GetGamePivotEndPos(float_t* args) const;    //  @905520
+-    void                        GetGamePivotStartOrient(float_t* args) const;   //  @905550
+-    void                        GetGamePivotEndOrient(float_t* args) const; //  @9055B0
++    void                        GetGamePivotStartPos(float* args) const;    //  @9054B0
++    void                        GetGamePivotEndPos(float* args) const;    //  @905520
++    void                        GetGamePivotStartOrient(float* args) const;   //  @905550
++    void                        GetGamePivotEndOrient(float* args) const; //  @9055B0
+     void                        GetOverrideBlendOut(uint32_t* args) const;  //  @9011D0
+     void                        GetOverrideBlendIn(uint32_t* args) const;   //  @901210
+     void                        SetOverrideBlendOut(uint32_t* args);    //  @901250
+     void                        SetOverrideBlendIn(uint32_t* args); //  @901280
+     void                        ClearBlendOutOverrideOnBlendFinished(uint32_t* args);   //  @901670
+     void                        ClearBlendInOverrideOnBlendFinished(uint32_t* args);    //  @9016A0
+-    void                        GetOverrideBlendOutPos(float_t* args) const;    //  @9013F0
+-    void                        GetOverrideBlendInPos(float_t* args) const; //  @901470
+-    void                        SetOverrideBlendOutPos(float_t* args);  //  @9014F0
+-    void                        SetOverrideBlendInPos(float_t* args);   //  @901550
++    void                        GetOverrideBlendOutPos(float* args) const;    //  @9013F0
++    void                        GetOverrideBlendInPos(float* args) const; //  @901470
++    void                        SetOverrideBlendOutPos(float* args);  //  @9014F0
++    void                        SetOverrideBlendInPos(float* args);   //  @901550
+ 
+     void                        GetGamePivotPos(Vector4f& outPos) const;    //  @901730 //  TODO: the argument could be a vec3f since disassembly is explicit about it.
+     void                        GetGamePivot(Vector4f& outPos) const;   //  @901EC0
+@@ -218,7 +218,7 @@ public:
+ 
+ private:
+     void                        CalcAndSetGamePivot_Impl(); //  @902A00
+-    void                        SetTargetCrossBlendFactor_Impl(const float_t factor);   //  @901A30
++    void                        SetTargetCrossBlendFactor_Impl(const float factor);   //  @901A30
+     void                        GetVelocity_Impl(Vector4f& velocity) const; //  @901B30
+     void                        GetGamePivotEndPos_Impl(Vector4f& pivotPos) const;    //  @9053D0
+     void                        Play_Impl(AnimSlot* animSlot, const uint32_t event);    //  @903A80
+diff --git a/TOD1/AnimSlot.cpp b/TOD1/AnimSlot.cpp
+index 0542b87..95a6d90 100644
+--- a/TOD1/AnimSlot.cpp
++++ b/TOD1/AnimSlot.cpp
+@@ -217,7 +217,7 @@ void AnimSlot::GetGamePivotPos(int* args) const
+     *reinterpret_cast<Vector4f*>(args) = pos;
+ }
+ 
+-void AnimSlot::GetGamePivotOrient(Orientation& orient, const float_t playPos) const
++void AnimSlot::GetGamePivotOrient(Orientation& orient, const float playPos) const
+ {
+     orient = BuiltinType::Orient;
+     Orientation pivotOrient;
+diff --git a/TOD1/AnimSlot.h b/TOD1/AnimSlot.h
+index 65a81fe..34aa345 100644
+--- a/TOD1/AnimSlot.h
++++ b/TOD1/AnimSlot.h
+@@ -79,7 +79,7 @@ public:
+     void                GetGamePivotStartPos(int *args) const;    //  @905990
+     void                GetGamePivotEndPos(int *args) const;  //  @9059E0
+     void                GetGamePivotPos(int *args) const; //  @905A40
+-    void                GetGamePivotOrient(Orientation& orient, const float_t playPos) const;   //  @9052B0
++    void                GetGamePivotOrient(Orientation& orient, const float playPos) const;   //  @9052B0
+ 
+     static void         Register(); //  @905EA0
+     static AnimSlot*    Create(AllocatorIndex); //  @905E60
+diff --git a/TOD1/AnimationAsset.cpp b/TOD1/AnimationAsset.cpp
+index adac02a..bf0adf4 100644
+--- a/TOD1/AnimationAsset.cpp
++++ b/TOD1/AnimationAsset.cpp
+@@ -23,7 +23,7 @@ AnimationAsset::AnimationAsset() : Asset(false)
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-void AnimationAsset::GetPivotInformation_Impl(const uint32_t pivotIndex, const uint32_t startFrame, const uint32_t startNextFrame, const float_t frameDelta, Orientation& orientation) const
++void AnimationAsset::GetPivotInformation_Impl(const uint32_t pivotIndex, const uint32_t startFrame, const uint32_t startNextFrame, const float frameDelta, Orientation& orientation) const
+ {
+ }
+ 
+@@ -102,12 +102,12 @@ void AnimationAsset::GetPivotPos(Vector4f& pos, const uint32_t pivotIndex, const
+     pos.a = 0.f;
+ }
+ 
+-const float_t AnimationAsset::GetFOVForFrame(const float_t frame) const
++const float AnimationAsset::GetFOVForFrame(const float frame) const
+ {
+     if (!FOVList.size())
+         return 0.f;
+ 
+-    const uint32_t frameNumber = (int32_t)(((float_t)FramesTotal - 1.f) * frame);
++    const uint32_t frameNumber = (int32_t)(((float)FramesTotal - 1.f) * frame);
+     if (frameNumber < FOVList.size())
+         return FOVList[frameNumber];
+ 
+@@ -117,7 +117,7 @@ const float_t AnimationAsset::GetFOVForFrame(const float_t frame) const
+     return 0.f;
+ }
+ 
+-void AnimationAsset::GetPivotInformation(const uint32_t pivotIndex, const float_t playPos, Orientation& pivotOrientation, const bool looped, const uint32_t a5, const uint32_t a6) const
++void AnimationAsset::GetPivotInformation(const uint32_t pivotIndex, const float playPos, Orientation& pivotOrientation, const bool looped, const uint32_t a5, const uint32_t a6) const
+ {
+     uint32_t endFrame, endFrame_1;
+     if ((field_5C[pivotIndex].field_4 & 0xFFFFFF) != 0)
+@@ -133,9 +133,9 @@ void AnimationAsset::GetPivotInformation(const uint32_t pivotIndex, const float_
+     if (endFrame <= endFrame_1)
+         endFrame = endFrame_1;
+ 
+-    const float_t startFramePos = ((float_t)endFrame - 1.f) * playPos;
++    const float startFramePos = ((float)endFrame - 1.f) * playPos;
+     const uint32_t startFramePosInt = (uint32_t)startFramePos;
+-    float_t frameDelta = 0.f;
++    float frameDelta = 0.f;
+ 
+     if ((a6 & (a5 != startFramePosInt)) != 0)
+         frameDelta = startFramePos - startFramePosInt;
+diff --git a/TOD1/AnimationAsset.h b/TOD1/AnimationAsset.h
+index e819da4..0839563 100644
+--- a/TOD1/AnimationAsset.h
++++ b/TOD1/AnimationAsset.h
+@@ -58,7 +58,7 @@ protected:
+     int                     LoopMode;
+     int                     FramesTotal;
+     std::vector<List1Struct>    m_List_1;
+-    std::vector<float_t>    FOVList;
++    std::vector<float>    FOVList;
+     std::vector<List3Struct>        m_List_3;
+     PivotData              *field_5C;   //  NOTE: there are exactly Data.FramesTotal frames in this array. The size of this data buffer is (_f60 * 4);
+     int                     field_60;
+@@ -68,7 +68,7 @@ protected:
+ private:
+     AnimationAsset(); // @900080
+ 
+-    void                    GetPivotInformation_Impl(const uint32_t pivotIndex, const uint32_t startFrame, const uint32_t startNextFrame, const float_t frameDelta, Orientation& orientation) const; //  @904D80
++    void                    GetPivotInformation_Impl(const uint32_t pivotIndex, const uint32_t startFrame, const uint32_t startNextFrame, const float frameDelta, Orientation& orientation) const; //  @904D80
+ 
+     static AssetInstance*   Instance; //  @A3E0FC
+     static const char* const    Bones[];    //  @A12FF0
+@@ -82,8 +82,8 @@ public:
+     void                    GetPivotOrient(Orientation& orient, const uint32_t pivotIndex, const uint32_t frameNumber) const; //  @904CC0
+     const uint32_t          GetPivotEndFrame(const uint32_t pivotIndex) const;  //  @904BF0
+     void                    GetPivotPos(Vector4f& pos, const uint32_t pivotIndex, const uint32_t frameNumber) const;    //  @904C30
+-    const float_t           GetFOVForFrame(const float_t frame) const;  //  @8FFF80 //  NOTE: unused.
+-    void                    GetPivotInformation(const uint32_t pivotIndex, const float_t playPos, Orientation& pivotOrientation, const bool looped, const uint32_t a5, const uint32_t a6) const; //  @905040
++    const float           GetFOVForFrame(const float frame) const;  //  @8FFF80 //  NOTE: unused.
++    void                    GetPivotInformation(const uint32_t pivotIndex, const float playPos, Orientation& pivotOrientation, const bool looped, const uint32_t a5, const uint32_t a6) const; //  @905040
+ 
+     static void             CreateInstance(); // @900980
+     static AnimationAsset*  Create(); // @900EF0
+diff --git a/TOD1/Camera.cpp b/TOD1/Camera.cpp
+index 2dfe607..59b9b60 100644
+--- a/TOD1/Camera.cpp
++++ b/TOD1/Camera.cpp
+@@ -196,7 +196,7 @@ void Camera::UpdateCameraMatrix()
+     g_GfxInternal->GetScreenResolution(screenRes);
+ 
+ #ifdef INCLUDE_FIXES
+-    const auto aspectRatio = (float_t)screenRes.x / (float_t)screenRes.y;    //  Properly set aspect ratio based on viewport width and height. This should properly scale any resolution.
++    const auto aspectRatio = (float)screenRes.x / (float)screenRes.y;    //  Properly set aspect ratio based on viewport width and height. This should properly scale any resolution.
+ #else
+     const float aspectRatio = GfxInternal::IsWideScreen() ? 1.7777778f : 1.3333334f;
+ #endif
+diff --git a/TOD1/DieselPowerSound.h b/TOD1/DieselPowerSound.h
+index 59f98ae..3cb7cdd 100644
+--- a/TOD1/DieselPowerSound.h
++++ b/TOD1/DieselPowerSound.h
+@@ -71,14 +71,14 @@ public:
+     virtual void stub12() {};
+     virtual void stub13() {};
+     virtual void stub14() {};
+-    virtual void SetFrequency(const float_t frequency) {};
++    virtual void SetFrequency(const float frequency) {};
+     virtual int* stub16(DWORD, signed int, LPWAVEFORMATEX*) { return nullptr; };
+-    virtual void SetPan(const float_t pan) {};
++    virtual void SetPan(const float pan) {};
+     virtual void stub18() {};
+     virtual void stub19() {};
+-    virtual const float_t GetFrequency() const { return 0.f; };
+-    virtual const float_t GetVolume() { return 0.f; };
+-    virtual const float_t GetPan() { return 0.f; };
++    virtual const float GetFrequency() const { return 0.f; };
++    virtual const float GetVolume() { return 0.f; };
++    virtual const float GetPan() { return 0.f; };
+     virtual int* stub23() { return nullptr; };
+     virtual int* stub24() { return nullptr; };
+     virtual void stub25(signed int) {};
+@@ -102,16 +102,16 @@ public:
+     virtual void stub43() {};
+     virtual void stub44() {};
+     virtual void stub45() {};
+-    virtual void SetAudioEnvironmentParams(const float_t mindistance, const float_t maxdistance, const float_t rolloff) {};
+-    virtual float_t GetMinDistance() const { return 0.f; };
+-    virtual float_t GetMaxDistance() const { return 0.f; };
+-    virtual float_t GetRollOff() { return 0.f; };
+-    virtual void SetPosition(const float_t x, const float_t y, const float_t z) {};
+-    virtual void SetVelocity(const float_t x, const float_t y, const float_t z) {};
++    virtual void SetAudioEnvironmentParams(const float mindistance, const float maxdistance, const float rolloff) {};
++    virtual float GetMinDistance() const { return 0.f; };
++    virtual float GetMaxDistance() const { return 0.f; };
++    virtual float GetRollOff() { return 0.f; };
++    virtual void SetPosition(const float x, const float y, const float z) {};
++    virtual void SetVelocity(const float x, const float y, const float z) {};
+     virtual void stub52() {};
+     virtual void stub53() {};
+     virtual void stub54() {};
+-    virtual void SetDopplerFactor(const float_t factor) {};
++    virtual void SetDopplerFactor(const float factor) {};
+     virtual void GetPosition(float& x, float& y, float& z) {};
+     virtual void stub57() {};
+     virtual void stub58() {};
+diff --git a/TOD1/Font.cpp b/TOD1/Font.cpp
+index 6ecce1d..5803475 100644
+--- a/TOD1/Font.cpp
++++ b/TOD1/Font.cpp
+@@ -112,18 +112,18 @@ const Font::Glyph* Font::GetGlyph(const uint16_t letter) const
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-void Font::GetTextDimensions(Vector4f& outDimensions, const char* const text, const float_t spriteSizeX) const
++void Font::GetTextDimensions(Vector4f& outDimensions, const char* const text, const float spriteSizeX) const
+ {
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-void Font::GetTextDimensions_A(Vector4f& outDimensions, const uint16_t* text, const float_t scaleX) const
++void Font::GetTextDimensions_A(Vector4f& outDimensions, const uint16_t* text, const float scaleX) const
+ {
+ }
+ 
+ const float Font::_41A9D0() const
+ {
+-    return ((float_t)field_4 + VerticalSpacing) * ScaleY;
++    return ((float)field_4 + VerticalSpacing) * ScaleY;
+ }
+ 
+ void Font::SetColor(const uint32_t color)
+@@ -132,7 +132,7 @@ void Font::SetColor(const uint32_t color)
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float_t a5, const float_t a6, const uint8_t a7)
++void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float a5, const float a6, const uint8_t a7)
+ {
+ }
+ 
+diff --git a/TOD1/Font.h b/TOD1/Font.h
+index 5aceb5d..7663f90 100644
+--- a/TOD1/Font.h
++++ b/TOD1/Font.h
+@@ -13,12 +13,12 @@ public:
+     struct Glyph
+     {
+         uint16_t        Character;
+-        float_t         X;
+-        float_t         Y;
+-        float_t         Width;
+-        float_t         Height;
+-        float_t         X1;
+-        float_t         X2;
++        float         X;
++        float         Y;
++        float         Width;
++        float         Height;
++        float         X1;
++        float         X2;
+         uint32_t        field_1C;
+     };
+ 
+@@ -35,24 +35,24 @@ public:
+     uint32_t            field_8;
+     uint32_t            field_C;
+     uint32_t            Color;
+-    float_t             HorizontalSpacing;
+-    float_t             VerticalSpacing;
+-    float_t             ScaleX;
+-    float_t             ScaleY;
+-    float_t             field_24;
+-    float_t             field_28;
+-    float_t             field_2C;
+-    float_t             field_30;
+-    float_t             field_34;
++    float             HorizontalSpacing;
++    float             VerticalSpacing;
++    float             ScaleX;
++    float             ScaleY;
++    float             field_24;
++    float             field_28;
++    float             field_2C;
++    float             field_30;
++    float             field_34;
+     uint16_t            field_38;
+     uint16_t            field_3A;
+     Texture            *FontTexture;
+     std::vector<Glyph>  GlyphsList;
+     std::map<uint16_t, Glyph*> *GlyphsMap;   //  NOTE: key - character index, value - pointer to a glyph information.
+     uint32_t            field_54;
+-    float_t             GlyphsTotalWidth;
+-    float_t             field_5C;
+-    float_t             field_60;
++    float             GlyphsTotalWidth;
++    float             field_5C;
++    float             field_60;
+ 
+ public:
+     Font(const GlyphInfo& GlyphsInfo);  //  @41EA80
+@@ -70,14 +70,14 @@ public:
+ 
+     void                CreateBakedFont(const GlyphInfo& GlyphsInfo);   //  @41E6D0
+     void                FillGlyphMapInfo(); //  @41E4B0
+-    const float_t       GetTextWidth(const char* const text) const;   //  @41B0C0
+-    const float_t       GetGameTextWidth(const unsigned short* const text) const;  //  @41B170
++    const float       GetTextWidth(const char* const text) const;   //  @41B0C0
++    const float       GetGameTextWidth(const unsigned short* const text) const;  //  @41B170
+     const Glyph*        GetGlyph(const uint16_t letter) const; //  @41AE90
+-    void                GetTextDimensions(Vector4f& outDimensions, const char* const text, const float_t spriteSizeX) const;   //  @41E200
+-    void                GetTextDimensions_A(Vector4f& outDimensions, const uint16_t* text, const float_t scaleX) const; //  @41D310
++    void                GetTextDimensions(Vector4f& outDimensions, const char* const text, const float spriteSizeX) const;   //  @41E200
++    void                GetTextDimensions_A(Vector4f& outDimensions, const uint16_t* text, const float scaleX) const; //  @41D310
+     const float         _41A9D0() const;    //  @41A9D0
+     void                SetColor(const uint32_t color); //  @41A9B0
+-    void                DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float_t a5, const float_t a6, const uint8_t a7);  //  @41CE30
++    void                DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float a5, const float a6, const uint8_t a7);  //  @41CE30
+ 
+     static void         MakeCharactersMap(GlyphInfo& GlyphsInfo);   //  @938E10
+ 
+diff --git a/TOD1/GfxInternal.h b/TOD1/GfxInternal.h
+index 53908e0..f1e5b91 100644
+--- a/TOD1/GfxInternal.h
++++ b/TOD1/GfxInternal.h
+@@ -5,6 +5,8 @@
+ #include "MeshBuffer_Dx9.h"
+ #include "Mesh.h"
+ 
++struct CameraMatrix;
++
+ using Matrix = DirectX::XMMATRIX;
+ 
+ //  TODO: move this somewhere else.
+@@ -24,10 +26,10 @@ public:
+     {
+         struct
+         {
+-            float_t         Fov;
+-            float_t         XYRatio;
+-            float_t         NearClip;
+-            float_t         FarClip;
++            float         Fov;
++            float         XYRatio;
++            float         NearClip;
++            float         FarClip;
+         }                   ProjectionMatrixParams;
+ 
+         Vector4f            ProjectionMatrixParamsVector;
+@@ -75,7 +77,7 @@ public:
+     char                            field_35;
+     float                           m_Time_1;
+     char                            (* m_SceneCallback)(int);
+-    __int64                         m_FrameEndTime;
++    INT64                           m_FrameEndTime;
+ 
+ public:
+     GfxInternal(const Vector2<unsigned int>& resolution, unsigned int unused1, unsigned int unused2, unsigned int FSAA, unsigned int buffersCount, unsigned int unk1, const Vector3<float>* buffersDimens); // @421320
+diff --git a/TOD1/GfxInternal_Dx9.cpp b/TOD1/GfxInternal_Dx9.cpp
+index 9e70298..f438d7b 100644
+--- a/TOD1/GfxInternal_Dx9.cpp
++++ b/TOD1/GfxInternal_Dx9.cpp
+@@ -743,7 +743,7 @@ void GfxInternal_Dx9::RenderTriangle_2(const Vector3<float>& top, const Vector3<
+     color[2] = color[0];
+ 
+     for (size_t i = 0; i < 3; ++i)
+-        color[i] |= (uint32_t)((float_t)color[i] * m_EnvironmentMapOpacity) << 24;
++        color[i] |= (uint32_t)((float)color[i] * m_EnvironmentMapOpacity) << 24;
+ 
+     triangleVertexData.m_Top = top;
+     triangleVertexData.m_TopColor = color[0];
 diff --git a/TOD1/GfxInternal_Dx9.h b/TOD1/GfxInternal_Dx9.h
 index a60b197..e1ab561 100644
 --- a/TOD1/GfxInternal_Dx9.h
@@ -302,10 +1020,354 @@ index 367c42d..8816723 100644
  
  #define NODE_MASK_EMPTY     0
  #define NODE_MASK_POSITION  1
+diff --git a/TOD1/NumberType.cpp b/TOD1/NumberType.cpp
+index 18f3ca5..7c74874 100644
+--- a/TOD1/NumberType.cpp
++++ b/TOD1/NumberType.cpp
+@@ -49,13 +49,13 @@ int NumberType::MakeFromString(const char* const input, char* const outdata) con
+ 
+ void NumberType::CallGetterFunction(const Node* callerNode, EntityGetterFunction getterPtr, int a3, int virtualMethodIndex, int a5, uint8_t* const outResult) const
+ {
+-    float_t result = 0.f;
++    float result = 0.f;
+ 
+     //  TODO: this is ridiculous!
+     if (a5)
+-        result = *(float_t*)((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*(getterPtr))();
++        result = *(float*)((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*(getterPtr))();
+     else
+-        result = *(float_t*)((Node*)(callerNode + a3)->*(getterPtr))();
++        result = *(float*)((Node*)(callerNode + a3)->*(getterPtr))();
+ 
+     memcpy(outResult, &result, sizeof(result));
+ }
+diff --git a/TOD1/PhysSystem.cpp b/TOD1/PhysSystem.cpp
+index 088279d..3e8f06f 100644
+--- a/TOD1/PhysSystem.cpp
++++ b/TOD1/PhysSystem.cpp
+@@ -46,7 +46,7 @@ void PhysSystem::SetNormalPos(const unsigned int vertexindex, const Vector4f& no
+     m_VerticesList[vertexindex].m_Normal = norm;
+ }
+ 
+-bool PhysSystem::Update(const float_t timePassed)
++bool PhysSystem::Update(const float timePassed)
+ {
+     if (field_60 < 0.0299f)
+     {
+@@ -73,7 +73,7 @@ void PhysSystem::AccountWindAndGravity()
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-void PhysSystem::AccountForDamping(const float_t timePassed)
++void PhysSystem::AccountForDamping(const float timePassed)
+ {
+ }
+ 
+diff --git a/TOD1/PhysSystem.h b/TOD1/PhysSystem.h
+index 70687f2..0d9407f 100644
+--- a/TOD1/PhysSystem.h
++++ b/TOD1/PhysSystem.h
+@@ -54,9 +54,9 @@ public:
+     void                    SetVertexPos(const unsigned int vertexindex, const Vector4f& pos);   //  @92FB90
+     void                    SetNormalPos(const unsigned int vertexindex, const Vector4f& norm); //  @92FC80
+ 
+-    bool                    Update(const float_t timePassed);   //  @931500
++    bool                    Update(const float timePassed);   //  @931500
+     void                    AccountWindAndGravity();    //  @9304F0
+-    void                    AccountForDamping(const float_t timePassed);    //  @930990
++    void                    AccountForDamping(const float timePassed);    //  @930990
+     void                    _930D30();  //  @930D30
+     void                    _930FA0();  //  @930FA0
+ };
+diff --git a/TOD1/QuaternionType.cpp b/TOD1/QuaternionType.cpp
+index 9d6f34b..9a44c8f 100644
+--- a/TOD1/QuaternionType.cpp
++++ b/TOD1/QuaternionType.cpp
+@@ -85,13 +85,13 @@ int QuaternionType::MakeFromString(const char* const input, char* const outdata)
+ 
+ void QuaternionType::CallGetterFunction(const Node* callerNode, EntityGetterFunction getterPtr, int a3, int virtualMethodIndex, int a5, uint8_t* const outResult) const
+ {
+-    float_t* result = nullptr;
++    float* result = nullptr;
+ 
+     //  TODO: this is ridiculous!
+     if (a5)
+-        result = (float_t*)((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*(getterPtr))();
++        result = (float*)((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*(getterPtr))();
+     else
+-        result = (float_t*)((Node*)(callerNode + a3)->*(getterPtr))();
++        result = (float*)((Node*)(callerNode + a3)->*(getterPtr))();
+ 
+     memcpy(outResult, result, sizeof(result) * Size);
+ }
+diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
+index bc9fc0a..b1be7ef 100644
+--- a/TOD1/ScriptDatabase.h
++++ b/TOD1/ScriptDatabase.h
+@@ -31,6 +31,7 @@
+ class DataType;
+ class EntityType;
+ class Entity;
++class Node;
+ class ScriptThread;
+ 
+ //  NOTE: this is here, because both ScriptThread nad Entity classes are dependant on this header.
+diff --git a/TOD1/StreamedSoundBuffer.cpp b/TOD1/StreamedSoundBuffer.cpp
+index 92fd62d..4b792fc 100644
+--- a/TOD1/StreamedSoundBuffer.cpp
++++ b/TOD1/StreamedSoundBuffer.cpp
+@@ -152,20 +152,20 @@ uint8_t* StreamedSoundBuffer::GetBufferDataPtr()
+     return SoundBufferBlockStartPtr;
+ }
+ 
+-void StreamedSoundBuffer::SetVolume(const uint32_t streamIndex, const float_t volume)
++void StreamedSoundBuffer::SetVolume(const uint32_t streamIndex, const float volume)
+ {
+     if (!g_StreamedSoundBuffers->m_Sound || volume <= 0.f)
+         Volume = 0.0000099999997;
+     else
+-        Volume = clamp<float_t>(volume, 0.0000099999997, 1.f);
++        Volume = clamp<float>(volume, 0.0000099999997, 1.f);
+ }
+ 
+-float_t StreamedSoundBuffer::GetVolume(const uint32_t streamIndex) const
++float StreamedSoundBuffer::GetVolume(const uint32_t streamIndex) const
+ {
+     return Volume;
+ }
+ 
+-void StreamedSoundBuffer::SetFrequency(const uint32_t streamIndex, const float_t frequency)
++void StreamedSoundBuffer::SetFrequency(const uint32_t streamIndex, const float frequency)
+ {
+     Frequency = SamplesPerSec * frequency < 100 ? 100 : SamplesPerSec * frequency;
+ 
+@@ -184,7 +184,7 @@ void StreamedSoundBuffer::SetFrequency(const uint32_t streamIndex, const float_t
+     }
+ }
+ 
+-float_t StreamedSoundBuffer::GetFrequency(const uint32_t streamIndex) const
++float StreamedSoundBuffer::GetFrequency(const uint32_t streamIndex) const
+ {
+     double_t frequency = Frequency;
+ 
+@@ -203,10 +203,10 @@ float_t StreamedSoundBuffer::GetFrequency(const uint32_t streamIndex) const
+     if (frequency < 0)
+         frequency += 4294967300.0;
+ 
+-    return (float_t)frequency / SamplesPerSec;
++    return (float)frequency / SamplesPerSec;
+ }
+ 
+-void StreamedSoundBuffer::SetPan(const uint32_t streamIndex, const float_t pan)
++void StreamedSoundBuffer::SetPan(const uint32_t streamIndex, const float pan)
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+     {
+@@ -245,8 +245,8 @@ float StreamedSoundBuffer::GetPan(const uint32_t streamIndex)
+ 
+ void StreamedSoundBuffer::SetSoundPosition(const uint32_t streamIndex, const Vector4f& position)
+ {
+-    const float_t frameDelta = Scene::TimePassed > 0.0000099999997f ? 0.0000099999997f : Scene::TimePassed;
+-    const float_t invFrameDelta = 1.f / frameDelta;
++    const float frameDelta = Scene::TimePassed > 0.0000099999997f ? 0.0000099999997f : Scene::TimePassed;
++    const float invFrameDelta = 1.f / frameDelta;
+     Vector4f currentPosition;
+     GetPosition(currentPosition, 0);
+ 
+@@ -312,7 +312,7 @@ Vector4f* StreamedSoundBuffer::_4439E0(Vector4f*, int)
+     return nullptr;
+ }
+ 
+-void StreamedSoundBuffer::SetMaxDistance(const uint32_t streamIndex, const float_t maxdistance)
++void StreamedSoundBuffer::SetMaxDistance(const uint32_t streamIndex, const float maxdistance)
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+     {
+@@ -333,7 +333,7 @@ void StreamedSoundBuffer::SetMaxDistance(const uint32_t streamIndex, const float
+     }
+ }
+ 
+-float_t StreamedSoundBuffer::GetMaxDistance(const uint32_t streamIndex) const
++float StreamedSoundBuffer::GetMaxDistance(const uint32_t streamIndex) const
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+         if (DieselPowerSoundBuffer)
+@@ -348,7 +348,7 @@ float_t StreamedSoundBuffer::GetMaxDistance(const uint32_t streamIndex) const
+     return MaxDistance;
+ }
+ 
+-void StreamedSoundBuffer::SetMinDistance(const uint32_t streamIndex, const float_t minDistance)
++void StreamedSoundBuffer::SetMinDistance(const uint32_t streamIndex, const float minDistance)
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+     {
+@@ -369,7 +369,7 @@ void StreamedSoundBuffer::SetMinDistance(const uint32_t streamIndex, const float
+     }
+ }
+ 
+-float_t StreamedSoundBuffer::GetMinDistance(const uint32_t streamIndex) const
++float StreamedSoundBuffer::GetMinDistance(const uint32_t streamIndex) const
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+         if (DieselPower3DStream)
+@@ -386,7 +386,7 @@ float_t StreamedSoundBuffer::GetMinDistance(const uint32_t streamIndex) const
+     return minDistance;
+ }
+ 
+-void StreamedSoundBuffer::SetRollOff(const uint32_t streamIndex, const float_t rollOff)
++void StreamedSoundBuffer::SetRollOff(const uint32_t streamIndex, const float rollOff)
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+     {
+@@ -402,7 +402,7 @@ void StreamedSoundBuffer::SetRollOff(const uint32_t streamIndex, const float_t r
+             RollOff = rollOff;
+ }
+ 
+-float_t StreamedSoundBuffer::GetRollOff(const uint32_t streamIndex) const
++float StreamedSoundBuffer::GetRollOff(const uint32_t streamIndex) const
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+         if (DieselPower3DStream)
+@@ -416,7 +416,7 @@ float_t StreamedSoundBuffer::GetRollOff(const uint32_t streamIndex) const
+         return RollOff;
+ }
+ 
+-void StreamedSoundBuffer::SetDopplerFactor(const uint32_t streamIndex, const float_t factor)
++void StreamedSoundBuffer::SetDopplerFactor(const uint32_t streamIndex, const float factor)
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+     {
+@@ -432,12 +432,12 @@ void StreamedSoundBuffer::SetDopplerFactor(const uint32_t streamIndex, const flo
+             DopplerFactor = factor;
+ }
+ 
+-float_t StreamedSoundBuffer::GetDopplerFactor(const uint32_t streamIndex) const
++float StreamedSoundBuffer::GetDopplerFactor(const uint32_t streamIndex) const
+ {
+     return DopplerFactor;
+ }
+ 
+-void StreamedSoundBuffer::SetSoundProperties(const uint32_t streamIndex, const float_t minDistance, const float_t maxDistance, const float_t rollOff)
++void StreamedSoundBuffer::SetSoundProperties(const uint32_t streamIndex, const float minDistance, const float maxDistance, const float rollOff)
+ {
+     if (g_StreamedSoundBuffers->m_SoundSystem == SOUND_SYSTEM_DIESELPOWER)
+     {
+diff --git a/TOD1/StreamedSoundBuffer.h b/TOD1/StreamedSoundBuffer.h
+index f52544d..4cc16e9 100644
+--- a/TOD1/StreamedSoundBuffer.h
++++ b/TOD1/StreamedSoundBuffer.h
+@@ -25,9 +25,9 @@ public:
+     uint32_t            TotalChunks;
+     uint32_t            SampledDataSize;
+     float               DopplerFactor;
+-    float_t             BytesPerSec;
++    float             BytesPerSec;
+     int                 field_1C;   //  NOTE: flags for soundbuffer?
+-    float_t             field_20;
++    float             field_20;
+     uint8_t            *SampledData;
+     std::map<int, int>  field_28;
+     int                 field_34;
+@@ -111,14 +111,14 @@ protected:
+     HANDLE      field_B0;
+     HANDLE      m_StreamThread;
+     uint32_t    CurrentAudioPosition;
+-    float_t     field_BC;
+-    float_t     Frequency;
++    float     field_BC;
++    float     Frequency;
+     uint32_t    Pan;
+     Vector4f    Position;
+-    float_t     MaxDistance;
+-    float_t     MinDistance;
+-    float_t     RollOff;
+-    float_t     Volume;
++    float     MaxDistance;
++    float     MinDistance;
++    float     RollOff;
++    float     Volume;
+     uint32_t    field_E8;
+     uint32_t    field_EC;
+ 
+@@ -154,25 +154,25 @@ public:
+     virtual bool        IsPaused(const uint32_t streamIndex) const; //  @443470
+     virtual bool        IsCreated() const;  //  @443150
+     virtual uint8_t*    GetBufferDataPtr(); //  @443480
+-    virtual void        SetVolume(const uint32_t streamIndex, const float_t volume);    //  @443490
+-    virtual float_t     GetVolume(const uint32_t streamIndex) const; //  @4434E0
+-    virtual void        SetFrequency(const uint32_t streamIndex, const float_t frequency); //  @4434F0
+-    virtual float_t     GetFrequency(const uint32_t streamIndex) const;    //  @443560
+-    virtual void        SetPan(const uint32_t streamIndex, const float_t pan);   //  @4435C0
++    virtual void        SetVolume(const uint32_t streamIndex, const float volume);    //  @443490
++    virtual float     GetVolume(const uint32_t streamIndex) const; //  @4434E0
++    virtual void        SetFrequency(const uint32_t streamIndex, const float frequency); //  @4434F0
++    virtual float     GetFrequency(const uint32_t streamIndex) const;    //  @443560
++    virtual void        SetPan(const uint32_t streamIndex, const float pan);   //  @4435C0
+     virtual float       GetPan(const uint32_t streamIndex);    //  @443650
+     virtual void        SetSoundPosition(const uint32_t streamIndex, const Vector4f& position); //  @4436C0
+     virtual void        GetPosition(Vector4f& outPos, const uint32_t streamIndex) const;   //  @4438B0
+     virtual void        _443990(int, int*);
+     virtual Vector4f*   _4439E0(Vector4f*, int);
+-    virtual void        SetMaxDistance(const uint32_t streamIndex, const float_t maxdistance); //  @443A80
+-    virtual float_t     GetMaxDistance(const uint32_t streamIndex) const;    //  @443B00
+-    virtual void        SetMinDistance(const uint32_t streamIndex, const float_t frequency);   //  @443B50
+-    virtual float_t     GetMinDistance(const uint32_t streamIndex) const; //  @443BD0
+-    virtual void        SetRollOff(const uint32_t streamIndex, const float_t rollOff);  //  @443C20
+-    virtual float_t     GetRollOff(const uint32_t streamIndex) const;   //  @443C90
+-    virtual void        SetDopplerFactor(const uint32_t streamIndex, const float_t factor);    //  @443CD0
+-    virtual float_t     GetDopplerFactor(const uint32_t streamIndex) const; //  @443D30
+-    virtual void        SetSoundProperties(const uint32_t streamIndex, const float_t minDistance, const float_t maxDistance, const float_t rollOff);   //  @443D40
++    virtual void        SetMaxDistance(const uint32_t streamIndex, const float maxdistance); //  @443A80
++    virtual float     GetMaxDistance(const uint32_t streamIndex) const;    //  @443B00
++    virtual void        SetMinDistance(const uint32_t streamIndex, const float frequency);   //  @443B50
++    virtual float     GetMinDistance(const uint32_t streamIndex) const; //  @443BD0
++    virtual void        SetRollOff(const uint32_t streamIndex, const float rollOff);  //  @443C20
++    virtual float     GetRollOff(const uint32_t streamIndex) const;   //  @443C90
++    virtual void        SetDopplerFactor(const uint32_t streamIndex, const float factor);    //  @443CD0
++    virtual float     GetDopplerFactor(const uint32_t streamIndex) const; //  @443D30
++    virtual void        SetSoundProperties(const uint32_t streamIndex, const float minDistance, const float maxDistance, const float rollOff);   //  @443D40
+     virtual int         GetChannelsNumber() const;   //  @442810
+     virtual void        DumpInfo();  //  @444C00
+     virtual void        StopFirstChannelSound(); //  @443E00
+diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
+index 9a2c0fd..22df273 100644
+--- a/TOD1/TextBox.cpp
++++ b/TOD1/TextBox.cpp
+@@ -242,7 +242,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+                 return;
+             }
+ 
+-            const float_t scaleActual = (float_t)scaling * 0.01f;
++            const float scaleActual = (float)scaling * 0.01f;
+             *linescale = scaleActual;
+ 
+             if (scaleActual > 4.f)
+diff --git a/TOD1/Track.h b/TOD1/Track.h
+index 4788020..7bac3db 100644
+--- a/TOD1/Track.h
++++ b/TOD1/Track.h
+@@ -6,7 +6,7 @@ struct TrackingData
+ {
+     int32_t             StartIndex;
+     class TrackPoint*   TrackPointPtr;
+-    float_t             LatestTime;
++    float             LatestTime;
+     Vector4f            LatestPos;
+     Orientation         LatestOrient;
+ };
 diff --git a/TOD1/Types.h b/TOD1/Types.h
-index 7cfde4a..38402a8 100644
+index 7cfde4a..81f0d9a 100644
 --- a/TOD1/Types.h
 +++ b/TOD1/Types.h
+@@ -154,7 +154,7 @@ struct Vector4 {
+         return Vector4<T>(rhs.x - x, rhs.y - y, rhs.z - z, rhs.a - a);
+     }
+ 
+-    Vector4<T> operator*(const float_t scalar) const
++    Vector4<T> operator*(const float scalar) const
+     {
+         return Vector4<T>(x * scalar, y * scalar, z * scalar, a * scalar);
+     }
 @@ -242,10 +242,16 @@ struct Quaternion {
  
      Quaternion(const DirectX::XMVECTOR& rhs)
@@ -396,37 +1458,3 @@ index c0b9dd7..ae3c891 100644
  
  extern void debug(char* message, ...);
  
-diff --git a/TOD1/GfxInternal.h b/TOD1/GfxInternal.h
-index 53908e0..3d237da 100644
---- a/TOD1/GfxInternal.h
-+++ b/TOD1/GfxInternal.h
-@@ -5,6 +5,8 @@
- #include "MeshBuffer_Dx9.h"
- #include "Mesh.h"
-
-+struct CameraMatrix;
-+
- using Matrix = DirectX::XMMATRIX;
-
- //  TODO: move this somewhere else.
-@@ -75,7 +77,7 @@ public:
-     char                            field_35;
-     float                           m_Time_1;
-     char                            (* m_SceneCallback)(int);
--    __int64                         m_FrameEndTime;
-+    INT64                           m_FrameEndTime;
-
- public:
-     GfxInternal(const Vector2<unsigned int>& resolution, unsigned int unused1, unsigned int unused2, unsigned int FSAA, unsigned int buffersCount, unsigned int unk1, const Vector3<float>* buffersDimens); // @421320
-diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
-index bc9fc0a..b1be7ef 100644
---- a/TOD1/ScriptDatabase.h
-+++ b/TOD1/ScriptDatabase.h
-@@ -31,6 +31,7 @@
- class DataType;
- class EntityType;
- class Entity;
-+class Node;
- class ScriptThread;
-
- //  NOTE: this is here, because both ScriptThread nad Entity classes are dependant on this header.

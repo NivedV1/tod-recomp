@@ -92,4 +92,8 @@ set(TOD_CORE_SOURCES
     TOD1/StreamedSoundInfoAsset.cpp
     TOD1/EditorCamera.cpp
     TOD1/LogDump.cpp
+    TOD1/DecalManager.cpp
+    TOD1/Font.cpp
+    TOD1/GFXEffect.cpp
+    TOD1/MemoryManager.cpp
 )

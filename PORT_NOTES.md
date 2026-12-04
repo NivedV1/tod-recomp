@@ -215,3 +215,21 @@ makes the pointer type available without pulling in `Camera.h`.
   header closure. Common headers pull in D3D9 types and reclassify 104 of 155
   sources, including 73 that already compile natively; the change was reverted
   rather than corrupting the measured denominator.
+
+## 12. Decals, fonts, effects, memory manager and `float_t`
+
+- Observed from the clean Linux build: `DecalManager.cpp`, `Font.cpp`,
+  `GFXEffect.cpp` and `MemoryManager.cpp` compile; the core target is at 96
+  sources and 119 object files. No REA procedure was changed in this batch.
+- Derived from compiler diagnostics and the C++ standard library headers:
+  the decompiled sources use `float_t` (MSVC: `float`), while GCC's
+  `<cmath>` defines it as `double` on this target. That silently doubled
+  members of `Font`, `AnimLayer`, `StreamedSoundBuffer` and other classes.
+  All 193 occurrences in 21 tracked `TOD1` headers/sources were replaced with
+  the explicit `float` spelling. This is a type-spelling/ABI fix; no statement
+  about runtime behavior is made.
+- Blocker: `VirtualHud.cpp` fails on undeclared `g_GfxInternal_Dx9` and an
+  MSVC-only brace initializer for `Vector4f`; deferred to the renderer work.
+- The regenerated patch (`scaffold/patches/linux-adaptations.patch`) covers
+  29 tracked files and passes `git apply --check` against a fresh checkout of
+  upstream commit `47d5832`.
