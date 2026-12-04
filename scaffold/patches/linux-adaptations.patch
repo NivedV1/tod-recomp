@@ -730,6 +730,16 @@ index 1860d12..c191c9e 100644
  #include "Entity.h"
  #include "Scene.h"
  #include "BuiltinType.h"
+diff --git a/TOD1/CollisionProbe.cpp b/TOD1/CollisionProbe.cpp
+index 9b1fa3a..c7c9fd7 100644
+--- a/TOD1/CollisionProbe.cpp
++++ b/TOD1/CollisionProbe.cpp
+@@ -1,4 +1,5 @@
+ #include "CollisionProbe.h"
++#include <algorithm>
+ #include "EntityType.h"
+ #include "BuiltinType.h"
+ #include "NumberType.h"
 diff --git a/TOD1/DieselPowerSound.h b/TOD1/DieselPowerSound.h
 index 59f98ae..3cb7cdd 100644
 --- a/TOD1/DieselPowerSound.h
@@ -1909,6 +1919,33 @@ index 18f3ca5..7c74874 100644
  
      memcpy(outResult, &result, sizeof(result));
  }
+diff --git a/TOD1/ParticleSystem.cpp b/TOD1/ParticleSystem.cpp
+index 142cff5..aac988d 100644
+--- a/TOD1/ParticleSystem.cpp
++++ b/TOD1/ParticleSystem.cpp
+@@ -73,10 +73,10 @@ void ParticleSystem::SpawnWithEmitter()
+         DirectX::XMMATRIX nodeMat;
+ 
+         GetWorldMatrix(nodeMat);
+-        VirtualHud::VirtualHudInstance.LimitCoordsToScreen(screenCoords, *(Vector4f*)&nodeMat.r[3].m128_f32);
++        VirtualHud::VirtualHudInstance.LimitCoordsToScreen(screenCoords, *(Vector4f*)&XMMatrixComp(nodeMat, 3, 0));
+ 
+-        *(Vector4f*)&mat.r[3].m128_f32 = screenCoords;
+-        *(Vector4f*)&mat.r[2].m128_f32 = *(Vector4f*)&nodeMat.r[3].m128_f32;
++        *(Vector4f*)&XMMatrixComp(mat, 3, 0) = screenCoords;
++        *(Vector4f*)&XMMatrixComp(mat, 2, 0) = *(Vector4f*)&XMMatrixComp(nodeMat, 3, 0);
+     }
+     else
+     {
+@@ -85,7 +85,7 @@ void ParticleSystem::SpawnWithEmitter()
+ 
+     Orientation orient;
+     GetOrient(orient);
+-    m_Properties.SpawnParticle(camera->m_NodePosition, *(Vector4f*)&mat.r[3].m128_f32[0], orient);
++    m_Properties.SpawnParticle(camera->m_NodePosition, *(Vector4f*)&XMMatrixComp(mat, 3, 0), orient);
+ }
+ 
+ const float ParticleSystem::GetEmitterFadeThreshold() const
 diff --git a/TOD1/PhysSystem.cpp b/TOD1/PhysSystem.cpp
 index 088279d..3e8f06f 100644
 --- a/TOD1/PhysSystem.cpp

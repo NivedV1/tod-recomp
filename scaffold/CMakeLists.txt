@@ -45,8 +45,11 @@ add_library(tod_engine_scene OBJECT
     TOD1/Camera.cpp
     TOD1/RenderList.cpp
     TOD1/CollisionList.cpp
+    TOD1/CollisionProbe.cpp
     TOD1/ModelAsset.cpp
     TOD1/Light.cpp
+    TOD1/ParticleSystem.cpp
+    TOD1/MeshBuffer.cpp
 )
 target_compile_options(tod_engine_scene PRIVATE -msse2)
 target_include_directories(tod_engine_scene PRIVATE

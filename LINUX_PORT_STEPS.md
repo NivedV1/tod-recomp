@@ -14,14 +14,14 @@ Last updated 2026-12-04.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | Done — current 32-bit build has 178 objects; `tod_core` compiles 117 neutral sources |
+| Linux CMake scaffold (`scaffold/`) | Done — current 32-bit build has 181 objects; `tod_core` compiles 117 neutral sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
-| Current build | 178 object files; initializer, scene-graph and renderer bridge compile as separate objects |
-| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native` (aggregate relocatable link still has 189 engine symbols unresolved), but a local `.main` block reads correctly through native `FileBuffer` |
+| Current build | 181 object files; initializer, scene-graph and renderer bridge compile as separate objects |
+| Game-facing asset loading and engine initialization | Not complete; initializer is not linked into `tod_native` (aggregate relocatable link still has 188 engine symbols unresolved), but a local `.main` block reads correctly through native `FileBuffer` |
 
 ## Ground rules
 
@@ -258,8 +258,8 @@ level path works.
 | Milestone | Meaning | Status | Rough effort |
 | --- | --- | --- | --- |
 | M0 | Tooling + mapping report | **Complete** | days |
-| M1 | CMake + platform-neutral subset builds | **In progress** — 117/118 candidates compile; current build has 178 objects | 1–2 weeks |
-| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer and scene objects compile separately but need 189 engine symbols linked | 2–4 weeks |
+| M1 | CMake + platform-neutral subset builds | **In progress** — 117/118 candidates compile; current build has 181 objects | 1–2 weeks |
+| M2 | SDL2 window, POSIX filesystem, config | **In progress** — entry point and POSIX file layer exist; initializer and scene objects compile separately but need 188 engine symbols linked | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
 | M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
 | M5 | Assets loaded natively | **In progress** — `.naz` access/extraction works; a local `.main` block reads through native `FileBuffer`; `LoadResourceBlock` unvalidated | months |
@@ -274,11 +274,12 @@ or un-decompiled game logic.
 Continue M3 with the engine-facing GfxInternal bridge needed by
 `KapowEngineClass::Init`. The initializer, scene graph (`Node`, `Camera`,
 `RenderList`, `CollisionList`, `ModelAsset`, `Light`) and POSIX file API now
-compile; the aggregate relocatable link still has 189 engine symbols
+compile; the aggregate relocatable link still has 188 engine symbols
 unresolved, chiefly `FrameBuffer` (19), `Input` (19), `StreamedSoundBuffers`
-(13), `CollisionProbe` (4) and `LoadScreenInfo` (4). Next, port the original
-`Input` classes onto the SDL2 input layer, add the missing `FrameBuffer`
-submission/constructor methods, and back `StreamedSoundBuffers` with the Linux
-audio device. Then wire `InitialiseGame` into `tod_native`, drive
+(13), `VertexBuffer`/`IndexBuffer` (11 combined), `LoadScreenInfo` (4) and
+`Texture` (3). Next, port the original `Input` classes onto the SDL2 input
+layer, add the missing `FrameBuffer` submission/constructor methods, back
+`StreamedSoundBuffers` with the Linux audio device, and map the buffer/texture
+layer onto `GfxInternal_OGL`. Then wire `InitialiseGame` into `tod_native`, drive
 `AssetManager::LoadResourceBlock` on the validated local `.main` block and
 render a textured asset. Keep game data local.
