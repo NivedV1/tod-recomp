@@ -1,0 +1,44 @@
+name: Native Linux build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout research repo
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-multilib
+
+      - name: Clone pinned TOD_tools source
+        run: |
+          git clone https://github.com/Michael0ne/TOD_tools.git TOD_tools
+          git -C TOD_tools checkout 47d5832
+
+      - name: Apply Linux scaffold and adaptations
+        run: |
+          mkdir -p TOD_tools/cmake
+          cp scaffold/CMakeLists.txt TOD_tools/CMakeLists.txt
+          cp scaffold/cmake/linux_core_sources.cmake TOD_tools/cmake/linux_core_sources.cmake
+          cp scaffold/stdafx_linux.h TOD_tools/TOD1/stdafx_linux.h
+          cp scaffold/sal.h TOD_tools/TOD1/sal.h
+          cp scaffold/windef.h TOD_tools/TOD1/windef.h
+          git -C TOD_tools apply ../scaffold/patches/linux-adaptations.patch
+
+      - name: Configure and build
+        run: |
+          cmake -S TOD_tools -B build-linux -G Ninja
+          cmake --build build-linux
+
+      - name: Verify object count
+        run: |
+          count=$(find build-linux -name '*.o' | wc -l)
+          echo "Compiled $count object files"
+          test "$count" -ge 73
