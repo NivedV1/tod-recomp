@@ -1,7 +1,18 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: step 2 started — a 32-bit `tod_core` target compiles 10 sources natively.
-Last updated 2026-12-04.
+Status: M0 complete, M1 in progress (10 of 118 neutral sources compile natively).
+Steps 0–2 are underway; steps 3–8 are not started. Last updated 2026-12-04.
+
+## Progress summary
+
+| Item | State |
+| --- | --- |
+| Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
+| Linux CMake scaffold (`scaffold/`) | Done — 32-bit `tod_core` builds 10 object files |
+| Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
+| Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
+| SDL2 / OpenGL / FFmpeg dev packages | Not installed yet |
+| SDL2 platform layer, OpenGL renderer, asset loader | Not started |
 
 ## Ground rules
 
@@ -20,54 +31,61 @@ Last updated 2026-12-04.
 | SecuROM-packed EXE | `../Program Files/Eidos/Total Overdose/TOD.exe` | 293 functions visible; dead end for static RE |
 | Unpacked no-DVD EXE | `../unpacked_no_dvd/TOD.exe` | 24,498 functions; analysable reference |
 | Decompiled source | `../TOD_tools/` | 708 C++ files, ~71k LOC, 3,881 address annotations |
-| Annotation extractor | `tools/extract_annotations.py` | Done — `source_annotations.jsonl` |
-| Mapping script | `tools/map_sources.py` | Done; waiting on procedure inventory |
+| Annotation extractor | `tools/extract_annotations.py` | Done — `source_annotations.jsonl` (4,271 annotations) |
+| Mapping script | `tools/map_sources.py` | Done — `source_binary_map.jsonl`, `SOURCE_BINARY_MAP.md` |
+| Build scaffold | `scaffold/` | Done — CMake + `stdafx_linux.h`, copied into local `TOD_tools/` |
+| Source classifier | `tools/classify_sources.py` | Done — `source_groups.json` |
 | REA notes | `PORT_NOTES.md` | Findings, evidence IDs, legal boundary |
 
 ## Step 0 — Tooling and baseline
 
-- [ ] Install native build deps: `cmake`, `ninja`, SDL2 dev headers,
-      OpenGL/GLEW or Vulkan headers, FFmpeg dev headers, Python 3.
-- [ ] Record the reference binary hash locally:
-      `sha256sum unpacked_no_dvd/TOD.exe` → `d0335df0…` (18,032,384 bytes).
-- [ ] Keep a local-only `REA_GHIDRA_STARTUP_TIMEOUT_MS=900000` for the 18 MB
-      binary; default 330 s is too short.
+- [x] Install `cmake` 3.28, `ninja-build`, `g++-multilib`, Python 3.
+- [ ] Install SDL2 dev headers, OpenGL/GLEW and FFmpeg dev headers (needed for
+      steps 3–6; not required for the current `tod_core` target).
+- [x] Record the reference binary hash locally:
+      `d0335df01150f56d4cc01d390ebc618da2d5a6bb138129f58431fb6f4c3ffab1`
+      (18,032,384 bytes).
+- [x] Use `REA_GHIDRA_STARTUP_TIMEOUT_MS=900000` for the 18 MB binary;
+      default 330 s is too short. REA opened it successfully at 900 s.
 
-**Done when:** a clean Linux box can compile a trivial SDL2 window and REA can
-open the unpacked EXE without timeout.
+**Done when:** REA opens the unpacked EXE without timeout (done) and a trivial
+SDL2 window compiles (pending step 3).
 
 ## Step 1 — Source ↔ binary mapping
 
-- [ ] Finish the procedure inventory dump (`procedures.jsonl`) for the unpacked
-      EXE.
-- [ ] Run `python3 tools/map_sources.py source_annotations.jsonl
+- [x] Dump the procedure inventory (`procedures.jsonl`, 24,499 rows) for the
+      unpacked EXE with REA/Ghidra 12.2.
+- [x] Run `python3 tools/map_sources.py source_annotations.jsonl
       procedures.jsonl source_binary_map.jsonl`.
-- [ ] Classify the 3,881 annotated addresses as `function`, `thunk`,
-      `external`, or `missing`. Thunks point into the no-DVD code cave;
-      `missing` means the annotation is stale or the function was inlined.
+- [x] Classify the 3,881 annotated addresses: 1,332 `function`, 456 `thunk`,
+      1,672 `missing` code addresses, 421 `data_reference`.
 - [ ] Pick 20 high-value functions (platform, file, renderer, allocator, audio)
       and compare REA pseudocode against `TOD_tools` source line by line.
-      Already validated: `Platform::QuitGame` @`0x43b930` matches exactly
+      **1 of 20 done:** `Platform::QuitGame` @`0x43b930` matches exactly
       (`m_QuitRequested = true` → `*(byte *)(ecx + 0x2e) = 1`).
 
-**Done when:** a machine-readable map exists and a spot-check report lists
-confirmed / thunk / stale annotations with evidence IDs.
+**Done when:** the 20-function audit is recorded with evidence IDs (map itself
+is complete — see `SOURCE_BINARY_MAP.md`).
 
 ## Step 2 — Build system
 
-- [ ] Add `CMakeLists.txt` at `TOD_tools/` with options
-      `PLATFORM_LINUX`, `USE_OPENGL`, `BUILD_EXE`.
-- [ ] Mirror the VS defines: `INCLUDE_FIXES`, `PLATFORM_PC` (or
-      `PLATFORM_LINUX`), `_EXE` for standalone mode; drop `DIRECTX` on Linux.
-- [ ] Split the 152 `.cpp` files into three groups:
-    1. platform-neutral (math, asset structures, scripts, game state);
-    2. Win32-only (`Platform.cpp`, `File.cpp`, registry/DirectX code);
-    3. stub/replacement needed on Linux (`GfxInternal_OGL.cpp`, audio, input).
-- [ ] Add CI (GitHub Actions, Ubuntu) that configures and compiles whatever
-      subset currently builds; fail on new regressions.
+- [x] Add `CMakeLists.txt` at `TOD_tools/` with `PLATFORM_LINUX` and
+      `BUILD_CORE_ONLY`. `USE_OPENGL` will be added with the renderer.
+- [x] Mirror the VS defines (`INCLUDE_FIXES`, `PLATFORM_LINUX` instead of
+      `PLATFORM_PC`/`DIRECTX`; `_EXE` reserved for the later standalone target).
+- [x] Split the 152 `.cpp` files into groups (`source_groups.json`):
+      118 neutral candidates, 27 D3D9, 5 Win32, 2 input/sound, 0 OpenGL.
+- [x] Add `stdafx_linux.h` and patch `stdafx.h` so Windows/DX headers are
+      excluded under `PLATFORM_LINUX`. Use `-m32` (32-bit pointer assumptions)
+      and temporary `-fpermissive`; disabled `ASSERT_CLASS_SIZE` until layouts
+      are reconciled.
+- [x] Build a first `tod_core` OBJECT target: **10 sources compile** (allocators
+      + `StringsPool.cpp`) with no Windows headers or DX SDK.
+- [ ] Add CI (GitHub Actions, Ubuntu) to guard the build.
+- [ ] Grow `tod_core` from 10 toward the 118 neutral candidates.
 
-**Done when:** `cmake -S TOD_tools -B build -DPLATFORM_LINUX=ON` configures on
-Linux and compiles the platform-neutral subset.
+**Done when:** the full platform-neutral subset compiles (10/118 done now) and
+CI enforces it.
 
 ## Step 3 — Platform layer (SDL2 + POSIX)
 
@@ -153,15 +171,15 @@ level path works.
 
 ## Milestones
 
-| Milestone | Meaning | Rough effort |
-| --- | --- | --- |
-| M0 | Tooling + mapping report | days |
-| M1 | CMake + platform-neutral subset builds | 1–2 weeks |
-| M2 | SDL2 window, POSIX filesystem, config | 2–4 weeks |
-| M3 | Renderer draws basic geometry | months |
-| M4 | Audio/input/video working | months |
-| M5 | Assets loaded natively | months |
-| M6 | Full game loop playable | years, team-scale |
+| Milestone | Meaning | Status | Rough effort |
+| --- | --- | --- | --- |
+| M0 | Tooling + mapping report | **Complete** | days |
+| M1 | CMake + platform-neutral subset builds | **In progress** — 10/118 sources compile | 1–2 weeks |
+| M2 | SDL2 window, POSIX filesystem, config | Not started | 2–4 weeks |
+| M3 | Renderer draws basic geometry | Not started | months |
+| M4 | Audio/input/video working | Not started | months |
+| M5 | Assets loaded natively | Not started | months |
+| M6 | Full game loop playable | Not started | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,
 source validation). It does not implement the missing renderer, audio backend
@@ -169,6 +187,8 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-Run the mapping script once `procedures.jsonl` finishes, commit
-`source_binary_map.jsonl` and a short `SOURCE_BINARY_MAP.md` summary, then
-start the `CMakeLists.txt` scaffold.
+Grow `tod_core` beyond the first 10 sources (allocator/string-pool subset)
+toward the 118 neutral candidates, fixing real porting errors as they surface
+(pointer truncation, Win32 struct layouts, CRT shims). Then add the SDL2
+platform layer and start `GfxInternal_OGL`. See `scaffold/README.md` for the
+exact build commands and shim limitations.

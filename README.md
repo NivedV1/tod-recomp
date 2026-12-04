@@ -1,0 +1,94 @@
+# tod-recomp
+
+Research and tooling for a **native Linux port** of *Total Overdose* (2005,
+Eidos / Deadline Games). This repository contains notes, analysis reports and
+build scaffolding only — **no game binaries, archives, extracted assets or
+DRM-circumvention material are stored here.**
+
+## Current progress (2026-12-04)
+
+| Milestone | Status | Evidence |
+| --- | --- | --- |
+| M0 — tooling + source/binary mapping | **Complete** | `SOURCE_BINARY_MAP.md`, `REA_TOD_unpacked_evidence.json` (local only) |
+| M1 — CMake + neutral subset builds | **In progress** | 10 of 118 candidate sources compile to object files |
+| M2 — SDL2 window, POSIX filesystem, config | Not started | — |
+| M3 — OpenGL renderer | Not started | — |
+| M4 — audio/input/video | Not started | — |
+| M5 — native asset loading | Not started | — |
+| M6 — playable game loop | Not started | — |
+
+Highlights:
+
+- The shipped disc EXE is SecuROM-packed (293 visible functions). A supplied
+  unpacked no-DVD EXE exposes **24,498 functions** to REA/Ghidra and is used
+  as the static reference binary.
+- 3,881 source address annotations were classified: 1,332 exact function
+  matches, 456 thunks, 1,672 missing code addresses and 421 data references.
+  `Platform::QuitGame` was validated line-by-line against REA pseudocode.
+- A 32-bit CMake target (`tod_core`) builds the allocators and string pool on
+  Linux with no Windows headers or DirectX SDK.
+- All 152 `.cpp` files were grouped by API usage: 118 neutral candidates,
+  27 D3D9, 5 Win32, 2 input/sound.
+
+## Repository contents
+
+| Path | Purpose |
+| --- | --- |
+| `README.md` | This file — overview and progress |
+| `LINUX_PORT_STEPS.md` | Detailed 9-step port plan, acceptance criteria, milestones |
+| `PORT_NOTES.md` | REA findings, evidence IDs, observed/inferred/unknown ledger, legal boundary |
+| `SOURCE_BINARY_MAP.md` | Source↔binary classification summary and priorities |
+| `source_annotations.jsonl` | 4,271 extracted `// @XXXXXX` annotations |
+| `source_binary_map.jsonl` | 4,271 classified annotation rows |
+| `source_groups.json` | API-based classification of all 152 `.cpp` files |
+| `tools/extract_annotations.py` | Extract address annotations from `TOD_tools` |
+| `tools/map_sources.py` | Join annotations with REA procedure inventory |
+| `tools/classify_sources.py` | Classify sources into Linux-porting buckets |
+| `scaffold/` | CMake + `stdafx_linux.h` first native build scaffold |
+
+## How the port is being done
+
+1. **Validate before changing.** Use REA on the unpacked reference binary to
+   confirm decompiled functions before porting them.
+2. **Compile-first incrementality.** Grow a 32-bit CMake target one subsystem
+   at a time; never assume a file portability fix is correct without a build.
+3. **Replace, don't emulate.** Win32 → SDL2/POSIX, D3D9 → OpenGL, DSound → SDL2
+   audio, DirectInput → SDL2, Bink → FFmpeg, `.naz` → native loader.
+4. **Keep original behaviour.** Compare against the reference binary at each
+   step; record evidence IDs and confidence for every conclusion.
+
+See `LINUX_PORT_STEPS.md` for the full ordered plan.
+
+## Applying the build scaffold locally
+
+The public decompilation project (`Michael0ne/TOD_tools`) is **not** stored in
+this repo. Clone it separately, then copy the scaffold files:
+
+```bash
+git clone https://github.com/Michael0ne/TOD_tools.git
+mkdir -p TOD_tools/cmake
+cp scaffold/CMakeLists.txt TOD_tools/CMakeLists.txt
+cp scaffold/cmake/linux_core_sources.cmake TOD_tools/cmake/linux_core_sources.cmake
+cp scaffold/stdafx_linux.h TOD_tools/TOD1/stdafx_linux.h
+# Then apply the three small stdafx.h edits documented in scaffold/README.md
+sudo apt-get install -y cmake ninja-build g++-multilib
+cmake -S TOD_tools -B build-linux -G Ninja
+cmake --build build-linux
+```
+
+Full details and shim limitations are in `scaffold/README.md`.
+
+## Legal boundary
+
+Work locally with a game copy you own. Do not commit or distribute game
+binaries, `.naz` archives, extracted assets, or DRM-circumvention tools. The
+decompiled source is a public third-party project; this repo contains only our
+own notes and tooling. Ghidra pseudocode is analysis output, not original
+source, and is treated as untrusted data.
+
+## Next steps
+
+1. Grow `tod_core` from 10 to the full 118-file neutral subset.
+2. Add GitHub Actions CI for the native build.
+3. Implement `tod_platform` (SDL2 window/events + POSIX `File`).
+4. Implement `GfxInternal_OGL` against the validated function map.
