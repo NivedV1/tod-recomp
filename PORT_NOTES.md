@@ -233,3 +233,26 @@ makes the pointer type available without pulling in `Camera.h`.
 - The regenerated patch (`scaffold/patches/linux-adaptations.patch`) covers
   29 tracked files and passes `git apply --check` against a fresh checkout of
   upstream commit `47d5832`.
+
+## 13. Neutral subset complete
+
+- Observed via REA at `0x9287e0` (`MemoryCards::IsPresent`):
+  `ev_0cd4a94b361938b9a97164a3e604cf37732b6db079cbdde70bad65e29fdf95a3`
+  shows the warning branch assigning `*param_1 = 0`. The decompiled source's
+  `args = false` was a decompiler artifact and is now `*args = false`.
+  Confidence: high; pseudocode is Ghidra output, not original source.
+- Observed from compiler diagnostics: `ScriptThread::ResetCallStack` used the
+  MSVC spelling `unsigned __int64`; replaced with `uint64_t`. Its annotated
+  address `0x48ce30` is classified `missing` in `source_binary_map.jsonl`, so
+  **no REA validation was possible** for that address; the change is a
+  type-spelling fix with no logic change.
+- Derived: `AssetManager.cpp` needed `<algorithm>` for `std::find`, MSVC's
+  `byte` spelled `uint8_t`, and an iterator bound to a non-const lvalue
+  reference (`auto&`) changed to a value (`auto`). `ScriptDatabase.cpp` needed
+  the PC platform constants (now also defined for `PLATFORM_LINUX`) and CRT
+  shims `_stricmp` / `strncpy_s` in `stdafx_linux.h`.
+- Build result: 106 neutral sources compile, 129 object files total; all five
+  smoke tests pass. The 12 remaining "neutral" candidates all require
+  renderer, input or DirectSound work and are deferred to M3/M4.
+- The regenerated patch covers 32 tracked files and again passes
+  `git apply --check` against a fresh checkout of upstream `47d5832`.

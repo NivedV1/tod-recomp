@@ -490,6 +490,88 @@ index e819da4..0839563 100644
  
      static void             CreateInstance(); // @900980
      static AnimationAsset*  Create(); // @900EF0
+diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
+index 047aed2..3a07771 100644
+--- a/TOD1/AssetManager.cpp
++++ b/TOD1/AssetManager.cpp
+@@ -1,4 +1,5 @@
+ #include "AssetManager.h"
++#include <algorithm>
+ #include "Globals.h"
+ #include "File.h"
+ #include "LogDump.h"
+@@ -343,13 +344,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
+ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+ {
+     uint32_t uVar1;
+-    byte bVar2;
++    uint8_t bVar2;
+     uint32_t uVar3;
+-    byte bVar4;
+-    byte bVar5;
++    uint8_t bVar4;
++    uint8_t bVar5;
+     uint32_t uVar6;
+     size_t round;
+-    byte local_9;
++    uint8_t local_9;
+     uint32_t local_8;
+     uint32_t local_4;
+ 
+@@ -360,7 +361,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+     round = 2;
+     do
+     {
+-        bVar4 = (byte)local_8;
++        bVar4 = (uint8_t)local_8;
+         if ((uVar6 & 1) == 0)
+         {
+             uVar3 = uVar6 >> 1 & _f38;
+@@ -392,7 +393,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+                 local_8 = 1;
+             }
+         }
+-        bVar4 = bVar4 ^ (byte)local_4;
++        bVar4 = bVar4 ^ (uint8_t)local_4;
+         if ((uVar3 & 1) == 0)
+         {
+             uVar3 = uVar3 >> 1 & _f38;
+@@ -421,7 +422,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+                 local_8 = 1;
+             }
+         }
+-        bVar2 = (byte)local_8 ^ (byte)local_4;
++        bVar2 = (uint8_t)local_8 ^ (uint8_t)local_4;
+         if ((uVar3 & 1) == 0)
+         {
+             uVar3 = uVar3 >> 1 & _f38;
+@@ -452,7 +453,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+                 local_8 = 1;
+             }
+         }
+-        bVar5 = (byte)local_8 ^ (byte)local_4;
++        bVar5 = (uint8_t)local_8 ^ (uint8_t)local_4;
+         if ((uVar3 & 1) == 0)
+         {
+             uVar6 = uVar3 >> 1 & _f38;
+@@ -484,7 +485,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+             }
+         }
+ 
+-        local_9 = (byte)local_8 ^ (byte)local_4 | (bVar5 | (bVar2 | (bVar4 | local_9 << 1) << 1) << 1) << 1;
++        local_9 = (uint8_t)local_8 ^ (uint8_t)local_4 | (bVar5 | (bVar2 | (bVar4 | local_9 << 1) << 1) << 1) << 1;
+     } while (--round > 0);
+ 
+     _f20 = uVar6;
+@@ -918,7 +919,7 @@ Node* AssetManager::FindEntityById(const int id)
+     unsigned int foundEntIndex = 0;
+     if (m_EntityIdsMap)
+     {
+-        auto& foundEntityRef = m_EntityIdsMap->find(id);
++        auto foundEntityRef = m_EntityIdsMap->find(id);
+         if (foundEntityRef != m_EntityIdsMap->end())
+         {
+             //  TODO: rewrite.
 diff --git a/TOD1/Camera.cpp b/TOD1/Camera.cpp
 index 2dfe607..59b9b60 100644
 --- a/TOD1/Camera.cpp
@@ -995,6 +1077,19 @@ index c5d84eb..6f2ecfb 100644
      }
  }
 \ No newline at end of file
+diff --git a/TOD1/MemoryCards.cpp b/TOD1/MemoryCards.cpp
+index c62e4ce..c107703 100644
+--- a/TOD1/MemoryCards.cpp
++++ b/TOD1/MemoryCards.cpp
+@@ -191,7 +191,7 @@ void MemoryCards::IsPresent(int* args) const
+     else
+     {
+         LogDump::LogA("Warning: Emulation dir not set. All operations will be ignored.\n");
+-        args = false;
++        *args = false;
+     }
+ }
+ 
 diff --git a/TOD1/ModelAsset.h b/TOD1/ModelAsset.h
 index 79f8200..7e72658 100644
 --- a/TOD1/ModelAsset.h
@@ -1101,9 +1196,18 @@ index 9d6f34b..9a44c8f 100644
      memcpy(outResult, result, sizeof(result) * Size);
  }
 diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
-index bc9fc0a..b1be7ef 100644
+index bc9fc0a..f6a3da9 100644
 --- a/TOD1/ScriptDatabase.h
 +++ b/TOD1/ScriptDatabase.h
+@@ -20,7 +20,7 @@
+     #define SCRIPT_PROPERTIES_DATABASE_CRC  0
+ #endif
+ 
+-#ifdef PLATFORM_PC
++#if defined(PLATFORM_PC) || defined(PLATFORM_LINUX)
+     #define SCRIPT_PROPERTIES_TOTAL         5994
+     #define SCRIPT_PROPERTIES_BUILTIN_TOTAL 711
+ 
 @@ -31,6 +31,7 @@
  class DataType;
  class EntityType;
@@ -1112,6 +1216,19 @@ index bc9fc0a..b1be7ef 100644
  class ScriptThread;
  
  //  NOTE: this is here, because both ScriptThread nad Entity classes are dependant on this header.
+diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
+index 3deffde..f5528b0 100644
+--- a/TOD1/ScriptThread.cpp
++++ b/TOD1/ScriptThread.cpp
+@@ -334,7 +334,7 @@ void ScriptThread::ResetCallStack()
+             Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
+             LatestScriptDataCacheIndex--;
+ 
+-            unsigned int chunkind = ((unsigned __int64)(0x2AAAAAAB * ((char*)ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData - (char*)defrag->m_AllocatedSpace)) >> 32) >> 1;
++            unsigned int chunkind = ((uint64_t)(0x2AAAAAAB * ((char*)ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData - (char*)defrag->m_AllocatedSpace)) >> 32) >> 1;
+             defrag->Deallocate(chunkind + (chunkind >> 31));
+ 
+             ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData = nullptr;
 diff --git a/TOD1/StreamedSoundBuffer.cpp b/TOD1/StreamedSoundBuffer.cpp
 index 92fd62d..4b792fc 100644
 --- a/TOD1/StreamedSoundBuffer.cpp

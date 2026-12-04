@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <cctype>
 #include <cstdarg>
 #include <cmath>
@@ -59,6 +60,30 @@ using ATOM = uint16_t;
 // stdafx.h, so repeat the declaration here.
 void debug(char* message, ...);
 inline void OutputDebugString(const char* text) { debug(const_cast<char*>(text)); }
+
+// MSVC CRT helpers used by the decompiled sources.
+inline int _stricmp(const char* lhs, const char* rhs) { return strcasecmp(lhs, rhs); }
+inline int strncpy_s(char* destination, std::size_t destinationSize,
+                     const char* source, std::size_t count)
+{
+    if (!destination || !destinationSize)
+        return 22;
+    if (!source)
+    {
+        destination[0] = '\0';
+        return 22;
+    }
+    const std::size_t limit = (count == static_cast<std::size_t>(-1) ||
+                               count > destinationSize - 1)
+                                  ? destinationSize - 1
+                                  : count;
+    std::size_t length = 0;
+    while (length < limit && source[length])
+        ++length;
+    std::memcpy(destination, source, length);
+    destination[length] = '\0';
+    return 0;
+}
 
 struct IID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; };
 

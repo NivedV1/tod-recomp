@@ -96,4 +96,14 @@ set(TOD_CORE_SOURCES
     TOD1/Font.cpp
     TOD1/GFXEffect.cpp
     TOD1/MemoryManager.cpp
+    TOD1/Shadow.cpp
+    TOD1/Cloth.cpp
+    TOD1/Entity.cpp
+    TOD1/ScriptThread.cpp
+    TOD1/OverdoseVehicle.cpp
+    TOD1/MemoryCards.cpp
+    TOD1/Character.cpp
+    TOD1/AnimLayer.cpp
+    TOD1/AssetManager.cpp
+    TOD1/ScriptDatabase.cpp
 )

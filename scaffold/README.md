@@ -43,17 +43,15 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **96 sources** with the shallowest header
-graph: allocators, string/type containers, simple asset/entity classes, logging,
-streamed-sound metadata, decals, fonts, effects and the memory manager. It does
-**not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp`,
-`SoundFile.cpp`, `VirtualHud.cpp` or any DirectX/DirectSound/DirectInput
-implementation.
+`tod_core` is an OBJECT library of **106 sources**: allocators, string/type
+containers, assets/entities, logging, decals, fonts, effects, memory manager,
+animation, characters, vehicles, save points, and script threads/database. It
+does **not** include `Platform.cpp`, `File.cpp`, `GfxInternal*.cpp`, the 12
+deferred renderer/input/DirectSound classes or any DirectX implementation.
 
-Result: 96 core object files (119 total with shims and smoke tests) compile on
-Linux with no Windows headers and no DirectX SDK. This is milestone M1
-(partial, 96/118 neutral candidates) — a configurable native build target, not
-yet a running game.
+Result: 106 core object files (129 total with shims and smoke tests) compile on
+Linux with no Windows headers and no DirectX SDK. The neutral subset of M1 is
+complete; the 12 remaining classified-neutral candidates are M3/M4 work.
 
 Local source patches applied while growing the target (each is a real porting
 fix, not a workaround to keep hidden):
@@ -69,6 +67,13 @@ fix, not a workaround to keep hidden):
 - 21 `TOD1` headers/sources — `float_t` → `float` in 193 places. MSVC's
       `float_t` is `float`; GCC's is `double` here, which silently changed
       class layouts. This is an ABI fix, not a gameplay change.
+- `TOD1/MemoryCards.cpp` — `args = false` → `*args = false`, confirmed by REA
+      pseudocode for `0x9287e0`.
+- `TOD1/AssetManager.cpp` — MSVC `byte` → `uint8_t`, added `<algorithm>`,
+      iterator bound by value.
+- `TOD1/ScriptDatabase.h` — PC platform constants also defined for Linux.
+- `scaffold/stdafx_linux.h` (copied, not patched) — `_stricmp` and `strncpy_s`
+      shims for MSVC CRT calls.
 
 Two untracked shims are copied by CI rather than patched into upstream files:
 `scaffold/thirdparty/ogg/config_types.h` supplies the generated header missing
