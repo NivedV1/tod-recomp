@@ -19,9 +19,11 @@ public:
     void Clear(float r, float g, float b, float a);
     void SwapBuffers();
     void SetViewport(int x, int y, int width, int height);
+    bool SetScreenResolution(unsigned int width, unsigned int height);
 
     // Engine-facing viewport resolution, mirroring GfxInternal_Dx9's field.
     ScreenResolution m_ViewportResolution;
+    bool             m_Windowed;
     void SetClearColor(float r, float g, float b, float a);
 
     // First render-state methods mirroring GfxInternal_Dx9.

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <strings.h>
+#include <unistd.h>
 #include <cctype>
 #include <cstdarg>
 #include <cmath>
@@ -93,6 +94,10 @@ constexpr DWORD INFINITE = 0xFFFFFFFFu;
 // these objects yet; the no-op shims keep the streaming code compilable.
 inline DWORD WaitForSingleObject(HANDLE, DWORD) { return 0; }
 inline BOOL ReleaseSemaphore(HANDLE, LONG, LONG*) { return 1; }
+constexpr DWORD EVENT_MODIFY_STATE = 0x0002;
+inline DWORD GetCurrentProcessId() { return static_cast<DWORD>(::getpid()); }
+inline HANDLE OpenEvent(DWORD, BOOL, LPCSTR) { return nullptr; }
+inline void CloseHandle(HANDLE) {}
 
 // Win32's OutputDebugString is used by the engine logging code. Forward it to
 // the engine's own debug() logger on Linux; debug() is declared later in
@@ -125,6 +130,14 @@ inline int strncpy_s(char* destination, std::size_t destinationSize,
 }
 
 struct IID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; };
+using GUID = IID;
+
+// DirectInput types occurring in game-facing input headers. These are
+// placeholders so the classes parse; the working input layer is SDL2.
+struct IDirectInputEffect {};
+struct DIDEVICEINSTANCE {};
+using LPCDIDEVICEINSTANCE = const DIDEVICEINSTANCE*;
+using LPDIENUMDEVICESCALLBACK = BOOL (*)(LPCDIDEVICEINSTANCE, LPVOID);
 
 #ifndef CALLBACK
 #define CALLBACK

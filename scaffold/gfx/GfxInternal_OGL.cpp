@@ -11,7 +11,7 @@ GfxInternal_OGL::GfxInternal_OGL(const ScreenResolution& resolution,
                                  unsigned int FSAA, unsigned int)
     : m_Window(nullptr), m_Context(nullptr),
       m_ClearR(0.0f), m_ClearG(0.0f), m_ClearB(0.0f), m_ClearA(1.0f),
-      m_ViewportResolution(resolution)
+      m_ViewportResolution(resolution), m_Windowed(true)
 {
     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
     {
@@ -80,6 +80,17 @@ void GfxInternal_OGL::SetViewport(int x, int y, int width, int height)
         m_ViewportResolution.x = static_cast<unsigned int>(width);
         m_ViewportResolution.y = static_cast<unsigned int>(height);
     }
+}
+
+bool GfxInternal_OGL::SetScreenResolution(unsigned int width, unsigned int height)
+{
+    if (!m_Window || !width || !height)
+        return false;
+    SDL_SetWindowSize(m_Window, static_cast<int>(width), static_cast<int>(height));
+    m_ViewportResolution.x = width;
+    m_ViewportResolution.y = height;
+    SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
+    return true;
 }
 
 void GfxInternal_OGL::EnableZTest(bool enabled)

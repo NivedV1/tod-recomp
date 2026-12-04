@@ -373,3 +373,24 @@ makes the pointer type available without pulling in `Camera.h`.
   `AVChannelLayout` with `swr_alloc_set_opts2`, which works on both the local
   FFmpeg 6.1 and the CI FFmpeg 8. Learned from a failed CI build, not from the
   game binary.
+
+## 19. Remaining control/builtin classes
+
+- Observed via REA at `0x45bf90`
+  (`ev_cbb240fc77682d2a7c8e059a6c054dfd90130e8fa720fb81d69dba6258f14808`):
+  Dx9 `SetScreenResolution` stores width/height, reconfigures display mode
+  when needed and updates projection parameters. The OGL method only resizes
+  the SDL window, updates the viewport and returns success.
+- Derived: `BuiltinType` now selects `g_GfxInternal_OGL` under
+  `PLATFORM_LINUX` and uses that method for `SetScreenResolution`; its
+  `GetVersionNumber` uses no-op Win32 event shims (`OpenEvent`, `CloseHandle`,
+  `GetCurrentProcessId`) that **do not reproduce Windows behaviour**.
+- `Control.cpp` and `ControlSetup.cpp` compile after defining `OPENGL` (they
+  otherwise had an empty preprocessor ternary) and adding placeholder
+  DirectInput types. They still call `Input::Gamepad` methods that are not
+  implemented in this build; compiling them is not a functional port.
+- Build: 116 neutral sources, 167 objects. `GfxInternal_OGL.cpp` is excluded
+  from `tod_core` because it is already compiled by the gfx target; the
+  original DInput `InputKeyboard.cpp` is excluded because SDL2 replaces it.
+- The patch covers 35 tracked files and passes `git apply --check` against
+  upstream `47d5832`.

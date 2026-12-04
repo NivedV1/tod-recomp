@@ -113,4 +113,7 @@ set(TOD_CORE_SOURCES
     TOD1/SoundSlot.cpp
     TOD1/StreamedWAV.cpp
     TOD1/SceneSaveLoad.cpp
+    TOD1/Control.cpp
+    TOD1/ControlSetup.cpp
+    TOD1/BuiltinType.cpp
 )

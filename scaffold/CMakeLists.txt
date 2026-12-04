@@ -12,7 +12,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_compile_definitions(PLATFORM_LINUX INCLUDE_FIXES)
+add_compile_definitions(PLATFORM_LINUX INCLUDE_FIXES OPENGL)
 # The decompiled code assumes 32-bit pointers and struct sizes throughout.
 add_compile_options(-m32 -fpermissive -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable -Wno-changes-meaning)
 add_link_options(-m32)

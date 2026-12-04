@@ -43,16 +43,18 @@ bugs to fix rather than permanent settings.
 
 ## First target
 
-`tod_core` is an OBJECT library of **113 sources**: allocators, string/type
+`tod_core` is an OBJECT library of **116 sources**: allocators, string/type
 containers, assets/entities, logging, decals, fonts, effects, memory manager,
 animation, characters, vehicles, save points, script threads/database, the
-virtual HUD and six game-facing sound/save classes. It does **not** include
-`Platform.cpp`, `File.cpp`, `GfxInternal*.cpp`, the 5 deferred classes or any
-DirectX implementation.
+virtual HUD and game-facing sound/control classes. It does **not** include
+`Platform.cpp`, `File.cpp`, `GfxInternal*.cpp`, the local `GfxInternal_OGL.cpp`
+shim (built in the gfx target), the original DInput `InputKeyboard.cpp`
+(replaced by `InputKeyboard_Linux.cpp`) or any DirectX implementation.
 
-Result: 113 core object files (164 total with shims and smoke tests) compile on
-Linux with no Windows headers and no DirectX SDK. The neutral subset of M1 is
-complete; the 11 remaining classified-neutral candidates are M4 work.
+Result: 116 core object files (167 total with shims and smoke tests) compile on
+Linux with no Windows headers and no DirectX SDK. Two classified-neutral
+candidates are intentionally excluded; the game-facing sound/control classes
+compile with placeholder COM types and are not functional ports.
 
 Local source patches applied while growing the target (each is a real porting
 fix, not a workaround to keep hidden):
@@ -199,6 +201,10 @@ then add `tod_platform` (SDL2 + POSIX `File`) and `tod_gfx_opengl`.
 
 ## Known shim limitations
 
+- DirectSound/DirectInput types are placeholders; no COM sound or DInput
+  device is emulated. The working paths are `Audio_Linux`/SDL2.
+- `OpenEvent`/`CloseHandle`/`GetCurrentProcessId` are no-op stubs; Windows
+  named-event semantics are not reproduced.
 - `CRITICAL_SECTION`, `ULARGE_INTEGER`, `MEMORYSTATUSEX` are dummy types.
 - `GlobalMemoryStatusEx` reports zero memory; `FormatMessage` returns empty.
 - `strcpy_s`/`strcat_s`/`sprintf_s` are thin wrappers.

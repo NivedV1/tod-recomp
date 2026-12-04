@@ -572,6 +572,32 @@ index 047aed2..3a07771 100644
          if (foundEntityRef != m_EntityIdsMap->end())
          {
              //  TODO: rewrite.
+diff --git a/TOD1/BuiltinType.cpp b/TOD1/BuiltinType.cpp
+index a24bca1..61f4479 100644
+--- a/TOD1/BuiltinType.cpp
++++ b/TOD1/BuiltinType.cpp
+@@ -17,6 +17,12 @@
+ #include "IntegerType.h"
+ #include "NumberType.h"
+ #include "VectorType.h"
++#ifdef PLATFORM_LINUX
++#include "GfxInternal_OGL.h"
++#define TOD_GFX g_GfxInternal_OGL
++#else
++#define TOD_GFX g_GfxInternal_Dx9
++#endif
+ #include "Scene.h"
+ #include "TruthType.h"
+ #include "ScriptThread.h"
+@@ -490,7 +496,7 @@ void BuiltinType::StartCleanupDashboard(int* arg)
+ 
+ void BuiltinType::SetScreenResolution(int* arg)
+ {
+-    g_GfxInternal_Dx9->SetScreenResolution(*arg, arg[1]);
++    TOD_GFX->SetScreenResolution(*arg, arg[1]);
+     g_AssetManager->DestroySceneNodesFrameBuffers(0);
+ }
+ 
 diff --git a/TOD1/Camera.cpp b/TOD1/Camera.cpp
 index 2dfe607..59b9b60 100644
 --- a/TOD1/Camera.cpp
@@ -1087,10 +1113,10 @@ index a936785..3bae05f 100644
 +}
 +#endif
 diff --git a/TOD1/GfxInternal_OGL.h b/TOD1/GfxInternal_OGL.h
-index 5d010e9..d45be21 100644
+index 5d010e9..bebdee1 100644
 --- a/TOD1/GfxInternal_OGL.h
 +++ b/TOD1/GfxInternal_OGL.h
-@@ -1,31 +1,69 @@
+@@ -1,31 +1,71 @@
  #pragma once
 -#ifdef OPENGL
 -#include "MemoryManager.h"
@@ -1130,9 +1156,11 @@ index 5d010e9..d45be21 100644
 +    void Clear(float r, float g, float b, float a);
 +    void SwapBuffers();
 +    void SetViewport(int x, int y, int width, int height);
++    bool SetScreenResolution(unsigned int width, unsigned int height);
 +
 +    // Engine-facing viewport resolution, mirroring GfxInternal_Dx9's field.
 +    ScreenResolution m_ViewportResolution;
++    bool             m_Windowed;
 +    void SetClearColor(float r, float g, float b, float a);
 +
 +    // First render-state methods mirroring GfxInternal_Dx9.

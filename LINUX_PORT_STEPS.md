@@ -1,8 +1,9 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete; 113 of 118 neutral sources compile. The 5 remaining
-candidates need renderer/input work, and the compiled sound classes still need
-real DSound/DieselPower implementations.
+Status: M0 complete; 116 of 118 neutral sources compile. The 2 excluded files
+are the local `GfxInternal_OGL.cpp` shim and the original DInput
+`InputKeyboard.cpp` (superseded by the SDL2 wrapper). The compiled sound and
+control classes still need real DSound/DieselPower implementations.
 Steps 0–2 are underway; step 3 (native platform layer) is in progress;
 steps 4 (OpenGL), 5 (audio/input), 6 (video) and 7 (assets) have started;
 step 8 is not started.
@@ -19,7 +20,7 @@ Last updated 2026-12-04.
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context + clear/swap/viewport working; full interface pending |
-| Clean build | 164 object files |
+| Clean build | 167 object files |
 | Full engine `GfxInternal` interface, asset loader, audio/input/video | Not started |
 
 ## Ground rules
@@ -87,13 +88,15 @@ is complete — see `SOURCE_BINARY_MAP.md`).
       excluded under `PLATFORM_LINUX`. Use `-m32` (32-bit pointer assumptions)
       and temporary `-fpermissive`; disabled `ASSERT_CLASS_SIZE` until layouts
       are reconciled.
-- [x] Build `tod_core` OBJECT target: **113 sources compile** (allocators,
+- [x] Build `tod_core` OBJECT target: **116 sources compile** (allocators,
       type/string containers, assets/entities, logging, decals, fonts, effects,
       memory manager, animation, characters, vehicles, save points, script
-      threads/database, virtual HUD, game-facing sound classes) with no
+      threads/database, virtual HUD, game-facing sound/control classes) with no
       Windows headers or DX SDK.
-- [x] The remaining 5 classified-neutral candidates are `GfxInternal_OGL`,
-      `BuiltinType`, `Control`, `ControlSetup` and `InputKeyboard`.
+- [x] The excluded files are `GfxInternal_OGL.cpp` (local shim, compiled in
+      the gfx target) and the original DInput `InputKeyboard.cpp` (replaced by
+      `InputKeyboard_Linux.cpp`). `Control`, `ControlSetup` and `BuiltinType`
+      compile via placeholder DInput types and an OGL resolution path.
 - [x] `SoundFile`, `SoundAsset`, `SoundEmitter`, `SoundSlot`, `StreamedWAV` and
       `SceneSaveLoad` compile using placeholder DirectSound types and no-op
       semaphore shims. These are **not functional** ports; real streams and
