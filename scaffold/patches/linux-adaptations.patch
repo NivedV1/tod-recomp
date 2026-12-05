@@ -409,10 +409,77 @@ index 65a81fe..34aa345 100644
      static void         Register(); //  @905EA0
      static AnimSlot*    Create(AllocatorIndex); //  @905E60
 diff --git a/TOD1/AnimationAsset.cpp b/TOD1/AnimationAsset.cpp
-index adac02a..bf0adf4 100644
+index adac02a..5e41d2d 100644
 --- a/TOD1/AnimationAsset.cpp
 +++ b/TOD1/AnimationAsset.cpp
-@@ -23,7 +23,7 @@ AnimationAsset::AnimationAsset() : Asset(false)
+@@ -1,6 +1,66 @@
+ #include "AnimationAsset.h"
++#include "AssetManager.h"
+ #include "BuiltinType.h"
+ 
++#ifdef PLATFORM_LINUX
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t AnimationRecordEnd(const AnimationAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(AnimationAsset);
++
++        const auto* path = asset->m_ResourcePath;
++        const uintptr_t pathAddress = reinterpret_cast<uintptr_t>(path);
++        const uintptr_t baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
++
++        int32_t relative = 0;
++        uint32_t dataWords = 0;
++        std::memcpy(&relative, base + 0x5C, sizeof(relative));
++        std::memcpy(&dataWords, base + 0x60, sizeof(dataWords));
++        if (relative && relative != INT32_MIN && dataWords <= kMaxAssetRecordOffset / sizeof(uint32_t))
++        {
++            const int64_t target = 0x5Cll + relative;
++            const size_t dataBytes = static_cast<size_t>(dataWords) * sizeof(uint32_t);
++            if (target > 0 && target + dataBytes <= kMaxAssetRecordOffset)
++                end = std::max(end, static_cast<size_t>(target) + dataBytes);
++        }
++
++        // The compiled record also carries three lists ahead of the pivot data.
++        // Normally the pivot array ends at or past them, but some animations put
++        // List_1 data after the pivot array, so include every region in the extent.
++        const auto listExtent = [base](size_t ptrField, size_t sizeField, size_t elementSize) -> size_t
++        {
++            int32_t listRelative = 0;
++            uint32_t listCount = 0;
++            std::memcpy(&listRelative, base + ptrField, sizeof(listRelative));
++            std::memcpy(&listCount, base + sizeField, sizeof(listCount));
++            if (!listRelative || listRelative == INT32_MIN || !listCount ||
++                listCount > kMaxAssetRecordOffset / elementSize)
++                return 0;
++            const int64_t target = static_cast<int64_t>(ptrField) + listRelative;
++            const uint64_t listEnd = static_cast<uint64_t>(target) +
++                                     static_cast<uint64_t>(listCount) * elementSize;
++            if (target <= 0 || listEnd > kMaxAssetRecordOffset)
++                return 0;
++            return static_cast<size_t>(listEnd);
++        };
++        end = std::max(end, listExtent(0x2C, 0x30, 0x18)); // List_1: List1Data (6 dwords)
++        end = std::max(end, listExtent(0x3C, 0x40, 0x38)); // List_2: List2Data (14 dwords)
++        end = std::max(end, listExtent(0x4C, 0x50, 0x01)); // List_3: byte buffer
++
++        return end;
++    }
++}
++#endif
++
+ AssetInstance* AnimationAsset::Instance;
+ const char* const AnimationAsset::Bones[] =
+ {
+@@ -23,7 +83,7 @@ AnimationAsset::AnimationAsset() : Asset(false)
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -421,7 +488,32 @@ index adac02a..bf0adf4 100644
  {
  }
  
-@@ -102,12 +102,12 @@ void AnimationAsset::GetPivotPos(Vector4f& pos, const uint32_t pivotIndex, const
+@@ -37,6 +97,24 @@ AssetInstance* AnimationAsset::GetInstancePtr() const
+     return Instance;
+ }
+ 
++void AnimationAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
++{
++#ifdef PLATFORM_LINUX
++    if (assetInfoPtr && assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = AnimationRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
++                                                  static_cast<int>(alignedExtent));
++    }
++#else
++    (void)assetInfoPtr;
++#endif
++}
++
+ void AnimationAsset::DestroyResource()
+ {
+     FramesTotal = 0;
+@@ -102,12 +180,12 @@ void AnimationAsset::GetPivotPos(Vector4f& pos, const uint32_t pivotIndex, const
      pos.a = 0.f;
  }
  
@@ -436,7 +528,7 @@ index adac02a..bf0adf4 100644
      if (frameNumber < FOVList.size())
          return FOVList[frameNumber];
  
-@@ -117,7 +117,7 @@ const float_t AnimationAsset::GetFOVForFrame(const float_t frame) const
+@@ -117,7 +195,7 @@ const float_t AnimationAsset::GetFOVForFrame(const float_t frame) const
      return 0.f;
  }
  
@@ -445,7 +537,7 @@ index adac02a..bf0adf4 100644
  {
      uint32_t endFrame, endFrame_1;
      if ((field_5C[pivotIndex].field_4 & 0xFFFFFF) != 0)
-@@ -133,9 +133,9 @@ void AnimationAsset::GetPivotInformation(const uint32_t pivotIndex, const float_
+@@ -133,9 +211,9 @@ void AnimationAsset::GetPivotInformation(const uint32_t pivotIndex, const float_
      if (endFrame <= endFrame_1)
          endFrame = endFrame_1;
  
@@ -457,8 +549,15 @@ index adac02a..bf0adf4 100644
  
      if ((a6 & (a5 != startFramePosInt)) != 0)
          frameDelta = startFramePos - startFramePosInt;
+@@ -186,4 +264,4 @@ int32_t AnimationAsset::BoneIndexByName(const char* const boneName)
+             return -1;
+ 
+     return i;
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/AnimationAsset.h b/TOD1/AnimationAsset.h
-index e819da4..0839563 100644
+index e819da4..015c3ac 100644
 --- a/TOD1/AnimationAsset.h
 +++ b/TOD1/AnimationAsset.h
 @@ -58,7 +58,7 @@ protected:
@@ -479,7 +578,14 @@ index e819da4..0839563 100644
  
      static AssetInstance*   Instance; //  @A3E0FC
      static const char* const    Bones[];    //  @A12FF0
-@@ -82,8 +82,8 @@ public:
+@@ -76,14 +76,15 @@ private:
+ public:
+     virtual ~AnimationAsset();  //  @900F40
+     virtual AssetInstance*  GetInstancePtr() const override;
++    virtual void            ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
+     virtual void            DestroyResource() override; //  @900130
+ 
+     const char*             GetBoneName(const uint32_t boneIndex) const;    //  @8FFF50
      void                    GetPivotOrient(Orientation& orient, const uint32_t pivotIndex, const uint32_t frameNumber) const; //  @904CC0
      const uint32_t          GetPivotEndFrame(const uint32_t pivotIndex) const;  //  @904BF0
      void                    GetPivotPos(Vector4f& pos, const uint32_t pivotIndex, const uint32_t frameNumber) const;    //  @904C30
@@ -490,8 +596,15 @@ index e819da4..0839563 100644
  
      static void             CreateInstance(); // @900980
      static AnimationAsset*  Create(); // @900EF0
+@@ -91,4 +92,4 @@ public:
+     static int32_t          BoneIndexByName(const char* const boneName);    //  @8FFEE0 //  NOTE: unused.
+ };
+ 
+-ASSERT_CLASS_SIZE(AnimationAsset, 104);
+\ No newline at end of file
++ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..9adb3b4 100644
+index 047aed2..4f16a0e 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -500,7 +613,70 @@ index 047aed2..9adb3b4 100644
  #include "Globals.h"
  #include "File.h"
  #include "LogDump.h"
-@@ -343,13 +344,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
+@@ -9,6 +10,62 @@
+ #include "Scene.h"
+ #include "Model.h"
+ 
++#ifdef PLATFORM_LINUX
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    // Compiled animation records contain serialized lists whose trailing padding
++    // depends on their contents, so the extent computed by ApplyAssetData can
++    // land a few bytes short of the next record. Every record starts with a
++    // small type tag followed by a relative path, which is distinctive enough
++    // to recover the real boundary from the info buffer itself.
++    const char* AlignToNextAssetRecord(const char* start, const char* end)
++    {
++        const auto plausible = [end](const char* p) -> bool
++        {
++            if (p + 8 > end)
++                return false;
++            uint32_t kind = 0;
++            int32_t nameRel = 0;
++            std::memcpy(&kind, p, sizeof(kind));
++            std::memcpy(&nameRel, p + 4, sizeof(nameRel));
++            if (kind > 10 || nameRel <= 0 || nameRel >= 0x200)
++                return false;
++            const char* name = p + 4 + nameRel;
++            if (name + 8 > end || name[0] != '/')
++                return false;
++            size_t len = 0;
++            while (name + len < end && name[len] && len < 0x100)
++                ++len;
++            if (len < 6 || len >= 0x100 || name[len - 1] == '.' || name[len - 1] == '/')
++                return false;
++            for (size_t i = 0; i < len; ++i)
++                if (static_cast<unsigned char>(name[i]) < 0x20 ||
++                    static_cast<unsigned char>(name[i]) > 0x7e)
++                    return false;
++            bool hasExtension = false;
++            for (size_t i = len > 12 ? len - 12 : 0; i < len; ++i)
++                if (name[i] == '.')
++                    hasExtension = true;
++            return hasExtension;
++        };
++
++        if (plausible(start))
++            return start;
++        // Localized text records can be tens of KiB long, so the next header
++        // may be well beyond the computed extent. Never fall back to `end`:
++        // that would skip the rest of the block and crash on the next record.
++        const char* const limit = (start + 0x100000 < end) ? start + 0x100000 : end;
++        for (const char* p = start + 4; p + 8 <= limit; p += 4)
++            if (plausible(p))
++                return p;
++        return start;
++    }
++}
++#endif
++
+ AssetManager* g_AssetManager;
+ bool AssetManager::ChecksumChecked;
+ bool AssetManager::_A3D7C0;
+@@ -343,13 +400,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
  void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
  {
      uint32_t uVar1;
@@ -518,7 +694,7 @@ index 047aed2..9adb3b4 100644
      uint32_t local_8;
      uint32_t local_4;
  
-@@ -360,7 +361,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -360,7 +417,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
      round = 2;
      do
      {
@@ -527,7 +703,7 @@ index 047aed2..9adb3b4 100644
          if ((uVar6 & 1) == 0)
          {
              uVar3 = uVar6 >> 1 & _f38;
-@@ -392,7 +393,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -392,7 +449,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -536,7 +712,7 @@ index 047aed2..9adb3b4 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -421,7 +422,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -421,7 +478,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -545,7 +721,7 @@ index 047aed2..9adb3b4 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -452,7 +453,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -452,7 +509,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -554,7 +730,7 @@ index 047aed2..9adb3b4 100644
          if ((uVar3 & 1) == 0)
          {
              uVar6 = uVar3 >> 1 & _f38;
-@@ -484,7 +485,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -484,7 +541,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
              }
          }
  
@@ -563,7 +739,40 @@ index 047aed2..9adb3b4 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -693,7 +694,12 @@ Entity* AssetManager::FindFirstEntity()
+@@ -621,6 +678,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+ 
+     file->SetPosAligned(0);
+     file->Read(resourcesInfoBuffer, resourcesInfoSize);
++#ifdef PLATFORM_LINUX
++    // Asset::Instantiate converts relative pointers in place, so keep a pristine
++    // copy for locating record boundaries.
++    char* const realBufferBegin = resourcesInfoBuffer;
++    std::vector<char> infoSnapshot(resourcesInfoBuffer, resourcesInfoBuffer + resourcesInfoSize);
++    const char* const infoBufferBegin = infoSnapshot.data();
++    const char* const infoBufferEnd = infoBufferBegin + infoSnapshot.size();
++#endif
+ 
+     std::vector<Asset*> ResList;
+ 
+@@ -657,7 +722,16 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+             CompiledAssetInfo readyasset(CompiledAssetInfo::tAssetType::ZERO, nullptr, nullptr, 0, 2, -1);
+             currasset->ApplyAssetData(&readyasset);
+ 
+-            resourcesInfoBuffer += readyasset.GetAssetSize() + AssetInstance::AssetAlignment[0] - 1 & (~(AssetInstance::AssetAlignment[0] - 1));
++            size_t advance = readyasset.GetAssetSize() + AssetInstance::AssetAlignment[0] - 1;
++            advance &= ~(static_cast<size_t>(AssetInstance::AssetAlignment[0]) - 1);
++#ifdef PLATFORM_LINUX
++            const size_t currentOffset = static_cast<size_t>(resourcesInfoBuffer - realBufferBegin);
++            const char* const computedNext = infoBufferBegin + currentOffset + advance;
++            const char* const nextRecord = AlignToNextAssetRecord(computedNext, infoBufferEnd);
++            if (nextRecord != computedNext)
++                advance = static_cast<size_t>(nextRecord - infoBufferBegin) - currentOffset;
++#endif
++            resourcesInfoBuffer += advance;
+ 
+             currasset->m_ResourceTimestamp = fileTimestamp;
+             currasset->m_Flags.ReferenceCount = -1;
+@@ -693,7 +767,12 @@ Entity* AssetManager::FindFirstEntity()
  
  Entity* AssetManager::FindNextEntity(Entity* node)
  {
@@ -577,7 +786,7 @@ index 047aed2..9adb3b4 100644
      if (nodeid)
          return (m_NodesList[(nodeid >> 20) & 7][nodeid & 0xFF8FFFFF]);
      else
-@@ -759,12 +765,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+@@ -759,12 +838,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
      if (i >= m_ResourcesInstancesList.size())
          return m_ResourcesInstancesList[0];
  
@@ -594,7 +803,7 @@ index 047aed2..9adb3b4 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -866,28 +871,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+@@ -866,28 +944,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
          const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
  
          std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
@@ -630,7 +839,7 @@ index 047aed2..9adb3b4 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,13 +914,17 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +987,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -653,7 +862,7 @@ index 047aed2..9adb3b4 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -1050,34 +1050,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1050,34 +1123,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -711,7 +920,7 @@ index 047aed2..9adb3b4 100644
      return NULL;
  }
  
-@@ -1198,9 +1200,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1273,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -727,7 +936,7 @@ index 047aed2..9adb3b4 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1398,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1471,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -759,13 +968,30 @@ index 047aed2..9adb3b4 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1463,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1536,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/AssetManager.h b/TOD1/AssetManager.h
+index f93a9ef..20a2b0f 100644
+--- a/TOD1/AssetManager.h
++++ b/TOD1/AssetManager.h
+@@ -4,6 +4,12 @@
+ #include "KapowEngineClass.h"
+ #include <vector>
+ 
++// Upper bound for record-relative offsets in the Linux asset record walkers.
++// Intro blocks are small, but main-scene .main info buffers are several MiB.
++#ifdef PLATFORM_LINUX
++constexpr size_t kMaxAssetRecordOffset = 0x08000000;
++#endif
++
+ class Node;
+ class Entity;
+ 
 diff --git a/TOD1/AuxQuadTree.cpp b/TOD1/AuxQuadTree.cpp
 index 93797bb..69791ac 100644
 --- a/TOD1/AuxQuadTree.cpp
@@ -1525,7 +1751,7 @@ index 5aceb5d..7663f90 100644
      static void         MakeCharactersMap(GlyphInfo& GlyphsInfo);   //  @938E10
  
 diff --git a/TOD1/FontAsset.cpp b/TOD1/FontAsset.cpp
-index acb7f6f..12be238 100644
+index acb7f6f..9b10bb4 100644
 --- a/TOD1/FontAsset.cpp
 +++ b/TOD1/FontAsset.cpp
 @@ -1,4 +1,48 @@
@@ -1547,16 +1773,16 @@ index acb7f6f..12be238 100644
 +        const auto* path = asset->m_ResourcePath;
 +        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
 +        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
-+        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
 +            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
-+                                     strnlen(path, 0x10000) + 1);
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
 +
 +        int32_t relative = 0;
 +        std::memcpy(&relative, base + 0x24, sizeof(relative));
 +        if (relative != 0 && relative != INT32_MIN)
 +        {
 +            const int64_t target = 0x24ll + relative;
-+            if (target >= 0 && target + 0x48 <= 0x10000)
++            if (target >= 0 && target + 0x48 <= kMaxAssetRecordOffset)
 +            {
 +                uint32_t glyphCount = 0;
 +                std::memcpy(&glyphCount, base + target + 0x44, sizeof(glyphCount));
@@ -3041,8 +3267,103 @@ index 9877415..a60f60d 100644
 +#endif
  }
 \ No newline at end of file
+diff --git a/TOD1/ModelAsset.cpp b/TOD1/ModelAsset.cpp
+index 3aa51fe..741ee17 100644
+--- a/TOD1/ModelAsset.cpp
++++ b/TOD1/ModelAsset.cpp
+@@ -1,7 +1,58 @@
+ #include "ModelAsset.h"
++#include "AssetManager.h"
+ #include "SkinnedMeshBuffer.h"
+ #include "GfxInternal.h"
+ 
++#ifdef PLATFORM_LINUX
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t ModelRecordEnd(const ModelAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(ModelAsset);
++
++        const auto* path = asset->m_ResourcePath;
++        const uintptr_t pathAddress = reinterpret_cast<uintptr_t>(path);
++        const uintptr_t baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
++
++        const auto relativeTarget = [base](const size_t fieldOffset) -> size_t
++        {
++            int32_t relative = 0;
++            std::memcpy(&relative, base + fieldOffset, sizeof(relative));
++            if (!relative || relative == INT32_MIN)
++                return 0;
++
++            const int64_t target = static_cast<int64_t>(fieldOffset) + relative;
++            return target > 0 && target < kMaxAssetRecordOffset ? static_cast<size_t>(target) : 0;
++        };
++
++        // Source-derived from AssetBlockReader::CompiledModelAsset::SkipSpecificData.
++        const size_t field54 = relativeTarget(0x54);
++        const size_t field58 = relativeTarget(0x58);
++        if (field58 > field54)
++        {
++            uint32_t tailSize = 0;
++            std::memcpy(&tailSize, base + field58, sizeof(tailSize));
++            if (tailSize <= kMaxAssetRecordOffset && field58 + tailSize <= kMaxAssetRecordOffset)
++                end = std::max(end, field58 + tailSize);
++        }
++        else
++        {
++            end = std::max(end, field54);
++        }
++
++        return end;
++    }
++}
++#endif
++
+ AssetInstance* ModelAsset::Instance;
+ 
+ int ModelAsset::PivotIndexByName(const char* const pivotname) const
+@@ -133,6 +184,24 @@ AssetInstance* ModelAsset::GetInstancePtr() const
+     return Instance;
+ }
+ 
++void ModelAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
++{
++#ifdef PLATFORM_LINUX
++    if (assetInfoPtr && assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = ModelRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
++                                                  static_cast<int>(alignedExtent));
++    }
++#else
++    (void)assetInfoPtr;
++#endif
++}
++
+ char ModelAsset::SetResourcePlaceholder()
+ {
+     Mesh mesh;
+@@ -174,4 +243,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
+ ModelAsset::Mesh::~Mesh()
+ {
+     MESSAGE_CLASS_DESTROYED(Mesh);
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/ModelAsset.h b/TOD1/ModelAsset.h
-index 79f8200..7e72658 100644
+index 79f8200..bffefb0 100644
 --- a/TOD1/ModelAsset.h
 +++ b/TOD1/ModelAsset.h
 @@ -1,6 +1,6 @@
@@ -3053,6 +3374,94 @@ index 79f8200..7e72658 100644
  
  class SkinnedMeshBuffer;
  
+@@ -62,6 +62,7 @@ private:
+     int                 LoadTexture(const char* const texname); //  @8575B0
+ public:
+     virtual AssetInstance* GetInstancePtr() const override;
++    virtual void        ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
+     virtual char        SetResourcePlaceholder() override;  //  @858380
+ 
+     void                    _856E60();  //  @856E60
+@@ -82,4 +83,4 @@ public:
+ 
+ 
+ ASSERT_CLASS_SIZE(ModelAsset, 96);
+-ASSERT_CLASS_SIZE(ModelAsset::Mesh, 124);
+\ No newline at end of file
++ASSERT_CLASS_SIZE(ModelAsset::Mesh, 124);
+diff --git a/TOD1/MovieAsset.cpp b/TOD1/MovieAsset.cpp
+index 127bcc0..e30f9a7 100644
+--- a/TOD1/MovieAsset.cpp
++++ b/TOD1/MovieAsset.cpp
+@@ -1,5 +1,31 @@
+ #include "MovieAsset.h"
+ 
++#ifdef PLATFORM_LINUX
++#include "AssetManager.h"
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t MovieRecordEnd(const MovieAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(MovieAsset);
++
++        // A compiled movie record contains only the three header fields and
++        // the path, so the name is its final data.
++        const auto* path = asset->m_ResourcePath;
++        const uintptr_t pathAddress = reinterpret_cast<uintptr_t>(path);
++        const uintptr_t baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
++        return end;
++    }
++}
++#endif
++
+ AssetInstance* MovieAsset::Instance;
+ 
+ MovieAsset::~MovieAsset()
+@@ -12,6 +38,22 @@ AssetInstance* MovieAsset::GetInstancePtr() const
+     return Instance;
+ }
+ 
++#ifdef PLATFORM_LINUX
++void MovieAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
++{
++    if (assetInfoPtr && assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = MovieRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
++                                                  static_cast<int>(alignedExtent));
++    }
++}
++#endif
++
+ void MovieAsset::DestroyResource()
+ {
+     m_ResourceTimestamp = NULL;
+diff --git a/TOD1/MovieAsset.h b/TOD1/MovieAsset.h
+index f061eab..1774c7f 100644
+--- a/TOD1/MovieAsset.h
++++ b/TOD1/MovieAsset.h
+@@ -18,6 +18,9 @@ public:
+     virtual                 ~MovieAsset();
+     virtual AssetInstance*  GetInstancePtr() const override;    //  @85BC10
+     virtual void            DestroyResource() override; //  @85BC30
++#ifdef PLATFORM_LINUX
++    virtual void            ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
++#endif
+ 
+     static void             CreateInstance(); // @85BC70
+     static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
 index c731e5b..a355943 100644
 --- a/TOD1/MoviePlayer.cpp
@@ -4861,6 +5270,104 @@ index da34c8c..62ff4a5 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/SoundAsset.cpp b/TOD1/SoundAsset.cpp
+index da9d773..dfe8e04 100644
+--- a/TOD1/SoundAsset.cpp
++++ b/TOD1/SoundAsset.cpp
+@@ -3,6 +3,56 @@
+ #include "LogDump.h"
+ #include "StreamedSoundBuffer.h"
+ 
++#ifdef PLATFORM_LINUX
++#include "AssetManager.h"
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace
++{
++    size_t SoundRecordEnd(const SoundAsset* asset)
++    {
++        const auto* base = reinterpret_cast<const uint8_t*>(asset);
++        size_t end = sizeof(SoundAsset);
++
++        const auto* path = asset->m_ResourcePath;
++        const uintptr_t pathAddress = reinterpret_cast<uintptr_t>(path);
++        const uintptr_t baseAddress = reinterpret_cast<uintptr_t>(base);
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
++            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
++
++        // Source-derived from restools CompiledSoundAsset::SkipSpecificData:
++        // the record ends at SoundName + sizeof(String) + m_Length, where
++        // SoundName lives inside the StreamBuffer pointed to from +0x20.
++        int32_t streamRelative = 0;
++        std::memcpy(&streamRelative, base + 0x20, sizeof(streamRelative));
++        if (streamRelative > 0 && streamRelative < kMaxAssetRecordOffset)
++        {
++            const int64_t streamBuffer = 0x20ll + streamRelative;
++            if (streamBuffer + 0x2c < kMaxAssetRecordOffset)
++            {
++                int32_t nameRelative = 0;
++                std::memcpy(&nameRelative, base + streamBuffer + 0x28, sizeof(nameRelative));
++                if (nameRelative > 0 && nameRelative < kMaxAssetRecordOffset)
++                {
++                    const int64_t soundName = streamBuffer + 0x28 + nameRelative;
++                    if (soundName + 0x10 < kMaxAssetRecordOffset)
++                    {
++                        uint32_t nameLength = 0;
++                        std::memcpy(&nameLength, base + soundName, sizeof(nameLength));
++                        if (nameLength < kMaxAssetRecordOffset - 0x10)
++                            end = std::max(end, static_cast<size_t>(soundName) + 0x10 + nameLength);
++                    }
++                }
++            }
++        }
++        return end;
++    }
++}
++#endif
++
+ AssetInstance* SoundAsset::Instance;
+ 
+ SoundAsset::SoundFileInfo::SoundFileInfo(const char* const filepath)
+@@ -123,6 +173,22 @@ AssetInstance* SoundAsset::GetInstancePtr() const
+     return Instance;
+ }
+ 
++#ifdef PLATFORM_LINUX
++void SoundAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
++{
++    if (assetInfoPtr && assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        const size_t extent = SoundRecordEnd(this);
++        const unsigned int alignment = AssetInstance::AssetAlignment[0]
++                                           ? AssetInstance::AssetAlignment[0]
++                                           : 16;
++        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
++        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
++                                                  static_cast<int>(alignedExtent));
++    }
++}
++#endif
++
+ void SoundAsset::LoadResource(const char* const resPath)
+ {
+     SoundFileInfo sndfile(resPath);
+diff --git a/TOD1/SoundAsset.h b/TOD1/SoundAsset.h
+index eb2cdc1..1bde08a 100644
+--- a/TOD1/SoundAsset.h
++++ b/TOD1/SoundAsset.h
+@@ -41,6 +41,9 @@ public:
+     virtual             ~SoundAsset();  //  @85C450
+     virtual AssetInstance* GetInstancePtr() const override;
+     virtual void        LoadResource(const char* const resPath) override;    //  @85BE70
++#ifdef PLATFORM_LINUX
++    virtual void        ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
++#endif
+ 
+     static void         CreateInstance(); // @85C010
+     static SoundAsset*  Create(); // @85C430
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
 index 0df6dfb..3fb35aa 100644
 --- a/TOD1/SoundSlot.cpp
@@ -5246,7 +5753,7 @@ index f52544d..4cc16e9 100644
      virtual void        DumpInfo();  //  @444C00
      virtual void        StopFirstChannelSound(); //  @443E00
 diff --git a/TOD1/StreamedSoundInfoAsset.cpp b/TOD1/StreamedSoundInfoAsset.cpp
-index bd99b06..c97ef87 100644
+index bd99b06..1a0430c 100644
 --- a/TOD1/StreamedSoundInfoAsset.cpp
 +++ b/TOD1/StreamedSoundInfoAsset.cpp
 @@ -1,6 +1,46 @@
@@ -5269,22 +5776,22 @@ index bd99b06..c97ef87 100644
 +        const auto* path = asset->m_ResourcePath;
 +        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
 +        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
-+        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
 +            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
-+                                     strnlen(path, 0x10000) + 1);
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
 +
 +        int32_t relative = 0;
 +        std::memcpy(&relative, base + 0x20, sizeof(relative));
 +        if (relative != 0 && relative != INT32_MIN)
 +        {
 +            const int64_t target = 0x20ll + relative;
-+            if (target >= 0 && target + 0x2c <= 0x10000)
++            if (target >= 0 && target + 0x2c <= kMaxAssetRecordOffset)
 +            {
 +                // Source-derived serialized SoundFile layout: the embedded
 +                // String length is at +0x28 and SoundFile occupies 0x3c bytes.
 +                uint32_t filenameLength = 0;
 +                std::memcpy(&filenameLength, base + target + 0x28, sizeof(filenameLength));
-+                if (filenameLength <= 0x10000 - 0x3c)
++                if (filenameLength <= kMaxAssetRecordOffset - 0x3c)
 +                    end = std::max(end, static_cast<size_t>(target) + 0x3c + filenameLength);
 +            }
 +        }
@@ -5469,10 +5976,10 @@ index 5cf92f0..40e57ec 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
-index c9ca67a..87e966b 100644
+index c9ca67a..f5c830f 100644
 --- a/TOD1/TextAsset.cpp
 +++ b/TOD1/TextAsset.cpp
-@@ -1,5 +1,49 @@
+@@ -1,5 +1,73 @@
  #include "TextAsset.h"
  
 +#ifdef PLATFORM_LINUX
@@ -5491,29 +5998,53 @@ index c9ca67a..87e966b 100644
 +        const auto* path = asset->m_ResourcePath;
 +        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
 +        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
-+        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
 +            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
-+                                     strnlen(path, 0x10000) + 1);
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
 +
-+        const auto includeList = [&](size_t pointerOffset, size_t countOffset, size_t stride)
++        // Source-derived serialized arrays from AssetBlockReader: the three
++        // lists can appear in any order, and only the one with the largest
++        // target address determines the end of the record. Taking the max of
++        // all (target + size) values overcounts when an early list has a huge
++        // element count.
++        struct ListRef
++        {
++            int64_t target;
++            uint32_t count;
++            size_t stride;
++        };
++        ListRef lists[3] = {};
++        const size_t pointerOffsets[3] = { 0x20, 0x30, 0x40 };
++        const size_t countOffsets[3] = { 0x24, 0x34, 0x44 };
++        const size_t strides[3] = { sizeof(uint32_t), sizeof(uint16_t), sizeof(uint32_t) };
++
++        int64_t largestTarget = -1;
++        for (size_t i = 0; i < 3; ++i)
 +        {
 +            int32_t relative = 0;
-+            uint32_t count = 0;
-+            std::memcpy(&relative, base + pointerOffset, sizeof(relative));
-+            std::memcpy(&count, base + countOffset, sizeof(count));
-+            if (relative == 0 || relative == INT32_MIN || count > 0x10000 / stride)
-+                return;
-+            const int64_t target = static_cast<int64_t>(pointerOffset) + relative;
-+            if (target >= 0 && target < 0x10000)
-+                end = std::max(end, static_cast<size_t>(target) + count * stride);
-+        };
++            std::memcpy(&relative, base + pointerOffsets[i], sizeof(relative));
++            if (relative == 0 || relative == INT32_MIN)
++            {
++                lists[i].target = -1;
++                continue;
++            }
++            lists[i].target = static_cast<int64_t>(pointerOffsets[i]) + relative;
++            std::memcpy(&lists[i].count, base + countOffsets[i], sizeof(uint32_t));
++            lists[i].stride = strides[i];
++            if (lists[i].target < kMaxAssetRecordOffset && lists[i].target > largestTarget)
++                largestTarget = lists[i].target;
++        }
 +
-+        // Source-derived serialized arrays from AssetBlockReader: list 1 has
-+        // 32-bit entries, text indices have 16-bit entries, and list 3 stores
-+        // 32-bit entries despite its byte pointer declaration.
-+        includeList(0x20, 0x24, sizeof(uint32_t));
-+        includeList(0x30, 0x34, sizeof(uint16_t));
-+        includeList(0x40, 0x44, sizeof(uint32_t));
++        for (size_t i = 0; i < 3; ++i)
++        {
++            if (lists[i].target == largestTarget &&
++                lists[i].count <= kMaxAssetRecordOffset / lists[i].stride)
++            {
++                end = std::max(end, static_cast<size_t>(lists[i].target) +
++                                        static_cast<size_t>(lists[i].count) * lists[i].stride);
++                break;
++            }
++        }
 +        return end;
 +    }
 +}
@@ -5522,7 +6053,7 @@ index c9ca67a..87e966b 100644
  char* TextAsset::_A3CE80;
  int TextAsset::_A3CE84;
  AssetInstance* TextAsset::Instance;
-@@ -9,6 +53,24 @@ AssetInstance* TextAsset::GetInstancePtr() const
+@@ -9,6 +77,24 @@ AssetInstance* TextAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -5547,7 +6078,7 @@ index c9ca67a..87e966b 100644
  void TextAsset::CreateInstance()
  {
      Instance = new AssetInstance("textres", (CREATOR)Create);
-@@ -146,4 +208,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
+@@ -146,4 +232,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
          else
              gamestring[i] = (unsigned short)instring[i];
      }
@@ -5754,7 +6285,7 @@ index 7134d00..652b768 100644
  
  void Texture::InitTexturesMap()
 diff --git a/TOD1/TextureAsset.cpp b/TOD1/TextureAsset.cpp
-index ce24c51..eed1ca5 100644
+index ce24c51..1b642b6 100644
 --- a/TOD1/TextureAsset.cpp
 +++ b/TOD1/TextureAsset.cpp
 @@ -1,6 +1,46 @@
@@ -5776,9 +6307,9 @@ index ce24c51..eed1ca5 100644
 +        const auto* path = asset->m_ResourcePath;
 +        const auto pathAddress = reinterpret_cast<uintptr_t>(path);
 +        const auto baseAddress = reinterpret_cast<uintptr_t>(base);
-+        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < 0x10000)
++        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
 +            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
-+                                     strnlen(path, 0x10000) + 1);
++                                     strnlen(path, kMaxAssetRecordOffset) + 1);
 +
 +        const auto includeRelative = [&](size_t fieldOffset, size_t structureSize)
 +        {
@@ -5787,7 +6318,7 @@ index ce24c51..eed1ca5 100644
 +            if (relative == 0 || relative == INT32_MIN)
 +                return;
 +            const int64_t target = static_cast<int64_t>(fieldOffset) + relative;
-+            if (target >= 0 && target < 0x10000)
++            if (target >= 0 && target < kMaxAssetRecordOffset)
 +                end = std::max(end, static_cast<size_t>(target) + structureSize);
 +        };
 +

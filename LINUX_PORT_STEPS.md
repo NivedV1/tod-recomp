@@ -311,8 +311,15 @@ the adapter falls back to `/data/cutsequences/...`. A normal engine run then
 logged `Game init complete`, opened the 640×360 Bink clip at 30 fps, and uploaded
 the first frame.
 
-The main scene still has no rendered model geometry. Local direct-scene probes
-show zero decoded model/animation sizes and black frames. Next, finish model,
-animation and texture record sizing for `Overdose.scene`, then submit scene
-geometry through the existing FrameBuffer/OpenGL path and verify a non-black
-frame. The script tick and cutscene completion transition remain pending.
+Local direct-scene probes now instantiate every record in both main-scene
+blocks: 1,308 in `Overdose.shared.main` and 713 in `Overdose_uk.main`. A probe
+that redirects `OpenScene` to `/data/Overdose_THE_GAME/Overdose.scene` reaches
+`PROGRESS COMPLETE`, `Scene instantiate all completed` and `Game init complete!`
+without a crash (about 201 s locally). This comes from Linux-only record-extent
+shims for model, animation, text and sound records plus a bounded, snapshot-based
+record-boundary check in `AssetManager::LoadResourceBlock`; the shims are
+source-derived from `restools/AssetBlockReader` and validated against the actual
+`.main` bytes, not REA pseudocode. The main scene still has no rendered model
+geometry. Next, submit scene geometry through the existing FrameBuffer/OpenGL
+path and verify a non-black frame. The script tick and cutscene completion
+transition remain pending.
