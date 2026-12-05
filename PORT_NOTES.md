@@ -1073,3 +1073,10 @@ makes the pointer type available without pulling in `Camera.h`.
 - Next implementation slice: preserve the authored fragment filename until
   its block becomes available, resolve it in the owning scene's directory,
   and validate the ancestry walk before rerunning the entity census.
+- Follow-up debugger run. With the path supplied and the ancestry lookup
+  made to advance from the current ancestor, the log reached 320 Model
+  constructor calls. The next stop was SIGSEGV in `Node::SetFlags` called
+  from `UpdateModelFadeThreshold` during property application. In the Linux
+  executable the faulting instruction dereferences the return value of the
+  parent quadtree lookup. The map fragment had not returned. Constructor
+  calls alone do not establish how many models survive initialization.
