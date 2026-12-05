@@ -439,9 +439,18 @@ makes the pointer type available without pulling in `Camera.h`.
   source facts, not proof that the native engine executes the path. The Linux
   `AlignmentArray[0]` is 1, so `SetPosAligned(0)` leaves the current byte
   position unchanged; it does not rewind the file.
-- Unknown: the loader has not yet been exercised natively on a local `.main`
-  block. `KapowEngineClass::Init` remains unported, so there is no integrated
-  scene-load path to validate yet.
+- Native read validation (2026-12-04): extracted entry 498 of `blocks.naz`
+  (`data_pc/overdose_the_game/overdose/shared/overdose.main`, 14,311,720 bytes,
+  crc32 `7de968ea`) with the native `tools/naz_extract.py`. `tod_native
+  --check-asset` opened it through the Linux `FileBuffer` and reported the
+  correct size. A local-only harness (not committed) then called
+  `FileBufferImpl::SetWorkingDir`, `FileBuffer::ReadZipDirectories` and
+  `FileBuffer::Read(64)`: it returned 64 bytes that match the host `xxd` output
+  byte-for-byte (`b1 9a f7 0a ... 08 00 00 00`). This proves the native
+  loose-file read path, not `AssetManager::LoadResourceBlock` itself.
+- Limitation: `AssetManager::LoadResourceBlock` has still not been executed
+  natively. `KapowEngineClass::Init` remains unported, so there is no integrated
+  scene-load path to validate the header/fingerprint/checksum gates yet.
 
 ## 22. Engine initializer M2 compile step
 
@@ -472,8 +481,19 @@ makes the pointer type available without pulling in `Camera.h`.
   symbols, including `GfxInternal`, `FrameBuffer`, `Scene` and `Node` APIs. This
   is not a final executable link; it shows why the init object is still
   compile-only and points to the renderer/scene integration needed next.
-- Verification: `cmake --build ../build-linux` completed all 140 build steps;
-  the local tree now contains 168 object files. No runtime tests were run.
+- Re-measured after the framebuffer dispatcher (§24): `KapowEngineClass.cpp.o`
+  has 254 undefined symbols; 179 are engine symbols not defined by any current
+  `tod_native` input, led by `Scene` (10), `StreamedSoundBuffers` (10),
+  `AssetManager` (8), `Input` (7) and `DataType` (5). A relocatable link of
+  core + init + renderer + platform + OGL still leaves 400 unique undefined
+  symbols (297 engine-ish, 103 libc/runtime), led by `Node` (50), `Scene` (28),
+  `Input` (19), `FrameBuffer` (14) and `FileBuffer` (13). These are the concrete
+  objects that must join the native link before `KapowEngineClass::Init` can be
+  called.
+- Verification: at this stage `cmake --build ../build-linux` completed all 140
+  build steps and the local tree contained 168 object files. No runtime tests
+  were run. That was the count before the renderer bridge below; the current
+  build has 170 objects (see §23 and the generated dashboards).
 - REA limitation: the annotated entry `0x93d480` is a forwarding thunk in this
   unpacked executable, and its relocated destination is itself a short
   dispatcher whose callee Ghidra inferred to be non-returning. Those observations
@@ -488,10 +508,11 @@ makes the pointer type available without pulling in `Camera.h`.
   and present calls to `GfxInternal_OGL`. `GfxInternal_OGL` can reuse the SDL
   window/context created by the engine-facing `Platform` wrapper; standalone
   graphics smoke programs still create their own window.
-- Limitation: the bridge does not execute `FrameBuffer` command lists, draw
-  game meshes, or implement effects/screenshot capture. The current
-  `GfxInternal::Render` only clears and presents. It is a linkable porting layer,
-  not a playable renderer.
+- Limitation: the bridge now dispatches `FrameBuffer` command lists (see §24),
+  but effects, screenshot capture and textured/HUD rendering remain
+  unimplemented. The current `GfxInternal::Render` still only clears, executes
+  the linked framebuffers and presents. It is a linkable porting layer, not a
+  playable renderer.
 - Build integration: `tod_native` now links the OGL backend and this bridge.
   The native entry point still uses its placeholder loop and does not call
   `InitialiseGame`. The separate `tod_engine_init` object remains compile-only.
@@ -502,3 +523,477 @@ makes the pointer type available without pulling in `Camera.h`.
 - Verification: `cmake --build ../build-linux --target tod_native` linked
   successfully, and the full CMake build reports no work pending. Runtime tests
   were not run.
+
+## 24. Framebuffer command dispatcher (source-derived)
+
+- `FrameBuffer::CmdCall()` and `FrameBuffer::ExecuteRenderCommand()` are now
+  defined by the Linux bridge (`scaffold/platform/linux/GfxInternal_Engine_Linux.cpp`)
+  because `FrameBuffer.cpp` and `RenderList.cpp` remain excluded from the Linux
+  source list. The bridge walks `RenderLayer::_f10` via `FrameBuffer::field_58`
+  and executes lists `[1]`, `[0]`, `[2]` in the same order as `CmdCall`.
+- The parameter reader is linear from `RenderList::m_ParamsArray`, matching the
+  order used by the `Submit*` helpers. The upstream `Pop*` helpers read from the
+  tail of the buffer and are inconsistent with that push order; they are not
+  used. `PushModelMatrix` writes 12 floats (4 rows x 3 columns), so the reader
+  reconstructs the fourth column as `(0, 0, 0, 1)`.
+- `GfxInternal_OGL` gained `SetWorldMatrix`, `SetViewMatrix`, `SetProjection`,
+  `RenderTriangle`, `RenderLine`, `RenderQuad2D`, `DrawIndexedMesh` and
+  `DrawPrimitiveMesh`. The mesh draws use client-side arrays and map the D3D
+  FVF layout (`XYZ=0x2`, `NORMAL=0x10`, `DIFFUSE=0x40`, `TEX1=0x100`,
+  `TEX2=0x200`); `IndexBuffer::m_PrimitiveTypeIndex` 0 maps to a triangle strip
+  and 1 to a triangle list. The OGL targets now compile with `-msse2` because
+  the new code uses DirectXMath.
+- Supported commands: model matrix, viewport, projection, lighting/Z/fog/
+  filter/cull/Z-bias/blend/alpha/mip state, 2D and 3D triangle/quad/line
+  primitives, `CMD_RENDERVERTEXBUFFER`, `CMD_RENDERMESHBUFFER`,
+  `CMD_RENDERSKINNEDMESHBUFFER` (via `SkinnedMeshBuffer::m_MeshBuffer`) and
+  `CMD_CALL`. Text, shadow, particle, PS2 and push/pop commands stop the list
+  and log the command id; they are not silently misparsed.
+- Limitation: this is source-derived, not a new binary observation. The
+  natural trigger `FrameBuffer::_436BF0()` is empty in the decompiled source and
+  game-side submission is also empty (`Node::Render` is a no-op), so the
+  dispatcher is not reachable from `Scene::Render` yet. `GfxInternal_Dx9::
+  RenderMeshBuffer` and `RenderMeshColorBuffer` are explicit stubs upstream, so
+  there is no reference draw body to compare against. `MeshBuffer::FillFromMesh`
+  also has an apparent source bug (the position write is overwritten by the
+  normal and the diffuse pointer advances one byte), so rendered mesh data will
+  need separate validation before visual comparisons are meaningful.
+- Build verification: `cmake --build ../build-linux` linked `tod_native`;
+  object count remains 170. `timer_smoke`, `audio_smoke` and `gamepad_smoke`
+  exit 0; `tod_smoke` and `tod_native` time out as expected under the dummy
+  driver; `gfx_smoke` still fails without an OpenGL-capable driver (unchanged,
+  `continue-on-error` in CI).
+- REA evidence IDs: none — no new binary claim was made in this section.
+
+## 25. Scene-graph and file-API compile port
+
+- DirectXMath access: the decompiled sources index vectors and matrices with
+  the MSVC-only `m128_f32` member, which GCC/Clang reject because
+  `DirectX::XMVECTOR` is a plain `__m128`. `Types.h` now provides
+  `XMVectorComp`/`XMMatrixComp` element-access helpers (they also compile with
+  MSVC). Mechanical replacements: `Node.cpp` (48 matrix + 22 vector sites),
+  `RenderList.cpp` (5 matrix sites), `Camera.cpp` (75 matrix + 5 vector sites).
+  `Camera::GetMatrix`'s four brace-initialised `XMVECTOR` rows now use
+  `DirectX::XMVectorSet`; `Camera` uses `DirectX::XMMatrixIdentity()` where it
+  referenced the excluded `GfxInternal_Dx9::IdentityMatrix`. `Light.cpp`'s
+  destructor no longer calls `g_GfxInternal_Dx9->RemoveLightFromScene` on
+  Linux (the Dx9 scene-light registry is not ported), and `CollisionList.cpp`
+  includes `<algorithm>` for `std::find`.
+- Build integration: new `tod_engine_scene` OBJECT target compiles
+  `Node.cpp`, `Camera.cpp`, `RenderList.cpp`, `CollisionList.cpp`,
+  `CollisionProbe.cpp`, `ModelAsset.cpp`, `Light.cpp`, `ParticleSystem.cpp`
+  and `MeshBuffer.cpp` with `-msse2`. `Scene.cpp` joined `tod_core`, so the
+  neutral subset is 117/118 candidates. The build now has 181 objects and
+  `tod_native` still links.
+- POSIX file API: `File_Linux.cpp` now implements the `FileBuffer` and
+  `SaveFileHelper` members that upstream defines in `File.cpp` —
+  `ReadString`, `SetPosAligned`, `ReadIntLittleToBigEndian`,
+  `ReadShortLittleToBigEndian`, `ExtractFileDir`, `ExtractFileName`,
+  `FindDirectoryMappedFileAndDelete`, `GetFileTimestamp` (+ `_Impl` via
+  `stat`), `GetStorageFreeSpace`, `IsDirectoryValid`, `IsFileValid`,
+  `CreateNewDirectory`, `SearchScriptFile`, and the full `SaveFileHelper`
+  buffer/seek/read/write set. `ZipArch.cpp` was added to `tod_native` to
+  satisfy the new `ZipArch::FindFile`/`SlotId` references.
+- Link measurement: a relocatable aggregate of core + init + scene + renderer +
+  platform + OGL dropped from 400 to 293 unique undefined symbols; engine-side
+  symbols fell from 297 to 188. The remaining top owners are `FrameBuffer`
+  (19), `Input` (19), `StreamedSoundBuffers` (13), `VertexBuffer`/`IndexBuffer`
+  (11 combined), `LoadScreenInfo` (4) and `Texture` (3). The buffer/texture
+  layer is still the D3D implementation, so adding `MeshBuffer.cpp` traded its
+  constructor/destructor symbols for `VertexBuffer`/`IndexBuffer` references.
+  `File.cpp` itself remains Windows-API-heavy (108 compile errors), so the
+  POSIX layer is the replacement, not a compiled `File.cpp`.
+- Limitation: these are source-derived adaptations; no new binary observation
+  was made. `SearchScriptFile` uses `ZipArch`, which is now linked but may not
+  be initialised by the Linux `.naz` path, so its behaviour needs runtime
+  validation. `Light_Properties` no longer unregisters from a scene light list
+  on Linux.
+- Verification: `cmake --build ../build-linux` linked `tod_native`;
+  `timer_smoke`, `audio_smoke` and `gamepad_smoke` exit 0; `tod_smoke` and
+  `tod_native` time out as expected under the dummy driver.
+- REA evidence IDs: none — no new binary claim was made in this section.
+
+## 26. Input, sound, framebuffer and registration port
+
+- `Input::Gamepad` (19 undefined symbols) is now implemented on SDL2 in
+  `scaffold/input/InputGameController_Linux.cpp`, using the existing
+  `InputGamepad_Linux` device wrapper for buttons/axes. The DirectInput fields
+  stay null; vibration is stored but not sent to a device. The original
+  `Input::Keyboard` and `Input::Mouse` classes were already provided by the
+  scaffold input layer, so all `Input::` symbols now resolve.
+- `StreamedSoundBuffers` (13 symbols) is implemented in
+  `scaffold/platform/linux/StreamedSoundBuffers_Linux.cpp`. It keeps the
+  volume defaults, renderer selection, listener state and sound-buffer list,
+  but opens no device: `m_SoundSystem` is `SOUND_SYSTEM_UNDEFINED`, the
+  constructor only initialises fields and `UpdateSoundBuffers` is a no-op.
+  `WaitForSoftPause` uses `std::this_thread::sleep_for` instead of Win32
+  `Sleep`. Output is silent until a real mixer is ported.
+- `FrameBuffer` (19 symbols) is implemented in
+  `scaffold/platform/linux/FrameBuffer_Linux.cpp`: constructor/destructor,
+  `Reset`, `_436040`, `_436BF0` and the `Submit*Command` methods that only
+  append to `RenderList`. The Direct3D `CmdCall`/`ExecuteRenderCommand`
+  executor stays in the `GfxInternal_Engine_Linux` bridge. The file is built
+  inside `tod_engine_scene` because it needs `RenderList`.
+- DirectXMath access was extended to `ParticleSystem.cpp`, `Navigator.cpp` and
+  `QuaternionType.cpp` (`m128_f32` → `XMVectorComp`/`XMMatrixComp`,
+  brace-initialised `XMMATRIX` rows → `XMVectorSet`, `XMVECTOR` →
+  `Quaternion` via its existing constructor). `CollisionProbe.cpp` and
+  `Sprite.cpp` needed `<algorithm>` for `std::find`; `Sprite.cpp` reads the
+  SDL mouse position directly on Linux instead of `g_GfxInternal_Dx9`.
+  `stdafx_linux.h` now defines `UNREFERENCED_PARAMETER`.
+- `tod_engine_scene` grew to `CollisionProbe`, `ParticleSystem`, `MeshBuffer`,
+  `Navigator`, `QuaternionType`, `Sprite`, `TextBox`, `FrameBuffer_Linux` and
+  `StreamedSoundBuffers_Linux`. The build has 189 objects and `tod_native`
+  still links.
+- Link measurement: the aggregate relocatable link dropped from 293 to 246
+  unique undefined symbols; with the earlier broad filter the engine-side
+  count fell from 188 to 141. Excluding SDL/OpenGL/libc runtime references,
+  37 engine symbols remain: `VertexBuffer` (6), `IndexBuffer` (5),
+  `LoadScreenInfo` (4), `Texture` (3), `MoviePlayer` (2),
+  `StreamedSoundBuffer` (2) and single `MeshBuffer_Dx9`/`DieselPower`
+  destructors plus `SurroundGeometry::Register`. These are the Direct3D
+  resource classes and the movie/load-screen players.
+- Limitation: no new binary observation was made; all of this is
+  source-derived. The Linux sound path is silent, gamepad rumble is inert and
+  the `FrameBuffer` executor remains a verified-subset dispatcher.
+- Verification: `cmake --build ../build-linux` linked `tod_native`;
+  `timer_smoke`, `audio_smoke` and `gamepad_smoke` exit 0; `tod_smoke` and
+  `tod_native` time out as expected under the dummy driver.
+- REA evidence IDs: none — no new binary claim was made in this section.
+
+## 27. Linked Linux startup and intro resource instantiation
+
+- Build-derived: `tod_native` links the existing `InitialiseGame` and
+  `KapowEngineClass::Init`, with 184 objects in a clean pinned-source build.
+  `--engine` enters that path. The default SDL loop and `--check-asset` remain
+  available for focused tests.
+- Linux runtime observation: AddressSanitizer caught an OpenGL object layout
+  mismatch caused by leaked four-byte packing. A second failure was an
+  unaligned SSE store while constructing a render layer. Scoped packing and
+  aligned render-layer storage let initialization advance to script load.
+- Linux runtime observation: the script database filled the fixed 256 KiB
+  TEMP arena and produced a null string key. The experimental entry point
+  routes new TEMP allocations to the native heap during the engine run.
+  The script database completed loading in the next run.
+- Linux runtime observation: with local archives, the intro scene reaches
+  `AssetManager::LoadResourceBlock` and reports property and command checksum
+  mismatches. AddressSanitizer locates the fault at the asset registry lookup
+  in `Asset::Instantiate`. A linker-wrapped probe saw a valid type `4` in
+  the first record and an out-of-range value `0x6f647265` at `+0x30`, where
+  the loader expects the second record. Archive entry 694 has 15 records
+  and places the first fragment's name at `+0x28`, with its terminator at
+  `+0x53`. The second record starts at `+0x60` and identifies a 16×16 texture.
+  A read-only walk using source-derived fragment and texture record sizes
+  found one fragment and fourteen textures. The walk consumed `0xca0` header
+  bytes, and the fixed header, record metadata, size table and payloads add
+  up to the archive entry's full length. The checksum causes remain unverified.
+- Original-binary static observation, via `objdump` at `0x851535`: the
+  original `Asset::Instantiate` passes record offset `+0x4` to the helper
+  at `0x40d0c0`. The source expression `(uint32_t*)assetPtr + 4` passes
+  `+0x10`. This discrepancy needs to be checked alongside the fragment
+  sizing path.
+- Original-binary static observation, via `objdump` at `0x85dec0`: the
+  fragment method passes a fixed record size of `0x28` to the helper at
+  `0x85ae90`. It retains the original compiled-asset context in a register
+  and receives the record destination in a separate stack slot. The current
+  C++ passes the context pointer itself as the out-parameter, overwriting
+  it before the later mode check. The next native record is a texture, whose
+  `ApplyAssetData` is currently empty in the source.
+- Linux runtime observation: a linker-wrapped checksum probe counted 5,944
+  registered properties and 1,704 commands before the intro block load. One
+  property, ID 4,215, had a null type. The expected property count in the
+  source is 5,994. The archived script database (entry 756) contains 5,283
+  properties and 1,410 commands. Subtracting those records from the native
+  totals gives 661 built-in properties, against the source's expected 711.
+  Hashing the full list of known-type properties produced `ed0fce4d`, which
+  differs from archived `65c37710`. Expanding the checksum input alone is
+  insufficient for this run.
+- Asset verification: `--check-asset` read the first byte of the 14,311,720-byte
+  `overdose.main` through the native archive path. The independent OpenGL
+  `movie_smoke` uploaded 91 frames from a local Bink asset in `videos01.naz`
+  and drew the final frame. The scene renderer has yet to draw game geometry.
+- REA: the focused allocator query was cancelled at its time limit. The
+  `Asset::Instantiate` query hit Ghidra's 330-second startup deadline.
+  The address observations above come from static `objdump` disassembly.
+
+## 28. Standalone intro cutscene playback
+
+- Source-derived: the Linux entry point mounts the normal game archives before
+  handling `--intro`. `Intro_Linux.cpp` reads the opening Bink and Ogg entries
+  through `FileBuffer`, decodes video through FFmpeg, uploads RGBA frames to
+  OpenGL, and feeds audio to `Audio_Linux`. Escape exits playback.
+- Local runtime observation: `tod_native --game-dir ".../Total Overdose"
+  --intro` opened the 640x360 Bink at 30 fps and initialized its soundtrack.
+  The clip duration reported by `ffprobe` is 112.37 seconds; a 45-second
+  offscreen run was still in playback when its timeout ended. The full clip
+  has not yet been observed to completion.
+- This is a standalone Linux playback path, not engine scene startup. The
+  normal engine path previously faulted while instantiating the intro scene's assets.
+  Game assets remain outside the repository.
+
+## 29. Intro asset block traversal and post-init boundary
+
+- Source-derived changes in `TOD_tools/TOD1`: `Asset::Instantiate` now passes
+  the resource-name field at record +4 to `ParseAssetData`; `FragmentAsset`
+  keeps the original `CompiledAssetInfo` context separate from the parsed
+  asset pointer. `AddTypesListItemAtPos` now writes at its assigned registry
+  index, and `Asset::~Asset` clears a slot only when it still contains that
+  object, including temporary ID 0 objects.
+- Source-derived Linux metadata walkers compute aligned record extents for
+  texture headers, streamed-sound `SoundFile` records, fonts and text arrays
+  from the layouts documented in `restools/AssetBlockReader`. These adapters
+  let the cursor traverse the shared and localized intro blocks. Full D3D
+  texture/audio materialization remains incomplete.
+- Source-derived allocator fixes: sequential allocations advance beyond their
+  padded size; the Linux stack allocator now maintains aligned LIFO payloads;
+  quad-tree free-list allocation advances before a node is initialized. Scene
+  cleanup releases `FragmentInfo` through its allocator, and clears freed
+  rewind-buffer pointers. `String(nullptr)` and CRC32 of an empty string are
+  also handled safely.
+- Linux runtime observation: the shared intro `.main` processed 15 records and
+  the localized `.main` processed 9 records. Both report property/command
+  checksum mismatches but finish loading. The run reaches `Game init complete`
+  and then fails in `Scene::Render` because `m_ActiveCamera` is null.
+- Linux runtime observation: `Node::SetFragment` reports the unresolved path
+  `/data/Overdose_THE_GAME/OverdoseIntro.scene` ->
+  `/data/scripts/fragmentseIntro.scene`. Scene-fragment resolution and scene
+  rendering remain the next blockers. ASan found no fault while traversing the
+  two asset blocks in the final run; the later null-camera crash remains.
+- REA/Ghidra claims: none. The record-layout basis above is source-derived;
+  runtime statements come from the local 32-bit Linux build.
+
+## 29. Intro resource block instantiation progress
+
+- Source-derived fixes in `TOD_tools/TOD1`: `Asset::Instantiate` now resolves
+  the in-record resource-name pointer at record +4; `FragmentAsset` keeps the
+  compiled-info context separate from its parsed asset pointer; the asset
+  registry writes entries into their assigned indices and clears slot 0 when
+  the matching temporary object is destroyed. The sequential allocator now
+  advances past each padded allocation. Linux record-extent adapters walk the
+  serialized texture, streamed-sound, font and text metadata layouts.
+- Source-derived runtime fixes: `String(nullptr)` now creates an empty string,
+  CRC32 of an empty string returns zero, scene cleanup releases `FragmentInfo`
+  through its owning allocator, rewind-buffer pointers are cleared after free,
+  and the scratch stack allocator tracks aligned payloads and top-of-stack
+  headers. The quad-tree free-list cursor now advances before a node is
+  initialized.
+- Linux runtime observation: the shared intro block processed all 15 records
+  and the localized block processed all 9 records. `Scene::Load` reached
+  “Game init complete”; ASan found no memory error in either asset block.
+  The process then fails in `Scene::Render` because `m_ActiveCamera` is null.
+  Source `Node::SetFragment` also logged the unresolved mapping
+  `/data/Overdose_THE_GAME/OverdoseIntro.scene` to
+  `/data/scripts/fragmentseIntro.scene`; scene content and texture/sound
+  semantics therefore remain unverified.
+- Runtime observation: the shared and localized blocks still report property
+  and command checksum mismatches. This work fixes record traversal and buffer
+  lifetime failures, not the checksum values or full asset materialization.
+- REA/Ghidra claims: none added. The record layouts referenced above come from
+  source `AssetBlockReader`; runtime behavior is from the local 32-bit build.
+
+## 30. Built-in property table and intro fragment desync
+
+- Static observation (disassembly of `../unpacked_no_dvd/TOD.exe` with
+  `objdump`, not REA): the property-name literals and their order inside
+  `Entity::Register` (0x86bc70), `Node::Register` (0x88fcd0),
+  `Character::Register` (0x914a20), `AnimationSlot` (0x905ea0),
+  `MotionAnimSlot::Register` (0x918700) and the other type registrars match the
+  decompiled `X::Register()` order. Types are passed as `DataType*` wrappers
+  (`0x86d990` number, `0x86d730` integer, `0x86de50` truth, `0x86dbf0`
+  string, `0x86e050` vector, `0x86e2b0` quaternion, `0x86e570` Entity).
+- Derived: `GetProperty` stores map keys lower-cased but the decompiled
+  `GetPropertyIdByName` looked them up without lower-casing. Upper-case
+  registrations (e.g. `CV_List`, `RandomSeed`, `Path2`) therefore bypassed the
+  global de-dup and produced 661 built-ins instead of 711. Fixing the lookup to
+  lower-case the key and pre-registering a 711-entry canonical `name:type` list
+  before the remaining `X::Register()` calls restores both the id space and the
+  total property count.
+- Derived: the canonical table is validated by ten global ids — `id`=0,
+  `script_priority`=1, `block_id`=2, `pos`=12, `orient`=13, `name`=15,
+  `key`=268, `sprite_size`=419, `movie`=528, `gamename`=706, `imagefile`=710 —
+  and by `SCRIPT_PROPERTIES_TOTAL`: 711 built-ins + 5,283 `Database.bin`
+  properties = 5,994, matching the constant.
+- Linux runtime observation (local 32-bit build): without the fix the intro
+  fragment desynchronised at property id 710 (`LoadScreenNode.imagefile`);
+  with the canonical table the whole `OverdoseIntro` fragment parses with no
+  out-of-range id, `ViewInSceneTree` resolves to database id 4920, and the run
+  logs `Scene load and apply` followed by `Scene instantiate all completed`.
+- Open issue: the engine's built-in checksum is `0xB26FA6E3` versus the
+  constant `0xE99606BA` (and `Database.bin` reports its own loaded checksum
+  `0x65C37710`). Counts and ids are correct and the fragment parses, so the
+  residual checksum difference is expected to be a case/type detail in an entry
+  the intro fragment does not exercise; it is not yet identified. Single
+  character case flips were ruled out by an exhaustive linear-CRC search.
+- REA/Ghidra evidence IDs: none for this entry. The binary statements above
+  come from direct disassembly; runtime statements come from the local Linux
+  build. No game binaries, archives or extracted assets are committed.
+
+## 31. External reference: `total-overdose/kapow-engine-public` (read-only)
+
+- Evaluated 2026-12-05: <https://gitlab.com/total-overdose/kapow-engine-public>
+  (public GitLab project, 897 commits, MIT-style `EDUCATIONAL_FAIR_USE_POLICY.md`,
+  code only, "bring your own copy"). Same decompiled `TOD1/` tree as our pinned
+  `Michael0ne/TOD_tools@47d5832` (same 402 `TOD1/scripts/*.h`), plus community
+  fixes. It is Windows/VS2022 only: no SDL2, OpenGL, FFmpeg or POSIX layer.
+- Cross-check of the built-in property table (§30): extracting every active
+  `RegisterProperty(<type>, "<name>")` from the reference tree gives 793 calls /
+  688 unique case-insensitive names. **All 688 are present in our 711-entry
+  table**, and the ordering of the MotionAnimSlot block (ids 147–201) plus the
+  ParticleSystem block matches entry-for-entry. This independently corroborates
+  the table we reconstructed.
+- The 23 names in our table with no active registration in that tree are the
+  global constants/statics registered outside `X::Register` (`pi`, `zero_vector`,
+  `up_vector`, `right_vector`, `left_vector`, `in_vector`, `out_vector`,
+  `down_vector`, `pivot_hide_list`, `hintnode_list`, `connections`,
+  `car_contact_list`, `selected_soundrenderer`, `cv_list`, `dist_list`,
+  `realtime`/`realtime_ms`/`realtimepassed`, `gametime`/`gametime_ms`/
+  `gametimepassed`, `timepassed`, `warndelayedexception`).
+- Their Q458/Q459 work identifies the concrete shortfall in the upstream tree:
+  `ParticleSystem::Register` was missing 53 registrations and
+  `MotionAnimSlot::Register` 46. Our canonical pre-registration already supplies
+  those ids in matching order, so the two fixes are equivalent for the fragment
+  walk. A future cleanup can restore the real registrations (with accessors)
+  instead of pre-registering.
+- They did **not** resolve the built-in CRC either: their
+  `GetGlobalPropertyListChecksum()` is byte-identical to ours (append
+  `GetNameAndType` until 10,000 chars, `Utils::CalcCRC32`), and the same
+  `0xE99606BA` constant is left unchecked. The open item in §30 therefore stands.
+- Not usable for the current blocker: `BinkWrapper.h` is the same
+  `MESSAGE_NOT_IMPLEMENTED` stub and `MoviePlayer::FrameInfo::ProcessFrame` is
+  identical (the `SubmitRenderQuad2D_Command` call is still commented out), so it
+  does not provide engine-path cutscene playback.
+- Potentially useful later, read-only: `tools/reference/properties.txt` (exactly
+  the 5,283 `name:type` database properties, useful to validate our
+  `Database.bin` load), `database.bin.txt`, `docs/{rendering-pipeline,
+  scene-system,memory-system}.md`, `RULES.md` (boot sequence, fixed-function
+  render pipeline, `/data_pc/` archive-prefix note, `.model` per-mesh transform
+  notes) and the `FragmentAsset` property-word-size/re-sync machinery
+  (`g_Q398PropWordsById`, Q409). Their companion `total-overdose-2026` repo is
+  not anonymously accessible (`git ls-remote` asks for credentials).
+- Boundary: treat as an external reference only. Do not vendor their code or
+  their committed `database.bin`/`naztozip.exe` into this repo; our policy stays
+  research artifacts + original Linux implementation.
+
+## 32. Engine-path cutscene playback (property dispatch, entity ids, Bink bridge)
+
+- Root cause of the fragment property crash (observed, local 32-bit build):
+  `Node::CallPropertySetter` and `EntityType::GetPropertyValue` were reading the
+  **map key** as the property index and treating it as unsigned. Static
+  disassembly of the reference EXE confirms the native contract:
+  `0x86A6C0` and `0x86C020` load the mapped value with `movswl (%eax),%eax`
+  (signed 16-bit); a negative value selects `GlobalPropertiesList` and the
+  obtained index is `|mapped| - owner->TotalGlobalProperties`, a non-negative
+  value selects `LocalPropertiesList`. A lookup miss returns silently. Property
+  record size in the native list is `0x30`, matching our `PropertyInfo`.
+- Consequences fixed in `EntityType`/`Node`:
+  - `RegisterProperty` now stores global properties as a **negative**
+    `LocalIndex` (`-(list.size() + TotalGlobalProperties)`), so the signed
+    dispatch resolves them in the ancestor that owns them. Previously the raw
+    positive offset indexed past the end of `LocalPropertiesList` (observed:
+    property id 18 mapped to 11 on `IntroInputCtrl`, whose own local list is
+    empty because the property belongs to `Node`'s global list at offset 8 with
+    `TotalGlobalProperties` = 3).
+  - `GetPropertyValue` uses the mapped value, checks `find() != end()`, and
+    distinguishes local/global by sign.
+  - Both dispatchers bounds-check the resolved index before use.
+- Entity table lookup (derived from the reference tree and validated at
+  runtime): `AssetManager::AddEntity` must store the entity at the returned
+  index (the vector is pre-sized), and `FindEntityById` must resolve the map's
+  **value** (fragment id -> engine id), not the key. `Entity` stores the
+  composite `(index | (block+1)<<20)` block part in `m_Id.BlockId`.
+- Observed engine run (`SDL_VIDEODRIVER=offscreen`, `--engine`): the mobiles
+  are instantiated, the `movie` fragment property applies, and the bootstrap
+  starts `/data/cutsequences/cutsequence_final/intro_vignette/intro_vignette_pc_lores.bik`.
+  Log order: `Game init complete! Took ~106000 ms` -> `[MoviePlayer] opened ...
+  (640x360 @ 30 fps)` -> `first frame uploaded (640x360)`. Two headless frame
+  captures at different frame numbers differ (MD5 distinct, different mean
+  luminance), i.e. the cutscene is animating, not a static frame.
+- Bink bridge notes: FFmpeg is fed through an `AVIOContext` over `FileBuffer`
+  (`.naz` entries have no OS handle); `BinkOpen` fills a `BinkWrapper` struct
+  whose first fields are width/height because `MoviePlayer::OpenMovie` reads
+  them directly. At end of stream the frame counter is clamped to `Frames` so
+  `ProcessFrame` reaches its `FrameNum == Frames` stop condition.
+- FrameBuffer lifetime (observed crash then fix): the engine keeps a movie
+  `FrameBuffer` registered on render layer 23 between ticks, so the original
+  `MoviePlayer::Update` `delete m_FrameBuffer` path caused a use-after-free /
+  `free(): double free detected` in `~FrameBuffer` once a second render was
+  skipped. On Linux the buffer now lives until `~MoviePlayer`.
+- Evidence: no REA evidence IDs for this entry; native statements come from
+  direct `objdump` disassembly of `unpacked_no_dvd/TOD.exe` at `0x86A6C0`,
+  `0x86C020` and `0x86D370` (the last is a `.securom` thunk, so registration
+  encoding is inferred from the signed readers plus the runtime observation
+  above). Runtime statements come from the local Linux build. No game binaries,
+  archives or extracted assets are committed.
+
+
+## 33. Linux scene links, camera selection and LOD root handling
+
+- Source-derived: Linux `Node::SetParent` now records the parent property,
+  detaches from the former parent's sibling list, and inserts the node at the
+  head of the new parent's child list. This implements the structural links
+  needed for `Scene::m_FirstChild`; quadtree child-link and LOD behavior remains
+  partial.
+- Binary-observed: the unpacked reference function at `0x88e9a0` has an
+  unchanged-parent return and a cycle check, then dispatches into the body at
+  `0x88e9c1`; the body updates parent/child state and invokes related position
+  and tree helpers. REA pseudocode is incomplete at the dispatcher. Evidence:
+  `ev_ae8bdc3d06f08f60627de642544f064725e210e67aa66fe831c8c0251b8c3d9c` and
+  `ev_eeccb5d794cb5ee23af933b7f4a41b63b8113a7bea73dae98c8b257138811153`.
+- Runtime-observed: with Linux fragment links enabled, the intro root has
+  attached children and `Scene::StoreGameCamera` selects the `EditorCamera`.
+  Before the live fragment lookup map fix, the `editorcamera` string setter
+  landed on `Demo_Node(NodeLogical)` entity 105 while the `EditorCamera` was
+  entity 106. Pointing the active resolver at the current fragment's live map
+  makes that setter target entity 106.
+- Binary-observed: `Scene::StoreGameCamera` invokes LOD recalculation after a
+  camera move exceeding 10 metres (REA `analyze_function` evidence
+  `ev_30860074b272e9bd3f9051cf300dee6411bf45bf3868b222b4083a27467b2d35`).
+  `AuxQuadTree::UpdateLodDistance` treats a null parent quadtree as a root and
+  executes its local distance path; REA evidence
+  `ev_366cd3af5612bd74bde1d4463f40f517754172486310ad18e9797d43a055fa94`.
+  Linux now follows that root case rather than recursing through null.
+- Runtime-observed: a normal `tod_native --engine` run completes initialization,
+  opens the fallback intro Bink asset at 640×360 and 30 fps, and uploads its
+  first frame. The candidate stored in the intro fragment is
+  `/data_pcequences/...`; it fails `FileBuffer::FindFileEverywhere`, so the
+  Linux bootstrap falls back to `/data/cutsequences/...`.
+- Limitation: the main scene still does not render model geometry. Direct-scene
+  probes report zero model/animation sizes and black frames. Script-driven
+  cutscene completion and the full quadtree/LOD tree remain unimplemented.
+  Runtime results are from the local Linux build; no game data is committed.
+
+## 34. Main-scene record extents and loader cursor
+
+- Source-derived: Linux-only `ApplyAssetData` extent shims now cover every
+  record kind present in the two main-scene blocks. Layouts come from
+  `restools/AssetBlockReader` (untrusted research source, not a binary claim):
+  model ends at `field_58` target plus its tail size; animation adds the three
+  serialized lists (pivot data plus `List_1`/`List_2`/`List_3`); text ends after
+  the list with the largest target address (restools' `SkipSpecificData` rule,
+  not the max of all ends); sound ends at `SoundName + sizeof(String) + m_Length`;
+  movie ends after its path; streamed sound info ends after its embedded name.
+  Kinds 7 (`SoundAsset`) and 5 (`MovieAsset`) previously had no override, so
+  their records advanced the cursor by zero and were instantiated twice.
+- Data-validated (no REA evidence for this item): the record-boundary formula
+  was checked against the pristine `Overdose.main` info buffer. Before the fix
+  the model at info offset `0x8da0` was capped at `0x10000` and advanced only
+  `0x90` bytes, landing on a bogus kind `448` record; after removing that cap
+  and including the list extents, the computed boundary matched the next valid
+  header for all 104 animation records in the shared block and all text/sound
+  records in the localized block. One 16-byte-short text extent at `0x28040` was
+  corrected by the largest-target rule.
+- Source-derived implementation detail: `Asset::Instantiate` converts relative
+  pointers in place, so `LoadResourceBlock` keeps a pristine snapshot of the
+  info buffer and uses it only to validate/repair the cursor. The repair scans
+  at most 1 MiB forward for a header with a small type tag and a printable
+  relative path; if none is found it leaves the computed advance unchanged.
+  This is a Linux porting shim, not a claim about the reference algorithm.
+- Runtime-observed: a GDB probe redirects `OpenScene` to
+  `/data/Overdose_THE_GAME/Overdose.scene` on the local build. It instantiates
+  all 1,308 `Overdose.shared.main` and 713 `Overdose_uk.main` records, logs
+  `PROGRESS COMPLETE`, `Scene instantiate all completed` and
+  `Game init complete!` (~201 s), with no SIGSEGV. The prior camera/LOD REA
+  evidence in section 33 still applies; no new binary claim is made here.
+- Limitation: no model geometry is drawn yet, the property/command checksums
+  still differ, and `AssetManager::FindNodeById` and the script tick remain
+  stubs. Extracted `.main` bytes stay outside the repo.
