@@ -1050,3 +1050,26 @@ makes the pointer type available without pulling in `Camera.h`.
   still need separate runtime verification. The extent is derived from
   archive bytes and Linux execution. Prior reference-binary loader evidence
   is recorded in section 21.
+
+## 37. Entity counts around Runaway Train fragment loading
+
+- Linux runtime, commit `696bcf3`. With the direct main-scene probe and
+  `TOD_LOAD_BLOCKS=1`, a GDB entry and return breakpoint on
+  `Folder_::LoadFragment` counted non-null entries across all six
+  `AssetManager::m_NodesList` vectors by C++ runtime type. Both the main map
+  and submap had 66 entities and zero Models at entry and return. The same
+  census at the first SDL event poll matched.
+- Earlier during scene construction, the two selected Fragment objects
+  received relative paths under `Maps/Map10_RunawayTrain/`. At block load
+  both called `Fragment::LoadResourceFile` again with null filenames.
+- Diagnostic intervention, main map only. Supplying the absolute archived
+  fragment path at that retry reached `ApplyFragmentResource` for owner 56
+  and logged 27 Model constructor calls. Execution remained in fragment
+  application. A debugger interrupt located the active loop in
+  `Scriptbaked::AssignScriptToEntity`. Source inspection shows that the
+  ancestry walk reloads the original parent's parent every iteration.
+  This probe establishes the filename's role in model creation. It does
+  not establish a completed load, attached mesh, or rendered frame.
+- Next implementation slice: preserve the authored fragment filename until
+  its block becomes available, resolve it in the owning scene's directory,
+  and validate the ancestry walk before rerunning the entity census.
