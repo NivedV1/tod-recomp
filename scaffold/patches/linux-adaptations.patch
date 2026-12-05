@@ -491,7 +491,7 @@ index e819da4..0839563 100644
      static void             CreateInstance(); // @900980
      static AnimationAsset*  Create(); // @900EF0
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..3e940b1 100644
+index 047aed2..9c43992 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -563,7 +563,60 @@ index 047aed2..3e940b1 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -918,7 +919,7 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -759,12 +760,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+     if (i >= m_ResourcesInstancesList.size())
+         return m_ResourcesInstancesList[0];
+ 
+-    for (Asset* ass = m_ResourcesInstancesList[i]; !ass; i++);
++    for (; i < m_ResourcesInstancesList.size(); ++i)
++        if (m_ResourcesInstancesList[i])
++            return m_ResourcesInstancesList[i];
+ 
+-    if (i + 1 >= m_ResourcesInstancesList.size())
+-        return m_ResourcesInstancesList[0];
+-    else
+-        return m_ResourcesInstancesList[i];
++    return m_ResourcesInstancesList.empty() ? nullptr : m_ResourcesInstancesList[0];
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+@@ -866,28 +866,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+         const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
+ 
+         std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
+-        if (assresult != m_DefragmentatorList.end() && assnamechecksum == assresult->m_AssetNameCRC && strcmp(assnamelowered, assresult->m_Asset->m_ResourcePath) == NULL)
++        if (assresult != m_DefragmentatorList.end() && assnamechecksum == assresult->m_AssetNameCRC && strcasecmp(assnamelowered, assresult->m_Asset->m_ResourcePath) == 0)
+             return assresult->m_Asset;
+         else
+             return nullptr;
+     }
+ 
+-    Asset* freeass = FindFirstLoadedAsset();
+-    if (!freeass)
+-        return nullptr;
+-
+-    if (strcmp(assnamelowered, freeass->m_ResourcePath) == NULL)
+-        return freeass;
+-
+-    unsigned int resind = freeass->m_GlobalResourceId + 1;
+-    if (resind >= m_ResourcesInstancesList.size())
+-        resind = 0;
+-    else
+-        for (; resind < m_ResourcesInstancesList.size(); ++resind)
+-            if (!m_ResourcesInstancesList[resind])
+-                break;
++    for (Asset* ass : m_ResourcesInstancesList)
++    {
++        if (ass && ass->m_ResourcePath && strcasecmp(assnamelowered, ass->m_ResourcePath) == 0)
++            return ass;
++    }
+ 
+-    return m_ResourcesInstancesList[resind];
++    return nullptr;
+ }
+ 
+ void AssetManager::InstantiateAssetsAndClearAssetsList()
+@@ -918,7 +909,7 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -572,7 +625,7 @@ index 047aed2..3e940b1 100644
          if (foundEntityRef != m_EntityIdsMap->end())
          {
              //  TODO: rewrite.
-@@ -1050,8 +1051,9 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1050,8 +1041,9 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -584,7 +637,39 @@ index 047aed2..3e940b1 100644
      m_HasDanglingEntities = 1;
  }
  
-@@ -1431,4 +1433,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1391,6 +1383,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+ #pragma message(TODO_IMPLEMENTATION)
+ void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
+ {
++    if (AssetType == THREE && dataptr && *dataptr)
++    {
++        OffsetToPtr(const_cast<const uint8_t**>(dataptr), static_cast<tOffsetType>(flags));
++        uint32_t* fi = reinterpret_cast<uint32_t*>(*dataptr);
++        if (fi[0] && fi[0] != 0x80000000u)
++            fi[0] += reinterpret_cast<uint32_t>(&fi[0]);
++        else
++            fi[0] = 0;
++
++        uint32_t* ch = reinterpret_cast<uint32_t*>(fi[0]);
++        while (ch)
++        {
++            const uint32_t nextOff = ch[0];
++            ch[0] = (nextOff && nextOff != 0x80000000u)
++                        ? (nextOff + reinterpret_cast<uint32_t>(&ch[0]))
++                        : 0;
++            if (ch[2] && ch[2] != 0x80000000u)
++                ch[2] += reinterpret_cast<uint32_t>(&ch[2]);
++            else
++                ch[2] = 0;
++            ch = reinterpret_cast<uint32_t*>(ch[0]);
++        }
++    }
++    (void)a2;
++    (void)a4;
+ }
+ 
+ const size_t CompiledAssetInfo::GetDataSize() const
+@@ -1431,4 +1448,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -592,10 +677,20 @@ index 047aed2..3e940b1 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/BaseAsset.cpp b/TOD1/BaseAsset.cpp
-index eac0df0..fcae864 100644
+index eac0df0..dbf17f5 100644
 --- a/TOD1/BaseAsset.cpp
 +++ b/TOD1/BaseAsset.cpp
-@@ -61,7 +61,9 @@ Asset::~Asset()
+@@ -17,7 +17,8 @@ AssetLoader::~AssetLoader()
+     if (m_AssetPtr)
+         g_AssetManager->DecreaseResourceReferenceCount(m_AssetPtr);
+ 
+-    delete m_Empty;
++    if (m_Empty && m_Empty != (int*)1)
++        delete m_Empty;
+ }
+ 
+ AssetLoader& AssetLoader::operator=(const AssetLoader& rhs)
+@@ -61,7 +62,9 @@ Asset::~Asset()
  {
      MESSAGE_CLASS_DESTROYED(Asset);
  
@@ -606,7 +701,7 @@ index eac0df0..fcae864 100644
          g_AssetManager->m_ResourcesInstancesList[m_GlobalResourceId] = nullptr;
  
      --TotalResourcesCreated;
-@@ -197,7 +199,12 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
+@@ -197,7 +200,12 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
          *(uint32_t*)assetPtr = (uint32_t)AssetInstance::Assets[*(uint32_t*)assetPtr]->m_ResourceTypeMethods;
  
@@ -620,12 +715,15 @@ index eac0df0..fcae864 100644
  
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
          assetPtr->m_GlobalResourceId = g_AssetManager->AddAssetReference(assetPtr);
-@@ -345,4 +352,4 @@ void AssetLoader::LoadAssetByName(const char* const name)
+@@ -344,5 +352,6 @@ void AssetLoader::LoadAssetByName(const char* const name)
+     if (!m_AssetPtr)
          m_AssetPtr = g_AssetManager->LoadNativeResource(respath.m_Str);
  
-     g_AssetManager->IncreaseResourceReferenceCount(m_AssetPtr);
+-    g_AssetManager->IncreaseResourceReferenceCount(m_AssetPtr);
 -}
 \ No newline at end of file
++    if (m_AssetPtr)
++        g_AssetManager->IncreaseResourceReferenceCount(m_AssetPtr);
 +}
 diff --git a/TOD1/BuiltinType.cpp b/TOD1/BuiltinType.cpp
 index a24bca1..61f4479 100644
@@ -795,6 +893,47 @@ index 9b1fa3a..c7c9fd7 100644
  #include "EntityType.h"
  #include "BuiltinType.h"
  #include "NumberType.h"
+diff --git a/TOD1/DataType.cpp b/TOD1/DataType.cpp
+index dc696e6..872083f 100644
+--- a/TOD1/DataType.cpp
++++ b/TOD1/DataType.cpp
+@@ -81,34 +81,8 @@ int DataType::MakeCopy(char* a1)
+ 
+ int DataType::CopyNoAllocate(const char* const from, char* to) const
+ {
+-    if (to == from)
+-        return Size;
+-
+-    if (from >= to)
+-    {
+-        char* lastsym = &to[Size - 1];
+-        if (Size - 1 >= 0)
+-        {
+-            int len = &from[Size] - &to[Size];
+-            for (int _size = Size; _size; --_size)
+-            {
+-                *(lastsym + len) = *lastsym;
+-                --lastsym;
+-            }
+-
+-            return Size;
+-        }
+-    }
+-
+-    if (Size <= 0)
+-        return Size;
+-
+-    char* firstsym = to;
+-    for (int _size = Size; _size; --_size)
+-    {
+-        *(firstsym + (from - to)) = *to;
+-        firstsym++;
+-    }
++    if (to != from && Size > 0)
++        memcpy(to, from, static_cast<size_t>(Size) * 4);
+ 
+     return Size;
+ }
 diff --git a/TOD1/DieselPowerSound.h b/TOD1/DieselPowerSound.h
 index 59f98ae..3cb7cdd 100644
 --- a/TOD1/DieselPowerSound.h
@@ -1069,10 +1208,52 @@ index acb7f6f..12be238 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/FragmentAsset.cpp b/TOD1/FragmentAsset.cpp
-index c387d21..3ea18f2 100644
+index c387d21..923ad49 100644
 --- a/TOD1/FragmentAsset.cpp
 +++ b/TOD1/FragmentAsset.cpp
-@@ -71,14 +71,16 @@ AssetInstance* FragmentAsset::GetInstancePtr() const
+@@ -12,15 +12,34 @@ FragmentAsset::FragmentInfo::FragmentInfo(FragmentInfo** rhs, AllocatorIndex(*Fi
+     field_10 = FindSuitableAllocatorProc;
+     field_0 = NULL;
+     field_4 = nullptr;
+-    field_8 = NULL;
++    field_8 = 0x80000000;
+     field_14 = owner;
+-    field_C = (*rhs)->field_C;
+-
+-    /*if (_f4)
+-        _f4->_406350(DataSize & 0x7FFFFFFF);*/
++    field_C = (rhs && *rhs) ? (*rhs)->field_C : 10240;
+ 
+-    field_4 = nullptr;
+-    field_8 = 0x80000000;
++    if (rhs && *rhs)
++    {
++        uint32_t* prevChunk = nullptr;
++        uint32_t* srcChunk = reinterpret_cast<uint32_t*>((*rhs)->field_0);
++        while (srcChunk)
++        {
++            const uint32_t dataBytes = srcChunk[1];
++            const uint32_t* srcData = reinterpret_cast<const uint32_t*>(srcChunk[2]);
++            auto* dstChunk = static_cast<uint32_t*>(
++                MemoryManager::AllocatorsList[DEFAULT]->Allocate_A(12 + dataBytes, __FILE__, __LINE__));
++            dstChunk[0] = 0;
++            dstChunk[1] = dataBytes;
++            dstChunk[2] = reinterpret_cast<uint32_t>(dstChunk + 3);
++            if (srcData && dataBytes)
++                memcpy(dstChunk + 3, srcData, dataBytes);
++
++            if (!prevChunk)
++                field_0 = reinterpret_cast<uint32_t>(dstChunk);
++            else
++                prevChunk[0] = reinterpret_cast<uint32_t>(dstChunk);
++            prevChunk = dstChunk;
++            srcChunk = reinterpret_cast<uint32_t*>(srcChunk[0]);
++        }
++    }
+ }
+ 
+ FragmentAsset::FragmentInfo::~FragmentInfo()
+@@ -71,20 +90,22 @@ AssetInstance* FragmentAsset::GetInstancePtr() const
  void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
  {
      const uint8_t* assetPtr = (uint8_t*)this;
@@ -1092,7 +1273,77 @@ index c387d21..3ea18f2 100644
  
      if (assetInfoPtr->AssetType != CompiledAssetInfo::tAssetType::THREE)
          return;
-@@ -271,4 +273,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
+ 
+     AllocatorIndexForSize GetAllocatorIndex = nullptr;
+-    AllocatorIndex suitableAllocatorIndex;
++    AllocatorIndex suitableAllocatorIndex = DEFAULT;
+ 
+     if ((field_24 & 1) != 0)
+         GetAllocatorIndex = GetAllocatorForAsset;
+@@ -92,8 +113,9 @@ void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
+     if (GetAllocatorIndex)
+         suitableAllocatorIndex = GetAllocatorIndex(sizeof(FragmentInfo), this);
+ 
++    FragmentInfo* srcInfo = FragmentData;
+     FragmentData = (FragmentInfo*)MemoryManager::AllocatorsList[suitableAllocatorIndex]->Allocate_A(sizeof(FragmentInfo), nullptr, NULL);
+-    *FragmentData = FragmentInfo(&FragmentData, GetAllocatorIndex, this);
++    *FragmentData = FragmentInfo(&srcInfo, GetAllocatorIndex, this);
+ }
+ 
+ void FragmentAsset::CreateInstance()
+@@ -115,7 +137,7 @@ FragmentAsset* FragmentAsset::Create()
+ 
+ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+ {
+-    if ((field_24 & 2) == 0)
++    if ((field_24 & 2) != 0)
+         return;
+ 
+     FragmentInfo* fragmentData = (FragmentInfo*)ALIGN_4BYTES(FragmentData);
+@@ -163,26 +185,35 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+             if (nodeType == 1)
+             {
+                 nextFragmentNodePtr += tSTRING->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
+-                auto script = (EntityType*)DataType::LoadScript(nodePropertyData);
++                const char* scriptName = *reinterpret_cast<const char* const*>(nodePropertyData);
++                auto script = (EntityType*)DataType::LoadScript(scriptName);
+                 tSTRING->Delete(nodePropertyData);
+ 
+                 if (!recordUnused)
+                     g_AssetManager->m_FragmentMainNodeId = nodeId;
+ 
+-                auto scriptEntity = (Entity*)script->CreateNode();
+-                if (recordUnused)
++                auto scriptEntity = script ? (Entity*)script->CreateNode() : nullptr;
++                if (recordUnused && scriptEntity)
+                     entitiesIdsMap[nodeId] = scriptEntity->m_Id.Id;
+             }
+             else
+             {
+                 const auto existingNode = g_AssetManager->FindEntityById(nodeId);
+-                auto nodeProperty = GlobalProperty::GetById(propertyIndex)->m_PropertyType;
+-                nextFragmentNodePtr += nodeProperty->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
++                if (propertyIndex >= GlobalPropertiesList.size())
++                {
++                    LogDump::LogA("Fragment property index %u out of range (max %zu) - stopping apply\n",
++                                  propertyIndex, GlobalPropertiesList.size());
++                    break;
++                }
++                auto* gp = GlobalProperty::GetById(propertyIndex);
++                auto nodeProperty = gp->m_PropertyType;
++                const int consumed = nodeProperty->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
++                nextFragmentNodePtr += consumed;
+ 
+                 if (existingNode && !(*(Entity::EntityId*)&nodeId).BlockId)
+-                    existingNode->CallPropertySetter(propertyIndex, nodePropertyData + 4);
++                    existingNode->CallPropertySetter(propertyIndex, nodePropertyData);
+ 
+-                nodeProperty->Delete(nodePropertyData + 4);
++                nodeProperty->Delete(nodePropertyData);
+             }
+         }
+         else
+@@ -271,4 +302,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
          MemoryManager::ReleaseMemory((void*)(ALIGN_4BYTES(unk)), false);
  
      fragmentInfo->_4069F0();
@@ -2015,7 +2266,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..a6a9a8c 100644
+index dd6b912..1661302 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -77,8 +77,8 @@
@@ -2029,7 +2280,54 @@ index dd6b912..a6a9a8c 100644
  #include "HavocPlaceHolder.h"
  #include "GoodiePlaceHolder.h"
  #include "WeaponPlaceHolder.h"
-@@ -1423,4 +1423,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -673,6 +673,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+ void KapowEngineClass::InitEntitiesDatabase()
+ {
+     Entity::Register();
++
++    // Pre-allocate the full built-in property id space (711 entries) before the
++    // remaining per-type Register() calls, so that global ids match the reference
++    // binary and the shipped .scene/.main data even when a registration is
++    // missing. Must run after Entity::Register() so the "Entity" DataType exists.
++    RegisterCanonicalBuiltinProperties();
++
+     GetProperty("block_id:integer", true);
+     Node::Register();
+     NodeSpatial::Register();
+@@ -739,6 +746,23 @@ void KapowEngineClass::InitEntitiesDatabase()
+     MemoryCards::Register();
+     LoadScreenNode::Register();
+ 
++    // Fragment/scene assets store global property-table indices, and the
++    // shipped engine registers SCRIPT_PROPERTIES_BUILTIN_TOTAL (711) builtin
++    // properties before appending the 5283 database entries. The decompiled
++    // builtin registrations currently produce 50 fewer entries, which shifts
++    // every database property index and desynchronises fragment parsing.
++    // Pad the table so database indices match the shipped data until the
++    // missing registrations are recovered.
++#if 0
++    // TEMP: disabled to measure real registrations after restoring ParticleSystem
++    while (GlobalPropertiesList.size() < (size_t)SCRIPT_PROPERTIES_BUILTIN_TOTAL)
++    {
++        char padname[64] = {};
++        sprintf(padname, "__missing_builtin_%u:integer", (unsigned)GlobalPropertiesList.size());
++        GetProperty(padname, false);
++    }
++#endif
++
+     m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
+     m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
+     m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
+@@ -922,7 +946,7 @@ bool KapowEngineClass::UpdateGame()
+         Scene::SceneInstance->Start();
+     }
+ 
+-    return false;
++    return true;
+ }
+ 
+ void KapowEngineClass::_93CDA0(const char* const str)
+@@ -1423,4 +1447,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -2262,7 +2560,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..c904f2f 100644
+index 5cb12f7..c6fafa8 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,5 @@
@@ -2366,7 +2664,17 @@ index 5cb12f7..c904f2f 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -2000,7 +2001,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -1904,7 +1905,8 @@ Node::Node(unsigned char allocationBitmask)
+     if (allocationBitmask & NODE_MASK_FRAGMENT)
+         m_Fragment = new Fragment(this);
+ 
+-    m_Flags.HasFragment = m_Fragment != nullptr;
++    if (m_Fragment)
++        m_Flags._31 = 1;
+ 
+     m_GlobalIdInSceneList = -1;
+ }
+@@ -2000,7 +2002,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -2375,8 +2683,17 @@ index 5cb12f7..c904f2f 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2345,7 +2347,7 @@ void Node::SetFragment(const char* const fragmentpath)
+     _891E70(respath, fullfragmpath);
+ 
+     const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
+-    if (strncmp(respath.m_Str, "/data/scripts/testing/fragments", tstscrpathlen))
++    if (strncmp(respath.m_Str, "/data/scripts/testing/fragments", tstscrpathlen) == 0)
+     {
+         fullfragmpath = "/data/scripts/fragments";
+         fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
 diff --git a/TOD1/Node.h b/TOD1/Node.h
-index 367c42d..8816723 100644
+index 367c42d..b07b793 100644
 --- a/TOD1/Node.h
 +++ b/TOD1/Node.h
 @@ -2,7 +2,7 @@
@@ -2388,6 +2705,14 @@ index 367c42d..8816723 100644
  
  #define NODE_MASK_EMPTY     0
  #define NODE_MASK_POSITION  1
+@@ -95,6 +95,7 @@ public:
+             unsigned DisabledOnCutscene : 1;    //  28
+             unsigned _29 : 1;                   //  29
+             unsigned HasFragment : 1;           //  30
++            unsigned _31 : 1;                   //  31
+         };
+         unsigned int    m_Flags;
+     }                   m_Flags;
 diff --git a/TOD1/NumberType.cpp b/TOD1/NumberType.cpp
 index 18f3ca5..7c74874 100644
 --- a/TOD1/NumberType.cpp
@@ -2576,10 +2901,44 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..cefb530 100644
+index 97ad82f..9b3ddda 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
-@@ -1101,7 +1101,9 @@ void Scene::Load(const char* sceneName)
+@@ -280,11 +280,14 @@ void Scene::Render()
+ 
+     g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
+ 
+-    m_ActiveCamera->UpdateCameraMatrix();
+-    Camera::StoreActiveCameraPosition();
++    if (m_ActiveCamera)
++    {
++        m_ActiveCamera->UpdateCameraMatrix();
++        Camera::StoreActiveCameraPosition();
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
++        DirectX::XMMATRIX cameraMatrix;
++        m_ActiveCamera->GetMatrix(cameraMatrix);
++    }
+ 
+     if (!g_LoadScreenInfo->m_Enabled)
+     {
+@@ -292,10 +295,12 @@ void Scene::Render()
+         {
+             if (DynamicSurroundGeometry::_A3E0DC)
+                 DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
+-            g_GfxInternal->SetGameCameraMatrix(&Scene::SceneInstance->m_ActiveCamera->m_CameraMatrix);
++            if (Scene::SceneInstance->m_ActiveCamera)
++                g_GfxInternal->SetGameCameraMatrix(&Scene::SceneInstance->m_ActiveCamera->m_CameraMatrix);
+         }
+ 
+-        MoviePlayer::Instance->Render();
++        if (MoviePlayer::Instance)
++            MoviePlayer::Instance->Render();
+     }
+ 
+     for (uint32_t i = 30; i; i--)
+@@ -1101,7 +1106,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -2590,7 +2949,7 @@ index 97ad82f..cefb530 100644
              }
          }
      }
-@@ -1240,6 +1242,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1247,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -2599,15 +2958,797 @@ index 97ad82f..cefb530 100644
      }
  }
  
-@@ -1311,4 +1315,4 @@ void Scene::Register()
+@@ -1311,4 +1320,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
+index e2b4fec..06ef628 100644
+--- a/TOD1/ScriptDatabase.cpp
++++ b/TOD1/ScriptDatabase.cpp
+@@ -1,4 +1,6 @@
+ #include "ScriptDatabase.h"
++#include <cstdio>
++#include <cstdlib>
+ #include "LogDump.h"
+ #include "Timer.h"
+ #include "Globals.h"
+@@ -85,10 +87,751 @@ extern unsigned int GetGlobalCommandListSize()
+     return GlobalCommandsList.size();
+ }
+ 
++// ---------------------------------------------------------------------------
++// Canonical built-in property table.
++//
++// Recovered from the reference binary (unpacked_no_dvd/TOD.exe). The order of
++// this table defines the global built-in property ids, so it must not be
++// reordered or edited without new binary evidence. It is pre-registered before
++// the per-type X::Register() calls run; those calls then only attach getters/
++// setters to the already-allocated ids (GetProperty(...) de-dups by name).
++//
++// Validated anchors (global ids): id=0, script_priority=1, block_id=2,
++// pos=12, orient=13, name=15, key=268, sprite_size=419, movie=528,
++// gamename=706, imagefile=710; total entries=711.
++// ---------------------------------------------------------------------------
++static const char* const kCanonicalBuiltinProperties[] =
++{
++    "id:integer", // 0 Entity
++    "script_priority:integer", // 1 Entity
++    "block_id:integer", // 2 Entity
++    "typename:string", // 3 Node
++    "script:string", // 4 Node
++    "order:integer", // 5 Node
++    "renderordergroup:integer", // 6 Node
++    "parent:Entity", // 7 Node
++    "disable_on_cutscene:truth", // 8 Node
++    "fragment:string", // 9 Node
++    "flags:integer", // 10 Node
++    "representation:integer", // 11 Node
++    "pos:vector", // 12 Node
++    "orient:quaternion", // 13 Node
++    "use_aux_quadtree:truth", // 14 Node
++    "name:string", // 15 Node
++    "lod_threshold:number", // 16 Node
++    "fade_threshold:number", // 17 Node
++    "slow_fade:truth", // 18 Node
++    "traverse_distance:number", // 19 Node
++    "scene:Entity", // 20 Node
++    "firstchild:Entity", // 21 Node
++    "nextsibling:Entity", // 22 Node
++    "lod_distance:number", // 23 Node
++    "lod_fade:number", // 24 Node
++    "lod:integer", // 25 Node
++    "is_tagged_for_unload:truth", // 26 Node
++    "unique_id0:integer", // 27 Node
++    "unique_id1:integer", // 28 Node
++    "UserType:integer", // 29 Node
++    "IgnoreList:string", // 30 Node
++    "boundradius:number", // 31 NodeSpatial
++    "offset:number", // 32 Camera
++    "nearclip:number", // 33 Camera
++    "farclip:number", // 34 Camera
++    "fov:number", // 35 Camera
++    "dynlightcullrange:number", // 36 Camera
++    "msep1:truth", // 37 Model
++    "modelres:string", // 38 Model
++    "msep2:truth", // 39 Model
++    "opacity:number", // 40 Model
++    "addblend:truth", // 41 Model
++    "disablezwrite:truth", // 42 Model
++    "use_hard_alpha_factor:truth", // 43 Model
++    "hard_alpha_factor:number", // 44 Model
++    "active_texture_set:integer", // 45 Model
++    "number_of_textures_sets:integer", // 46 Model
++    "solo_pivot:integer", // 47 Model
++    "place_in_hud:truth", // 48 Model
++    "use_virtual_hud:truth", // 49 Model
++    "msep3:truth", // 50 Model
++    "dynamically_lit:truth", // 51 Model
++    "statically_lit:truth", // 52 Model
++    "backside_transparent:truth", // 53 Model
++    "single_color_mode:truth", // 54 Model
++    "blocks_static_light:truth", // 55 Model
++    "pivot_hide_list:list(integer)", // 56 Model
++    "depth_sorted:truth", // 57 Model
++    "timemultiplier:number", // 58 Scene
++    "rewindtimemultiplier:number", // 59 Scene
++    "initmode:truth", // 60 Scene
++    "windsize:number", // 61 Scene
++    "playmode:integer", // 62 Scene
++    "rewindresumetime:number", // 63 Scene
++    "rewindresumetime_ms:integer", // 64 Scene
++    "left:number", // 65 MockupBox
++    "right:number", // 66 MockupBox
++    "front:number", // 67 MockupBox
++    "back:number", // 68 MockupBox
++    "height:number", // 69 MockupBox
++    "texture:string", // 70 MockupBox
++    "CollisionFlags:integer", // 71 MockupBox
++    "metrictexturemode:truth", // 72 MockupBox
++    "metrictexturemultiplier:number", // 73 MockupBox
++    "freeze:truth", // 74 Character
++    "bonecontrol:truth", // 75 Character
++    "draw_phys_data:truth", // 76 Character
++    "attachment:string", // 77 Character
++    "is_player_character:truth", // 78 Character
++    "physics_on:truth", // 79 Character
++    "phys_world_gravity_vec:vector", // 80 Character
++    "character_sep1:truth", // 81 Character
++    "phys_Pony_damping:number", // 82 Character
++    "phys_Pony_weight:number", // 83 Character
++    "phys_Pony_restlength:number", // 84 Character
++    "phys_Pony_num_iterations:integer", // 85 Character
++    "phys_Pony_z_axislimit_on:truth", // 86 Character
++    "phys_Pony_z_axis_end:number", // 87 Character
++    "character_sep2:truth", // 88 Character
++    "phys_BreastL_damping:number", // 89 Character
++    "phys_BreastL_weight:number", // 90 Character
++    "phys_BreastL_restlength:number", // 91 Character
++    "phys_BreastL_num_iterations:integer", // 92 Character
++    "character_sep3:truth", // 93 Character
++    "phys_BreastR_damping:number", // 94 Character
++    "phys_BreastR_weight:number", // 95 Character
++    "phys_BreastR_restlength:number", // 96 Character
++    "phys_BreastR_num_iterations:integer", // 97 Character
++    "character_sep4:truth", // 98 Character
++    "phys_Belly_damping:number", // 99 Character
++    "phys_Belly_weight:number", // 100 Character
++    "phys_Belly_restlength:number", // 101 Character
++    "phys_Belly_num_iterations:integer", // 102 Character
++    "character_sep5:truth", // 103 Character
++    "phys_TrouserL_damping:number", // 104 Character
++    "phys_TrouserL_weight:number", // 105 Character
++    "phys_TrouserL_restlength:number", // 106 Character
++    "phys_TrouserL_XLimit:number", // 107 Character
++    "phys_TrouserL_num_iterations:integer", // 108 Character
++    "character_sep6:truth", // 109 Character
++    "phys_TrouserR_damping:number", // 110 Character
++    "phys_TrouserR_weight:number", // 111 Character
++    "phys_TrouserR_restlength:number", // 112 Character
++    "phys_TrouserR_XLimit:number", // 113 Character
++    "phys_TrouserR_num_iterations:integer", // 114 Character
++    "character_sep7:truth", // 115 Character
++    "phys_TrouserSideWayTolerance:number", // 116 Character
++    "phys_TrouserWideness:number", // 117 Character
++    "target1:string", // 118 AnimSlot
++    "loopmode1:integer", // 119 AnimSlot
++    "speed:number", // 120 AnimSlot
++    "crossblendspeed:number", // 121 AnimSlot
++    "crossblendframes:number", // 122 AnimSlot
++    "stallfirstframe:truth", // 123 AnimSlot
++    "override_average_x:number", // 124 AnimSlot
++    "override_average_y:number", // 125 AnimSlot
++    "override_average_z:number", // 126 AnimSlot
++    "override_escape_x:number", // 127 AnimSlot
++    "override_escape_y:number", // 128 AnimSlot
++    "override_escape_z:number", // 129 AnimSlot
++    "anim_flags:integer", // 130 AnimSlot
++    "dummy0:truth", // 131 MotionAnimSlot
++    "M_PassiveAnimType:integer", // 132 MotionAnimSlot
++    "M_AimAnimType:integer", // 133 MotionAnimSlot
++    "M_ShootAnimType:integer", // 134 MotionAnimSlot
++    "M_DefaultAnimDict:integer", // 135 MotionAnimSlot
++    "M_ShootAndAimDict:integer", // 136 MotionAnimSlot
++    "M_AimAllowed:truth", // 137 MotionAnimSlot
++    "M_AimHighLow:truth", // 138 MotionAnimSlot
++    "dummy1:truth", // 139 MotionAnimSlot
++    "G_PassiveAnimType:integer", // 140 MotionAnimSlot
++    "G_AimAnimType:integer", // 141 MotionAnimSlot
++    "G_ShootAnimType:integer", // 142 MotionAnimSlot
++    "G_DefaultAnimDict:integer", // 143 MotionAnimSlot
++    "G_ShootAndAimDict:integer", // 144 MotionAnimSlot
++    "G_AimAllowed:truth", // 145 MotionAnimSlot
++    "G_AimHighLow:truth", // 146 MotionAnimSlot
++    "dummy2:truth", // 147 MotionAnimSlot
++    "AL_PassiveAnimType:integer", // 148 MotionAnimSlot
++    "AL_AimAnimType:integer", // 149 MotionAnimSlot
++    "AL_ShootAnimType:integer", // 150 MotionAnimSlot
++    "AL_DefaultAnimDict:integer", // 151 MotionAnimSlot
++    "AL_ShootAndAimDict:integer", // 152 MotionAnimSlot
++    "AL_AimAllowed:truth", // 153 MotionAnimSlot
++    "AL_AimHighLow:truth", // 154 MotionAnimSlot
++    "dummy3:truth", // 155 MotionAnimSlot
++    "D_PassiveAnimType:integer", // 156 MotionAnimSlot
++    "D_AimAnimType:integer", // 157 MotionAnimSlot
++    "D_ShootAnimType:integer", // 158 MotionAnimSlot
++    "D_DefaultAnimDict:integer", // 159 MotionAnimSlot
++    "D_ShootAndAimDict:integer", // 160 MotionAnimSlot
++    "D_AimAllowed:truth", // 161 MotionAnimSlot
++    "D_AimHighLow:truth", // 162 MotionAnimSlot
++    "dummy4:truth", // 163 MotionAnimSlot
++    "HG_PassiveAnimType:integer", // 164 MotionAnimSlot
++    "HG_AimAnimType:integer", // 165 MotionAnimSlot
++    "HG_ShootAnimType:integer", // 166 MotionAnimSlot
++    "HG_DefaultAnimDict:integer", // 167 MotionAnimSlot
++    "HG_ShootAndAimDict:integer", // 168 MotionAnimSlot
++    "HG_AimAllowed:truth", // 169 MotionAnimSlot
++    "HG_AimHighLow:truth", // 170 MotionAnimSlot
++    "dummy5:truth", // 171 MotionAnimSlot
++    "SH_PassiveAnimType:integer", // 172 MotionAnimSlot
++    "SH_AimAnimType:integer", // 173 MotionAnimSlot
++    "SH_ShootAnimType:integer", // 174 MotionAnimSlot
++    "SH_DefaultAnimDict:integer", // 175 MotionAnimSlot
++    "SH_ShootAndAimDict:integer", // 176 MotionAnimSlot
++    "SH_AimAllowed:truth", // 177 MotionAnimSlot
++    "SH_AimHighLow:truth", // 178 MotionAnimSlot
++    "dummy6:truth", // 179 MotionAnimSlot
++    "MG_PassiveAnimType:integer", // 180 MotionAnimSlot
++    "MG_AimAnimType:integer", // 181 MotionAnimSlot
++    "MG_ShootAnimType:integer", // 182 MotionAnimSlot
++    "MG_DefaultAnimDict:integer", // 183 MotionAnimSlot
++    "MG_ShootAndAimDict:integer", // 184 MotionAnimSlot
++    "MG_AimAllowed:truth", // 185 MotionAnimSlot
++    "MG_AimHighLow:truth", // 186 MotionAnimSlot
++    "CurrAnimInfoListIndex:integer", // 187 MotionAnimSlot
++    "CurrAnimListIndex:integer", // 188 MotionAnimSlot
++    "ActionAnimInfoList_PassiveAnimType:integer", // 189 MotionAnimSlot
++    "ActionAnimInfoList_AimAnimType:integer", // 190 MotionAnimSlot
++    "ActionAnimInfoList_ShootAnimType:integer", // 191 MotionAnimSlot
++    "ActionAnimInfoList_DefaultAnimDict:integer", // 192 MotionAnimSlot
++    "ActionAnimInfoList_ShootAndAimDict:integer", // 193 MotionAnimSlot
++    "ActionAnimInfoList_AimAllowed:truth", // 194 MotionAnimSlot
++    "ActionAnimInfoList_AimHighLow:truth", // 195 MotionAnimSlot
++    "ActionAnimList_WeaponClass:string", // 196 MotionAnimSlot
++    "ActionAnimList_Passive:Entity", // 197 MotionAnimSlot
++    "ActionAnimList_AimLow:Entity", // 198 MotionAnimSlot
++    "ActionAnimList_AimHigh:Entity", // 199 MotionAnimSlot
++    "ActionAnimList_ShootLow:Entity", // 200 MotionAnimSlot
++    "ActionAnimList_ShootHigh:Entity", // 201 MotionAnimSlot
++    "playing:truth", // 202 AnimLayer
++    "looping:truth", // 203 AnimLayer
++    "target_anim:integer", // 204 AnimLayer
++    "weight:number", // 205 AnimLayer
++    "crosstarget1:Entity", // 206 AnimLayer
++    "crosstarget2:Entity", // 207 AnimLayer
++    "playpos1:number", // 208 AnimLayer
++    "playpos2:number", // 209 AnimLayer
++    "crossblendfactor:number", // 210 AnimLayer
++    "targetcrossblendfactor:number", // 211 AnimLayer
++    "event:integer", // 212 AnimLayer
++    "blendfinishedevent:integer", // 213 AnimLayer
++    "targetanim:Entity", // 214 AnimLayer
++    "blendinanim:Entity", // 215 AnimLayer
++    "blendoutanim:Entity", // 216 AnimLayer
++    "motionlayer:Entity", // 217 AnimLayer
++    "overridetarget1:truth", // 218 AnimLayer
++    "overridetarget2:truth", // 219 AnimLayer
++    "overridegamepivotpos1:vector", // 220 AnimLayer
++    "overridegamepivotpos2:vector", // 221 AnimLayer
++    "getclearoverridetarget1onblendfinished:truth", // 222 AnimLayer
++    "getclearoverridetarget2onblendfinished:truth", // 223 AnimLayer
++    "speedmultiplier:number", // 224 AnimLayer
++    "cutscene:string", // 225 CutscenePlayer
++    "looped:truth", // 226 CutscenePlayer
++    "timepos:number", // 227 CutscenePlayer
++    "framepos:integer", // 228 CutscenePlayer
++    "cam_nearclip:number", // 229 CutscenePlayer
++    "cam_dynlights_cullrange:number", // 230 CutscenePlayer
++    "override_current_camera:truth", // 231 CutscenePlayer
++    "active_camera_anim:string", // 232 CutscenePlayer
++    "before_start_event:string", // 233 CutscenePlayer
++    "after_stop_event:string", // 234 CutscenePlayer
++    "default_inherit:truth", // 235 CutscenePlayer
++    "worldstartpos:vector", // 236 MotionLayer
++    "worldstartorient:quaternion", // 237 MotionLayer
++    "worldendpos:vector", // 238 MotionLayer
++    "worldendorient:quaternion", // 239 MotionLayer
++    "updateabsolute:truth", // 240 MotionLayer
++    "width:number", // 241 CollisionBox
++    "length:number", // 242 CollisionBox
++    "radius:number", // 243 CollisionSphere
++    "extrusion:number", // 244 CollisionSphere
++    "movectrl:Entity", // 245 Navigator
++    "active:truth", // 246 Navigator
++    "maxlookahead:number", // 247 Navigator
++    "movectrlcommand:integer", // 248 Navigator
++    "obstaclecheckinterval:number", // 249 Navigator
++    "TargetPoint:vector", // 250 Navigator
++    "NextTargetPoint:vector", // 251 Navigator
++    "Path2:list(vector)", // 252 Navigator
++    "PathPoint:integer", // 253 Navigator
++    "PathFraction:number", // 254 Navigator
++    "PathFinishedEvent:integer", // 255 Navigator
++    "NextObstacleCheckTime:integer", // 256 Navigator
++    "ObstacleFound:truth", // 257 Navigator
++    "ObstacleNormal:vector", // 258 Navigator
++    "ObstacleDist:number", // 259 Navigator
++    "connections:list(Entity)", // 260 SignPost
++    "framerate:number", // 261 Track
++    "pingpong:truth", // 262 Track
++    "reverse:truth", // 263 Track
++    "connectends:truth", // 264 Track
++    "spline:truth", // 265 Track
++    "customspeed:truth", // 266 Track
++    "showexample:truth", // 267 Track
++    "key:integer", // 268 Control
++    "keystr:string", // 269 Control
++    "angle:number", // 270 CollisionProbe
++    "dynamicmask:integer", // 271 CollisionProbe
++    "usermask:integer", // 272 CollisionProbe
++    "nodes:list(Entity)", // 273 CollisionProbe
++    "touchingnodes:list(Entity)", // 274 CollisionProbe
++    "ClosestNode:Entity", // 275 CollisionProbe
++    "ClosestCollisionVolume:integer", // 276 CollisionProbe
++    "RealNode:Entity", // 277 CollisionProbe
++    "ClosestNormal:vector", // 278 CollisionProbe
++    "ResolvedPos:vector", // 279 CollisionProbe
++    "ContactPos:vector", // 280 CollisionProbe
++    "MinDistance:number", // 281 CollisionProbe
++    "SurfaceID:integer", // 282 CollisionProbe
++    "MaterialID:integer", // 283 CollisionProbe
++    "HintNode:Entity", // 284 CollisionProbe
++    "HintCollisionVolume:integer", // 285 CollisionProbe
++    "OptimisticMode:truth", // 286 CollisionProbe
++    "coll_mass:number", // 287 RigidBody
++    "Elasticity:number", // 288 RigidBody
++    "Grounded:truth", // 289 RigidBody
++    "angularmomentum:vector", // 290 RigidBody
++    "coll_linear_speed:vector", // 291 RigidBody
++    "coll_angular_speed:vector", // 292 RigidBody
++    "Orientation_t:quaternion", // 293 RigidBody
++    "Position_t:vector", // 294 RigidBody
++    "current_velocity:vector", // 295 OverdoseVehicle
++    "spring_k:number", // 296 OverdoseVehicle
++    "spring_damping:number", // 297 OverdoseVehicle
++    "stiffness:number", // 298 OverdoseVehicle
++    "realmainbody_default_y:number", // 299 OverdoseVehicle
++    "LF_spring:number", // 300 OverdoseVehicle
++    "RF_spring:number", // 301 OverdoseVehicle
++    "RR_spring:number", // 302 OverdoseVehicle
++    "LR_spring:number", // 303 OverdoseVehicle
++    "LeftRearWheelMaterial:integer", // 304 OverdoseVehicle
++    "RightRearWheelMaterial:integer", // 305 OverdoseVehicle
++    "front_point_velocity:vector", // 306 OverdoseVehicle
++    "rear_point_velocity:vector", // 307 OverdoseVehicle
++    "bike:truth", // 308 OverdoseVehicle
++    "RealWheel_LF:Entity", // 309 OverdoseVehicle
++    "RealWheel_RF:Entity", // 310 OverdoseVehicle
++    "RealWheel_RR:Entity", // 311 OverdoseVehicle
++    "RealWheel_LR:Entity", // 312 OverdoseVehicle
++    "realmainbody:Entity", // 313 OverdoseVehicle
++    "damagectrl:Entity", // 314 OverdoseVehicle
++    "car_contact_list:list(truth)", // 315 OverdoseVehicle
++    "CV_List:list(integer)", // 316 OverdoseVehicle
++    "dist_List:list(number)", // 317 OverdoseVehicle
++    "normal_List:list(vector)", // 318 OverdoseVehicle
++    "LastNormal_list:list(vector)", // 319 OverdoseVehicle
++    "Hintnode_list:list(Entity)", // 320 OverdoseVehicle
++    "Groundprobe:Entity", // 321 OverdoseVehicle
++    "wheel_radius:number", // 322 OverdoseVehicle
++    "tilt:number", // 323 OverdoseVehicle
++    "is_out_of_bounds:truth", // 324 OverdoseVehicle
++    "driveable_ground:truth", // 325 OverdoseVehicle
++    "front_point_t:vector", // 326 OverdoseVehicle
++    "rear_point_t:vector", // 327 OverdoseVehicle
++    "roll_angle_t:number", // 328 OverdoseVehicle
++    "tilt_angle_speed:number", // 329 OverdoseVehicle
++    "axle_height:number", // 330 OverdoseVehicle
++    "cpppropertiesinited:truth", // 331 OverdoseVehicle
++    "scale:vector", // 332 StretchModel
++    "fog_type:integer", // 333 Fog
++    "start:number", // 334 Fog
++    "end:number", // 335 Fog
++    "density:number", // 336 Fog
++    "color_rgb:vector", // 337 Fog
++    "WindSpeed:number", // 338 Wind
++    "WindFlux:number", // 339 Wind
++    "WindFrenzy:number", // 340 Wind
++    "FrenzyAngle:number", // 341 Wind
++    "VariationSpeed:number", // 342 Wind
++    "WindInfluence:number", // 343 Cloth
++    "Damping:number", // 344 Cloth
++    "Iterations:integer", // 345 Cloth
++    "BoundingRadius:number", // 346 Cloth
++    "AllwaysUpdate:truth", // 347 Cloth
++    "MotionBlur:number", // 348 GFXEffect
++    "Brightness:number", // 349 GFXEffect
++    "Saturation:number", // 350 GFXEffect
++    "LightBleeding:number", // 351 GFXEffect
++    "VignetteIntensity:number", // 352 GFXEffect
++    "VignetteColor:vector", // 353 GFXEffect
++    "VignetteShape:number", // 354 GFXEffect
++    "VignetteSize:number", // 355 GFXEffect
++    "VignetteTexture:string", // 356 GFXEffect
++    "NoiseIntensity:number", // 357 GFXEffect
++    "NoiseBlendMode:integer", // 358 GFXEffect
++    "NoiseTexture:string", // 359 GFXEffect
++    "Shadowradius:number", // 360 Shadow
++    "ShadowradiusX:number", // 361 Shadow
++    "ShadowradiusY:number", // 362 Shadow
++    "Bonename:string", // 363 Shadow
++    "Complexity:integer", // 364 Shadow
++    "AlignRotation:truth", // 365 Shadow
++    "BlendMode:integer", // 366 LensFlare
++    "Size:number", // 367 LensFlare
++    "FadeCameraAngle1:number", // 368 LensFlare
++    "FadeCameraAngle2:number", // 369 LensFlare
++    "FadeCamBlindDiming:number", // 370 LensFlare
++    "FadeFlareAngle:number", // 371 LensFlare
++    "InverseFlareAngle:truth", // 372 LensFlare
++    "SizeReduction:number", // 373 LensFlareManager
++    "FadeDistance:number", // 374 LensFlareManager
++    "EmitterSize:number", // 375 LensFlareManager
++    "OcclusionFactor:number", // 376 LensFlareManager
++    "LineCheckLength:number", // 377 LensFlareManager
++    "BufferSize:integer", // 378 DecalManager
++    "PerFrameFillSize:integer", // 379 DecalManager
++    "Category:integer", // 380 SurroundGeometry
++    "FarDistance:number", // 381 SurroundGeometry
++    "CloseDistance:number", // 382 SurroundGeometry
++    "MaxCount:integer", // 383 SurroundGeometry
++    "Variation:number", // 384 SurroundGeometry
++    "Model1:string", // 385 SurroundGeometry
++    "Properbility1:number", // 386 SurroundGeometry
++    "Model2:string", // 387 SurroundGeometry
++    "Properbility2:number", // 388 SurroundGeometry
++    "Model3:string", // 389 SurroundGeometry
++    "Properbility3:number", // 390 SurroundGeometry
++    "Model4:string", // 391 SurroundGeometry
++    "Properbility4:number", // 392 SurroundGeometry
++    "RandomSeed:number", // 393 SurroundGeometry
++    "ObjectDensity:number", // 394 DynamicSurroundGeometry
++    "SpawnRate:number", // 395 DynamicSurroundGeometry
++    "Texture1:string", // 396 DynamicSurroundGeometry
++    "Texture2:string", // 397 DynamicSurroundGeometry
++    "Texture3:string", // 398 DynamicSurroundGeometry
++    "Texture4:string", // 399 DynamicSurroundGeometry
++    "InitialHeight:number", // 400 DynamicSurroundGeometry
++    "Mass:number", // 401 DynamicSurroundGeometry
++    "MassSize:number", // 402 DynamicSurroundGeometry
++    "WindFactor:number", // 403 DynamicSurroundGeometry
++    "WindLift:number", // 404 DynamicSurroundGeometry
++    "WindLiftHeight:number", // 405 DynamicSurroundGeometry
++    "AirResistanceY:number", // 406 DynamicSurroundGeometry
++    "AirResistanceXZ:number", // 407 DynamicSurroundGeometry
++    "RotResistanceY:number", // 408 DynamicSurroundGeometry
++    "RotResistanceXZ:number", // 409 DynamicSurroundGeometry
++    "ForceOffset:number", // 410 DynamicSurroundGeometry
++    "ForceRotate:number", // 411 DynamicSurroundGeometry
++    "dynamic_emission:truth", // 412 Light
++    "static_emission:truth", // 413 Light
++    "light_type:integer", // 414 Light
++    "light_color_rgb:vector", // 415 Light
++    "static_color_rgb:vector", // 416 Light
++    "range:number", // 417 Light
++    "is_negative_light:truth", // 418 Light
++    "sprite_size:vector", // 419 Sprite
++    "is_3d:truth", // 420 Sprite
++    "is_screen_relative:truth", // 421 Sprite
++    "cullmode:integer", // 422 Sprite
++    "prioritylayer:integer", // 423 Sprite
++    "infinite_distance:truth", // 424 Sprite
++    "constant_size_mode:integer", // 425 Sprite
++    "const_size_near:number", // 426 Sprite
++    "const_size_far:number", // 427 Sprite
++    "const_size_far_shrink:number", // 428 Sprite
++    "AxisAlign3d:integer", // 429 Sprite
++    "v1u:number", // 430 Sprite
++    "v1v:number", // 431 Sprite
++    "v2u:number", // 432 Sprite
++    "v2v:number", // 433 Sprite
++    "v3u:number", // 434 Sprite
++    "v3v:number", // 435 Sprite
++    "v4u:number", // 436 Sprite
++    "v4v:number", // 437 Sprite
++    "color_rgb1:vector", // 438 Sprite
++    "color_a1:number", // 439 Sprite
++    "color_rgb2:vector", // 440 Sprite
++    "color_a2:number", // 441 Sprite
++    "color_rgb3:vector", // 442 Sprite
++    "color_a3:number", // 443 Sprite
++    "color_rgb4:vector", // 444 Sprite
++    "color_a4:number", // 445 Sprite
++    "enable_mouse_input:truth", // 446 Sprite
++    "textres_mode:truth", // 447 TextBox
++    "font:string", // 448 TextBox
++    "text:string", // 449 TextBox
++    "textslot_by_name:string", // 450 TextBox
++    "use_slot_index:truth", // 451 TextBox
++    "view_all_slot_indices:truth", // 452 TextBox
++    "textslot_index:integer", // 453 TextBox
++    "text_color:vector", // 454 TextBox
++    "text_color2:vector", // 455 TextBox
++    "use_glyph_ignore_color:truth", // 456 TextBox
++    "scale_if_widescreen:truth", // 457 TextBox
++    "text_scale:vector", // 458 TextBox
++    "horizontal_spacing:number", // 459 TextBox
++    "vertical_spacing:number", // 460 TextBox
++    "asciioffset:integer", // 461 TextBox
++    "horizontal_alignment:integer", // 462 TextBox
++    "vertical_alignment:integer", // 463 TextBox
++    "actualboxsize:vector", // 464 TextBox
++    "stringwidth:integer", // 465 TextBox
++    "vertical_scroll:number", // 466 TextBox
++    "vertical_clip:truth", // 467 TextBox
++    "textres:string", // 468 TextSlot
++    "current_index:integer", // 469 TextSlot
++    "text_string_identifier:string", // 470 TextSlot
++    "number_of_text_indices:integer", // 471 TextSlot
++    "current_text_content:string", // 472 TextSlot
++    "damage_type:integer", // 473 Bullet
++    "impulse_multiplier:number", // 474 Bullet
++    "sound:string", // 475 SoundSlot
++    "minrange:number", // 476 SoundSlot
++    "maxrange:number", // 477 SoundSlot
++    "rolloff:number", // 478 SoundSlot
++    "doppler_effect_on:truth", // 479 SoundSlot
++    "doppler_factor:number", // 480 SoundSlot
++    "cut_at_maxrange:truth", // 481 SoundSlot
++    "volume:number", // 482 SoundSlot
++    "lfe_level:number", // 483 SoundSlot
++    "center_channel_only:truth", // 484 SoundSlot
++    "back_channels:truth", // 485 SoundSlot
++    "pitch:number", // 486 SoundSlot
++    "hard_pause:truth", // 487 SoundSlot
++    "follow_camera:truth", // 488 SoundSlot
++    "randompitch_mode:truth", // 489 SoundSlot
++    "randompitch_length:number", // 490 SoundSlot
++    "randomvolume_mode:truth", // 491 SoundSlot
++    "randomvolume_length:number", // 492 SoundSlot
++    "static_mode:truth", // 493 SoundSlot
++    "streaming_sound:string", // 494 SoundSlot
++    "enable3d:truth", // 495 SoundSlot
++    "priority:integer", // 496 SoundSlot
++    "solomode:truth", // 497 SoundSlot
++    "isplaying:truth", // 498 SoundSlot
++    "streaming_sound_fullpath_direct:string", // 499 SoundSlot
++    "group:integer", // 500 SoundSlot
++    "global_time_pitchfactor:number", // 501 SoundSlot
++    "stopmessage:integer", // 502 SoundEmitter
++    "lfe_channel:truth", // 503 SoundEmitter
++    "no_update_pos:truth", // 504 SoundEmitter
++    "send_message_to_parent:truth", // 505 SoundEmitter
++    "follow_cam_offset:vector", // 506 SoundEmitter
++    "end_block_delay_time:number", // 507 SoundEmitter
++    "current_soundslot:Entity", // 508 SoundEmitter
++    "next_play_as_2d:truth", // 509 SoundEmitter
++    "is_curr_soundslot_streamed_and_alloc:truth", // 510 SoundEmitter
++    "lsep1:truth", // 511 StaticLighting
++    "lightingfile:string", // 512 StaticLighting
++    "target_block_id:integer", // 513 StaticLighting
++    "lighting_method:integer", // 514 StaticLighting
++    "lsep2:truth", // 515 StaticLighting
++    "num_photons:integer", // 516 StaticLighting
++    "chance_of_reflection:number", // 517 StaticLighting
++    "gamma_correction:number", // 518 StaticLighting
++    "singlecolormultiplier:number", // 519 StaticLighting
++    "lsep3:truth", // 520 StaticLighting
++    "max_sample_radius:number", // 521 StaticLighting
++    "samples_per_vert:integer", // 522 StaticLighting
++    "min_sample_photons:integer", // 523 StaticLighting
++    "max_lod_sample_radius:number", // 524 StaticLighting
++    "lsep4:truth", // 525 StaticLighting
++    "cutoff_area:number", // 526 StaticLighting
++    "lsep5:truth", // 527 StaticLighting
++    "movie:string", // 528 MoviePlayer
++    "scaleX:number", // 529 MoviePlayer
++    "scaleY:number", // 530 MoviePlayer
++    "displacementX:integer", // 531 MoviePlayer
++    "displacementY:integer", // 532 MoviePlayer
++    "EmitterFadeThreshold:number", // 533 ParticleSystem
++    "EmitterRadius:number", // 534 ParticleSystem
++    "UseRealTime:truth", // 535 ParticleSystem
++    "sep6:truth", // 536 ParticleSystem
++    "MaxParticles:integer", // 537 ParticleSystem
++    "EmitterLifeTime:number", // 538 ParticleSystem
++    "EmitterDelay:number", // 539 ParticleSystem
++    "LinkNext:truth", // 540 ParticleSystem
++    "InitialTrigger:truth", // 541 ParticleSystem
++    "sep1:truth", // 542 ParticleSystem
++    "OpacityVariation:number", // 543 ParticleSystem
++    "ColorVector:vector", // 544 ParticleSystem
++    "sep2:truth", // 545 ParticleSystem
++    "LifeTime:number", // 546 ParticleSystem
++    "LifeTimeVariation:number", // 547 ParticleSystem
++    "ExplicitBirthOnly:truth", // 548 ParticleSystem
++    "BirthRate:number", // 549 ParticleSystem
++    "BirthRateVariation:number", // 550 ParticleSystem
++    "BirthDistance:number", // 551 ParticleSystem
++    "BirthDistFade:number", // 552 ParticleSystem
++    "FadeInTime:number", // 553 ParticleSystem
++    "FadeOutTime:number", // 554 ParticleSystem
++    "sep5:truth", // 555 ParticleSystem
++    "SizeVariation:number", // 556 ParticleSystem
++    "GrowthFactor:number", // 557 ParticleSystem
++    "GrowthFade:truth", // 558 ParticleSystem
++    "sep4:truth", // 559 ParticleSystem
++    "RandomOffsetX:number", // 560 ParticleSystem
++    "RandomOffsetY:number", // 561 ParticleSystem
++    "RandomOffsetZ:number", // 562 ParticleSystem
++    "DirVariation:number", // 563 ParticleSystem
++    "DirScaleX:number", // 564 ParticleSystem
++    "DirScaleY:number", // 565 ParticleSystem
++    "DirScaleZ:number", // 566 ParticleSystem
++    "DirScaleZRing:truth", // 567 ParticleSystem
++    "SpeedVariation:number", // 568 ParticleSystem
++    "InheritEmitterSpeed:number", // 569 ParticleSystem
++    "RotationX:number", // 570 ParticleSystem
++    "RotationY:number", // 571 ParticleSystem
++    "RotationZ:number", // 572 ParticleSystem
++    "RotationVariation:number", // 573 ParticleSystem
++    "Has2DEmitter:truth", // 574 ParticleSystem
++    "AxisAlign:integer", // 575 ParticleSystem
++    "TumbleSpeed:number", // 576 ParticleSystem
++    "TumbleAmp:number", // 577 ParticleSystem
++    "Turbulence:number", // 578 ParticleSystem
++    "sep3:truth", // 579 ParticleSystem
++    "ParticleGravity:number", // 580 ParticleSystem
++    "GlobalWindFactor:number", // 581 ParticleSystem
++    "Friction:number", // 582 ParticleSystem
++    "KeyTime:number", // 583 GEKeyFrame
++    "KeyTranslationX:number", // 584 GEKeyFrame
++    "KeyTranslationY:number", // 585 GEKeyFrame
++    "KeyTranslationZ:number", // 586 GEKeyFrame
++    "KeyScaleX:number", // 587 GEKeyFrame
++    "KeyScaleY:number", // 588 GEKeyFrame
++    "KeyScaleZ:number", // 589 GEKeyFrame
++    "KeyRotationX:number", // 590 GEKeyFrame
++    "KeyRotationY:number", // 591 GEKeyFrame
++    "KeyRotationZ:number", // 592 GEKeyFrame
++    "KeyOpacity:number", // 593 GEKeyFrame
++    "KeyTextureScroll:number", // 594 GEKeyFrame
++    "EffectFadeThreshold:number", // 595 GeometryEffect
++    "EffectRadius:number", // 596 GeometryEffect
++    "gesep0:truth", // 597 GeometryEffect
++    "EffectLifeTime:number", // 598 GeometryEffect
++    "TriggerAtStart:truth", // 599 GeometryEffect
++    "is_target_bracket:truth", // 600 GeometryEffect
++    "psep1:truth", // 601 ProfilerInput
++    "profiletype:integer", // 602 ProfilerInput
++    "currentpage:integer", // 603 ProfilerInput
++    "linesperpage:integer", // 604 ProfilerInput
++    "sortbycolumn:integer", // 605 ProfilerInput
++    "sortascending:truth", // 606 ProfilerInput
++    "psep6:truth", // 607 ProfilerInput
++    "enableoutput:truth", // 608 ProfilerInput
++    "profopacity:number", // 609 ProfilerInput
++    "psep2:truth", // 610 ProfilerInput
++    "codeprofilemode:integer", // 611 ProfilerInput
++    "psep3:truth", // 612 ProfilerInput
++    "traverseprofilemode:integer", // 613 ProfilerInput
++    "psep4:truth", // 614 ProfilerInput
++    "scriptprofilemode:integer", // 615 ProfilerInput
++    "profilescript:string", // 616 ProfilerInput
++    "psep5:truth", // 617 ProfilerInput
++    "command:string", // 618 ProfilerInput
++    "gametime_ms:integer", // 619 BuiltinType
++    "realtime_ms:integer", // 620 BuiltinType
++    "gametime:number", // 621 BuiltinType
++    "realtime:number", // 622 BuiltinType
++    "timepassed:number", // 623 BuiltinType
++    "gametimepassed:number", // 624 BuiltinType
++    "realtimepassed:number", // 625 BuiltinType
++    "pi:number", // 626 BuiltinType
++    "in_vector:vector", // 627 BuiltinType
++    "out_vector:vector", // 628 BuiltinType
++    "right_vector:vector", // 629 BuiltinType
++    "left_vector:vector", // 630 BuiltinType
++    "up_vector:vector", // 631 BuiltinType
++    "down_vector:vector", // 632 BuiltinType
++    "zero_vector:vector", // 633 BuiltinType
++    "WarnDelayedException:truth", // 634 BuiltinType
++    "selected_soundrenderer:integer", // 635 BuiltinType
++    "usemodelbound:truth", // 636 PlaceHolder
++    "createcollisionnode:truth", // 637 PlaceHolder
++    "collisionpivot:integer", // 638 PlaceHolder
++    "ResourceType:integer", // 639 CharacterPlaceHolder
++    "Status:integer", // 640 CharacterPlaceHolder
++    "PopSensitiveType:integer", // 641 CharacterPlaceHolder
++    "Locked:truth", // 642 CharacterPlaceHolder
++    "IsVIP:truth", // 643 CharacterPlaceHolder
++    "VIPTimer:number", // 644 CharacterPlaceHolder
++    "Model:integer", // 645 CharacterPlaceHolder
++    "Real_Active_Texture_Set:integer", // 646 CharacterPlaceHolder
++    "StoredDamage:number", // 647 CharacterPlaceHolder
++    "OrgHealth:number", // 648 CharacterPlaceHolder
++    "CallBackNode:integer", // 649 CharacterPlaceHolder
++    "PhysicModel:integer", // 650 CharacterPlaceHolder
++    "ForceDynamicNodeName:string", // 651 CharacterPlaceHolder
++    "MissionObjectiveKill:truth", // 652 CharacterPlaceHolder
++    "Use_AISubType_Data:truth", // 653 CharacterPlaceHolder
++    "AISubType:integer", // 654 CharacterPlaceHolder
++    "Morale:integer", // 655 CharacterPlaceHolder
++    "Wait_until_Aggressive:number", // 656 CharacterPlaceHolder
++    "DesiredRange:integer", // 657 CharacterPlaceHolder
++    "CustomDesiredRange:number", // 658 CharacterPlaceHolder
++    "DontHunt:truth", // 659 CharacterPlaceHolder
++    "When_Shot:integer", // 660 CharacterPlaceHolder
++    "IgnoreActionBreaks:truth", // 661 CharacterPlaceHolder
++    "IgnoreWeaponDrop:truth", // 662 CharacterPlaceHolder
++    "IgnoreMagnet:truth", // 663 CharacterPlaceHolder
++    "Ignore_Hit_Anim:integer", // 664 CharacterPlaceHolder
++    "Goto_Movement:integer", // 665 CharacterPlaceHolder
++    "Always_Complete_Goto:truth", // 666 CharacterPlaceHolder
++    "Ignore_5M_rule:truth", // 667 CharacterPlaceHolder
++    "BackUpWeapon:integer", // 668 CharacterPlaceHolder
++    "Is_ConeHead:truth", // 669 CharacterPlaceHolder
++    "Is_Buddy:truth", // 670 CharacterPlaceHolder
++    "GotopointDamage_mod:number", // 671 CharacterPlaceHolder
++    "Health_modify:integer", // 672 CharacterPlaceHolder
++    "Damage_modify:integer", // 673 CharacterPlaceHolder
++    "HeadShot_Damage:integer", // 674 CharacterPlaceHolder
++    "Health_mod:number", // 675 CharacterPlaceHolder
++    "Damage_mod:number", // 676 CharacterPlaceHolder
++    "Marco_sqr_dist:number", // 677 CharacterPlaceHolder
++    "PointValue_mod:integer", // 678 CharacterPlaceHolder
++    "InflictorValue_mod:integer", // 679 CharacterPlaceHolder
++    "FactionID:integer", // 680 CharacterPlaceHolder
++    "UsingModifiedFaction:truth", // 681 CharacterPlaceHolder
++    "UsingSecretFaction:truth", // 682 CharacterPlaceHolder
++    "SecretFaction:integer", // 683 CharacterPlaceHolder
++    "PedestrianGroup:integer", // 684 CharacterPlaceHolder
++    "LockedType:truth", // 685 CharacterPlaceHolder
++    "FallbackModel:integer", // 686 CharacterPlaceHolder
++    "CurrentModel:integer", // 687 CharacterPlaceHolder
++    "PreviousModel:integer", // 688 CharacterPlaceHolder
++    "StoreTrig:truth", // 689 CharacterPlaceHolder
++    "StoreAlarm:truth", // 690 CharacterPlaceHolder
++    "StorePriority:truth", // 691 CharacterPlaceHolder
++    "StoreTrigType:integer", // 692 CharacterPlaceHolder
++    "passenger_seat:integer", // 693 CharacterPlaceHolder
++    "was_passenger:truth", // 694 CharacterPlaceHolder
++    "ObjectSubType:integer", // 695 HavocPlaceHolder
++    "Default_particle_effect:integer", // 696 HavocPlaceHolder
++    "Replace_pivot_ID:integer", // 697 HavocPlaceHolder
++    "com_ID:integer", // 698 HavocPlaceHolder
++    "Broken:truth", // 699 HavocPlaceHolder
++    "GoodieSubType:integer", // 700 GoodiePlaceHolder
++    "Respawnable:truth", // 701 GoodiePlaceHolder
++    "RespawnTime:number", // 702 GoodiePlaceHolder
++    "WeaponSubType:integer", // 703 WeaponPlaceHolder
++    "MeleeWeaponSubType:integer", // 704 WeaponPlaceHolder
++    "BulletDrop:integer", // 705 WeaponPlaceHolder
++    "gamename:string", // 706 MemoryCards
++    "ps2sleslicense:string", // 707 MemoryCards
++    "ps2sluslicense:string", // 708 MemoryCards
++    "savefilesize:integer", // 709 MemoryCards
++    "imagefile:string", // 710 LoadScreenNode
++};
++
++void RegisterCanonicalBuiltinProperties()
++{
++    const size_t count = sizeof(kCanonicalBuiltinProperties) / sizeof(kCanonicalBuiltinProperties[0]);
++    for (size_t i = 0; i < count; ++i)
++        GetProperty(kCanonicalBuiltinProperties[i], true);
++}
++
+ int GetPropertyIdByName(const char* const propertyname)
+ {
+     char propname[256] = {};
+-    strncpy_s(propname, sizeof(propname), propertyname, strchr(propertyname, ':') - propertyname);
++    const char* const colon = strchr(propertyname, ':');
++    const size_t namelen = colon ? (size_t)(colon - propertyname) : strlen(propertyname);
++    strncpy_s(propname, sizeof(propname), propertyname, namelen);
++    // NOTE: GlobalPropertiesMap is keyed by lower-case names (see GetProperty),
++    // so the lookup key must be lower-cased too. Without this, registrations
++    // with upper-case characters (e.g. "CV_List") bypass the global de-dup.
++    String::ToLowerCase(propname);
+ 
+     const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
+     if (it == GlobalPropertiesMap.cend())
+@@ -740,7 +1483,7 @@ void LoadScripts()
+ 
+     if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
+ #ifdef INCLUDE_FIXES
+-        LogDump::LogA("%s built-in properties initialized.\n", GlobalCommandsList.size());
++        LogDump::LogA("%zu built-in properties initialized.\n", GlobalCommandsList.size());
+ #else
+         GlobalCommandsList.size(); // NOTE: why?
+ #endif
+@@ -760,7 +1503,7 @@ void LoadScripts()
+ 
+     if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
+ #ifdef INCLUDE_FIXES
+-        LogDump::LogA("%s more properties loaded.\n", GlobalCommandsList.size());
++        LogDump::LogA("%zu more properties loaded.\n", GlobalCommandsList.size());
+ #else
+         GlobalCommandsList.size(); // NOTE: why?
+ #endif
 diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
-index bc9fc0a..f6a3da9 100644
+index bc9fc0a..c974dc7 100644
 --- a/TOD1/ScriptDatabase.h
 +++ b/TOD1/ScriptDatabase.h
 @@ -20,7 +20,7 @@
@@ -2627,11 +3768,19 @@ index bc9fc0a..f6a3da9 100644
  class ScriptThread;
  
  //  NOTE: this is here, because both ScriptThread nad Entity classes are dependant on this header.
+@@ -230,6 +231,7 @@ extern int GetPropertyIdByName(const char* const propertyname); // @8732C0
+ extern int GetCommandByName_Impl(const char* const commandname); // @872360
+ extern int GetCommandByName(const char* const commandname); // @872410
+ extern short GetProperty(const char* const propertyname, bool existingProperty); // @8736B0
++extern void RegisterCanonicalBuiltinProperties();
+ extern int32_t GetCommand(const char* const commandname, bool existingCommand); // @872590
+ 
+ extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..f5528b0 100644
+index 3deffde..e46e8a8 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
-@@ -334,7 +334,7 @@ void ScriptThread::ResetCallStack()
+@@ -334,17 +334,17 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -2640,6 +3789,18 @@ index 3deffde..f5528b0 100644
              defrag->Deallocate(chunkind + (chunkind >> 31));
  
              ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData = nullptr;
+         } while (LatestScriptDataCacheIndex);
+     }
+ 
+-    do
++    while (CallStackIndex)
+     {
+         delete CallStack[CallStackIndex--];
+-    } while (CallStackIndex);
++    }
+ }
+ 
+ const int ScriptThread::GetSceneTime() const
 diff --git a/TOD1/SequentialSubAllocator.cpp b/TOD1/SequentialSubAllocator.cpp
 index da34c8c..62ff4a5 100644
 --- a/TOD1/SequentialSubAllocator.cpp
@@ -3152,6 +4313,58 @@ index 07e649c..d50dc3d 100644
 -ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
+diff --git a/TOD1/StringType.cpp b/TOD1/StringType.cpp
+index 47c0f04..77a2318 100644
+--- a/TOD1/StringType.cpp
++++ b/TOD1/StringType.cpp
+@@ -31,7 +31,34 @@ void* StringType::ReturnNew(void* a1) const
+ 
+ void StringType::Delete(char* a1)
+ {
+-    delete (char*)*a1;
++    if (a1)
++    {
++        delete[] *reinterpret_cast<char**>(a1);
++        *reinterpret_cast<char**>(a1) = nullptr;
++    }
++}
++
++int StringType::CopyAndAllocate(const char* const from, char* to)
++{
++    if (!from || !to)
++        return 0;
++
++    const uint32_t* words = reinterpret_cast<const uint32_t*>(from);
++    const uint32_t wordCount = words[0];
++    if (wordCount == 0)
++    {
++        *reinterpret_cast<char**>(to) = nullptr;
++        return 1;
++    }
++
++    const char* str = reinterpret_cast<const char*>(words + 1);
++    const size_t maxBytes = static_cast<size_t>(wordCount) * 4;
++    const size_t len = strnlen(str, maxBytes);
++    char* copy = new char[len + 1];
++    memcpy(copy, str, len);
++    copy[len] = '\0';
++    *reinterpret_cast<char**>(to) = copy;
++    return static_cast<int>(1 + wordCount);
+ }
+ 
+ void StringType::Clone(int* a1, int* a2)
+diff --git a/TOD1/StringType.h b/TOD1/StringType.h
+index 6d53551..3dfbb10 100644
+--- a/TOD1/StringType.h
++++ b/TOD1/StringType.h
+@@ -11,6 +11,7 @@ public:
+     virtual void* ReturnNew(void*) const; // @87AA10
+     virtual void Delete(char*); // @87AA20
+     virtual void Clone(int*, int*); // @5145F0
++    virtual int  CopyAndAllocate(const char* const from, char* to) override;
+ 
+     void* operator new (size_t size)
+     {
 diff --git a/TOD1/StringsPool.cpp b/TOD1/StringsPool.cpp
 index 5cf92f0..40e57ec 100644
 --- a/TOD1/StringsPool.cpp

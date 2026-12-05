@@ -7,11 +7,11 @@ Legend: 🟩 done · 🟦 in progress · ⬛ not started (each row is 20 cells)
 | REA analysis / source↔binary map | 3,881 / 3,881 annotations classified | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 | Build scaffold + CI | CMake, Ninja, shims, patch set, workflow active | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 | Platform-neutral sources compiled | 117 / 118 candidates | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
-| Native platform layer | SDL2 window/events, POSIX file I/O and linked engine initializer; startup validation in progress | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦⬛⬛⬛ |
+| Native platform layer | SDL2 window/events, POSIX file I/O and linked engine initializer; startup completes and the intro scene loads | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦⬛⬛ |
 | OpenGL renderer | OGL state/clear/present and a subset of framebuffer commands; scene rendering pending | 🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Audio / input | SDL2 audio, PCM + FFmpeg streaming voices, keyboard/mouse/gamepad | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Standalone intro cutscene plays from .naz with soundtrack; engine MoviePlayer pending | 🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Asset loader | Shared and localized intro .main blocks parse; scene startup reaches render but has no active camera | 🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Asset loader | Built-in property ids match the reference (711) and the intro .main fragment parses end-to-end; scene load/apply completes | 🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Game logic / TODOs | ~784 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 

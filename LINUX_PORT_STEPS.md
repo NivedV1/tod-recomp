@@ -21,7 +21,7 @@ Last updated 2026-12-04.
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
 | Current build | 184 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
-| Game-facing asset loading and engine initialization | `tod_native --engine` reaches the intro scene's resource loader. `--check-asset` verifies archive reads through native `FileBuffer`. Resource instantiation blocks the first engine frame |
+| Game-facing asset loading and engine initialization | `tod_native --engine` completes initialization and loads/applies the `OverdoseIntro` scene. `--check-asset` verifies archive reads through native `FileBuffer`; the engine's Bink `MoviePlayer` still needs the native video adapter |
 
 ## Ground rules
 
@@ -240,9 +240,20 @@ no Windows audio/input DLLs.
       commit extracted data.
 - [x] Parse the shared and localized intro `.main` blocks from the mounted
       archive. The local run processed all 15 shared and 9 localized records.
-- [ ] Validate asset semantics against the reference. Property and command
-      checksum mismatches remain; after block loading, the scene reaches render
-      with no active camera. The fingerprint path remains untested.
+- [x] Match the built-in property id table to the reference binary: 711
+      built-in properties (ids 0–710) are pre-registered before the per-type
+      `X::Register()` calls, which then only attach getters/setters. After the
+      `Database.bin` load the list reaches 5994, matching
+      `SCRIPT_PROPERTIES_BUILTIN_TOTAL` and `SCRIPT_PROPERTIES_TOTAL`.
+- [x] Parse the full `OverdoseIntro` fragment end-to-end: no out-of-range
+      property ids reach `FragmentAsset::ApplyFragmentResource`, and the run
+      logs `Scene load and apply` followed by `Scene instantiate all
+      completed`.
+- [ ] Reconcile the property/command checksums. The engine's built-in checksum
+      is `0xB26FA6E3` against the constant `0xE99606BA`; ids are independently
+      validated by ten anchors (`id`=0 … `imagefile`=710) and the full fragment
+      parse, so the residual difference is in an entry the intro fragment does
+      not use. The fingerprint path remains untested.
 - [ ] Handle localized `uk/de/es/fr/it_sounds.naz` selection by language
       setting from Step 3.
 
@@ -270,7 +281,7 @@ level path works.
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
 | M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
-| M5 | Assets loaded natively | **In progress** — shared/localized intro `.main` records parse; checksum mismatches remain and the scene has no active camera | months |
+| M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse; built-in ids match (711) and the scene loads/applies. Checksum reconciliation and engine video playback remain | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,
