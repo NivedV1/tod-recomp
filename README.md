@@ -212,10 +212,9 @@ source, and is treated as untrusted data.
 
 ## Next steps
 
-1. Finish model, animation and texture record sizing for `Overdose.scene`, then load a second scene block to validate the asset path beyond the intro.
-2. Connect scene nodes and model assets to FrameBuffer/OpenGL mesh submission and verify a non-black engine scene frame.
-3. Port the script compiler and `ScriptThread` tick so cutscene completion can drive scene transitions without the native bootstrap.
-4. Connect game-facing streamed sound and Diesel audio to `Audio_Linux`.
-5. Reconcile the remaining built-in checksum difference (`0xB26FA6E3` vs `0xE99606BA`) and validate the `.main` fingerprint path.
+1. Connect scene nodes and model assets to FrameBuffer/OpenGL mesh submission and verify a non-black engine scene frame. Both main-scene blocks now instantiate fully, so the asset path is no longer the blocker.
+2. Port the script compiler and `ScriptThread` tick so cutscene completion can drive the scene transition from the intro to the main menu without the native bootstrap.
+3. Connect game-facing streamed sound and Diesel audio to `Audio_Linux`.
+4. Reconcile the remaining built-in checksum difference (`0xB26FA6E3` vs `0xE99606BA`) and validate the `.main` fingerprint path, and replace the `AssetManager::FindNodeById` stub.
 
 Keep all game data outside the repositories.
