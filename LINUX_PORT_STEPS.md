@@ -17,7 +17,7 @@ Last updated 2026-12-05.
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
-| OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
+| OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, textured quads and FrameBuffer command dispatch work; scene mesh geometry/effects pending |
 | Current build | 190 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
 | Game-facing asset loading and engine initialization | `tod_native --engine` completes initialization, attaches intro scene children, selects the `EditorCamera`, and opens/uploads the 640×360 Bink intro through the engine `MoviePlayer`. `--check-asset` verifies archive reads through native `FileBuffer` |
 
@@ -284,7 +284,7 @@ level path works.
 | M0 | Tooling + mapping report | **Complete** | days |
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
-| M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
+| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands and draws the intro quad; scene mesh geometry/effects remain pending | months |
 | M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; device-level audio/input paths exist; game audio wiring pending | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
