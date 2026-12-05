@@ -20,7 +20,7 @@ Legend: 🟩 done · 🟦 in progress · ⬛ not started (each row is 20 cells)
 | Audio / input | SDL2 audio, PCM + FFmpeg streaming voices, keyboard/mouse/gamepad | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the intro cutscene from .naz via the FFmpeg Bink adapter; standalone --intro adds soundtrack | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | Built-in property ids match the reference (711); the intro .main fragment parses and applies end-to-end, scene load/apply completes | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Game logic / TODOs | ~798 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Game logic / TODOs | ~797 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 
 Module grid (same legend):

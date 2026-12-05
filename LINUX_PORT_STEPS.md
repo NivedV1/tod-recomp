@@ -311,6 +311,14 @@ the adapter falls back to `/data/cutsequences/...`. A normal engine run then
 logged `Game init complete`, opened the 640×360 Bink clip at 30 fps, and uploaded
 the first frame.
 
+Map-block loading is implemented but not yet stable: `Scene::UpdateLoadedBlocks_Impl`
+selects `MAINMAP_*` and `SUBMAP01_*` folders when no script has called `LoadMap`,
+assigns their block IDs, and calls `Folder_::LoadAssetBlock`/`LoadFragment`. The
+Linux path override resolves the `.map` archive names and fixes a null-pointer
+argument in `Folder_::ReadAssetBlockFile`. Loading then faults in
+`Asset::Instantiate` on map-block records, so the path is opt-in with
+`TOD_LOAD_BLOCKS=1` and the default engine behaviour is unchanged. RTTI/logging
+probes show the scene fragment creates 66 entities but no `Model` entities.
 Local direct-scene probes now instantiate every record in both main-scene
 blocks: 1,308 in `Overdose.shared.main` and 713 in `Overdose_uk.main`. A probe
 that redirects `OpenScene` to `/data/Overdose_THE_GAME/Overdose.scene` reaches

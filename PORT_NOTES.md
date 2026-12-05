@@ -997,3 +997,32 @@ makes the pointer type available without pulling in `Camera.h`.
 - Limitation: no model geometry is drawn yet, the property/command checksums
   still differ, and `AssetManager::FindNodeById` and the script tick remain
   stubs. Extracted `.main` bytes stay outside the repo.
+
+## 35. Map-block loading attempt (experimental, opt-in)
+
+- Binary-observed: `Scene::UpdateLoadedBlocks_Impl` (`0x8986E0`) is a small
+  indirect dispatcher; `Scene::LoadMap` (`0x8932A0`) only records desired
+  folders in `m_LoadedBlocks`/`field_1D0` and logs map/submap switching.
+  `Scene::Render` (`0x896370`) and its node traversal were examined in section
+  34/35 context; evidence for the render path:
+  `ev_378237f31e1013941290089311390f6a39fc74d5d839b847928375ac76c59427`.
+- Source-derived: Linux `UpdateLoadedBlocks_Impl` now picks a default working
+  set from authored folder entities (no script tick exists to mark them),
+  sets block IDs 1/2, and calls `Folder_::LoadAssetBlock` +
+  `Folder_::LoadFragment`. Folder names provide the `.map` entry names because
+  the fragment carries no block IDs in this build (all folders reported 0).
+- Observed (runtime): without script-driven `LoadMap`, 66 entities are created
+  (Folders, Lights, NodeLogical, Camera, Scene) and **no `Model` entities**.
+  The scene tree has 98 folder nodes with `block_id == 0`.
+- Source-derived fix: `Folder_::ReadAssetBlockFile` passed the value of
+  `m_ResourceAllocatedAlignedBufferPtr` where the working call site in
+  `Scene::LoadResourceBlockIntoSceneBuffer` passes its address; the Linux path
+  now passes the address. REA cannot resolve the thunk at `0x87E790`, so this
+  is source-level evidence only, not a binary claim.
+- Observed (runtime): with corrected `.map` paths and the allocator fix, block
+  loading reaches `Asset::Instantiate` and faults there. The path is therefore
+  gated behind `TOD_LOAD_BLOCKS=1`; the default engine path still reaches
+  `Game init complete!` with no SIGSEGV.
+- Limitation: no map geometry is rendered. Unknown whether the map fault is a
+  sizing issue like section 34 or a different record layout. No extracted map
+  data is committed.

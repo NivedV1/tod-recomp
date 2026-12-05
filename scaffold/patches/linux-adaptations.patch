@@ -1635,6 +1635,61 @@ index 774b8be..e911faa 100644
  
  public:
      virtual ~FileBuffer(); // @417E20
+diff --git a/TOD1/Folder.cpp b/TOD1/Folder.cpp
+index 2a026e3..90e2c5e 100644
+--- a/TOD1/Folder.cpp
++++ b/TOD1/Folder.cpp
+@@ -35,7 +35,13 @@ void Folder_::DestroyAllChildren()
+ void Folder_::ReadAssetBlockFile(AssetInfo::ActualAssetInfo* assinfo, const char* const assfname) const
+ {
+     FileBuffer assfile(assfname, 161, true);
++#ifdef PLATFORM_LINUX
++    // Match Scene::LoadResourceBlockIntoSceneBuffer: the loader writes the
++    // aligned buffer pointer through this argument, so it needs its address.
++    assinfo->m_ResourceDataBufferPtr = g_AssetManager->LoadResourceBlock(&assfile, (int*)&assinfo->m_ResourceAllocatedAlignedBufferPtr, &assinfo->m_ResourceDataBufferSize, m_BlockId);
++#else
+     assinfo->m_ResourceDataBufferPtr = g_AssetManager->LoadResourceBlock(&assfile, (int*)assinfo->m_ResourceAllocatedAlignedBufferPtr, &assinfo->m_ResourceDataBufferSize, m_BlockId);
++#endif
+ 
+     if (assinfo->m_ResourceDataBufferPtr)
+         LogDump::LogA("Read asset block file: %s\n", assfname);
+@@ -254,11 +260,36 @@ void Folder_::LoadAssetBlock()
+     FileBuffer::ExtractFileName(folderFragmentName, m_Fragment->m_Name);
+     strcat(fragmentPlatformPath, folderFragmentName.m_Str);
+ 
++#ifdef PLATFORM_LINUX
++    // The authored folder nodes have no fragment name, so the generic path
++    // builder produces '/data_pcOverdose.scene/shared/.map'. Derive the block
++    // path from the folder's own name (e.g. MAINMAP_Map10_RunawayTrain), which
++    // matches the archive entry names.
++    if (m_Name && *m_Name)
++    {
++        String blockName(m_Name);
++        blockName.ToLowerCase();
++        assetSharedPath = "/data_pc/overdose_the_game/overdose/shared/";
++        assetSharedPath.Append(blockName.m_Str);
++        assetSharedPath.Append(".map");
++        assetLocalisedPath = "/data_pc/overdose_the_game/overdose/uk/";
++        assetLocalisedPath.Append(blockName.m_Str);
++        assetLocalisedPath.Append("_uk.map");
++    }
++#else
+     GetResourcePathRelative(assetSharedPath, fragmentPlatformPath, blockType, nullptr);
+     GetResourcePathRelative(assetLocalisedPath, fragmentPlatformPath, blockType, Script::GetCurrentCountryCode());
++#endif
+ 
++#ifndef PLATFORM_LINUX
+     if (!g_AssetManager->m_LoadBlocks || Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_STOP)
+         return;
++#else
++    // The editor-style Linux bootstrap loads its default working set while the
++    // scene is in MODE_STOP; there is no script tick to switch play mode.
++    if (!g_AssetManager->m_LoadBlocks)
++        return;
++#endif
+ 
+     FileBuffer::FindFileEverywhere(assetSharedPath.m_Str, 0);
+ 
 diff --git a/TOD1/Font.cpp b/TOD1/Font.cpp
 index 6ecce1d..5803475 100644
 --- a/TOD1/Font.cpp
@@ -4277,7 +4332,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..c164e03 100644
+index 97ad82f..f2ddf60 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -244,6 +244,35 @@ void Scene::Destroy()
@@ -4350,7 +4405,101 @@ index 97ad82f..c164e03 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -1101,7 +1135,9 @@ void Scene::Load(const char* sceneName)
+@@ -819,10 +853,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+     UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::UpdateLoadedBlocks_Impl(const int dummy, Node* callbackEntity)
+ {
+     g_StreamedSoundBuffers->WaitForSoftPause();
++
++#ifdef PLATFORM_LINUX
++    // Experimental: map-block records are not fully sized yet and Instantiate
++    // faults on them. Keep the default engine path unchanged until that is
++    // resolved; opt in with TOD_LOAD_BLOCKS=1 for debugging.
++    const char* loadBlocksOpt = std::getenv("TOD_LOAD_BLOCKS");
++    if (!loadBlocksOpt || loadBlocksOpt[0] != '1')
++        return;
++
++    // Without a script tick the desired state never changes; load the default
++    // working set once only. A second call would attempt a duplicate block
++    // allocation before the first block has been registered.
++    static bool workingSetLoaded = false;
++    if (workingSetLoaded)
++        return;
++    workingSetLoaded = true;
++
++    // No baked script tick exists yet to call LoadMap, so nothing is marked as
++    // desired. Pick a default working set from the authored folder entities:
++    // one Map (block 1) and one Submap (block 2), matching the editor default.
++    const auto hasBlockData = [](const Folder_* folder)
++    {
++        return folder->m_AssetBlockInfo &&
++               folder->m_AssetBlockInfo->m_AssetInfo_Shared.m_ResourceDataBufferSize != 0;
++    };
++
++    Folder_* mapFolder = nullptr;
++    Folder_* submapFolder = nullptr;
++    const auto collectFolders = [&](const auto& self, Node* node) -> void
++    {
++        for (; node; node = node->m_NextSibling)
++        {
++            Folder_* folder = dynamic_cast<Folder_*>(node);
++            if (folder)
++            {
++                const int blockId = folder->GetBlockId();
++                const char* name = node->m_Name ? node->m_Name : "";
++                if ((blockId == 1 || strncmp(name, "MAINMAP_", 8) == 0) && !mapFolder)
++                    mapFolder = folder;
++                else if ((blockId == 2 || strncmp(name, "SUBMAP01_", 9) == 0) && !submapFolder)
++                    submapFolder = folder;
++            }
++            self(self, node->m_FirstChild);
++        }
++    };
++    collectFolders(collectFolders, m_FirstChild);
++
++    auto select = [&](Folder_* folder, int index, int blockId)
++    {
++        if (!folder || m_LoadedBlocks[index])
++            return;
++        // The fragment does not carry block_id values in this build; assign
++        // the editor's default so LoadAssetBlock resolves the .main paths.
++        if (folder->GetBlockId() != blockId)
++            folder->SetBlockId(blockId);
++        m_LoadedBlocks[index] = folder;
++        field_1D0[index] = 1;
++    };
++    select(mapFolder, 0, 1);
++    select(submapFolder, 1, 2);
++
++    for (int index = 0; index < 2; ++index)
++    {
++        Folder_* folder = static_cast<Folder_*>(m_LoadedBlocks[index]);
++        if (!folder || hasBlockData(folder))
++            continue;
++
++        LogDump::LogA("BLOCK LOAD: (%d) %s\n", folder->GetBlockId(),
++                      folder->m_Name ? folder->m_Name : "<unnamed>");
++        folder->LoadAssetBlock();
++        g_AssetManager->_878030();
++        folder->LoadFragment();
++        g_AssetManager->MakeSpaceForAssetsList();
++    }
++
++    g_AssetManager->_878030();
++    g_AssetManager->InstantiateAssetsAndClearAssetsList();
++    g_AssetManager->MakeSpaceForAssetsList();
++    _896BA0();
++    InstantiateAssetsToLists();
++#endif
++    (void)dummy;
++    (void)callbackEntity;
+ }
+ 
+ void Scene::BuildFastFindNodeVector(int* args)
+@@ -1101,7 +1217,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -4361,7 +4510,7 @@ index 97ad82f..c164e03 100644
              }
          }
      }
-@@ -1172,20 +1208,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1290,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -4390,7 +4539,7 @@ index 97ad82f..c164e03 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1274,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1356,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -4399,7 +4548,7 @@ index 97ad82f..c164e03 100644
      }
  }
  
-@@ -1311,4 +1347,4 @@ void Scene::Register()
+@@ -1311,4 +1429,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
