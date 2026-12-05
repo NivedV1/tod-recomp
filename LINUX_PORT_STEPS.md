@@ -297,8 +297,47 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-Trace the fault during `AssetManager::LoadResourceBlock` on the intro scene.
-The link resolves the CPU-side resource classes, load-screen and movie
-classes, and silent sound backend. QEMU gets through OpenGL setup and script
-registration. Validate the resource record layout and the property/command
-checksums before submitting the first archived asset to OpenGL.
+The native engine reaches the end of the intro at frame 3371. Its Linux
+MoviePlayer startup helper leaves the stop callback unset, so the runtime
+does not request a scene change. Static disassembly of the local reference
+shows a script branch at `0x727179` requesting `Overdose.scene` through
+`BuiltinType::LoadScene` at `0x485CD0`. Which intro event reaches that
+branch still needs verification.
+
+A local debugger probe started directly in `Overdose.scene` and supplied
+record sizes measured from the installed archive. It traversed the shared
+and English blocks (1,308 and 713 records), and the loader logged
+`Scene load and apply` and `Scene instantiate all completed`. This probe
+changes values only in the running process. The current source still reports
+zero sizes for models and animations, and its texture size estimate misses
+trailing data in some records. Two 800×600 OpenGL captures after starting the
+scene (frames 600 and 900) were both entirely black.
+
+In the same debugger setup, the scene root had no first child when the main
+loop began. The first 99 OpenGL presents had no calls to `glBegin`,
+`glDrawElements`, or `glDrawArrays`. Fragment application dispatched 61
+parent properties, but none reached `Node::SetParent`. Static inspection
+of the reference entity type identifies separate entity-reference decoding
+at `0x86C980` and setter dispatch at `0x4894A0`. Linux now has entity
+reference decoding and direct entity setter dispatch. This does not yet
+attach children, because `Node::SetParent` still lacks the link operations.
+REA decoder evidence: `ev_8c0953734b33455574a55bc67a13ab940e3cd00f20831db3d59ac4430170965c`.
+REA setter evidence: `ev_9b4d658d377330eb9592ef40a37eac313b8bfc9ee98791834856bbab8429d9ff`.
+With the decoder built, the same debugger probe recorded 61 calls to
+`Node::SetParent`, each with a resolved target. A normal intro launch
+still uploaded its first frame. The main scene probe still supplies the
+record sizes through the debugger.
+
+A debugger probe temporarily linked 61 nodes using the serialized
+references, including 15 direct children of the scene root. Linking before
+camera discovery exposed a null name passed to `strcmp`. A separate
+trace saw 59 decoded name properties, including `editorcamera`, but none
+of the 15 direct children had a stored name when enumeration began.
+Entity and string property dispatch are both required on this path.
+REA evidence for the animation reader is
+`ev_23190222e7713e517d1ec53aeb722ea1f7c453750b08c79d6e3f9da283ff8443`.
+
+Validate and implement record sizing and asset conversion for the main
+scene, then resolve and attach fragment parent references. Verify a rendered
+frame using the installed assets, then verify the cutscene completion path
+reaches that scene on a normal launch.

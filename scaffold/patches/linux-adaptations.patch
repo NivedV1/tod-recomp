@@ -1084,10 +1084,69 @@ index 7c5750b..9216482 100644
  
  int Entity::SaveScriptDataToFile_Impl(MemoryCards * memcard, int memcardindex, int savegameslot, const char* a4)
 diff --git a/TOD1/EntityType.cpp b/TOD1/EntityType.cpp
-index daef647..df41480 100644
+index daef647..9594fc7 100644
 --- a/TOD1/EntityType.cpp
 +++ b/TOD1/EntityType.cpp
-@@ -92,7 +92,12 @@ void EntityType::RegisterProperty(DataType* returntype, const char* const proper
+@@ -3,6 +3,58 @@
+ #include "Node.h"
+ #include "Scene.h"
+ 
++#ifdef PLATFORM_LINUX
++#include <cstring>
++
++int EntityType::CopyAndAllocate(const char* from, char* to)
++{
++    if (!from || !to)
++        return 0;
++
++    int reference;
++    std::memcpy(&reference, from, sizeof(reference));
++    Node* entity = nullptr;
++    if (reference >= 0 && g_AssetManager)
++    {
++        const auto* remap = g_AssetManager->m_EntityIdsMap;
++        if (remap && remap->find(reference) != remap->end())
++        {
++            entity = g_AssetManager->FindEntityById(reference);
++        }
++        else
++        {
++            const unsigned int block = (static_cast<unsigned int>(reference) >> 20) & 7;
++            const int activeBlock = g_AssetManager->m_ActiveBlockId;
++            const int listIndex = block ? static_cast<int>(block) - 1
++                                        : (activeBlock == -1 ? 0 : activeBlock);
++            if (listIndex >= 0 && listIndex < 6)
++            {
++                const auto& list = g_AssetManager->m_NodesList[listIndex];
++                const auto index = static_cast<unsigned int>(reference) & 0xFF8FFFFF;
++                if (index != 0 && index < list.size())
++                    entity = static_cast<Node*>(list[index]);
++            }
++        }
++    }
++
++    std::memcpy(to, &entity, sizeof(entity));
++    return 1;
++}
++
++void EntityType::CallSetterFunction(const void* data, Node* callerNode,
++    EntitySetterFunction setter, int thisOffset, int methodOffset,
++    int virtualAdjustment) const
++{
++    // Ordinary entity properties, including parent, use direct member calls.
++    if (!data || !callerNode || !setter || thisOffset || methodOffset || virtualAdjustment)
++        return;
++
++    Node* value;
++    std::memcpy(&value, data, sizeof(value));
++    (callerNode->*setter)(value);
++}
++#endif
++
+ EntityType::EntityType(const char* const entityname) : DataType(TYPE_ENTITY, entityname, TYPE_ENTITY_SIZE)
+ {
+     MESSAGE_CLASS_CREATED(EntityType);
+@@ -92,7 +144,12 @@ void EntityType::RegisterProperty(DataType* returntype, const char* const proper
      if (propertyind < 0)
      {
          propinfo.GlobalIndex = globalIndex;
@@ -1101,7 +1160,7 @@ index daef647..df41480 100644
  
          GlobalPropertiesList.push_back(propinfo);
      }
-@@ -114,47 +119,46 @@ void EntityType::GetPropertyValue(const Node* callerNode, uint32_t* nodeParamete
+@@ -114,47 +171,46 @@ void EntityType::GetPropertyValue(const Node* callerNode, uint32_t* nodeParamete
  
      if (!Script || !Script->GetMappedPropertyValue(nodeParameters, propertyIndex, outPropertyValue))
      {
@@ -1181,6 +1240,37 @@ index daef647..df41480 100644
      }
  }
  
+@@ -334,4 +390,4 @@ Entity* EntityType::IsParentOf(EntityType* ett, Entity* ent)
+     }
+ 
+     return ent;
+-}
+\ No newline at end of file
++}
+diff --git a/TOD1/EntityType.h b/TOD1/EntityType.h
+index cfbd20a..9a4e236 100644
+--- a/TOD1/EntityType.h
++++ b/TOD1/EntityType.h
+@@ -81,6 +81,12 @@ public:
+     EntityType(const char* const entityname); // @86CC00
+     virtual             ~EntityType(); // @4886C0
+     virtual char        IsReferenced(int* a1, int a2) override;  //  @86CF60
++#ifdef PLATFORM_LINUX
++    int                 CopyAndAllocate(const char* from, char* to) override;
++    void                CallSetterFunction(const void* data, Node* callerNode,
++                            EntitySetterFunction setter, int thisOffset,
++                            int methodOffset, int virtualAdjustment) const override;
++#endif
+ 
+     void*               CreateNode(); // @86C770
+     void                InheritFrom(EntityType* from); // @86CB40
+@@ -112,4 +118,4 @@ public:
+     static Entity*      IsParentOf(EntityType* ett, Entity* ent);   //  @48C3B0
+ };
+ 
+-ASSERT_CLASS_SIZE(EntityType, 120);
+\ No newline at end of file
++ASSERT_CLASS_SIZE(EntityType, 120);
 diff --git a/TOD1/File.h b/TOD1/File.h
 index 774b8be..e911faa 100644
 --- a/TOD1/File.h
