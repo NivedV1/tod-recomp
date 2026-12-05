@@ -1080,3 +1080,56 @@ makes the pointer type available without pulling in `Camera.h`.
   executable the faulting instruction dereferences the return value of the
   parent quadtree lookup. The map fragment had not returned. Constructor
   calls alone do not establish how many models survive initialization.
+
+## 38. Main-scene node transforms and scene geometry submission
+
+- Linux runtime, following section 37. Three defects blocked map geometry from
+  reaching the renderer; each is confirmed against the reference binary.
+- `CharacterPlaceHolder::m_DynamicNodeName` was never initialised, so the first
+  `ForceDynamicNodeName` property application ran `delete[]` on an uninitialised
+  pointer (`munmap_chunk(): invalid pointer`). The destructor frees the pointer,
+  so the constructor now zeroes it and `ForceDynamicNodeName` allocates with
+  `new char[]` to match the `delete[]`.
+- `Node::SetFragment` deleted `m_Fragment` without clearing it, so the following
+  `if (!m_Fragment)` never re-created it and `LoadResourceFile` wrote through a
+  freed object. It now sets `m_Fragment = nullptr` after the delete.
+- `NodeMatrix::ApplyMatrixFromQuadTree` (`@0x8923A0`) and `Node::SetOrient`
+  (`@0x88D6C0` neighbourhood) were stubs, so every node's world matrix was zero
+  and the camera view matrix was singular. `ApplyMatrixFromQuadTree` now builds
+  the local basis from the orientation quaternion (identity when the quaternion
+  is degenerate), composes it with the parent world matrix, and clears the
+  pending-quadtree bit. `SetOrient` stores the quaternion and re-marks the node.
+  `SetPos` (`@0x88D6C0`) and `SetPosFast_Impl` mark the node dirty after writing
+  the position; the disassembly confirms the early-out is an `&&` chain, which
+  the decompiled `||` form had inverted.
+- `Camera::GetMatrix` produced a zero first row and a non-inverted camera
+  matrix. It now returns the inverse of the camera's world transform, which is
+  what the render layers feed to the view transform. `GfxInternal_OGL::
+  LoadGlMatrix` also double-transposed every matrix; DirectXMath row-major
+  storage loaded directly into `glLoadMatrixf` gives the required column-vector
+  convention, and the double transpose had put the projection's `w` term at
+  `-z` so geometry was always behind the camera.
+- `MeshBuffer::FillFromMesh` overwrote each vertex position with the normal and
+  never advanced the write cursor: every position came out as `(0,0,-1)`.
+  Positions, normals, diffuse colour and both texture-coordinate sets are now
+  written at their declared offsets.
+- `MockupBox::Render` used integer division `(float)(1 / 255)`, which evaluates
+  to `0`, so the fade test culled every box. The reference binary compares the
+  fade byte scaled by `0.0039215688` against zero (`@0x8CE930`); the renderer now
+  submits a model matrix, texture, and mesh draw for each visible box.
+- Submission path: `FrameBuffer::_436BF0`, `SubmitSetModelMatrixCommand`,
+  `SubmitSetCurrentTextureCommand` and `SubmitRenderMeshBufferCommand` were
+  missing from the Linux frame buffer, and `Scene::Render` never dispatched
+  virtual `Node::Render()`. The pass now walks the graph in `Scene::Render`
+  before the device render.
+- Verification: `tod_native --engine` with `TOD_SCENE`/`TOD_LOAD_BLOCKS=1` and
+  `TOD_CAMERA_POS=0,0,-8` reaches `Game init complete!` (no SIGSEGV) and writes
+  a frame containing 30,276 lit pixels of the `Locomotive_map10_dynamic_ground`
+  mockup box; 1,426 nodes are visited per pass. The intro path is unaffected and
+  still renders the Bink cutscene (151,035 distinct colours).
+- Limitations: fragment-authored `pos`/`orient` are still not applied to map
+  nodes (the fragment apply skips records whose raw id carries block bits), so
+  the default editor camera remains at the origin and many boxes sit inside it.
+  Shading is currently flat white because the fixed-function light rig is not
+  ported. `Model` nodes still submit nothing; only `MockupBox` geometry is
+  drawn.

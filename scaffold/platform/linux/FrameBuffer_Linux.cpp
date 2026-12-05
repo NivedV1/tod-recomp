@@ -57,6 +57,39 @@ void FrameBuffer::_436040(const int a1, const float a2)
 
 void FrameBuffer::_436BF0()
 {
+    // Source-derived from FrameBuffer::_436BF0 @0x436BF0: mark the buffer as
+    // prepared for the current render pass. The original also reserves the
+    // push/pop lists and propagates them, but those commands are not executed
+    // by the Linux render list yet; push_back grows the lists on demand.
+    m_Flags.m_FlagBits._4 = 1;
+}
+
+unsigned int FrameBuffer::SubmitSetModelMatrixCommand(const DirectX::XMMATRIX& mat)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETMODELMATRIX);
+    const unsigned int ret = m_RenderBuffer[0].m_CurrentParamIndex;
+    m_RenderBuffer[0].PushModelMatrix(mat);
+
+    m_CommandsBits.ModelMatrix = _A08704[0] == 1;
+
+    return ret;
+}
+
+void FrameBuffer::SubmitSetCurrentTextureCommand(const Texture* tex, const int stage)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETCURRENTTEXTURE);
+    m_RenderBuffer[0].push_back(tex);
+    m_RenderBuffer[0].push_back(stage);
+
+    *(unsigned char*)&m_CommandsBits ^= (*(unsigned char*)&m_CommandsBits ^ (unsigned char)(2 * (_A08704[1] == 1))) & 2;
+}
+
+void FrameBuffer::SubmitRenderMeshBufferCommand(void* meshbuffer, const float opacity)
+{
+    SubmitSetOpacityCommand(opacity, nullptr);
+
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERMESHBUFFER);
+    m_RenderBuffer[0].push_back((int)meshbuffer);
 }
 
 void FrameBuffer::Reset()

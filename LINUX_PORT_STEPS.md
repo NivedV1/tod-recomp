@@ -156,11 +156,16 @@ full engine.
 - [ ] Map the full engine-facing `GfxInternal` interface onto `GfxInternal_OGL`.
 - [x] Dispatch `FrameBuffer` command lists from the Linux bridge: layer
       viewport/clear/projection, model/view matrices, render state, 2D/3D
-      primitives and indexed mesh/vertex-buffer draws. The upstream
-      `FrameBuffer::_436BF0` trigger and game-side command submission are still
-      empty, so this path is not yet reachable from `Scene::Render`.
-- [ ] Implement `FrameBuffer::_436BF0` and game-side mesh/command submission so
-      the dispatcher is actually reached from `Scene::Render`.
+      primitives and indexed mesh/vertex-buffer draws.
+- [x] Implement `FrameBuffer::_436BF0` and game-side mesh/command submission so
+      the dispatcher is actually reached from `Scene::Render`. `Scene::Render`
+      walks the graph and dispatches virtual `Node::Render()`; `MockupBox`
+      submits a model matrix, texture and mesh draw. The `Locomotive_map10_
+      dynamic_ground` box now rasterizes in the main-scene probe (see section 38
+      of `PORT_NOTES.md`).
+- [ ] Express the remaining renderable node types. `Model::Render` still
+  submits nothing, and the fixed-function light rig is unported, so drawn
+  geometry is flat white.
 - [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
       flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
       mip/filter state and 2D/3D primitives. REA evidence is recorded in
@@ -284,7 +289,7 @@ level path works.
 | M0 | Tooling + mapping report | **Complete** | days |
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
-| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands and draws the intro quad; scene mesh geometry/effects remain pending | months |
+| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad and rasterizes `MockupBox` scene geometry; `Model` geometry, lighting and effects remain pending | months |
 | M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; device-level audio/input paths exist; game audio wiring pending | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
@@ -322,11 +327,14 @@ Local direct-scene probes now instantiate every record in both main-scene
 blocks: 1,308 in `Overdose.shared.main` and 713 in `Overdose_uk.main`. A probe
 that redirects `OpenScene` to `/data/Overdose_THE_GAME/Overdose.scene` reaches
 `PROGRESS COMPLETE`, `Scene instantiate all completed` and `Game init complete!`
-without a crash (about 201 s locally). This comes from Linux-only record-extent
+without a crash (about 269 s locally). This comes from Linux-only record-extent
 shims for model, animation, text and sound records plus a bounded, snapshot-based
 record-boundary check in `AssetManager::LoadResourceBlock`; the shims are
 source-derived from `restools/AssetBlockReader` and validated against the actual
-`.main` bytes, not REA pseudocode. The main scene still has no rendered model
-geometry. Next, submit scene geometry through the existing FrameBuffer/OpenGL
-path and verify a non-black frame. The script tick and cutscene completion
-transition remain pending.
+`.main` bytes, not REA pseudocode. Scene geometry submission now works for
+`MockupBox` nodes: with node transforms, the view matrix and the GL matrix
+upload corrected (section 38 of `PORT_NOTES.md`), the `Locomotive_map10_
+dynamic_ground` box rasterizes in a captured frame. `Model` nodes still submit
+nothing and lighting is flat white. Next, apply fragment-authored `pos`/`orient`
+so the editor camera is placed by scene data, then port `Model::Render` and the
+light rig. The script tick and cutscene completion transition remain pending.

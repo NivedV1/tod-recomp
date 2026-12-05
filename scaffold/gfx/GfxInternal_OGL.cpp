@@ -135,9 +135,12 @@ namespace
 
     void LoadGlMatrix(GLenum mode, const DirectX::XMMATRIX& matrix)
     {
-        DirectX::XMMATRIX transposed = DirectX::XMMatrixTranspose(matrix);
+        // DirectXMath stores row-vector matrices in row-major order. OpenGL
+        // reads glLoadMatrixf as column-major and multiplies column vectors, so
+        // loading the row-major array directly makes GL use the transpose --
+        // exactly the change of convention required (v*M == M^T*v).
         glMatrixMode(mode);
-        glLoadMatrixf(reinterpret_cast<const GLfloat*>(&transposed));
+        glLoadMatrixf(reinterpret_cast<const GLfloat*>(&matrix));
     }
 
     unsigned int ActiveTextureStage()
@@ -655,9 +658,25 @@ void GfxInternal_OGL::DrawIndexedMesh(const void* vertexData, unsigned int strid
 
     const MeshArrayState state =
         BindMeshArrays(static_cast<const char*>(vertexData), stride, fvf);
+
+    // Until the fixed-function light rig is ported the submitted meshes carry
+    // no usable per-vertex colour, so draw them with the engine's current
+    // colour (white) instead of an unlit black.
+    glColor4f(1.f, 1.f, 1.f, 1.f);
+
     glDrawElements(PrimitiveMode(primitiveTypeIndex), static_cast<GLsizei>(indexCount),
                    GL_UNSIGNED_SHORT, indices);
     UnbindMeshArrays(state);
+
+#ifdef PLATFORM_LINUX
+    if (std::getenv("TOD_RENDER_DEBUG"))
+    {
+        static int traces = 0;
+        if (traces++ < 6)
+            std::fprintf(stderr, "[ogl] DrawIndexed count=%u prim=%d err=0x%x\n",
+                         indexCount, primitiveTypeIndex, glGetError());
+    }
+#endif
 }
 
 void GfxInternal_OGL::DrawPrimitiveMesh(const void* vertexData, unsigned int vertexCount,
