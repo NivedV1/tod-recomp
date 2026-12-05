@@ -335,10 +335,17 @@ trace saw 59 decoded name properties, including `editorcamera`, but none
 of the 15 direct children had a stored name when enumeration began.
 After enabling direct string setters on Linux, the same probe found stored
 names on 13 of those children, including `editorcamera`. The two children
-without a name property remain unnamed. Camera discovery must handle them
-before the engine can attach and traverse the scene tree normally.
+without a name property remain unnamed. Camera discovery now checks type
+ancestry and skips absent names. The camera update also tolerates a scene
+with no active camera. With the debugger holding the temporary scene
+links, the probe reached 100 presents with no draw calls. The captured
+800×600 frame was black. The node named `editorcamera` had a plain
+`Node` vtable and no camera ancestor, so no camera was selected.
+Investigate fragment ID resolution before attaching the tree in the engine.
 REA string setter evidence:
 `ev_6fd280cc8b7673f8429e6e88359875c128ae1588c356e2a91778591d3d4e3de9`.
+REA camera discovery evidence:
+`ev_1915546ee30a72959c7c288d8ff45a63d3f0b0236e4d10f1fc5e874ece6f0b02`.
 REA evidence for the animation reader is
 `ev_23190222e7713e517d1ec53aeb722ea1f7c453750b08c79d6e3f9da283ff8443`.
 

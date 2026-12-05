@@ -835,10 +835,29 @@ index a24bca1..61f4479 100644
  }
  
 diff --git a/TOD1/Camera.cpp b/TOD1/Camera.cpp
-index 2dfe607..4aa672f 100644
+index 2dfe607..deb272b 100644
 --- a/TOD1/Camera.cpp
 +++ b/TOD1/Camera.cpp
-@@ -54,37 +54,29 @@ void Camera::GetMatrix(DirectX::XMMATRIX& outmat) const
+@@ -9,11 +9,16 @@ Vector4f Camera::ActiveCameraPosition;
+ 
+ void Camera::StoreActiveCameraPosition()
+ {
++    const auto* scene = Scene::SceneInstance;
++    const auto* camera = scene ? scene->m_ActiveCamera : nullptr;
++    if (!camera)
++        return;
++
+     DirectX::XMMATRIX cameraMatrix;
+-    Scene::SceneInstance->m_ActiveCamera->GetMatrix(cameraMatrix);
++    camera->GetMatrix(cameraMatrix);
+ 
+     ActiveCameraPosition = *(Vector4f*)&cameraMatrix.r[3];
+-    ActiveCameraPosition.a = (float)tan((0.017453292 * Scene::SceneInstance->m_ActiveCamera->m_Fov) * 0.5f);
++    ActiveCameraPosition.a = (float)tan((0.017453292 * camera->m_Fov) * 0.5f);
+ }
+ 
+ Camera::Camera() : Node(NODE_MASK_POSITION)
+@@ -54,37 +59,29 @@ void Camera::GetMatrix(DirectX::XMMATRIX& outmat) const
      DirectX::XMMATRIX nodeMatrix;
      GetWorldMatrix(nodeMatrix);
  
@@ -899,7 +918,7 @@ index 2dfe607..4aa672f 100644
  }
  
  float Camera::GetOffset() const
-@@ -146,7 +138,7 @@ void Camera::GetCameraPos(Vector3f* pos)
+@@ -146,7 +143,7 @@ void Camera::GetCameraPos(Vector3f* pos)
      DirectX::XMMATRIX mat;
      GetMatrix(mat);
  
@@ -908,7 +927,7 @@ index 2dfe607..4aa672f 100644
  }
  
  void Camera::Project(float* params)
-@@ -181,12 +173,12 @@ void Camera::UpdateCameraMatrix()
+@@ -181,12 +178,12 @@ void Camera::UpdateCameraMatrix()
  
      g_GfxInternal->SetBufferViewMatrixByIndex(sceneMatrix, -1);
  
@@ -926,7 +945,7 @@ index 2dfe607..4aa672f 100644
      g_GfxInternal->SetBufferViewMatrixByIndex(sceneMatrix, 21);
      g_GfxInternal->SetBufferViewMatrixByIndex(sceneMatrix, 22);
  
-@@ -196,7 +188,7 @@ void Camera::UpdateCameraMatrix()
+@@ -196,7 +193,7 @@ void Camera::UpdateCameraMatrix()
      g_GfxInternal->GetScreenResolution(screenRes);
  
  #ifdef INCLUDE_FIXES
@@ -935,7 +954,7 @@ index 2dfe607..4aa672f 100644
  #else
      const float aspectRatio = GfxInternal::IsWideScreen() ? 1.7777778f : 1.3333334f;
  #endif
-@@ -209,14 +201,14 @@ void Camera::UpdateCameraMatrix()
+@@ -209,14 +206,14 @@ void Camera::UpdateCameraMatrix()
  
      GetMatrix(sceneMatrix);
      const DirectX::XMVECTOR rotationLengthVector = DirectX::XMVector4Length(rotationVector);
@@ -956,6 +975,13 @@ index 2dfe607..4aa672f 100644
  
      m_CameraMatrix.SetupMatrix(cameraPos, *(Orientation*)&rotationVector, fov, nearClip, m_FarClip);
  }
+@@ -266,4 +263,4 @@ void CameraMatrix::SetupMatrix(const Vector4f& pos, const Orientation& orient, c
+      1.f / orientdist * orient.y,
+      1.f / orientdist * orient.z
+     };
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/CollisionList.cpp b/TOD1/CollisionList.cpp
 index 1860d12..c191c9e 100644
 --- a/TOD1/CollisionList.cpp
@@ -3690,7 +3716,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..a14b8cd 100644
+index 97ad82f..c164e03 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -244,6 +244,35 @@ void Scene::Destroy()
@@ -3774,7 +3800,36 @@ index 97ad82f..a14b8cd 100644
              }
          }
      }
-@@ -1240,6 +1276,8 @@ void Scene::FreeRewindBuffer()
+@@ -1172,20 +1208,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+     for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
+     {
+         EntityType* scent = n->m_ScriptEntity;
+-        if (!scent)
+-            continue;
+-
+-        while (tCamera != scent)
+-        {
++        while (scent && scent != tCamera)
+             scent = scent->Parent;
+-            if (!scent)
+-                break;
+-        }
+ 
+-        if (!m_EditorCamera && strcmp(n->m_Name, "editorcamera") == NULL)
++        // The reference only considers camera types and uses an empty name
++        // for nodes without a name property.
++        if (!scent || !n->m_Name)
++            continue;
++
++        if (!m_EditorCamera && strcmp(n->m_Name, "editorcamera") == 0)
+             m_EditorCamera = (EditorCamera*)n;
+ 
+-        if (!m_GameCamera && strcmp(n->m_Name, "gamecamera") == NULL)
++        if (!m_GameCamera && strcmp(n->m_Name, "gamecamera") == 0)
+             m_GameCamera = (Camera*)n;
+     }
+ 
+@@ -1240,6 +1274,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -3783,7 +3838,7 @@ index 97ad82f..a14b8cd 100644
      }
  }
  
-@@ -1311,4 +1349,4 @@ void Scene::Register()
+@@ -1311,4 +1347,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
