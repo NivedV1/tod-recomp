@@ -604,7 +604,7 @@ index e819da4..015c3ac 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..4f16a0e 100644
+index 047aed2..529a52e 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -613,7 +613,7 @@ index 047aed2..4f16a0e 100644
  #include "Globals.h"
  #include "File.h"
  #include "LogDump.h"
-@@ -9,6 +10,62 @@
+@@ -9,6 +10,98 @@
  #include "Scene.h"
  #include "Model.h"
  
@@ -623,6 +623,40 @@ index 047aed2..4f16a0e 100644
 +
 +namespace
 +{
++    // Compute the occupied span of the trailing lighting lists from the
++    // pristine record. All serialized offsets are relative to their field.
++    size_t LightingRecordSpan(const char* record, size_t available)
++    {
++        constexpr size_t header = 0x50;
++        if (available < header)
++            return available;
++        auto word = [record](size_t offset) {
++            uint32_t value;
++            std::memcpy(&value, record + offset, sizeof(value));
++            return value;
++        };
++        const uint64_t table = 0x40ull + word(0x40);
++        if (table < header || table + 16 > available)
++            return header;
++        const uint32_t count = word(table);
++        const uint64_t lists = table + 8 + word(table + 8);
++        uint64_t end = lists + 16ull * count;
++        if (end > available)
++            return header;
++        for (uint32_t i = 0; i < count; ++i)
++        {
++            const size_t entry = lists + 16ull * i;
++            const uint32_t length = word(entry + 4);
++            if (!length)
++                continue;
++            const uint64_t dataEnd = uint64_t(entry) + word(entry) + 8ull * length;
++            if (dataEnd > available)
++                return header;
++            end = std::max(end, dataEnd);
++        }
++        return static_cast<size_t>(end);
++    }
++
 +    // Compiled animation records contain serialized lists whose trailing padding
 +    // depends on their contents, so the extent computed by ApplyAssetData can
 +    // land a few bytes short of the next record. Every record starts with a
@@ -632,7 +666,7 @@ index 047aed2..4f16a0e 100644
 +    {
 +        const auto plausible = [end](const char* p) -> bool
 +        {
-+            if (p + 8 > end)
++            if (end - p < 8)
 +                return false;
 +            uint32_t kind = 0;
 +            int32_t nameRel = 0;
@@ -640,8 +674,10 @@ index 047aed2..4f16a0e 100644
 +            std::memcpy(&nameRel, p + 4, sizeof(nameRel));
 +            if (kind > 10 || nameRel <= 0 || nameRel >= 0x200)
 +                return false;
++            if (end - p < 4 + nameRel + 8)
++                return false;
 +            const char* name = p + 4 + nameRel;
-+            if (name + 8 > end || name[0] != '/')
++            if (name[0] != '/')
 +                return false;
 +            size_t len = 0;
 +            while (name + len < end && name[len] && len < 0x100)
@@ -664,10 +700,10 @@ index 047aed2..4f16a0e 100644
 +        // Localized text records can be tens of KiB long, so the next header
 +        // may be well beyond the computed extent. Never fall back to `end`:
 +        // that would skip the rest of the block and crash on the next record.
-+        const char* const limit = (start + 0x100000 < end) ? start + 0x100000 : end;
-+        for (const char* p = start + 4; p + 8 <= limit; p += 4)
-+            if (plausible(p))
-+                return p;
++        const size_t scanSize = std::min<size_t>(end - start, 0x100000);
++        for (size_t offset = 4; offset + 8 <= scanSize; offset += 4)
++            if (plausible(start + offset))
++                return start + offset;
 +        return start;
 +    }
 +}
@@ -676,7 +712,7 @@ index 047aed2..4f16a0e 100644
  AssetManager* g_AssetManager;
  bool AssetManager::ChecksumChecked;
  bool AssetManager::_A3D7C0;
-@@ -343,13 +400,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
+@@ -343,13 +436,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
  void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
  {
      uint32_t uVar1;
@@ -694,7 +730,7 @@ index 047aed2..4f16a0e 100644
      uint32_t local_8;
      uint32_t local_4;
  
-@@ -360,7 +417,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -360,7 +453,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
      round = 2;
      do
      {
@@ -703,7 +739,7 @@ index 047aed2..4f16a0e 100644
          if ((uVar6 & 1) == 0)
          {
              uVar3 = uVar6 >> 1 & _f38;
-@@ -392,7 +449,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -392,7 +485,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -712,7 +748,7 @@ index 047aed2..4f16a0e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -421,7 +478,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -421,7 +514,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -721,7 +757,7 @@ index 047aed2..4f16a0e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -452,7 +509,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -452,7 +545,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -730,7 +766,7 @@ index 047aed2..4f16a0e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar6 = uVar3 >> 1 & _f38;
-@@ -484,7 +541,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -484,7 +577,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
              }
          }
  
@@ -739,7 +775,7 @@ index 047aed2..4f16a0e 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -621,6 +678,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -621,6 +714,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
  
      file->SetPosAligned(0);
      file->Read(resourcesInfoBuffer, resourcesInfoSize);
@@ -754,7 +790,7 @@ index 047aed2..4f16a0e 100644
  
      std::vector<Asset*> ResList;
  
-@@ -657,7 +722,16 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -657,7 +758,25 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
              CompiledAssetInfo readyasset(CompiledAssetInfo::tAssetType::ZERO, nullptr, nullptr, 0, 2, -1);
              currasset->ApplyAssetData(&readyasset);
  
@@ -763,16 +799,25 @@ index 047aed2..4f16a0e 100644
 +            advance &= ~(static_cast<size_t>(AssetInstance::AssetAlignment[0]) - 1);
 +#ifdef PLATFORM_LINUX
 +            const size_t currentOffset = static_cast<size_t>(resourcesInfoBuffer - realBufferBegin);
-+            const char* const computedNext = infoBufferBegin + currentOffset + advance;
++            const size_t remaining = infoSnapshot.size() - currentOffset;
++            const char* record = infoBufferBegin + currentOffset;
++            uint32_t kind;
++            std::memcpy(&kind, record, sizeof(kind));
++            if (kind == 10 && advance == 0)
++            {
++                const size_t span = LightingRecordSpan(record, remaining);
++                const size_t alignment = AssetInstance::AssetAlignment[0];
++                advance = (span + alignment - 1) & ~(alignment - 1);
++            }
++            const char* const computedNext = record + std::min(advance, remaining);
 +            const char* const nextRecord = AlignToNextAssetRecord(computedNext, infoBufferEnd);
-+            if (nextRecord != computedNext)
-+                advance = static_cast<size_t>(nextRecord - infoBufferBegin) - currentOffset;
++            advance = static_cast<size_t>(nextRecord - infoBufferBegin) - currentOffset;
 +#endif
 +            resourcesInfoBuffer += advance;
  
              currasset->m_ResourceTimestamp = fileTimestamp;
              currasset->m_Flags.ReferenceCount = -1;
-@@ -693,7 +767,12 @@ Entity* AssetManager::FindFirstEntity()
+@@ -693,7 +812,12 @@ Entity* AssetManager::FindFirstEntity()
  
  Entity* AssetManager::FindNextEntity(Entity* node)
  {
@@ -786,7 +831,7 @@ index 047aed2..4f16a0e 100644
      if (nodeid)
          return (m_NodesList[(nodeid >> 20) & 7][nodeid & 0xFF8FFFFF]);
      else
-@@ -759,12 +838,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+@@ -759,12 +883,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
      if (i >= m_ResourcesInstancesList.size())
          return m_ResourcesInstancesList[0];
  
@@ -803,7 +848,7 @@ index 047aed2..4f16a0e 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -866,28 +944,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+@@ -866,28 +989,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
          const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
  
          std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
@@ -839,7 +884,7 @@ index 047aed2..4f16a0e 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,13 +987,17 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +1032,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -862,7 +907,7 @@ index 047aed2..4f16a0e 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -1050,34 +1123,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1050,34 +1168,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -920,7 +965,7 @@ index 047aed2..4f16a0e 100644
      return NULL;
  }
  
-@@ -1198,9 +1273,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1318,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -936,7 +981,7 @@ index 047aed2..4f16a0e 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1471,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1516,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -968,7 +1013,7 @@ index 047aed2..4f16a0e 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1536,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1581,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -1636,7 +1681,7 @@ index 774b8be..e911faa 100644
  public:
      virtual ~FileBuffer(); // @417E20
 diff --git a/TOD1/Folder.cpp b/TOD1/Folder.cpp
-index 2a026e3..90e2c5e 100644
+index 2a026e3..a5d7b65 100644
 --- a/TOD1/Folder.cpp
 +++ b/TOD1/Folder.cpp
 @@ -35,7 +35,13 @@ void Folder_::DestroyAllChildren()
@@ -1653,7 +1698,7 @@ index 2a026e3..90e2c5e 100644
  
      if (assinfo->m_ResourceDataBufferPtr)
          LogDump::LogA("Read asset block file: %s\n", assfname);
-@@ -254,11 +260,36 @@ void Folder_::LoadAssetBlock()
+@@ -254,11 +260,38 @@ void Folder_::LoadAssetBlock()
      FileBuffer::ExtractFileName(folderFragmentName, m_Fragment->m_Name);
      strcat(fragmentPlatformPath, folderFragmentName.m_Str);
  
@@ -1668,10 +1713,12 @@ index 2a026e3..90e2c5e 100644
 +        blockName.ToLowerCase();
 +        assetSharedPath = "/data_pc/overdose_the_game/overdose/shared/";
 +        assetSharedPath.Append(blockName.m_Str);
-+        assetSharedPath.Append(".map");
++        assetSharedPath.Append(".");
++        assetSharedPath.Append(Asset::BlockTypeExtension[blockType]);
 +        assetLocalisedPath = "/data_pc/overdose_the_game/overdose/uk/";
 +        assetLocalisedPath.Append(blockName.m_Str);
-+        assetLocalisedPath.Append("_uk.map");
++        assetLocalisedPath.Append("_uk.");
++        assetLocalisedPath.Append(Asset::BlockTypeExtension[blockType]);
 +    }
 +#else
      GetResourcePathRelative(assetSharedPath, fragmentPlatformPath, blockType, nullptr);

@@ -11,7 +11,7 @@ Legend: 🟩 done · 🟦 in progress · ⬛ not started (each row is 20 cells)
 | OpenGL renderer | OGL state/clear/present, 2D textured quads and a subset of framebuffer commands; full scene rendering pending | 🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Audio / input | SDL2 audio, PCM + FFmpeg streaming voices, keyboard/mouse/gamepad | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the intro cutscene from .naz via the FFmpeg Bink adapter; standalone --intro adds soundtrack | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Asset loader | Built-in property ids match the reference (711); the intro .main fragment parses and applies end-to-end, scene load/apply completes | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Asset loader | 711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Game logic / TODOs | ~797 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 

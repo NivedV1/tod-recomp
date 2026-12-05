@@ -1026,3 +1026,27 @@ makes the pointer type available without pulling in `Camera.h`.
 - Limitation: no map geometry is rendered. Unknown whether the map fault is a
   sizing issue like section 34 or a different record layout. No extracted map
   data is committed.
+
+## 36. Runaway Train map record extent
+
+- Runtime observation on the Linux port. With `TOD_LOAD_BLOCKS=1`, redirect
+  `KapowEngineClass::OpenScene` to the main scene under GDB. Enable a
+  breakpoint on `Asset::Instantiate` when `Folder_::ReadAssetBlockFile`
+  begins. In the shared map, zero-based record 88 at info offset `0x405210`
+  had kind 10 (baked lighting). The following call reused the same address
+  after its type word had been replaced by a vtable pointer and faulted.
+- Derived from the pristine map bytes. The relative field at lighting offset
+  `0x40` leads to a table of 311 list descriptors. Their 8-byte elements end
+  at record-relative offset `0xf1ea8`. Rounding up to 16 bytes gives extent
+  `0xf1eb0`, placing the next header at `0x4f70c0`. The Linux sizing path
+  bounds the table reads against the info snapshot.
+- Verification on the same scene with the same breakpoints. Record 89 had
+  kind 4 (fragment) at `0x4f70c0`. The shared and UK main map loaded 242
+  and 6 records. Using the block type's extension also resolved the actual
+  submap archive entries, which loaded 1 and 0 records. Initialization
+  completed and the debugger stopped at `SDL_PollEvent`.
+- Scope. This probe verifies the Runaway Train block reads using direct scene
+  selection. Geometry, lighting application, and script-driven spawning
+  still need separate runtime verification. The extent is derived from
+  archive bytes and Linux execution. Prior reference-binary loader evidence
+  is recorded in section 21.
