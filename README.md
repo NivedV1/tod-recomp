@@ -161,6 +161,43 @@ cmake --build build-linux
 
 Full details and shim limitations are in `scaffold/README.md`.
 
+## External reference projects
+
+These are **read-only references**, cloned locally outside this repo and never
+committed. They are not dependencies and no code is vendored from them.
+
+### `total-overdose/kapow-engine-public` (GitLab)
+
+<https://gitlab.com/total-overdose/kapow-engine-public> — a public, code-only
+continuation of the same decompiled `TOD1/` tree we build on (same 402
+`TOD1/scripts/*.h`), with a large set of community fixes. Local clone:
+`../reference/kapow-engine-public/`.
+
+What it is useful for:
+
+- **Independent validation of the built-in property table.** All 688 unique
+  `RegisterProperty` names in that tree exist in our 711-entry table, and the
+  `MotionAnimSlot` (ids 147–201) and `ParticleSystem` blocks match
+  entry-for-entry. Their Q458/Q459 work names the upstream shortfall precisely
+  (`ParticleSystem` +53, `MotionAnimSlot` +46), which our pre-registration
+  already covers.
+- **Reference data**: `tools/reference/properties.txt` is the exact 5,283-entry
+  `name:type` database property list (an oracle for our `Database.bin` load);
+  `database.bin.txt` is a text dump.
+- **Architecture notes**: `docs/rendering-pipeline.md`, `docs/scene-system.md`,
+  `docs/memory-system.md`, and `RULES.md` (boot sequence, fixed-function D3D9
+  pipeline, `/data_pc/` archive prefix, `.model` per-mesh transforms).
+- **Fragment loading**: their property-word-size/re-sync machinery
+  (`g_Q398PropWordsById`, Q409) is a useful comparison if other scenes desync.
+
+Limitations for this port: the project is Windows/VS2022 only (no SDL2, OpenGL,
+FFmpeg or POSIX layer), it has the same stubbed `BinkWrapper` and the same
+`MoviePlayer::FrameInfo::ProcessFrame` (movie quad still commented out), and it
+does not resolve the built-in property checksum either.
+
+Do not copy their code, `database.bin`, `naztozip.exe` or any other artifact into
+this repository; cite it as an external reference instead.
+
 ## Legal boundary
 
 Work locally with a game copy you own. Do not commit or distribute game

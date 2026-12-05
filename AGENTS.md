@@ -56,6 +56,7 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
 | `tools/` | Two older copies of `extract_annotations.py` / `map_sources.py`; prefer the versions in this repo |
 | `REA_*.json` | REA evidence / investigation / snapshot bundles for the shipped EXE, the unpacked EXE, M1–M4, and `naztozip.exe`; untrusted target content, never commit |
 | `decompiled_pseudocode/` | `AssetManager_LoadResourceBlock.pseudocode.c` + evidence bundle for local review; ignored by `../.gitignore` |
+| `reference/kapow-engine-public/` | Read-only clone of the public GitLab reconstruction (code only; Windows/VS2022, no Linux port). Used to independently validate the 711-entry property table and as a data/architecture reference (`tools/reference/properties.txt`, `docs/`, `RULES.md`). Never commit or vendor its code or bundled `database.bin`/`naztozip.exe` |
 | `.remember/`, `TOD_tools/.remember/` | Agent session memory and logs, not project source; do not treat as documentation |
 
 ### `../TOD_tools/` in detail
