@@ -333,7 +333,12 @@ references, including 15 direct children of the scene root. Linking before
 camera discovery exposed a null name passed to `strcmp`. A separate
 trace saw 59 decoded name properties, including `editorcamera`, but none
 of the 15 direct children had a stored name when enumeration began.
-Entity and string property dispatch are both required on this path.
+After enabling direct string setters on Linux, the same probe found stored
+names on 13 of those children, including `editorcamera`. The two children
+without a name property remain unnamed. Camera discovery must handle them
+before the engine can attach and traverse the scene tree normally.
+REA string setter evidence:
+`ev_6fd280cc8b7673f8429e6e88359875c128ae1588c356e2a91778591d3d4e3de9`.
 REA evidence for the animation reader is
 `ev_23190222e7713e517d1ec53aeb722ea1f7c453750b08c79d6e3f9da283ff8443`.
 

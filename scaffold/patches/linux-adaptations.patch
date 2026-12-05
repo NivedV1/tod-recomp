@@ -5139,10 +5139,35 @@ index 07e649c..d50dc3d 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
 diff --git a/TOD1/StringType.cpp b/TOD1/StringType.cpp
-index 47c0f04..77a2318 100644
+index 47c0f04..d9e6719 100644
 --- a/TOD1/StringType.cpp
 +++ b/TOD1/StringType.cpp
-@@ -31,7 +31,34 @@ void* StringType::ReturnNew(void* a1) const
+@@ -1,5 +1,24 @@
+ #include "StringType.h"
+ 
++#ifdef PLATFORM_LINUX
++#include "Node.h"
++#include <cstring>
++
++void StringType::CallSetterFunction(const void* data, Node* callerNode,
++    EntitySetterFunction setter, int thisOffset, int methodOffset,
++    int virtualAdjustment) const
++{
++    // Fragment names and other direct string properties take the decoded
++    // character pointer, rather than the address of the scratch slot.
++    if (!data || !callerNode || !setter || thisOffset || methodOffset || virtualAdjustment)
++        return;
++
++    const char* value;
++    std::memcpy(&value, data, sizeof(value));
++    (callerNode->*setter)(value);
++}
++#endif
++
+ StringType::StringType(ScriptTypeId typeId, const char* const typeName, ScriptTypeSize typeSize) : DataType(TYPE_STRING, "string", TYPE_STRING_SIZE)
+ {
+     MESSAGE_CLASS_CREATED(StringType);
+@@ -31,7 +50,34 @@ void* StringType::ReturnNew(void* a1) const
  
  void StringType::Delete(char* a1)
  {
@@ -5178,18 +5203,37 @@ index 47c0f04..77a2318 100644
  }
  
  void StringType::Clone(int* a1, int* a2)
+@@ -40,4 +86,4 @@ void StringType::Clone(int* a1, int* a2)
+         *(char**)&a2 = new char[45];
+     else
+         *(char**)&a2 = nullptr;
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/StringType.h b/TOD1/StringType.h
-index 6d53551..3dfbb10 100644
+index 6d53551..ab92711 100644
 --- a/TOD1/StringType.h
 +++ b/TOD1/StringType.h
-@@ -11,6 +11,7 @@ public:
+@@ -11,6 +11,12 @@ public:
      virtual void* ReturnNew(void*) const; // @87AA10
      virtual void Delete(char*); // @87AA20
      virtual void Clone(int*, int*); // @5145F0
 +    virtual int  CopyAndAllocate(const char* const from, char* to) override;
++#ifdef PLATFORM_LINUX
++    void CallSetterFunction(const void* data, Node* callerNode,
++        EntitySetterFunction setter, int thisOffset, int methodOffset,
++        int virtualAdjustment) const override;
++#endif
  
      void* operator new (size_t size)
      {
+@@ -22,4 +28,4 @@ public:
+             MemoryManager::ReleaseMemory(ptr, 0);
+         ptr = nullptr;
+     }
+-};
+\ No newline at end of file
++};
 diff --git a/TOD1/StringsPool.cpp b/TOD1/StringsPool.cpp
 index 5cf92f0..40e57ec 100644
 --- a/TOD1/StringsPool.cpp
