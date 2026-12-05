@@ -4,6 +4,10 @@
 #include <GL/gl.h>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+#include "Texture_OGL.h"
 
 GfxInternal_OGL* g_GfxInternal_OGL = nullptr;
 static SDL_Window* platformWindow = nullptr;
@@ -17,6 +21,34 @@ namespace
     constexpr unsigned int kFvfDiffuse = 0x040u;
     constexpr unsigned int kFvfTex1    = 0x100u;
     constexpr unsigned int kFvfTex2    = 0x200u;
+
+    // D3D9 draws 2D primitives with pre-transformed (XYZRHW) vertices: pixel
+    // coordinates, origin top-left. Swap the engine's perspective projection
+    // for a matching ortho while a 2D primitive is emitted.
+    struct PixelSpaceOrtho
+    {
+        GLint viewport[4] = {};
+
+        PixelSpaceOrtho()
+        {
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            glMatrixMode(GL_PROJECTION);
+            glPushMatrix();
+            glLoadIdentity();
+            glOrtho(0.0, (double)viewport[2], (double)viewport[3], 0.0, -1.0, 1.0);
+            glMatrixMode(GL_MODELVIEW);
+            glPushMatrix();
+            glLoadIdentity();
+        }
+
+        ~PixelSpaceOrtho()
+        {
+            glMatrixMode(GL_PROJECTION);
+            glPopMatrix();
+            glMatrixMode(GL_MODELVIEW);
+            glPopMatrix();
+        }
+    };
 
     GLenum PrimitiveMode(int primitiveTypeIndex)
     {
@@ -290,6 +322,60 @@ bool GfxInternal_OGL::BeginScene()
 void GfxInternal_OGL::Present()
 {
     SwapBuffers();
+
+#ifdef PLATFORM_LINUX
+    // Headless verification helper: TOD_SCREENSHOT=<path.ppm> writes one frame
+    // at TOD_SCREENSHOT_FRAME (default 60); TOD_SCREENSHOT_2 does the same at
+    // TOD_SCREENSHOT_FRAME_2 (default 300), so a single run can prove motion.
+    auto writeFrame = [](const char* path)
+    {
+        GLint viewport[4] = {};
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        const int width = viewport[2];
+        const int height = viewport[3];
+        if (width <= 0 || height <= 0)
+            return;
+
+        std::vector<unsigned char> pixels(
+            static_cast<std::size_t>(width) * height * 3);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE,
+                     pixels.data());
+
+        if (FILE* file = std::fopen(path, "wb"))
+        {
+            std::fprintf(file, "P6\n%d %d\n255\n", width, height);
+            for (int y = height - 1; y >= 0; --y)
+                std::fwrite(pixels.data() +
+                                static_cast<std::size_t>(y) * width * 3,
+                            1, static_cast<std::size_t>(width) * 3, file);
+            std::fclose(file);
+            std::fprintf(stderr, "[GfxInternal_OGL] wrote %s (%dx%d)\n",
+                         path, width, height);
+        }
+    };
+
+    static unsigned int frameNumber = 0;
+    ++frameNumber;
+
+    const char* frameEnv = std::getenv("TOD_SCREENSHOT_FRAME");
+    const char* frameEnv2 = std::getenv("TOD_SCREENSHOT_FRAME_2");
+    const unsigned int firstFrame = frameEnv ? (unsigned int)std::atoi(frameEnv) : 60u;
+    const unsigned int secondFrame = frameEnv2 ? (unsigned int)std::atoi(frameEnv2) : 300u;
+
+    if (frameNumber == firstFrame)
+    {
+        const char* path = std::getenv("TOD_SCREENSHOT");
+        if (path && *path)
+            writeFrame(path);
+    }
+    if (frameNumber == secondFrame)
+    {
+        const char* path = std::getenv("TOD_SCREENSHOT_2");
+        if (path && *path)
+            writeFrame(path);
+    }
+#endif
 }
 
 void GfxInternal_OGL::Clear(unsigned char flags, const ColorRGB& color)
@@ -397,6 +483,7 @@ void GfxInternal_OGL::ApplyTextureStageState(unsigned int stage)
 void GfxInternal_OGL::RenderLine2D(const Vector2f& start, const Vector2f& end,
                                    const ColorRGB& color)
 {
+    PixelSpaceOrtho ortho;
     glColor4f(color.r, color.g, color.b, color.a);
     glBegin(GL_LINES);
     glVertex2f(start.x, start.y);
@@ -407,6 +494,7 @@ void GfxInternal_OGL::RenderLine2D(const Vector2f& start, const Vector2f& end,
 void GfxInternal_OGL::RenderTriangle2D(const Vector2f& top, const Vector2f& bottomLeft,
                                        const Vector2f& bottomRight, const ColorRGB& color)
 {
+    PixelSpaceOrtho ortho;
     glColor4f(color.r, color.g, color.b, color.a);
     glBegin(GL_TRIANGLES);
     glVertex2f(top.x, top.y);
@@ -444,6 +532,7 @@ void GfxInternal_OGL::RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
                                    const Vector2f& tr, const Vector2f& br,
                                    const ColorRGB& color)
 {
+    PixelSpaceOrtho ortho;
     glColor4f(color.r, color.g, color.b, color.a);
     glBegin(GL_QUADS);
     glVertex2f(tl.x, tl.y);
@@ -451,6 +540,47 @@ void GfxInternal_OGL::RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
     glVertex2f(br.x, br.y);
     glVertex2f(tr.x, tr.y);
     glEnd();
+}
+
+void GfxInternal_OGL::RenderTexturedQuad2D(void* textureObject,
+                                           const Vector2f& tl, const Vector2f& bl,
+                                           const Vector2f& tr, const Vector2f& br,
+                                           const Vector2f& textl, const Vector2f& texbl,
+                                           const Vector2f& textr, const Vector2f& texbr,
+                                           const ColorRGB& color)
+{
+    if (!m_Context)
+        return;
+
+    auto* texture = static_cast<Texture_OGL*>(textureObject);
+
+    // D3D9's RenderTexturedQuad2D_3 draws pre-transformed vertices in pixel
+    // space with the origin at the top-left.
+    PixelSpaceOrtho ortho;
+
+    const bool depthWasEnabled = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+    glDisable(GL_DEPTH_TEST);
+
+    if (texture)
+    {
+        glEnable(GL_TEXTURE_2D);
+        texture->Bind(0);
+    }
+    else
+        glDisable(GL_TEXTURE_2D);
+
+    glColor4f(color.r, color.g, color.b, color.a);
+    glBegin(GL_QUADS);
+    glTexCoord2f(textl.x, textl.y); glVertex2f(tl.x, tl.y);
+    glTexCoord2f(texbl.x, texbl.y); glVertex2f(bl.x, bl.y);
+    glTexCoord2f(texbr.x, texbr.y); glVertex2f(br.x, br.y);
+    glTexCoord2f(textr.x, textr.y); glVertex2f(tr.x, tr.y);
+    glEnd();
+
+    glDisable(GL_TEXTURE_2D);
+
+    if (depthWasEnabled)
+        glEnable(GL_DEPTH_TEST);
 }
 
 void GfxInternal_OGL::RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,

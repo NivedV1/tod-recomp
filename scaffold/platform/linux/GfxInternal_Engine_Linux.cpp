@@ -4,6 +4,7 @@
 // command execution and effects remain unimplemented.
 #include "GfxInternal.h"
 #include "GfxInternal_OGL.h"
+#include "Texture.h"
 #include "Timer.h"
 
 #include <algorithm>
@@ -426,6 +427,30 @@ namespace
                 break;
             case RenderList::CMD_RENDERQUAD2D_2:
                 cursor.Skip(24);
+                break;
+            case RenderList::CMD_RENDERTEXTUREDQUAD2D_1:
+                cursor.Skip(9);
+                break;
+            case RenderList::CMD_RENDERTEXTUREDQUAD2D_2:
+                cursor.Skip(13);
+                break;
+            case RenderList::CMD_RENDERTEXTUREDQUAD2D_3:
+                {
+                    const Texture* texture =
+                        reinterpret_cast<const Texture*>(static_cast<intptr_t>(cursor.Int()));
+                    const Vector2f tl = cursor.Vec2();
+                    const Vector2f bl = cursor.Vec2();
+                    const Vector2f tr = cursor.Vec2();
+                    const Vector2f br = cursor.Vec2();
+                    const Vector2f textl = cursor.Vec2();
+                    const Vector2f texbl = cursor.Vec2();
+                    const Vector2f textr = cursor.Vec2();
+                    const Vector2f texbr = cursor.Vec2();
+                    const ColorRGB color = cursor.Color();
+                    g_GfxInternal_OGL->RenderTexturedQuad2D(
+                        texture ? texture->m_Texture : nullptr,
+                        tl, bl, tr, br, textl, texbl, textr, texbr, color);
+                }
                 break;
             case RenderList::CMD_RENDERFULLSCREENTEXTURE:
                 cursor.Skip(1);

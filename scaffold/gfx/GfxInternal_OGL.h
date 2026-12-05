@@ -62,6 +62,15 @@ public:
                     const Vector3f& tr, const Vector3f& br, const ColorRGB& color);
     void RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
                       const Vector2f& tr, const Vector2f& br, const ColorRGB& color);
+    // Pixel-space textured quad (D3D9 RenderTexturedQuad2D_3 equivalent). The
+    // texture object is a Texture_OGL* stored in Texture::m_Texture; a null
+    // object draws an untinted solid quad.
+    void RenderTexturedQuad2D(void* textureObject,
+                              const Vector2f& tl, const Vector2f& bl,
+                              const Vector2f& tr, const Vector2f& br,
+                              const Vector2f& textl, const Vector2f& texbl,
+                              const Vector2f& textr, const Vector2f& texbr,
+                              const ColorRGB& color);
     void RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
                         const Vector3f& bottomRight, const ColorRGB& color);
     void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);

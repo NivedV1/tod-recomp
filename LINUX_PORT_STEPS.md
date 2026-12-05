@@ -21,7 +21,7 @@ Last updated 2026-12-04.
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
 | Current build | 184 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
-| Game-facing asset loading and engine initialization | `tod_native --engine` completes initialization and loads/applies the `OverdoseIntro` scene. `--check-asset` verifies archive reads through native `FileBuffer`; the engine's Bink `MoviePlayer` still needs the native video adapter |
+| Game-facing asset loading and engine initialization | `tod_native --engine` completes initialization, loads/applies the `OverdoseIntro` scene and renders its cutscene through the engine's `MoviePlayer`. `--check-asset` verifies archive reads through native `FileBuffer` |
 
 ## Ground rules
 
@@ -221,9 +221,16 @@ no Windows audio/input DLLs.
 - [x] Add `tod_native --intro` to play the initial 112-second Bink cutscene
       and Ogg soundtrack straight from the mounted game archives; Escape stops
       playback. The local run opened the 640x360, 30 fps clip with audio.
-- [ ] Wire the native adapter into the game's `MoviePlayer` class.
-- [ ] Route normal game startup through the intro adapter and remove the
-      engine's Bink imports.
+- [x] Wire the native adapter into the game's `MoviePlayer` class: Linux
+      `BinkWrapper` (`BinkOpen/DoFrame/CopyToBuffer/NextFrame/Wait`) decodes
+      through FFmpeg over `FileBuffer`, `OpenMovie`/`ProcessFrame` upload into
+      `Texture_OGL`, and `tod_native --engine` renders the intro frame on render
+      layer 23 (verified with two headless frame captures that differ).
+- [x] Route normal game startup through the intro adapter: the engine path no
+      longer resolves `binkw32.dll`; the native Bink API is linked into
+      `tod_native`. Script-driven `play` commands remain unimplemented, so a
+      bootstrap starts the intro scene's first `MoviePlayer` after
+      `Scene::Start()`.
 
 **Done when:** an FMV plays in the native build at correct frame rate.
 
@@ -280,8 +287,8 @@ level path works.
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — partial engine-facing bridge links; framebuffer commands/effects pending | months |
-| M4 | Audio/input/video working | **In progress** — device-level paths and smoke programs exist; game audio/video wiring pending | months |
-| M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse; built-in ids match (711) and the scene loads/applies. Checksum reconciliation and engine video playback remain | months |
+| M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; device-level audio/input paths exist; game audio wiring pending | months |
+| M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,

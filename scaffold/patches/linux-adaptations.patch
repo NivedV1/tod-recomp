@@ -491,7 +491,7 @@ index e819da4..0839563 100644
      static void             CreateInstance(); // @900980
      static AnimationAsset*  Create(); // @900EF0
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..9c43992 100644
+index 047aed2..1e47fe5 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -616,7 +616,7 @@ index 047aed2..9c43992 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,7 +909,7 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +909,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -624,8 +624,22 @@ index 047aed2..9c43992 100644
 +        auto foundEntityRef = m_EntityIdsMap->find(id);
          if (foundEntityRef != m_EntityIdsMap->end())
          {
-             //  TODO: rewrite.
-@@ -1050,8 +1041,9 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+-            //  TODO: rewrite.
+-            unsigned int foundEntIndex = foundEntityRef->first & 0xFF8FFFFF;
+-            int foundBlockId = ((foundEntityRef->first >> 20) & 7) - 1;
+-            auto& entList = m_NodesList[foundBlockId];
++            //  The map stores fragment node id -> engine entity id; resolve the
++            //  mapped id, not the fragment-side key.
++            const int mappedId = foundEntityRef->second;
++            unsigned int foundEntIndex = mappedId & 0xFF8FFFFF;
++            int mappedBlockId = ((mappedId >> 20) & 7) - 1;
++            if (mappedBlockId < 0 || mappedBlockId >= 6)
++                return 0;
++            auto& entList = m_NodesList[mappedBlockId];
+ 
+             if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
+                 return 0;
+@@ -1050,8 +1045,9 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -637,7 +651,23 @@ index 047aed2..9c43992 100644
      m_HasDanglingEntities = 1;
  }
  
-@@ -1391,6 +1383,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1198,9 +1194,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+     listcap = listcap & 0xFF8FFFFF;
+ 
+     if (listcap >= m_NodesList[listind].size())
++    {
+         LogDump::LogA("Warning: vEntity[%d] is grown to size %d. Please adjust reserve() calls.\n", listind, listcap);
++        m_NodesList[listind].resize(listcap + 1);
++    }
+ 
+-    m_NodesList[listind].push_back(ent);
++    // The id returned to the entity encodes listcap, so the entity must live
++    // at that index (the vector is pre-sized/reserved, not appended to).
++    m_NodesList[listind][listcap] = ent;
+     m_NodesInNodeList[listind]++;
+ 
+     return listcap | ((listind + 1) << 20);
+@@ -1391,6 +1392,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -669,7 +699,7 @@ index 047aed2..9c43992 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1448,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1457,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -725,6 +755,59 @@ index eac0df0..dbf17f5 100644
 +    if (m_AssetPtr)
 +        g_AssetManager->IncreaseResourceReferenceCount(m_AssetPtr);
 +}
+diff --git a/TOD1/BinkWrapper.h b/TOD1/BinkWrapper.h
+index f2c7f87..71cc65b 100644
+--- a/TOD1/BinkWrapper.h
++++ b/TOD1/BinkWrapper.h
+@@ -4,6 +4,8 @@
+ struct BinkWrapper;
+ typedef BinkWrapper* BINKPTR;
+ 
++class FileBuffer;
++
+ struct BinkWrapper
+ {
+     uint32_t	Width;
+@@ -243,6 +245,7 @@ struct BinkWrapper
+     uint32_t	field_394;
+     uint32_t	field_398;
+ 
++#ifndef PLATFORM_LINUX
+     #pragma message(TODO_IMPLEMENTATION)
+     static BINKPTR BinkOpen(HANDLE binkHandle, const int binkOpenFlags)
+     {
+@@ -294,6 +297,30 @@ struct BinkWrapper
+         MESSAGE_NOT_IMPLEMENTED(__func__);
+         return false;
+     }
++#else
++    // Native Linux backend: FFmpeg decodes the Bink stream carried by the
++    // FileBuffer (loose file or .naz archive entry) into an OpenGL texture.
++    static BINKPTR BinkOpen(FileBuffer* file, const int binkOpenFlags);
++    static int32_t BinkGetError();
++    static void BinkClose(BINKPTR binkInterfacePtr);
++    static void BinkDoFrame(BINKPTR binkInterfacePtr);
++    static void BinkCopyToBuffer(
++        BINKPTR binkInterfacePtr,
++        void* destinationBuffer,
++        const int32_t destinationPitch,
++        const uint32_t destinationHeight,
++        const uint32_t destinationX,
++        const uint32_t destinationY,
++        const uint32_t flags);
++    static void BinkNextFrame(BINKPTR binkInterfacePtr);
++    static bool BinkWait(BINKPTR binkInterfacePtr);
++
++    // Uploads the frame decoded by the last BinkDoFrame into *textureObject
++    // (a Texture_OGL* stored in Texture::m_Texture), creating it on demand.
++    static bool BinkUpdateTexture(BINKPTR binkInterfacePtr, void** textureObject);
++    // Releases a Texture_OGL created by BinkUpdateTexture.
++    static void BinkDestroyTexture(void* textureObject);
++#endif
+ };
+ 
+ ASSERT_CLASS_SIZE(BinkWrapper, 0x39C);
+\ No newline at end of file
 diff --git a/TOD1/BuiltinType.cpp b/TOD1/BuiltinType.cpp
 index a24bca1..61f4479 100644
 --- a/TOD1/BuiltinType.cpp
@@ -982,6 +1065,122 @@ index 59f98ae..3cb7cdd 100644
      virtual void GetPosition(float& x, float& y, float& z) {};
      virtual void stub57() {};
      virtual void stub58() {};
+diff --git a/TOD1/Entity.cpp b/TOD1/Entity.cpp
+index 7c5750b..9216482 100644
+--- a/TOD1/Entity.cpp
++++ b/TOD1/Entity.cpp
+@@ -52,7 +52,12 @@ Entity::Entity()
+     memset(&m_ScriptSlots, NULL, sizeof(m_ScriptSlots));
+     memset(&m_PropertiesSlots, NULL, sizeof(m_PropertiesSlots));
+ 
+-    m_Id.Id = g_AssetManager->AddEntity(this);
++    // AddEntity returns a composite id: entity index plus (blockListInd + 1)
++    // in bits 20-22. Keep the index in the id field and the block separately so
++    // the fragment entity-id map can rebuild the composite.
++    const unsigned int addedId = g_AssetManager->AddEntity(this);
++    m_Id.Id = addedId;
++    m_Id.BlockId = (addedId >> 20) & 7;
+ }
+ 
+ int Entity::SaveScriptDataToFile_Impl(MemoryCards * memcard, int memcardindex, int savegameslot, const char* a4)
+diff --git a/TOD1/EntityType.cpp b/TOD1/EntityType.cpp
+index daef647..df41480 100644
+--- a/TOD1/EntityType.cpp
++++ b/TOD1/EntityType.cpp
+@@ -92,7 +92,12 @@ void EntityType::RegisterProperty(DataType* returntype, const char* const proper
+     if (propertyind < 0)
+     {
+         propinfo.GlobalIndex = globalIndex;
+-        propinfo.LocalIndex = (unsigned short)GlobalPropertiesList.size() + TotalGlobalProperties;
++        //  Native @0x86a6c0/@0x86c020 read the mapped index as a SIGNED 16-bit
++        //  value: negative selects GlobalPropertiesList, where the resolved
++        //  index is (|mapped| - owner->TotalGlobalProperties). Encode globals
++        //  negatively; storing the raw list offset made them look like local
++        //  properties and indexed past the end of LocalPropertiesList.
++        propinfo.LocalIndex = (unsigned short)-(int)(GlobalPropertiesList.size() + TotalGlobalProperties);
+ 
+         GlobalPropertiesList.push_back(propinfo);
+     }
+@@ -114,47 +119,46 @@ void EntityType::GetPropertyValue(const Node* callerNode, uint32_t* nodeParamete
+ 
+     if (!Script || !Script->GetMappedPropertyValue(nodeParameters, propertyIndex, outPropertyValue))
+     {
+-        const auto it = IsBaseEntity ? Parent->PropertiesMappings.find(propertyIndex) : PropertiesMappings.find(propertyIndex);
++        //  Native @0x86c020: the mapping VALUE is the property index (signed),
++        //  and a failed lookup returns without reading anything.
++        const auto& mappings = IsBaseEntity ? Parent->PropertiesMappings : PropertiesMappings;
++        const auto it = mappings.find((unsigned short)propertyIndex);
++        if (it == mappings.end())
++            return;
+ 
+         EntityType* ent = (EntityType*)this;
+-        unsigned short mappedPropertyId = it->first;
++        short mappedPropertyId = (short)it->second;
+ 
+-        if (mappedPropertyId)
+-        {
+-            int propertiesSize;
+-            std::vector<PropertyInfo>* propertiesList;
++        if (!mappedPropertyId)
++            return;
+ 
+-            if (mappedPropertyId >= 0)
+-            {
+-                if (mappedPropertyId < TotalLocalProperties)
+-                {
+-                    do
+-                    {
+-                        ent = ent->Parent;
+-                    } while (mappedPropertyId < ent->TotalLocalProperties);
+-                }
++        int propertiesSize;
++        std::vector<PropertyInfo>* propertiesList;
+ 
+-                propertiesSize = ent->TotalLocalProperties;
+-                propertiesList = &ent->LocalPropertiesList;
+-            }
+-            else
+-            {
+-                mappedPropertyId = -mappedPropertyId;
+-                if (mappedPropertyId < TotalGlobalProperties)
+-                {
+-                    do
+-                    {
+-                        ent = ent->Parent;
+-                    } while (mappedPropertyId < ent->TotalGlobalProperties);
+-                }
++        if (mappedPropertyId >= 0)
++        {
++            while (mappedPropertyId < ent->TotalLocalProperties)
++                ent = ent->Parent;
+ 
+-                propertiesSize = ent->TotalGlobalProperties;
+-                propertiesList = &ent->GlobalPropertiesList;
+-            }
++            propertiesSize = ent->TotalLocalProperties;
++            propertiesList = &ent->LocalPropertiesList;
++        }
++        else
++        {
++            mappedPropertyId = -mappedPropertyId;
++            while (mappedPropertyId < (int)ent->TotalGlobalProperties)
++                ent = ent->Parent;
+ 
+-            PropertyInfo& propertyElement = (*propertiesList)[mappedPropertyId - propertiesSize];
+-            propertyElement.ReturnType->CallGetterFunction(callerNode, propertyElement.Getter, propertyElement._fC, propertyElement._f10, propertyElement._f14, outPropertyValue);
++            propertiesSize = (int)ent->TotalGlobalProperties;
++            propertiesList = &ent->GlobalPropertiesList;
+         }
++
++        const int propertyOffset = mappedPropertyId - propertiesSize;
++        if (propertyOffset < 0 || propertyOffset >= (int)propertiesList->size())
++            return;
++
++        PropertyInfo& propertyElement = (*propertiesList)[propertyOffset];
++        propertyElement.ReturnType->CallGetterFunction(callerNode, propertyElement.Getter, propertyElement._fC, propertyElement._f10, propertyElement._f14, outPropertyValue);
+     }
+ }
+ 
 diff --git a/TOD1/File.h b/TOD1/File.h
 index 774b8be..e911faa 100644
 --- a/TOD1/File.h
@@ -1208,7 +1407,7 @@ index acb7f6f..12be238 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/FragmentAsset.cpp b/TOD1/FragmentAsset.cpp
-index c387d21..923ad49 100644
+index c387d21..83a5168 100644
 --- a/TOD1/FragmentAsset.cpp
 +++ b/TOD1/FragmentAsset.cpp
 @@ -12,15 +12,34 @@ FragmentAsset::FragmentInfo::FragmentInfo(FragmentInfo** rhs, AllocatorIndex(*Fi
@@ -1300,7 +1499,18 @@ index c387d21..923ad49 100644
          return;
  
      FragmentInfo* fragmentData = (FragmentInfo*)ALIGN_4BYTES(FragmentData);
-@@ -163,26 +185,35 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -133,7 +155,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+ 
+     auto currentEntitiesIdsMap = g_AssetManager->m_EntityIdsMap;
+     std::map<int, int> entitiesIdsMap;
+-    entitiesIdsMap[0] = entityId;
++    entitiesIdsMap[0] = entityId > 0
++        ? ((entityId & 0xFF8FFFFF) | (1 << 20))
++        : entityId;
+ 
+     bool recordUnused;
+     if (entityId <= 0)
+@@ -163,26 +187,41 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              if (nodeType == 1)
              {
                  nextFragmentNodePtr += tSTRING->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
@@ -1314,9 +1524,16 @@ index c387d21..923ad49 100644
  
 -                auto scriptEntity = (Entity*)script->CreateNode();
 -                if (recordUnused)
+-                    entitiesIdsMap[nodeId] = scriptEntity->m_Id.Id;
 +                auto scriptEntity = script ? (Entity*)script->CreateNode() : nullptr;
 +                if (recordUnused && scriptEntity)
-                     entitiesIdsMap[nodeId] = scriptEntity->m_Id.Id;
++                {
++                    // Store a composite (index | (block+1)<<20) so
++                    // AssetManager::FindEntityById can resolve it.
++                    const int composite = (scriptEntity->m_Id.Id & 0xFF8FFFFF) |
++                        (((int)scriptEntity->m_Id.BlockId & 7) << 20);
++                    entitiesIdsMap[nodeId] = composite;
++                }
              }
              else
              {
@@ -1343,7 +1560,7 @@ index c387d21..923ad49 100644
              }
          }
          else
-@@ -271,4 +302,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
+@@ -271,4 +310,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
          MemoryManager::ReleaseMemory((void*)(ALIGN_4BYTES(unk)), false);
  
      fragmentInfo->_4069F0();
@@ -1439,10 +1656,10 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..6ffe71c 100644
+index a936785..5442ce0 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,545 @@
+@@ -1,3 +1,675 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -1452,6 +1669,10 @@ index a936785..6ffe71c 100644
 +#include <GL/gl.h>
 +#include <cmath>
 +#include <cstdio>
++#include <cstdlib>
++#include <vector>
++
++#include "Texture_OGL.h"
 +
 +GfxInternal_OGL* g_GfxInternal_OGL = nullptr;
 +static SDL_Window* platformWindow = nullptr;
@@ -1465,6 +1686,34 @@ index a936785..6ffe71c 100644
 +    constexpr unsigned int kFvfDiffuse = 0x040u;
 +    constexpr unsigned int kFvfTex1    = 0x100u;
 +    constexpr unsigned int kFvfTex2    = 0x200u;
++
++    // D3D9 draws 2D primitives with pre-transformed (XYZRHW) vertices: pixel
++    // coordinates, origin top-left. Swap the engine's perspective projection
++    // for a matching ortho while a 2D primitive is emitted.
++    struct PixelSpaceOrtho
++    {
++        GLint viewport[4] = {};
++
++        PixelSpaceOrtho()
++        {
++            glGetIntegerv(GL_VIEWPORT, viewport);
++            glMatrixMode(GL_PROJECTION);
++            glPushMatrix();
++            glLoadIdentity();
++            glOrtho(0.0, (double)viewport[2], (double)viewport[3], 0.0, -1.0, 1.0);
++            glMatrixMode(GL_MODELVIEW);
++            glPushMatrix();
++            glLoadIdentity();
++        }
++
++        ~PixelSpaceOrtho()
++        {
++            glMatrixMode(GL_PROJECTION);
++            glPopMatrix();
++            glMatrixMode(GL_MODELVIEW);
++            glPopMatrix();
++        }
++    };
 +
 +    GLenum PrimitiveMode(int primitiveTypeIndex)
 +    {
@@ -1738,6 +1987,60 @@ index a936785..6ffe71c 100644
 +void GfxInternal_OGL::Present()
 +{
 +    SwapBuffers();
++
++#ifdef PLATFORM_LINUX
++    // Headless verification helper: TOD_SCREENSHOT=<path.ppm> writes one frame
++    // at TOD_SCREENSHOT_FRAME (default 60); TOD_SCREENSHOT_2 does the same at
++    // TOD_SCREENSHOT_FRAME_2 (default 300), so a single run can prove motion.
++    auto writeFrame = [](const char* path)
++    {
++        GLint viewport[4] = {};
++        glGetIntegerv(GL_VIEWPORT, viewport);
++        const int width = viewport[2];
++        const int height = viewport[3];
++        if (width <= 0 || height <= 0)
++            return;
++
++        std::vector<unsigned char> pixels(
++            static_cast<std::size_t>(width) * height * 3);
++        glPixelStorei(GL_PACK_ALIGNMENT, 1);
++        glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE,
++                     pixels.data());
++
++        if (FILE* file = std::fopen(path, "wb"))
++        {
++            std::fprintf(file, "P6\n%d %d\n255\n", width, height);
++            for (int y = height - 1; y >= 0; --y)
++                std::fwrite(pixels.data() +
++                                static_cast<std::size_t>(y) * width * 3,
++                            1, static_cast<std::size_t>(width) * 3, file);
++            std::fclose(file);
++            std::fprintf(stderr, "[GfxInternal_OGL] wrote %s (%dx%d)\n",
++                         path, width, height);
++        }
++    };
++
++    static unsigned int frameNumber = 0;
++    ++frameNumber;
++
++    const char* frameEnv = std::getenv("TOD_SCREENSHOT_FRAME");
++    const char* frameEnv2 = std::getenv("TOD_SCREENSHOT_FRAME_2");
++    const unsigned int firstFrame = frameEnv ? (unsigned int)std::atoi(frameEnv) : 60u;
++    const unsigned int secondFrame = frameEnv2 ? (unsigned int)std::atoi(frameEnv2) : 300u;
++
++    if (frameNumber == firstFrame)
++    {
++        const char* path = std::getenv("TOD_SCREENSHOT");
++        if (path && *path)
++            writeFrame(path);
++    }
++    if (frameNumber == secondFrame)
++    {
++        const char* path = std::getenv("TOD_SCREENSHOT_2");
++        if (path && *path)
++            writeFrame(path);
++    }
++#endif
 +}
 +
 +void GfxInternal_OGL::Clear(unsigned char flags, const ColorRGB& color)
@@ -1845,6 +2148,7 @@ index a936785..6ffe71c 100644
 +void GfxInternal_OGL::RenderLine2D(const Vector2f& start, const Vector2f& end,
 +                                   const ColorRGB& color)
 +{
++    PixelSpaceOrtho ortho;
 +    glColor4f(color.r, color.g, color.b, color.a);
 +    glBegin(GL_LINES);
 +    glVertex2f(start.x, start.y);
@@ -1855,6 +2159,7 @@ index a936785..6ffe71c 100644
 +void GfxInternal_OGL::RenderTriangle2D(const Vector2f& top, const Vector2f& bottomLeft,
 +                                       const Vector2f& bottomRight, const ColorRGB& color)
 +{
++    PixelSpaceOrtho ortho;
 +    glColor4f(color.r, color.g, color.b, color.a);
 +    glBegin(GL_TRIANGLES);
 +    glVertex2f(top.x, top.y);
@@ -1892,6 +2197,7 @@ index a936785..6ffe71c 100644
 +                                   const Vector2f& tr, const Vector2f& br,
 +                                   const ColorRGB& color)
 +{
++    PixelSpaceOrtho ortho;
 +    glColor4f(color.r, color.g, color.b, color.a);
 +    glBegin(GL_QUADS);
 +    glVertex2f(tl.x, tl.y);
@@ -1899,6 +2205,47 @@ index a936785..6ffe71c 100644
 +    glVertex2f(br.x, br.y);
 +    glVertex2f(tr.x, tr.y);
 +    glEnd();
++}
++
++void GfxInternal_OGL::RenderTexturedQuad2D(void* textureObject,
++                                           const Vector2f& tl, const Vector2f& bl,
++                                           const Vector2f& tr, const Vector2f& br,
++                                           const Vector2f& textl, const Vector2f& texbl,
++                                           const Vector2f& textr, const Vector2f& texbr,
++                                           const ColorRGB& color)
++{
++    if (!m_Context)
++        return;
++
++    auto* texture = static_cast<Texture_OGL*>(textureObject);
++
++    // D3D9's RenderTexturedQuad2D_3 draws pre-transformed vertices in pixel
++    // space with the origin at the top-left.
++    PixelSpaceOrtho ortho;
++
++    const bool depthWasEnabled = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
++    glDisable(GL_DEPTH_TEST);
++
++    if (texture)
++    {
++        glEnable(GL_TEXTURE_2D);
++        texture->Bind(0);
++    }
++    else
++        glDisable(GL_TEXTURE_2D);
++
++    glColor4f(color.r, color.g, color.b, color.a);
++    glBegin(GL_QUADS);
++    glTexCoord2f(textl.x, textl.y); glVertex2f(tl.x, tl.y);
++    glTexCoord2f(texbl.x, texbl.y); glVertex2f(bl.x, bl.y);
++    glTexCoord2f(texbr.x, texbr.y); glVertex2f(br.x, br.y);
++    glTexCoord2f(textr.x, textr.y); glVertex2f(tr.x, tr.y);
++    glEnd();
++
++    glDisable(GL_TEXTURE_2D);
++
++    if (depthWasEnabled)
++        glEnable(GL_DEPTH_TEST);
 +}
 +
 +void GfxInternal_OGL::RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
@@ -1992,10 +2339,10 @@ index a936785..6ffe71c 100644
 +}
 +#endif
 diff --git a/TOD1/GfxInternal_OGL.h b/TOD1/GfxInternal_OGL.h
-index 5d010e9..08bc8cb 100644
+index 5d010e9..c80d964 100644
 --- a/TOD1/GfxInternal_OGL.h
 +++ b/TOD1/GfxInternal_OGL.h
-@@ -1,31 +1,115 @@
+@@ -1,31 +1,124 @@
  #pragma once
 -#ifdef OPENGL
 -#include "MemoryManager.h"
@@ -2071,6 +2418,15 @@ index 5d010e9..08bc8cb 100644
 +                    const Vector3f& tr, const Vector3f& br, const ColorRGB& color);
 +    void RenderQuad2D(const Vector2f& tl, const Vector2f& bl,
 +                      const Vector2f& tr, const Vector2f& br, const ColorRGB& color);
++    // Pixel-space textured quad (D3D9 RenderTexturedQuad2D_3 equivalent). The
++    // texture object is a Texture_OGL* stored in Texture::m_Texture; a null
++    // object draws an untinted solid quad.
++    void RenderTexturedQuad2D(void* textureObject,
++                              const Vector2f& tl, const Vector2f& bl,
++                              const Vector2f& tr, const Vector2f& br,
++                              const Vector2f& textl, const Vector2f& texbl,
++                              const Vector2f& textr, const Vector2f& texbr,
++                              const ColorRGB& color);
 +    void RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
 +                        const Vector3f& bottomRight, const ColorRGB& color);
 +    void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);
@@ -2266,7 +2622,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..1661302 100644
+index dd6b912..afad86b 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -77,8 +77,8 @@
@@ -2280,7 +2636,21 @@ index dd6b912..1661302 100644
  #include "HavocPlaceHolder.h"
  #include "GoodiePlaceHolder.h"
  #include "WeaponPlaceHolder.h"
-@@ -673,6 +673,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +632,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+     if (m_ShouldStartGame)
+         Scene::SceneInstance->Start();
+ 
++#ifdef PLATFORM_LINUX
++    // The baked global scripts that normally call MoviePlayer.play are not
++    // compiled yet, so start the scene's first MoviePlayer directly.
++    if (m_ShouldStartGame)
++        MoviePlayer::StartFirstMovieInScene(Scene::SceneInstance);
++#endif
++
+     if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
+         m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
+         Script::Ps2PlayCtrl = true;
+@@ -673,6 +680,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -2294,7 +2664,7 @@ index dd6b912..1661302 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,6 +746,23 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,6 +753,23 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -2318,7 +2688,7 @@ index dd6b912..1661302 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -922,7 +946,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +953,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -2327,7 +2697,7 @@ index dd6b912..1661302 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1447,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1454,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -2466,24 +2836,201 @@ index 79f8200..7e72658 100644
  class SkinnedMeshBuffer;
  
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..588d234 100644
+index c731e5b..ad27d06 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
-@@ -340,6 +340,13 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -8,6 +8,9 @@
+ #include "GfxInternal.h"
+ #include "BuiltinType.h"
+ 
++#include <cstdio>
++#include <cstring>
++
+ EntityType* tMoviePlayer;
+ String MoviePlayer::MovieName;
+ MoviePlayer* MoviePlayer::Instance;
+@@ -47,6 +50,68 @@ void MoviePlayer::SetMovie(const char* const moviename)
+     g_AssetManager->GetResourcePath(m_FrameInfo.m_MovieName, fullMovieDataPath);
+ }
+ 
++#ifdef PLATFORM_LINUX
++void MoviePlayer::PlayNativeMovie(const char* dataPath)
++{
++    m_FrameInfo.m_MovieName = dataPath;
++    Instance = this;
++    m_StreamScriptId = -1;
++    m_Flags.MovieClosed = true;
++    m_FrameInfo.m_MovieStopped = true;
++    m_FrameInfo.m_PlayingMovie = false;
++    m_FrameInfo.PlayAllocated();
++}
++
++bool MoviePlayer::StartFirstMovieInScene(Node* root)
++{
++    (void)root;
++
++    // The .main fragment loader does not link the scene tree yet, and
++    // AssetManager::FindNodeById is still a stub, so walk the entity lists
++    // directly to find the instantiated MoviePlayer objects.
++    MoviePlayer* firstMovie = nullptr;
++    MoviePlayer* introMovie = nullptr;
++
++    for (unsigned int listIndex = 0; listIndex < 6; ++listIndex)
++    {
++        auto& entities = g_AssetManager->m_NodesList[listIndex];
++        for (unsigned int i = 1; i < entities.size(); ++i)
++        {
++            Entity* entity = entities[i];
++            if (!entity)
++                continue;
++
++            MoviePlayer* moviePlayer = dynamic_cast<MoviePlayer*>(entity);
++            if (!moviePlayer)
++                continue;
++
++            const char* name = moviePlayer->m_FrameInfo.m_MovieName.m_Str;
++            std::fprintf(stderr, "[MoviePlayer] candidate '%s'\n", name ? name : "");
++
++            if (!firstMovie)
++                firstMovie = moviePlayer;
++            if (name && std::strstr(name, "intro_vignette") && !introMovie)
++                introMovie = moviePlayer;
++        }
++    }
++
++    MoviePlayer* moviePlayer = introMovie ? introMovie : firstMovie;
++    if (!moviePlayer)
++    {
++        std::fprintf(stderr, "[MoviePlayer] no MoviePlayer found\n");
++        return false;
++    }
++
++    const char* movieName = moviePlayer->m_FrameInfo.m_MovieName.m_Str;
++    if (!movieName || !*movieName)
++        movieName = "/data/cutsequences/cutsequence_final/intro_vignette/intro_vignette_pc_lores.bik";
++
++    std::fprintf(stderr, "[MoviePlayer] starting '%s'\n", movieName);
++    moviePlayer->PlayNativeMovie(movieName);
++    return true;
++}
++#endif
++
+ void MoviePlayer::SetRenderSubtitleNode(int* args)
+ {
+     m_SubtitleNode = (Node*)args[0];
+@@ -197,8 +262,14 @@ void MoviePlayer::Update()
+         m_Flags.MovieClosed = false;
+     }
+ 
++#ifndef PLATFORM_LINUX
+     if (!m_Flags.HasFrameBuffer)
+         delete m_FrameBuffer;
++#else
++    // The Linux bridge keeps the FrameBuffer registered on render layer 23
++    // between frames, so it must outlive Update and is released by ~MoviePlayer
++    // instead (deleting it here produced a use-after-free/double free).
++#endif
+ 
+     m_Flags.HasFrameBuffer = false;
+ 
+@@ -330,8 +401,23 @@ void MoviePlayer::FrameInfo::Stop()
+         m_PlayingMovie = false;
+     }
+ 
++#ifdef PLATFORM_LINUX
++    if (m_FrameTexture && m_FrameTexture->m_Texture)
++    {
++        BinkWrapper::BinkDestroyTexture(m_FrameTexture->m_Texture);
++        m_FrameTexture->m_Texture = nullptr;
++    }
++    if (BinkHandle)
++    {
++        BinkWrapper::BinkClose(BinkHandle);
++        BinkHandle = nullptr;
++    }
++#endif
++
+     delete m_FrameTexture;
+     delete m_MovieFile;
++    m_FrameTexture = nullptr;
++    m_MovieFile = nullptr;
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+@@ -340,6 +426,72 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
 +#ifdef PLATFORM_LINUX
-+    // Bink frames are decoded to a D3D texture upstream; the Linux path has no
-+    // D3D texture to lock, so video playback stays disabled for now.
-+    (void)fb;
++    // Native path: decode through FFmpeg and upload into a Texture_OGL stored
++    // in Texture::m_Texture. Mirrors the binary's ProcessFrame @0x442a90:
++    // black background quad, alpha channel off, then the textured quad.
++    BinkWrapper::BinkDoFrame(BinkHandle);
++    if (!BinkWrapper::BinkUpdateTexture(BinkHandle, &m_FrameTexture->m_Texture))
++        return;
++
++    static bool loggedFirstFrame = false;
++    if (!loggedFirstFrame)
++    {
++        loggedFirstFrame = true;
++        std::fprintf(stderr, "[MoviePlayer] first frame uploaded (%dx%d)\n",
++                     BinkHandle->Width, BinkHandle->Height);
++    }
++
++    if (BinkHandle->FrameNum == BinkHandle->Frames)
++    {
++        if (m_PlayingMovie)
++            std::fprintf(stderr, "[MoviePlayer] end of stream at frame %u\n",
++                         BinkHandle->FrameNum);
++        m_PlayingMovie = false;
++    }
++    else
++    {
++        BinkWrapper::BinkNextFrame(BinkHandle);
++        m_PlayingMovie = true;
++    }
++
++    while (BinkWrapper::BinkWait(BinkHandle));
++
++    const ScreenResolution& screenRes = g_GfxInternal->GetViewportResolution();
++    m_AspectRatioX = (float)screenRes.x / (float)BinkHandle->Width;
++    m_AspectRatioY = (float)screenRes.y / (float)BinkHandle->Height;
++    field_30 = (float)screenRes.x;
++    field_34 = (float)screenRes.y;
++    field_38 = m_AspectRatioX * m_ScaleX;
++    field_3C = m_AspectRatioY * m_ScaleY;
++
++    if (!fb)
++        return;
++
++    const float x0 = (float)m_DisplacementX;
++    const float y0 = (float)m_DisplacementY;
++    const float x1 = x0 + (float)BinkHandle->Width * field_38;
++    const float y1 = y0 + (float)BinkHandle->Height * field_3C;
++
++    const Vector2f topLeft(x0, y0);
++    const Vector2f bottomLeft(x0, y1);
++    const Vector2f topRight(x1, y0);
++    const Vector2f bottomRight(x1, y1);
++
++    fb->SubmitRenderQuad2D_Command({ 0.f, 0.f },
++                                   { 0.f, (float)screenRes.y },
++                                   { (float)screenRes.x, 0.f },
++                                   { (float)screenRes.x, (float)screenRes.y },
++                                   ColorRGB(0.f, 0.f, 0.f, 1.f));
++    fb->SubmitEnableAlphaChannelCommand(false);
++    fb->SubmitRenderTexturedQuad2D_3Command(m_FrameTexture,
++                                            topLeft, bottomLeft, topRight, bottomRight,
++                                            Vector2f(0.f, 0.f), Vector2f(0.f, 1.f),
++                                            Vector2f(1.f, 0.f), Vector2f(1.f, 1.f),
++                                            ColorRGB(1.f, 1.f, 1.f, m_Opacity));
 +    return;
 +#else
 +
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,6 +383,7 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +528,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -2491,6 +3038,59 @@ index c731e5b..588d234 100644
  }
  
  void MoviePlayer::FrameInfo::OpenMovie()
+ {
+     m_MovieFile = new FileBuffer(m_MovieName.m_Str, 0x21, true);
++
++#ifdef PLATFORM_LINUX
++    // .naz entries have no OS file handle, so BinkOpen takes the FileBuffer
++    // and reads through it (FFmpeg AVIO). Loose files work the same way.
++    if (!m_MovieFile->IsFileOpen())
++    {
++        debug("OpenMovie: failed to open '%s'!\n", m_MovieName.m_Str);
++        return;
++    }
++
++    BinkHandle = BinkWrapper::BinkOpen(m_MovieFile, 0xA00000);
++    if (!BinkHandle)
++    {
++        std::fprintf(stderr, "[MoviePlayer] BinkOpen('%s') failed\n", m_MovieName.m_Str);
++        BinkWrapper::BinkGetError();
++        return;
++    }
++    std::fprintf(stderr, "[MoviePlayer] opened '%s' (%ux%u @ %u fps)\n",
++                 m_MovieName.m_Str, BinkHandle->Width, BinkHandle->Height,
++                 BinkHandle->FrameRate);
++#else
+     HANDLE filehnd = m_MovieFile->GetFileHandle();
+ 
+     if (filehnd)
+@@ -396,6 +570,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+         debug("OpenMovie: MovieFile handle is NULL!");
+         return;
+     }
++#endif
+ #endif
+ 
+     m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
+diff --git a/TOD1/MoviePlayer.h b/TOD1/MoviePlayer.h
+index b7ef47a..09516a2 100644
+--- a/TOD1/MoviePlayer.h
++++ b/TOD1/MoviePlayer.h
+@@ -84,6 +84,14 @@ public:
+ 
+     const char*             GetMovie() const;   //  @88B020
+     void                    SetMovie(const char* const moviename);  //  @88B150
++#ifdef PLATFORM_LINUX
++    // Native bootstrap: play a movie straight from a path that FileBuffer can
++    // resolve (the script compiler that normally drives this is not ported yet).
++    void                    PlayNativeMovie(const char* dataPath);
++    // Native bootstrap: find the first MoviePlayer in the scene graph and start
++    // its already-resolved movie resource. Returns true when one was started.
++    static bool             StartFirstMovieInScene(Node* root);
++#endif
+     void                    SetRenderSubtitleNode(int* args);   //  @88ABC0
+     void                    DeallocateStream(int* args);    //  @88B830
+     void                    AllocateStream(int* args);  //  @88B7E0
 diff --git a/TOD1/Navigator.cpp b/TOD1/Navigator.cpp
 index 6ba2d75..95acef8 100644
 --- a/TOD1/Navigator.cpp
@@ -2560,7 +3160,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..c6fafa8 100644
+index 5cb12f7..4582aa5 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,5 @@
@@ -2619,7 +3219,106 @@ index 5cb12f7..c6fafa8 100644
              inPos.a
          };
      }
-@@ -1571,13 +1572,13 @@ void Node::SetOrientation(const Orientation& orient)
+@@ -1421,56 +1422,57 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+ 
+ void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
+ {
+-    std::map<unsigned short, unsigned short>::const_iterator propertyIndex = m_ScriptEntity->IsBaseEntity
+-        ? m_ScriptEntity->Parent->PropertiesMappings.find(propertyId)
+-        : m_ScriptEntity->PropertiesMappings.find(propertyId);
++    // Matches the native setter dispatch @0x86A6C0: the mapping value (not the
++    // key) is the local/global property index, it is signed, and a lookup miss
++    // falls through to the attached script.
++    EntityType* entityType = m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent : m_ScriptEntity;
++    const auto propertyIndex = entityType->PropertiesMappings.find(propertyId);
+ 
+-    if (propertyIndex->first)
++    if (propertyIndex == entityType->PropertiesMappings.end())
+     {
+-        EntityType* script = m_ScriptEntity;
+-        unsigned short propargind = propertyIndex->first;
+-        EntityType::PropertyInfo* scriptpropertyinfo = nullptr;
+-
+-        if (propargind >= 0)
+-        {
+-            if (propargind < m_ScriptEntity->TotalLocalProperties)
+-            {
+-                do
+-                {
+-                    script = script->Parent;
+-                } while (propargind < script->TotalLocalProperties);
+-            }
++        if (m_ScriptEntity->Script)
++            m_ScriptEntity->Script->AddPropertyByReference(this, propertyId, data);
++        return;
++    }
+ 
+-            scriptpropertyinfo = &script->LocalPropertiesList[propargind - script->TotalLocalProperties];
+-        }
+-        else
+-        {
+-            propargind = -propargind;
+-            if (propargind < m_ScriptEntity->TotalGlobalProperties)
+-            {
+-                do
+-                {
+-                    script = script->Parent;
+-                } while (propargind < script->TotalGlobalProperties);
+-            }
++    EntityType* script = m_ScriptEntity;
++    int mapped = static_cast<int>(static_cast<short>(propertyIndex->second));
++    EntityType::PropertyInfo* scriptpropertyinfo = nullptr;
+ 
+-            scriptpropertyinfo = &script->GlobalPropertiesList[propargind - script->TotalGlobalProperties];
+-        }
++    if (mapped >= 0)
++    {
++        while (script && mapped < script->TotalLocalProperties)
++            script = script->Parent;
+ 
+-        if (scriptpropertyinfo && scriptpropertyinfo->Setter)
+-            scriptpropertyinfo->ReturnType->CallSetterFunction(
+-                data,
+-                this,
+-                scriptpropertyinfo->Setter,
+-                scriptpropertyinfo->_f1C,
+-                scriptpropertyinfo->_f20,
+-                scriptpropertyinfo->_f24);
++        if (!script)
++            return;
++        const int offset = mapped - script->TotalLocalProperties;
++        if (offset < 0 || offset >= (int)script->LocalPropertiesList.size())
++            return;
++        scriptpropertyinfo = &script->LocalPropertiesList[offset];
+     }
+     else
+     {
+-        if (m_ScriptEntity->Script)
+-            m_ScriptEntity->Script->AddPropertyByReference(this, propertyId, data);
++        mapped = -mapped;
++        while (script && mapped < static_cast<int>(script->TotalGlobalProperties))
++            script = script->Parent;
++
++        if (!script)
++            return;
++        const int offset = mapped - static_cast<int>(script->TotalGlobalProperties);
++        if (offset < 0 || offset >= (int)script->GlobalPropertiesList.size())
++            return;
++        scriptpropertyinfo = &script->GlobalPropertiesList[offset];
+     }
++
++    if (scriptpropertyinfo && scriptpropertyinfo->Setter)
++        scriptpropertyinfo->ReturnType->CallSetterFunction(
++            data,
++            this,
++            scriptpropertyinfo->Setter,
++            scriptpropertyinfo->_f1C,
++            scriptpropertyinfo->_f20,
++            scriptpropertyinfo->_f24);
+ }
+ 
+ void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
+@@ -1571,13 +1573,13 @@ void Node::SetOrientation(const Orientation& orient)
      Orientation currentOrientation = BuiltinType::Orient;
  
      if (m_Position)
@@ -2638,7 +3337,7 @@ index 5cb12f7..c6fafa8 100644
  
      if (m_Position)
          currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1687,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1688,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -2651,7 +3350,7 @@ index 5cb12f7..c6fafa8 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1707,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +1708,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -2664,7 +3363,7 @@ index 5cb12f7..c6fafa8 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1904,7 +1905,8 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,7 +1906,8 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -2674,7 +3373,7 @@ index 5cb12f7..c6fafa8 100644
  
      m_GlobalIdInSceneList = -1;
  }
-@@ -2000,7 +2002,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2003,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -2683,7 +3382,7 @@ index 5cb12f7..c6fafa8 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2345,7 +2347,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2348,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -2901,10 +3600,46 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..9b3ddda 100644
+index 97ad82f..a14b8cd 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
-@@ -280,11 +280,14 @@ void Scene::Render()
+@@ -244,6 +244,35 @@ void Scene::Destroy()
+ #pragma message(TODO_IMPLEMENTATION)
+ void Scene::Update()
+ {
++#ifdef PLATFORM_LINUX
++    // Native per-frame tick. The full Scene::Update @0x897450 (script threads,
++    // quadtree LOD, rewind buffer) is not reconstructed yet; this walks the
++    // scene graph and dispatches each node's virtual Update(). That is enough
++    // for the native MoviePlayer bootstrap to open and advance the intro video.
++    struct NodeTick
++    {
++        static void Run(Node* node, int depth)
++        {
++            if (depth > 64)
++                return;
++
++            for (; node; node = node->m_NextSibling)
++            {
++                NodeTick::Run(node->m_FirstChild, depth + 1);
++                node->Update();
++            }
++        }
++    };
++
++    if (SceneInstance)
++        NodeTick::Run(SceneInstance->m_FirstChild, 0);
++
++    // The .main fragment loader does not link the scene tree yet, so the
++    // bootstrap movie is ticked directly. Scene::Render already dispatches
++    // MoviePlayer::Instance->Render().
++    if (MoviePlayer::Instance)
++        MoviePlayer::Instance->Update();
++#endif
+ }
+ 
+ void Scene::Render()
+@@ -280,11 +309,14 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -2923,7 +3658,7 @@ index 97ad82f..9b3ddda 100644
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +295,12 @@ void Scene::Render()
+@@ -292,10 +324,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -2938,7 +3673,7 @@ index 97ad82f..9b3ddda 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -1101,7 +1106,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1135,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -2949,7 +3684,7 @@ index 97ad82f..9b3ddda 100644
              }
          }
      }
-@@ -1240,6 +1247,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1276,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -2958,7 +3693,7 @@ index 97ad82f..9b3ddda 100644
      }
  }
  
-@@ -1311,4 +1320,4 @@ void Scene::Register()
+@@ -1311,4 +1349,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();

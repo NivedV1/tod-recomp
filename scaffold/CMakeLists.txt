@@ -117,6 +117,7 @@ add_executable(tod_native
     gfx/MeshBuffer_OGL.cpp
     video/Intro_Linux.cpp
     video/MoviePlayer_Linux.cpp
+    video/BinkWrapper_Linux.cpp
     audio/AudioStream_Linux.cpp
 )
 target_include_directories(tod_native PRIVATE

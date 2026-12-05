@@ -179,6 +179,64 @@ void FrameBuffer::SubmitRenderTexturedQuad2D_1Command(const Texture* tex, const 
     m_RenderBuffer[0].push_back(clr.a);
 }
 
+void FrameBuffer::SubmitRenderQuad2D_Command(const Vector2f& topleft, const Vector2f& bottomleft, const Vector2f& topright, const Vector2f& bottomright, const ColorRGB& clr)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERQUAD2D);
+
+    m_RenderBuffer[0].push_back(topleft.x);
+    m_RenderBuffer[0].push_back(topleft.y);
+
+    m_RenderBuffer[0].push_back(bottomleft.x);
+    m_RenderBuffer[0].push_back(bottomleft.y);
+
+    m_RenderBuffer[0].push_back(topright.x);
+    m_RenderBuffer[0].push_back(topright.y);
+
+    m_RenderBuffer[0].push_back(bottomright.x);
+    m_RenderBuffer[0].push_back(bottomright.y);
+
+    m_RenderBuffer[0].push_back(clr.r);
+    m_RenderBuffer[0].push_back(clr.g);
+    m_RenderBuffer[0].push_back(clr.b);
+    m_RenderBuffer[0].push_back(clr.a);
+}
+
+void FrameBuffer::SubmitRenderTexturedQuad2D_3Command(const Texture* tex, const Vector2f& topleft, const Vector2f& bottomleft, const Vector2f& topright, const Vector2f& bottomright, const Vector2f& a6, const Vector2f& a7, const Vector2f& a8, const Vector2f& a9, const ColorRGB& clr)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERTEXTUREDQUAD2D_3);
+
+    m_RenderBuffer[0].push_back(tex);
+
+    m_RenderBuffer[0].push_back(topleft.x);
+    m_RenderBuffer[0].push_back(topleft.y);
+
+    m_RenderBuffer[0].push_back(bottomleft.x);
+    m_RenderBuffer[0].push_back(bottomleft.y);
+
+    m_RenderBuffer[0].push_back(topright.x);
+    m_RenderBuffer[0].push_back(topright.y);
+
+    m_RenderBuffer[0].push_back(bottomright.x);
+    m_RenderBuffer[0].push_back(bottomright.y);
+
+    m_RenderBuffer[0].push_back(a6.x);
+    m_RenderBuffer[0].push_back(a6.y);
+
+    m_RenderBuffer[0].push_back(a7.x);
+    m_RenderBuffer[0].push_back(a7.y);
+
+    m_RenderBuffer[0].push_back(a8.x);
+    m_RenderBuffer[0].push_back(a8.y);
+
+    m_RenderBuffer[0].push_back(a9.x);
+    m_RenderBuffer[0].push_back(a9.y);
+
+    m_RenderBuffer[0].push_back(clr.r);
+    m_RenderBuffer[0].push_back(clr.g);
+    m_RenderBuffer[0].push_back(clr.b);
+    m_RenderBuffer[0].push_back(clr.a);
+}
+
 void FrameBuffer::SubmitSetFogPropertiesCommand(const int fogtype, const ColorRGB& fogcolor, const float fogstart, const float fogend, const float fogdensity)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETFOGPROPERTIES);
