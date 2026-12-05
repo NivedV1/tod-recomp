@@ -1,27 +1,25 @@
 # Steps Toward a Native Linux Port of Total Overdose
 
-Status: M0 complete; M1 has 116 of 118 neutral sources compiling. The 2 excluded files
-are the local `GfxInternal_OGL.cpp` shim and the original DInput
-`InputKeyboard.cpp` (superseded by the SDL2 wrapper). The compiled sound and
-control classes still need real DSound/DieselPower implementations.
-Step 0–1 are complete, step 2 (build system) is in progress, and steps 3–7
-(platform, renderer, audio/input, video and assets) have working foundations;
-step 8 (playable game path) has not started.
-Last updated 2026-12-04.
+Status: M0 complete; M1 compiles 117 of 118 neutral candidates (the original DInput
+`InputKeyboard.cpp` is replaced by the SDL2 wrapper). The current Linux build has
+190 objects. `tod_native --engine` loads the intro fragment, attaches its parent
+links, selects the `EditorCamera`, opens the Bink intro and uploads frames. Main
+scene model sizing/rendering and script-driven transitions remain incomplete.
+Last updated 2026-12-05.
 
 ## Progress summary
 
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | The 32-bit build has 184 objects and `tod_core` compiles 117 neutral sources |
+| Linux CMake scaffold (`scaffold/`) | The 32-bit build has 190 objects and `tod_core` compiles 117 neutral sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, basic geometry and a partial engine-facing bridge work; framebuffer commands/effects pending |
-| Current build | 184 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
-| Game-facing asset loading and engine initialization | `tod_native --engine` completes initialization, loads/applies the `OverdoseIntro` scene and renders its cutscene through the engine's `MoviePlayer`. `--check-asset` verifies archive reads through native `FileBuffer` |
+| Current build | 190 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
+| Game-facing asset loading and engine initialization | `tod_native --engine` completes initialization, attaches intro scene children, selects the `EditorCamera`, and opens/uploads the 640×360 Bink intro through the engine `MoviePlayer`. `--check-asset` verifies archive reads through native `FileBuffer` |
 
 ## Ground rules
 
@@ -297,59 +295,24 @@ or un-decompiled game logic.
 
 ## Immediate next action
 
-The native engine reaches the end of the intro at frame 3371. Its Linux
-MoviePlayer startup helper leaves the stop callback unset, so the runtime
-does not request a scene change. Static disassembly of the local reference
-shows a script branch at `0x727179` requesting `Overdose.scene` through
-`BuiltinType::LoadScene` at `0x485CD0`. Which intro event reaches that
-branch still needs verification.
+The Linux `Node::SetParent` implementation now updates `m_Parent`, unlinks the
+node from its old sibling chain, and inserts it under the new parent. This was
+verified in the native engine: the scene root has children, the `editorcamera`
+name setter resolves to the created `EditorCamera` (runtime entity 106), and
+`Scene::StoreGameCamera` selects it. A null-parent-quadtree case in
+`AuxQuadTree::UpdateLodDistance` now follows the native root calculation instead
+of recursing through null. REA evidence: `ev_ae8bdc3d06f08f60627de642544f064725e210e67aa66fe831c8c0251b8c3d9c`,
+`ev_eeccb5d794cb5ee23af933f7b4a41b63b8113a7bea73dae98c8b257138811153`,
+`ev_30860074b272e9bd3f9051cf300dee6411bf45bf3868b222b4083a27467b2d35`, and
+`ev_366cd3af5612bd74bde1d4463f40f517754172486310ad18e9797d43a055fa94`.
+The Linux MoviePlayer bootstrap checks that its selected movie path exists; the
+intro record currently contains an unavailable `/data_pcequences/...` path, so
+the adapter falls back to `/data/cutsequences/...`. A normal engine run then
+logged `Game init complete`, opened the 640×360 Bink clip at 30 fps, and uploaded
+the first frame.
 
-A local debugger probe started directly in `Overdose.scene` and supplied
-record sizes measured from the installed archive. It traversed the shared
-and English blocks (1,308 and 713 records), and the loader logged
-`Scene load and apply` and `Scene instantiate all completed`. This probe
-changes values only in the running process. The current source still reports
-zero sizes for models and animations, and its texture size estimate misses
-trailing data in some records. Two 800×600 OpenGL captures after starting the
-scene (frames 600 and 900) were both entirely black.
-
-In the same debugger setup, the scene root had no first child when the main
-loop began. The first 99 OpenGL presents had no calls to `glBegin`,
-`glDrawElements`, or `glDrawArrays`. Fragment application dispatched 61
-parent properties, but none reached `Node::SetParent`. Static inspection
-of the reference entity type identifies separate entity-reference decoding
-at `0x86C980` and setter dispatch at `0x4894A0`. Linux now has entity
-reference decoding and direct entity setter dispatch. This does not yet
-attach children, because `Node::SetParent` still lacks the link operations.
-REA decoder evidence: `ev_8c0953734b33455574a55bc67a13ab940e3cd00f20831db3d59ac4430170965c`.
-REA setter evidence: `ev_9b4d658d377330eb9592ef40a37eac313b8bfc9ee98791834856bbab8429d9ff`.
-With the decoder built, the same debugger probe recorded 61 calls to
-`Node::SetParent`, each with a resolved target. A normal intro launch
-still uploaded its first frame. The main scene probe still supplies the
-record sizes through the debugger.
-
-A debugger probe temporarily linked 61 nodes using the serialized
-references, including 15 direct children of the scene root. Linking before
-camera discovery exposed a null name passed to `strcmp`. A separate
-trace saw 59 decoded name properties, including `editorcamera`, but none
-of the 15 direct children had a stored name when enumeration began.
-After enabling direct string setters on Linux, the same probe found stored
-names on 13 of those children, including `editorcamera`. The two children
-without a name property remain unnamed. Camera discovery now checks type
-ancestry and skips absent names. The camera update also tolerates a scene
-with no active camera. With the debugger holding the temporary scene
-links, the probe reached 100 presents with no draw calls. The captured
-800×600 frame was black. The node named `editorcamera` had a plain
-`Node` vtable and no camera ancestor, so no camera was selected.
-Investigate fragment ID resolution before attaching the tree in the engine.
-REA string setter evidence:
-`ev_6fd280cc8b7673f8429e6e88359875c128ae1588c356e2a91778591d3d4e3de9`.
-REA camera discovery evidence:
-`ev_1915546ee30a72959c7c288d8ff45a63d3f0b0236e4d10f1fc5e874ece6f0b02`.
-REA evidence for the animation reader is
-`ev_23190222e7713e517d1ec53aeb722ea1f7c453750b08c79d6e3f9da283ff8443`.
-
-Validate and implement record sizing and asset conversion for the main
-scene, then resolve and attach fragment parent references. Verify a rendered
-frame using the installed assets, then verify the cutscene completion path
-reaches that scene on a normal launch.
+The main scene still has no rendered model geometry. Local direct-scene probes
+show zero decoded model/animation sizes and black frames. Next, finish model,
+animation and texture record sizing for `Overdose.scene`, then submit scene
+geometry through the existing FrameBuffer/OpenGL path and verify a non-black
+frame. The script tick and cutscene completion transition remain pending.

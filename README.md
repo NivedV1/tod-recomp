@@ -20,7 +20,7 @@ Legend: 🟩 done · 🟦 in progress · ⬛ not started (each row is 20 cells)
 | Audio / input | SDL2 audio, PCM + FFmpeg streaming voices, keyboard/mouse/gamepad | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the intro cutscene from .naz via the FFmpeg Bink adapter; standalone --intro adds soundtrack | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | Built-in property ids match the reference (711); the intro .main fragment parses and applies end-to-end, scene load/apply completes | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Game logic / TODOs | ~799 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Game logic / TODOs | ~798 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 
 Module grid (same legend):
@@ -212,17 +212,10 @@ source, and is treated as untrusted data.
 
 ## Next steps
 
-1. Extend the OpenGL bridge beyond the intro quad: framebuffer commands,
-   effects/shaders and scene/mesh geometry, checked against the validated
-   `GfxInternal`/D3D9 map.
-2. Port the script compiler and `ScriptThread` tick so scene scripts can drive
-   movies, transitions and menus instead of the native MoviePlayer bootstrap.
-3. Continue past the intro: wire the end of the cutscene into the
-   `OverdoseIntro` scene transition, then work toward the main menu and first
-   level.
-4. Port the game's `StreamedSoundBuffer`/Diesel audio paths onto `Audio_Linux`
-   so engine-path playback is no longer silent.
-5. Resolve the built-in property checksum difference
-   (`0xB26FA6E3` vs `0xE99606BA`) and close the remaining `.main` loader
-   validation gaps.
-   Keep all game data outside the repositories.
+1. Finish model, animation and texture record sizing for `Overdose.scene`, then load a second scene block to validate the asset path beyond the intro.
+2. Connect scene nodes and model assets to FrameBuffer/OpenGL mesh submission and verify a non-black engine scene frame.
+3. Port the script compiler and `ScriptThread` tick so cutscene completion can drive scene transitions without the native bootstrap.
+4. Connect game-facing streamed sound and Diesel audio to `Audio_Linux`.
+5. Reconcile the remaining built-in checksum difference (`0xB26FA6E3` vs `0xE99606BA`) and validate the `.main` fingerprint path.
+
+Keep all game data outside the repositories.

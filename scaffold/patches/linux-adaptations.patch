@@ -491,7 +491,7 @@ index e819da4..0839563 100644
      static void             CreateInstance(); // @900980
      static AnimationAsset*  Create(); // @900EF0
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..1e47fe5 100644
+index 047aed2..9adb3b4 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -563,7 +563,21 @@ index 047aed2..1e47fe5 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -759,12 +760,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+@@ -693,7 +694,12 @@ Entity* AssetManager::FindFirstEntity()
+ 
+ Entity* AssetManager::FindNextEntity(Entity* node)
+ {
+-    unsigned int nodeid = FindNodeById(node->m_Id.Id >> 8);
++    //  Rebuild the composite id from the entity's split fields; the decompiled
++    //  `m_Id.Id >> 8` truncated the index to block 0 and would loop forever
++    //  now that FindNodeById actually searches (native body is packed).
++    const unsigned int composite =
++        (node->m_Id.Id & 0x7FFF) | ((node->m_Id.BlockId & 7) << 20);
++    unsigned int nodeid = FindNodeById(composite);
+     if (nodeid)
+         return (m_NodesList[(nodeid >> 20) & 7][nodeid & 0xFF8FFFFF]);
+     else
+@@ -759,12 +765,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
      if (i >= m_ResourcesInstancesList.size())
          return m_ResourcesInstancesList[0];
  
@@ -580,7 +594,7 @@ index 047aed2..1e47fe5 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -866,28 +866,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+@@ -866,28 +871,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
          const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
  
          std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
@@ -616,7 +630,7 @@ index 047aed2..1e47fe5 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,13 +909,17 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +914,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -639,7 +653,7 @@ index 047aed2..1e47fe5 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -1050,8 +1045,9 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1050,34 +1050,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -651,7 +665,53 @@ index 047aed2..1e47fe5 100644
      m_HasDanglingEntities = 1;
  }
  
-@@ -1198,9 +1194,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+-#pragma message(TODO_IMPLEMENTATION)
+ unsigned int AssetManager::FindNodeById(uint32_t id)
+ {
+-    //uint32_t blockId, nextBlockId;
+-
+-    //while (true)
+-    //{
+-    //    blockId = ((id >> 20) & 7) - 1;
+-    //    nextBlockId = (id & 0xFF8FFFFF) + 1;
+-
+-    //    if (nextBlockId < m_NodesList[blockId].size())
+-    //        break;
+-
+-    //    if ((blockId + 1) >= 6)
+-    //        return 0;
+-
+-    //    id = (blockId + 2) << 20;
+-    //};
++    //  Native @0x875570: decode the block as ((id >> 20) & 7) - 1 and start at
++    //  (id & 0xFF8FFFFF) + 1, returning the first occupied slot at or after
++    //  that index. If the block has no occupied slot left, continue with the
++    //  next block from index 1. Blocks are 0..5; a block field of 0 decodes to
++    //  -1 and is skipped. The composite id returned is
++    //  ((block + 1) << 20) | index, matching AddEntity.
++    int block = static_cast<int>((id >> 20) & 7) - 1;
++    unsigned int index = (id & 0xFF8FFFFF) + 1;
++
++    for (; block < 6; ++block, index = 1)
++    {
++        if (block < 0)
++            continue;
+ 
+-    //unsigned int i = (id & 0xFF8FFFFF) + 1;
+-    //for (; i < m_NodesList[block_id].size(); ++i);
++        const std::vector<Entity*>& nodes = m_NodesList[block];
++        for (; index < nodes.size(); ++index)
++        {
++            if (nodes[index])
++                return (static_cast<unsigned int>(block + 1) << 20) | index;
++        }
++    }
+ 
+-    //return i | ((block_id + 1) << 20);
+     return NULL;
+ }
+ 
+@@ -1198,9 +1200,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -667,7 +727,7 @@ index 047aed2..1e47fe5 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1392,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1398,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -699,10 +759,33 @@ index 047aed2..1e47fe5 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1457,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1463,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
+-}
+\ No newline at end of file
++}
+diff --git a/TOD1/AuxQuadTree.cpp b/TOD1/AuxQuadTree.cpp
+index 93797bb..69791ac 100644
+--- a/TOD1/AuxQuadTree.cpp
++++ b/TOD1/AuxQuadTree.cpp
+@@ -53,7 +53,10 @@ void AuxQuadTree::UpdateLodDistance()
+             break;
+     }
+ 
+-    if (n == this)
++    // A tree with no collision-owning ancestor is a root for LOD purposes.
++    // The native path takes the root calculation when field_4 is null; do not
++    // recurse through a null ancestor here.
++    if (!n || n == this)
+     {
+         field_4D = field_4D & 0xF8 | 8;
+         m_Lod = false;
+@@ -219,4 +222,4 @@ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
+     }
+ 
+     return nullptr;
 -}
 \ No newline at end of file
 +}
@@ -1523,7 +1606,7 @@ index acb7f6f..12be238 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/FragmentAsset.cpp b/TOD1/FragmentAsset.cpp
-index c387d21..83a5168 100644
+index c387d21..92aa9fc 100644
 --- a/TOD1/FragmentAsset.cpp
 +++ b/TOD1/FragmentAsset.cpp
 @@ -12,15 +12,34 @@ FragmentAsset::FragmentInfo::FragmentInfo(FragmentInfo** rhs, AllocatorIndex(*Fi
@@ -1626,6 +1709,15 @@ index c387d21..83a5168 100644
  
      bool recordUnused;
      if (entityId <= 0)
+@@ -143,7 +167,7 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+     }
+     else
+     {
+-        g_AssetManager->m_EntityIdsMap = new std::map<int, int>(entitiesIdsMap);
++        g_AssetManager->m_EntityIdsMap = &entitiesIdsMap;
+         recordUnused = true;
+     }
+ 
 @@ -163,26 +187,41 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              if (nodeType == 1)
              {
@@ -1676,7 +1768,17 @@ index c387d21..83a5168 100644
              }
          }
          else
-@@ -271,4 +310,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
+@@ -192,7 +231,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+             {
+                 existingNode->Destroy();
+                 if (recordUnused)
++                {
+                     entitiesIdsMap[nodeId] = 0;
++                }
+             }
+         }
+     }
+@@ -271,4 +312,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
          MemoryManager::ReleaseMemory((void*)(ALIGN_4BYTES(unk)), false);
  
      fragmentInfo->_4069F0();
@@ -2952,20 +3054,21 @@ index 79f8200..7e72658 100644
  class SkinnedMeshBuffer;
  
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..ad27d06 100644
+index c731e5b..a355943 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
-@@ -8,6 +8,9 @@
+@@ -7,6 +7,10 @@
+ #include "NumberType.h"
  #include "GfxInternal.h"
  #include "BuiltinType.h"
- 
++#include "File.h"
++
 +#include <cstdio>
 +#include <cstring>
-+
+ 
  EntityType* tMoviePlayer;
  String MoviePlayer::MovieName;
- MoviePlayer* MoviePlayer::Instance;
-@@ -47,6 +50,68 @@ void MoviePlayer::SetMovie(const char* const moviename)
+@@ -47,6 +51,73 @@ void MoviePlayer::SetMovie(const char* const moviename)
      g_AssetManager->GetResourcePath(m_FrameInfo.m_MovieName, fullMovieDataPath);
  }
  
@@ -3022,8 +3125,13 @@ index c731e5b..ad27d06 100644
 +    }
 +
 +    const char* movieName = moviePlayer->m_FrameInfo.m_MovieName.m_Str;
-+    if (!movieName || !*movieName)
-+        movieName = "/data/cutsequences/cutsequence_final/intro_vignette/intro_vignette_pc_lores.bik";
++    constexpr const char* defaultIntro =
++        "/data/cutsequences/cutsequence_final/intro_vignette/intro_vignette_pc_lores.bik";
++    if (!movieName || !*movieName || !FileBuffer::FindFileEverywhere(movieName, 0))
++    {
++        std::fprintf(stderr, "[MoviePlayer] candidate unavailable; using default intro path\n");
++        movieName = defaultIntro;
++    }
 +
 +    std::fprintf(stderr, "[MoviePlayer] starting '%s'\n", movieName);
 +    moviePlayer->PlayNativeMovie(movieName);
@@ -3034,7 +3142,7 @@ index c731e5b..ad27d06 100644
  void MoviePlayer::SetRenderSubtitleNode(int* args)
  {
      m_SubtitleNode = (Node*)args[0];
-@@ -197,8 +262,14 @@ void MoviePlayer::Update()
+@@ -197,8 +268,14 @@ void MoviePlayer::Update()
          m_Flags.MovieClosed = false;
      }
  
@@ -3049,7 +3157,7 @@ index c731e5b..ad27d06 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -330,8 +401,23 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +407,23 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -3073,7 +3181,7 @@ index c731e5b..ad27d06 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +426,72 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +432,72 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -3146,7 +3254,7 @@ index c731e5b..ad27d06 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +528,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +534,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -3180,7 +3288,7 @@ index c731e5b..ad27d06 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +570,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +576,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -3188,6 +3296,13 @@ index c731e5b..ad27d06 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
+@@ -413,4 +594,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+         m_PlayingMovie = true;
+         m_MovieStopped = 0;
+     }
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/MoviePlayer.h b/TOD1/MoviePlayer.h
 index b7ef47a..09516a2 100644
 --- a/TOD1/MoviePlayer.h
@@ -3276,7 +3391,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..4582aa5 100644
+index 5cb12f7..76ea78b 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,5 @@
@@ -3498,7 +3613,37 @@ index 5cb12f7..4582aa5 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2345,7 +2348,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2070,6 +2073,29 @@ void Node::SetParent(const Node* parent)
+             _pa->SetParent(nullptr);
+     }
+ 
++#ifdef PLATFORM_LINUX
++    Node* oldParent = m_Parent;
++    if (oldParent)
++    {
++        Node** siblingLink = &oldParent->m_FirstChild;
++        while (*siblingLink && *siblingLink != this)
++            siblingLink = &(*siblingLink)->m_NextSibling;
++
++        if (*siblingLink == this)
++            *siblingLink = m_NextSibling;
++    }
++
++    m_Parent = nullptr;
++    m_NextSibling = nullptr;
++    if (parent && parent != this)
++    {
++        Node* mutableParent = const_cast<Node*>(parent);
++        m_Parent = mutableParent;
++        m_NextSibling = mutableParent->m_FirstChild;
++        mutableParent->m_FirstChild = this;
++    }
++#endif
++
+     //if (!m_QuadTree && m_Parent)
+         //SetChildrenPositionToSame(); // @88D1E0
+ }
+@@ -2345,7 +2371,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -3507,6 +3652,13 @@ index 5cb12f7..4582aa5 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
+@@ -2530,4 +2556,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+     //  TODO: convert rotation vector from world matrix to quaternion.
+ 
+     return nullptr;
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/Node.h b/TOD1/Node.h
 index 367c42d..b07b793 100644
 --- a/TOD1/Node.h
