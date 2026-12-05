@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-04 (M1 at 116/118 neutral sources; current local build has 170 objects).
+Snapshot: 2026-12-05 (M1 at 117/118 neutral sources; current local build has 190 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -84,57 +84,65 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
 ## 3. Current state
 
 - M0 (tooling + mapping): **complete**.
-- M1 (CMake + neutral sources): 116/118 candidates compile. The two excluded
-  files are `GfxInternal_OGL.cpp` (a local shim, already compiled in the gfx
-  target) and the original DInput `InputKeyboard.cpp` (superseded by the SDL2
-  `InputKeyboard_Linux.cpp`). The game-facing sound and input classes compile
-  with **placeholder** DSound/DInput types — compiling them is not a
-  functional port.
-- M2 (SDL2 platform + POSIX file): native `main()` now mirrors the observed
+- M1 (CMake + neutral sources): 117/118 candidates compile. The one excluded
+  file is the original DInput `InputKeyboard.cpp` (superseded by the SDL2
+  `InputKeyboard_Linux.cpp`); `GfxInternal_OGL.cpp` is a local shim compiled in
+  the gfx/native targets rather than `tod_core`. The game-facing sound and
+  input classes compile with **placeholder** DSound/DInput types — compiling
+  them is not a functional port.
+- M2 (SDL2 platform + POSIX file): native `main()` mirrors the observed
   CRT/`WinMain` sequence using `Platform_Linux`; `FileBuffer::ExtractFilePath`
-  is implemented for POSIX. `KapowEngineClass.cpp` now compiles as a separate
-  `tod_engine_init` object target, but it is not linked into `tod_native`; the
-  executable still runs a placeholder SDL loop. Linking is blocked on the
-  engine-facing GfxInternal, FrameBuffer, Scene and Node APIs.
+  is implemented for POSIX. `KapowEngineClass.cpp` is linked into `tod_native`
+  and `--engine` runs `InitialiseGame`, loads the `OverdoseIntro` scene and
+  reaches `Game init complete!` (~110 s local). The renderer bridge links for
+  state, clear, viewport, present and 2D textured quads.
 - M3 (OpenGL): `GfxInternal_OGL` has context/clear/swap/viewport, render states,
-  fog/alpha-test/z-bias/filter methods and 2D primitives mapped from Dx9,
+  fog/alpha-test/z-bias/filter methods, 2D primitives mapped from Dx9,
   `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws textured and primitive
-  geometry. `GfxInternal_Engine_Linux.cpp` bridges basic state, clear, viewport
-  and present calls; framebuffer commands/effects remain stubs. `VirtualHud`
-  now compiles against the OGL viewport.
+  geometry. `GfxInternal_Engine_Linux.cpp` bridges state, clear, viewport,
+  present and a subset of framebuffer commands (including textured 2D quads,
+  which render the movie); effects, shaders and scene/mesh geometry remain
+  stubs. `VirtualHud` now compiles against the OGL viewport.
 - M4 (audio/input/video): `Audio_Linux` mixes PCM voices; `AudioStream_Linux`
   decodes WAV/OGG with FFmpeg into panned voices. SDL2 keyboard/mouse/gamepad,
-  `Video_Linux` and `MoviePlayer_Linux` exist. `Control`, `ControlSetup` and
-  `BuiltinType` now compile; `BuiltinType` uses the OGL `SetScreenResolution`.
-  Game-facing DieselPower/DSound classes and 3D/pitch controls remain unported.
+  `Video_Linux` and `MoviePlayer_Linux` exist. A native `BinkWrapper`
+  (`video/BinkWrapper_Linux.cpp`, FFmpeg over `FileBuffer`) feeds the game's own
+  `MoviePlayer`, so `--engine` plays the intro cutscene (640×360, 30 fps) via
+  render layer 23; `--intro` additionally plays its soundtrack. The engine path
+  itself is still silent: DieselPower/DSound classes and 3D/pitch controls
+  remain unported.
 - M5 (assets): `.naz` fully mapped; `naz_extract.py` lists/extracts real
   archives (validated with OGG and Bink assets). `AssetManager::LoadResourceBlock`
-  exists in source, but native `.main` loading is unvalidated; its REA pseudocode
-  is at `../decompiled_pseudocode/` (local only). Extracted assets must never be
+  loads the `OverdoseIntro` shared/localized `.main` blocks, the full fragment
+  parses and its properties apply (signed local/global dispatch). The engine's
+  built-in property checksum still differs from `0xE99606BA` (non-fatal).
+  `AssetManager::FindNodeById` is still a stub. Extracted assets must never be
   committed.
-- M6 (game logic/TODOs): not started.
-- Current local build: **170 object files**. CI is active; check the latest run before reporting done.
+- M6 (game logic/TODOs): not started; the script compiler/`ScriptThread` tick is
+  unported, so script-driven commands (including movie `play`) do not run.
+- Current local build: **190 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order
 
-1. **M1 closeout**: 116/118 neutral candidates compile. Keep the two documented
-   exclusions out of `tod_core` unless the native target needs them; do not
-   spend time duplicating the OpenGL shim or SDL2 input wrapper.
-2. **M2 integration**: link the existing engine initializer into the native
-   entry point and close remaining `FileBuffer` paths. The initializer now
-   compiles separately; linking is blocked on GfxInternal and scene APIs in
-   M3, so finish the renderer bridge before wiring `InitialiseGame`.
+1. **M1 closeout**: 117/118 neutral candidates compile; keep the documented
+   `InputKeyboard.cpp` exclusion out of `tod_core` and do not duplicate the
+   OpenGL shim or SDL2 input wrapper.
+2. **M2/M3 renderer bridge**: extend the linked initializer path from
+   state/clear/present/textured quads to framebuffer commands, effects/shaders
+   and scene geometry, so the scene after the cutscene can be drawn.
 3. **M3 rendering**: complete the `GfxInternal_Dx9` interface in slices, starting
    with textured meshes and HUD, then framebuffers, effects and shaders.
-4. **M5 resource loading**: finish validating the existing
-   `AssetManager::LoadResourceBlock` path against the unpacked reference,
-   exercise `.main` blocks through native `FileBuffer`, and load one local
-   block. The `.naz` reader/extractor is done.
-5. **M4 integration**: connect game-facing streamed audio and `MoviePlayer` to
-   the SDL/FFmpeg implementations; preserve the existing device smoke paths.
-6. **M6 vertical slice**: connect startup, asset loading, rendering and input to
-   reach the main menu, then the first level. Fix TODOs as they block that path.
+4. **M5 resource loading**: the `AssetManager::LoadResourceBlock` path already
+   loads the intro `.main` blocks and applies the fragment; reconcile the
+   built-in property checksum, replace the `FindNodeById` stub, and load a
+   second block to prove generality. The `.naz` reader/extractor is done.
+5. **M4 integration**: engine-path video works (native Bink bridge); next
+   connect game-facing streamed audio to `Audio_Linux` and preserve the
+   existing device smoke paths.
+6. **M6 vertical slice**: port the script compiler/`ScriptThread` tick, then
+   connect startup, asset loading, rendering and input to move past the
+   cutscene to the main menu and first level. Fix TODOs as they block that path.
 
 Do not skip ahead to a later step unless the current step is blocked and you
 document the blocker explicitly in your report.

@@ -90,6 +90,19 @@ def main():
     if args.build_dir:
         objects = len(list(Path(args.build_dir).rglob("*.o")))
 
+    # Count outstanding TODOs in the working tree rather than hardcoding a
+    # number that drifts as the port progresses.
+    todo_count = 784
+    if args.tod_tools:
+        todo_count = 0
+        for pattern in ("*.cpp", "*.h"):
+            for path in Path(args.tod_tools).rglob(pattern):
+                try:
+                    todo_count += path.read_text(
+                        encoding="utf-8", errors="replace").count("TODO")
+                except OSError:
+                    continue
+
     rows = [
         ("REA analysis / source↔binary map", f"{len(unique):,} / {len(unique):,} annotations classified", cells_for(len(unique), len(unique)), 0),
         ("Build scaffold + CI", "CMake, Ninja, shims, patch set, workflow active", 20, 0),
@@ -99,7 +112,7 @@ def main():
         ("Audio / input", "SDL2 audio, PCM + FFmpeg streaming voices, keyboard/mouse/gamepad" if stream_done else ("SDL2 audio + PCM playback, keyboard/mouse/gamepad; game sound paths pending" if audio_input_done else "DSound + DirectInput still Windows-only"), (5 if stream_done else (4 if pcm_done else (3 if gamepad_done else 2))) if audio_input_done else 0, 1 if audio_input_done else 0),
         ("Video", "Engine MoviePlayer renders the intro cutscene from .naz via the FFmpeg Bink adapter; standalone --intro adds soundtrack" if movie_done else ("FFmpeg decoder to RGBA" if video_done else "Bink still via binkw32.dll"), 9 if movie_done else (2 if video_done else 0), 0 if movie_done else (1 if video_done else 0)),
         ("Asset loader", "Built-in property ids match the reference (711); the intro .main fragment parses and applies end-to-end, scene load/apply completes" if naz_extract_done else ".naz / .main still Windows tooling", 8 if naz_extract_done else 0, 1 if naz_extract_done else 0),
-        ("Game logic / TODOs", "~784 TODOs in TOD_tools", 0, 0),
+        ("Game logic / TODOs", f"~{todo_count} TODOs in TOD_tools", 0, 0),
         ("**Overall native port**", "early implementation phase", 1, 1),
     ]
 
