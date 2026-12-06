@@ -65,18 +65,25 @@ def main():
     map_done = sum(1 for s in unique.values() if s == "function")
     map_thunk = sum(1 for s in unique.values() if s == "thunk")
 
-    ogl_lines = 0
-    ogl_implemented = False
-    ogl_text = ""
+    ogl_path = ROOT / "scaffold/gfx/GfxInternal_OGL.cpp"
     if args.tod_tools:
-        ogl = Path(args.tod_tools) / "gfx/GfxInternal_OGL.cpp"
-        if ogl.exists():
-            ogl_text = ogl.read_text(encoding="utf-8", errors="replace")
-            ogl_lines = len(ogl_text.splitlines())
-            ogl_implemented = "GfxInternal_OGL::GfxInternal_OGL" in ogl_text
+        local_ogl = Path(args.tod_tools) / "gfx/GfxInternal_OGL.cpp"
+        if local_ogl.exists():
+            ogl_path = local_ogl
+    ogl_text = ogl_path.read_text(encoding="utf-8", errors="replace")
+    ogl_lines = len(ogl_text.splitlines())
+    ogl_implemented = "GfxInternal_OGL::GfxInternal_OGL" in ogl_text
     renderer_done = 2 if ogl_implemented else 0
     if ogl_implemented and "EnableAlphaTest" in ogl_text:
         renderer_done = 4
+    renderer_detail = "GfxInternal_OGL is a stub"
+    if ogl_implemented:
+        # Runaway Train mockup rasterization was verified in PORT_NOTES.md §38.
+        renderer_done += 1
+        renderer_detail = (
+            "OpenGL renders the intro and Runaway Train mockup geometry through FrameBuffer. "
+            "Model mesh rendering remains open."
+        )
     audio_input_done = ((ROOT / "scaffold/audio/Audio_Linux.cpp").exists() and
                         (ROOT / "scaffold/input/InputKeyboard_Linux.cpp").exists())
     video_done = (ROOT / "scaffold/video/Video_Linux.cpp").exists()
@@ -84,6 +91,22 @@ def main():
     gamepad_done = (ROOT / "scaffold/input/InputGamepad_Linux.cpp").exists()
     pcm_done = (ROOT / "scaffold/audio/pcm_smoke.cpp").exists()
     stream_done = (ROOT / "scaffold/audio/AudioStream_Linux.cpp").exists()
+    audio_done = 0
+    audio_detail = "DSound + DirectInput still Windows-only"
+    if audio_input_done:
+        audio_done = 2
+        for milestone in (gamepad_done, pcm_done, stream_done):
+            audio_done += int(milestone)
+        audio_detail = "SDL audio and input wrappers"
+        if stream_done:
+            # One cell each for game-facing streams, file-backed effects,
+            # and embedded PCM. See PORT_NOTES.md §§39–41.
+            audio_done += 3
+            audio_detail = (
+                "Game-facing streams, file-backed effects and embedded PCM play through SDL "
+                "with independent voices, pitch and positional stereo. "
+                "Occlusion and Doppler remain open. SDL keyboard/mouse/gamepad."
+            )
     naz_extract_done = (ROOT / "tools/naz_extract.py").exists()
 
     objects = 0
@@ -108,8 +131,8 @@ def main():
         ("Build scaffold + CI", "CMake, Ninja, shims, patch set, workflow active", 20, 0),
         ("Platform-neutral sources compiled", f"{len(compiled)} / {neutral_total} candidates", cells_for(len(compiled), neutral_total), 1),
         ("Native platform layer", "SDL2 window/events, POSIX file I/O and linked engine initializer; startup completes, the intro scene loads and plays its cutscene", 17, 1),
-        ("OpenGL renderer", "OGL state/clear/present, 2D textured quads and a subset of framebuffer commands; full scene rendering pending" if ogl_implemented else "GfxInternal_OGL is a stub", renderer_done, 0),
-        ("Audio / input", "Streamed sounds and file-backed or embedded PCM effects use SDL with independent voices, pitch and positional stereo. SDL keyboard/mouse/gamepad." if stream_done else ("SDL2 audio + PCM playback, keyboard/mouse/gamepad; game sound paths pending" if audio_input_done else "DSound + DirectInput still Windows-only"), (5 if stream_done else (4 if pcm_done else (3 if gamepad_done else 2))) if audio_input_done else 0, 1 if audio_input_done else 0),
+        ("OpenGL renderer", renderer_detail, renderer_done, 0),
+        ("Audio / input", audio_detail, audio_done, 1 if audio_input_done else 0),
         ("Video", "Engine MoviePlayer renders the archived intro with its authored music slot. Standalone --intro also plays its soundtrack." if movie_done else ("FFmpeg decoder to RGBA" if video_done else "Bink still via binkw32.dll"), 9 if movie_done else (2 if video_done else 0), 0 if movie_done else (1 if video_done else 0)),
         ("Asset loader", "711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records." if naz_extract_done else ".naz / .main still Windows tooling", 8 if naz_extract_done else 0, 1 if naz_extract_done else 0),
         ("Game logic / TODOs", f"~{todo_count} TODOs in TOD_tools", 0, 0),
@@ -123,13 +146,13 @@ def main():
         ("File I/O", 11, 2),
         ("Assets / entities", 11, 1),
         ("Renderer", renderer_done, 0),
-        ("Audio / input / video", (5 if stream_done else (4 if pcm_done else (3 if gamepad_done else 2))) + (3 if movie_done else (2 if video_done else 0)), 1 + (1 if video_done else 0)),
+        ("Audio / input / video", audio_done + (3 if movie_done else (2 if video_done else 0)), 1 + (1 if video_done else 0)),
         ("Asset loader / game logic", 6 if naz_extract_done else 0, 1 if naz_extract_done else 0),
     ]
 
     lines = [
         "## Status dashboard", "",
-        "Legend: " + DONE + " done · " + PARTIAL + " in progress · " + TODO + " not started (each row is 20 cells)", "",
+        "Markers show milestone credit on a 20-cell scale. " + DONE + " done · " + PARTIAL + " in progress · " + TODO + " remaining", "",
         "| Area | Detail | Coverage |", "| --- | --- | --- |",
     ]
     for name, detail, d, p in rows:
