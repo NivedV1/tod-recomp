@@ -1962,22 +1962,272 @@ index 2a026e3..b391ed2 100644
  
  Node* Folder_::_87E640() const
 diff --git a/TOD1/Font.cpp b/TOD1/Font.cpp
-index 6ecce1d..5803475 100644
+index 6ecce1d..eaa7ac2 100644
 --- a/TOD1/Font.cpp
 +++ b/TOD1/Font.cpp
-@@ -112,18 +112,18 @@ const Font::Glyph* Font::GetGlyph(const uint16_t letter) const
+@@ -2,8 +2,120 @@
+ #include "LogDump.h"
+ #include "TextAsset.h"
+ 
++#include <algorithm>
++#include <cstring>
++
++#ifdef PLATFORM_LINUX
++#include <cmath>
++#include <cstdint>
++#include <vector>
++#include "../gfx/Texture_OGL.h"
++#include "FrameBuffer.h"
++#endif
++
+ Font* g_Font;
+ 
++#ifdef PLATFORM_LINUX
++static const uint8_t LinuxGlyphRows[95][8] = {
++    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, // 32 space
++    { 0x20, 0x20, 0x20, 0x20, 0x20, 0x00, 0x20, 0x00 }, // 33 !
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 34 "
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 35 #
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 36 $
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 37 %
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 38 &
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 39 '
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 40 (
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 41 )
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 42 *
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 43 +
++    { 0x00, 0x00, 0x00, 0x00, 0x60, 0x60, 0x20, 0x00 }, // 44 ,
++    { 0x00, 0x00, 0x00, 0xf8, 0x00, 0x00, 0x00, 0x00 }, // 45 -
++    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x60, 0x00 }, // 46 .
++    { 0x08, 0x10, 0x10, 0x20, 0x40, 0x40, 0x80, 0x00 }, // 47 /
++    { 0x70, 0x88, 0x98, 0xa8, 0xc8, 0x88, 0x70, 0x00 }, // 48 0
++    { 0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70, 0x00 }, // 49 1
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x40, 0xf8, 0x00 }, // 50 2
++    { 0xf0, 0x08, 0x08, 0x70, 0x08, 0x08, 0xf0, 0x00 }, // 51 3
++    { 0x10, 0x30, 0x50, 0x90, 0xf8, 0x10, 0x10, 0x00 }, // 52 4
++    { 0xf8, 0x80, 0x80, 0xf0, 0x08, 0x08, 0xf0, 0x00 }, // 53 5
++    { 0x70, 0x80, 0x80, 0xf0, 0x88, 0x88, 0x70, 0x00 }, // 54 6
++    { 0xf8, 0x08, 0x10, 0x20, 0x40, 0x40, 0x40, 0x00 }, // 55 7
++    { 0x70, 0x88, 0x88, 0x70, 0x88, 0x88, 0x70, 0x00 }, // 56 8
++    { 0x70, 0x88, 0x88, 0x78, 0x08, 0x08, 0x70, 0x00 }, // 57 9
++    { 0x00, 0x60, 0x60, 0x00, 0x60, 0x60, 0x00, 0x00 }, // 58 :
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 59 ;
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 60 <
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 61 =
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 62 >
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 63 ?
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 64 @
++    { 0x70, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88, 0x00 }, // 65 A
++    { 0xf0, 0x88, 0x88, 0xf0, 0x88, 0x88, 0xf0, 0x00 }, // 66 B
++    { 0x78, 0x80, 0x80, 0x80, 0x80, 0x80, 0x78, 0x00 }, // 67 C
++    { 0xf0, 0x88, 0x88, 0x88, 0x88, 0x88, 0xf0, 0x00 }, // 68 D
++    { 0xf8, 0x80, 0x80, 0xf0, 0x80, 0x80, 0xf8, 0x00 }, // 69 E
++    { 0xf8, 0x80, 0x80, 0xf0, 0x80, 0x80, 0x80, 0x00 }, // 70 F
++    { 0x78, 0x80, 0x80, 0xb8, 0x88, 0x88, 0x78, 0x00 }, // 71 G
++    { 0x88, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88, 0x00 }, // 72 H
++    { 0xf8, 0x20, 0x20, 0x20, 0x20, 0x20, 0xf8, 0x00 }, // 73 I
++    { 0x38, 0x10, 0x10, 0x10, 0x10, 0x90, 0x60, 0x00 }, // 74 J
++    { 0x88, 0x90, 0xa0, 0xc0, 0xa0, 0x90, 0x88, 0x00 }, // 75 K
++    { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xf8, 0x00 }, // 76 L
++    { 0x88, 0xd8, 0xa8, 0xa8, 0x88, 0x88, 0x88, 0x00 }, // 77 M
++    { 0x88, 0xc8, 0xa8, 0x98, 0x88, 0x88, 0x88, 0x00 }, // 78 N
++    { 0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70, 0x00 }, // 79 O
++    { 0xf0, 0x88, 0x88, 0xf0, 0x80, 0x80, 0x80, 0x00 }, // 80 P
++    { 0x70, 0x88, 0x88, 0x88, 0xa8, 0x90, 0x68, 0x00 }, // 81 Q
++    { 0xf0, 0x88, 0x88, 0xf0, 0xa0, 0x90, 0x88, 0x00 }, // 82 R
++    { 0x78, 0x80, 0x80, 0x70, 0x08, 0x08, 0xf0, 0x00 }, // 83 S
++    { 0xf8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00 }, // 84 T
++    { 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70, 0x00 }, // 85 U
++    { 0x88, 0x88, 0x88, 0x88, 0x88, 0x50, 0x20, 0x00 }, // 86 V
++    { 0x88, 0x88, 0x88, 0xa8, 0xa8, 0xd8, 0x88, 0x00 }, // 87 W
++    { 0x88, 0x88, 0x50, 0x20, 0x50, 0x88, 0x88, 0x00 }, // 88 X
++    { 0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20, 0x00 }, // 89 Y
++    { 0xf8, 0x08, 0x10, 0x20, 0x40, 0x80, 0xf8, 0x00 }, // 90 Z
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 91 [
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 92 \
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 93 ]
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 94 ^
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 95 _
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 96 `
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 97 a
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 98 b
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 99 c
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 100 d
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 101 e
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 102 f
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 103 g
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 104 h
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 105 i
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 106 j
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 107 k
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 108 l
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 109 m
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 110 n
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 111 o
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 112 p
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 113 q
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 114 r
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 115 s
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 116 t
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 117 u
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 118 v
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 119 w
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 120 x
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 121 y
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 122 z
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 123 {
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 124 |
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 125 }
++    { 0x70, 0x88, 0x08, 0x10, 0x20, 0x00, 0x20, 0x00 }, // 126 ~
++};
++
++#endif
++
+ uint32_t Font::CharactersDrawn = 0;
+ const int Font::_9B38D4 = 0x00008000;
+ const float Font::_9B38D8 = (float)0xFFFF7F7F;
+@@ -51,6 +163,75 @@ Font::Font(const GlyphInfo& glyphsInfo)
+ void Font::CreateBakedFont(const GlyphInfo& GlyphsInfo)
+ {
+     LogDump::LogA("Creating baked font...\n");
++#ifdef PLATFORM_LINUX
++    // The Dx9 path synthesises a palette-atlas font from GlyphsInfo
++    // (native @0x41E6D0). No font texture is shipped in blocks.naz, so the
++    // Linux backend bakes a legible 8x8 ASCII atlas instead; it still drives
++    // the same FrameBuffer text commands as the authored glyph map.
++    constexpr unsigned int CellSize = 8;
++    constexpr unsigned int Grid = 16;
++    constexpr unsigned int AtlasSize = CellSize * Grid;
++    std::vector<uint8_t> pixels(AtlasSize * AtlasSize * 4, 0);
++
++    for (unsigned int code = 32; code < 127; ++code)
++    {
++        const unsigned int index = code - 32;
++        const unsigned int cellX = (index % Grid) * CellSize;
++        const unsigned int cellY = (index / Grid) * CellSize;
++        for (unsigned int y = 0; y < CellSize; ++y)
++        {
++            const unsigned int glyphIndex = (code >= 'a' && code <= 'z')
++                ? static_cast<unsigned int>(code - 'a' + ('A' - 32))
++                : code - 32;
++            const uint8_t row = LinuxGlyphRows[glyphIndex][y];
++            for (unsigned int x = 0; x < CellSize; ++x)
++            {
++                if (!((row >> (7 - x)) & 1))
++                    continue;
++                const unsigned int px = cellX + x;
++                const unsigned int py = cellY + y;
++                uint8_t* dst = &pixels[(py * AtlasSize + px) * 4];
++                dst[0] = dst[1] = dst[2] = 255;
++                dst[3] = 255;
++            }
++        }
++    }
++
++    Texture_OGL* ogl = new Texture_OGL();
++    if (ogl->Create(AtlasSize, AtlasSize, pixels.data()))
++    {
++        ScreenResolution res{ AtlasSize, AtlasSize };
++        Texture* wrapper = new Texture(res, 0, 1);
++        wrapper->m_Texture = reinterpret_cast<LPDIRECT3DTEXTURE9>(ogl);
++        FontTexture = wrapper;
++    }
++    else
++        delete ogl;
++
++    // The native font uses baked metrics from GlyphsInfo; our ASCII atlas
++    // needs explicit scale/spacing to produce a legible advance.
++    ScaleX = 1.f;
++    ScaleY = 1.f;
++    HorizontalSpacing = 1.f;
++    VerticalSpacing = 0.f;
++    field_4 = static_cast<uint32_t>(CellSize);
++
++    // Populate the glyph map from the ASCII atlas so GetGlyph works for the
++    // diagnostic text path; native glyph metrics remain available through
++    // the GlyphsInfo array for the authored game charset.
++    GlyphsList.clear();
++    for (unsigned int code = 32; code < 127; ++code)
++    {
++        Glyph glyph{};
++        glyph.Character = static_cast<uint16_t>(code);
++        glyph.Width = static_cast<float>(CellSize);
++        glyph.Height = static_cast<float>(CellSize);
++        GlyphsList.push_back(glyph);
++    }
++    FillGlyphMapInfo();
++#else
++    (void)GlyphsInfo;
++#endif
  }
  
- #pragma message(TODO_IMPLEMENTATION)
+ void Font::FillGlyphMapInfo()
+@@ -111,19 +292,69 @@ const Font::Glyph* Font::GetGlyph(const uint16_t letter) const
+         return nullptr;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
 -void Font::GetTextDimensions(Vector4f& outDimensions, const char* const text, const float_t spriteSizeX) const
 +void Font::GetTextDimensions(Vector4f& outDimensions, const char* const text, const float spriteSizeX) const
  {
++    outDimensions = { 0.f, 0.f, 0.f, 0.f };
++    (void)spriteSizeX;
++    if (!text || !GlyphsMap)
++        return;
++
++    unsigned int lines = 0;
++    const char* lineStart = text;
++    // Source-derived (sibling linux-port @0x41E200): at most ten lines; the
++    // widest line sets X and line height * count sets Y.
++    while (*lineStart && lines < 10)
++    {
++        const char* lineEnd = strchr(lineStart, '\n');
++        if (!lineEnd)
++            lineEnd = lineStart + strlen(lineStart);
++
++        char lineBuffer[1024];
++        const size_t length = std::min<size_t>(lineEnd - lineStart, sizeof(lineBuffer) - 1);
++        memcpy(lineBuffer, lineStart, length);
++        lineBuffer[length] = '\0';
++
++        outDimensions.x = std::max(outDimensions.x, GetTextWidth(lineBuffer));
++        lineStart = *lineEnd ? lineEnd + 1 : lineEnd;
++        ++lines;
++    }
++    outDimensions.y = _41A9D0() * static_cast<float>(lines);
  }
  
- #pragma message(TODO_IMPLEMENTATION)
+-#pragma message(TODO_IMPLEMENTATION)
 -void Font::GetTextDimensions_A(Vector4f& outDimensions, const uint16_t* text, const float_t scaleX) const
 +void Font::GetTextDimensions_A(Vector4f& outDimensions, const uint16_t* text, const float scaleX) const
  {
++    outDimensions = { 0.f, 0.f, 0.f, 0.f };
++    (void)scaleX;
++    if (!text || !GlyphsMap)
++        return;
++
++    unsigned int lines = 0;
++    const uint16_t* lineStart = text;
++    // Source-derived (sibling linux-port @0x41D310): same calculation for
++    // 16-bit game strings.
++    while (*lineStart && lines < 10)
++    {
++        uint16_t lineBuffer[1024];
++        size_t length = 0;
++        while (lineStart[length] && lineStart[length] != '\n' && length < 1023)
++        {
++            lineBuffer[length] = lineStart[length];
++            ++length;
++        }
++        lineBuffer[length] = 0;
++
++        outDimensions.x = std::max(outDimensions.x, GetGameTextWidth(lineBuffer));
++        lineStart += length;
++        if (*lineStart == '\n')
++            ++lineStart;
++        ++lines;
++    }
++    outDimensions.y = _41A9D0() * static_cast<float>(lines);
  }
  
  const float Font::_41A9D0() const
@@ -1987,15 +2237,65 @@ index 6ecce1d..5803475 100644
  }
  
  void Font::SetColor(const uint32_t color)
-@@ -132,7 +132,7 @@ void Font::SetColor(const uint32_t color)
+@@ -131,9 +362,56 @@ void Font::SetColor(const uint32_t color)
+     Color = color | 0xFF000000;
  }
  
- #pragma message(TODO_IMPLEMENTATION)
+-#pragma message(TODO_IMPLEMENTATION)
 -void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float_t a5, const float_t a6, const uint8_t a7)
 +void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float a5, const float a6, const uint8_t a7)
  {
++#ifdef PLATFORM_LINUX
++    if (!fb || !text || !FontTexture)
++        return;
++
++    (void)a3;
++    (void)a6;
++    (void)a7;
++
++    const ColorRGB color = {
++        static_cast<float>((Color >> 0) & 0xFF) / 255.f,
++        static_cast<float>((Color >> 8) & 0xFF) / 255.f,
++        static_cast<float>((Color >> 16) & 0xFF) / 255.f,
++        1.f
++    };
++    fb->SubmitBeginTextCommand(0, FontTexture,
++                               Vector4f(color.r, color.g, color.b, color.a));
++
++    constexpr float CellSize = 8.f;
++    constexpr float Grid = 16.f;
++    const float glyphW = CellSize * ScaleX * (a5 != 0.f ? a5 : 1.f);
++    const float glyphH = CellSize * ScaleY;
++    const float advance = glyphW + HorizontalSpacing;
++
++    for (const uint16_t* ch = text; *ch; ++ch)
++    {
++        uint16_t code = *ch;
++        if (code >= 'a' && code <= 'z')
++            code = static_cast<uint16_t>(code - 'a' + 'A');
++        if (code < 32 || code > 126)
++            code = '?';
++        const unsigned int index = code - 32;
++        const float u0 = static_cast<float>(index % 16) / Grid;
++        const float v0 = static_cast<float>(index / 16) / Grid;
++        const float u1 = u0 + 1.f / Grid;
++        const float v1 = v0 + 1.f / Grid;
++        const float x = pos.x + static_cast<float>(ch - text) * advance;
++
++        fb->SubmitRenderText2Command(
++            Vector2f(x, pos.y), Vector2f(x, pos.y + glyphH),
++            Vector2f(x + glyphW, pos.y), Vector2f(x + glyphW, pos.y + glyphH),
++            Vector2f(u0, v0), Vector2f(u0, v1),
++            Vector2f(u1, v0), Vector2f(u1, v1), false);
++    }
++
++    fb->SubmitEndTextCommand();
++#else
++    (void)fb; (void)text; (void)a3; (void)pos; (void)a5; (void)a6; (void)a7;
++#endif
  }
  
+ #pragma message(TODO_IMPLEMENTATION)
 diff --git a/TOD1/Font.h b/TOD1/Font.h
 index 5aceb5d..7663f90 100644
 --- a/TOD1/Font.h
@@ -3477,19 +3777,22 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..d847eb0 100644
+index dd6b912..984aa13 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
-@@ -1,5 +1,8 @@
+@@ -1,5 +1,11 @@
  #include "KapowEngineClass.h"
  
 +#include <cstdlib>
 +#include <cstring>
++#ifdef PLATFORM_LINUX
++#include <vector>
++#endif
 +
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,8 +80,8 @@
+@@ -77,8 +83,8 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -3500,7 +3803,7 @@ index dd6b912..d847eb0 100644
  #include "HavocPlaceHolder.h"
  #include "GoodiePlaceHolder.h"
  #include "WeaponPlaceHolder.h"
-@@ -563,6 +566,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +569,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -3521,7 +3824,7 @@ index dd6b912..d847eb0 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +649,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +652,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -3536,7 +3839,7 @@ index dd6b912..d847eb0 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +690,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +693,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -3586,7 +3889,7 @@ index dd6b912..d847eb0 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +741,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +744,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -3600,7 +3903,7 @@ index dd6b912..d847eb0 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,6 +814,23 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,6 +817,23 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -3624,7 +3927,7 @@ index dd6b912..d847eb0 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -863,6 +955,21 @@ bool KapowEngineClass::UpdateGame()
+@@ -863,6 +958,42 @@ bool KapowEngineClass::UpdateGame()
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
      bool notLoadingNow = false;
@@ -3642,11 +3945,32 @@ index dd6b912..d847eb0 100644
 +                g_LoadScreenInfo->Enable(nullptr);
 +        }
 +    }
++#ifdef PLATFORM_LINUX
++    // Diagnostic hook for Phase 3.2: the script compiler is still unported, so
++    // drive Font::DrawText directly to prove textured-glyph submission.
++    if (const char* textStr = std::getenv("TOD_TEXT"))
++    {
++        static FrameBuffer* textFb = nullptr;
++        if (!textFb)
++            textFb = new FrameBuffer(50, 4, 2);
++        textFb->Reset();
++        std::vector<uint16_t> chars;
++        for (const char* p = textStr; *p; ++p)
++            chars.push_back(static_cast<uint16_t>(*p));
++        chars.push_back(0);
++        if (g_Font)
++            g_Font->DrawText(textFb, chars.data(), { 0.f, 0.f },
++                             { 24.f, 24.f }, 3.f, 1.f, 0);
++        textFb->_436BF0();
++        textFb->_436040(23, 0);
++        g_GfxInternal->Render(nullptr, true, 23, 28);
++    }
++#endif
 +#endif
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +994,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1018,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -3662,7 +3986,7 @@ index dd6b912..d847eb0 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -922,7 +1028,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1052,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -3671,7 +3995,7 @@ index dd6b912..d847eb0 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1529,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1553,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif

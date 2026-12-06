@@ -341,6 +341,8 @@ namespace
 
         RenderCursor cursor{list.m_ParamsArray, 0};
         const unsigned int end = list.m_CurrentParamIndex;
+        const Texture* textTexture = nullptr;
+        ColorRGB textColor{ 1.f, 1.f, 1.f, 1.f };
 
         while (cursor.index < end)
         {
@@ -541,15 +543,47 @@ namespace
                 cursor.Skip(13);
                 break;
             case RenderList::CMD_BEGINTEXT:
-                cursor.Skip(6);
+                {
+                    cursor.Int(); // text length (unused by the OGL backend)
+                    textTexture = reinterpret_cast<const Texture*>(
+                        static_cast<intptr_t>(cursor.Int()));
+                    textColor.r = cursor.Float();
+                    textColor.g = cursor.Float();
+                    textColor.b = cursor.Float();
+                    textColor.a = cursor.Float();
+                }
                 break;
             case RenderList::CMD_RENDERTEXT:
-                cursor.Skip(9);
+                {
+                    const Vector2f tl = cursor.Vec2();
+                    const Vector2f bl = cursor.Vec2();
+                    const Vector2f tr = cursor.Vec2();
+                    const Vector2f br = cursor.Vec2();
+                    cursor.Int(); // per-vertex colour flag
+                    if (textTexture && textTexture->m_Texture)
+                        g_GfxInternal_OGL->RenderTexturedQuad2D(
+                            textTexture->m_Texture, tl, bl, tr, br,
+                            { 0.f, 0.f }, { 0.f, 1.f }, { 1.f, 0.f }, { 1.f, 1.f },
+                            textColor);
+                }
                 break;
             case RenderList::CMD_RENDERTEXT2:
-                cursor.Skip(17);
+                {
+                    Vector2f pos[4];
+                    Vector2f uv[4];
+                    for (Vector2f& point : pos)
+                        point = cursor.Vec2();
+                    for (Vector2f& coord : uv)
+                        coord = cursor.Vec2();
+                    cursor.Int(); // per-vertex colour flag
+                    if (textTexture && textTexture->m_Texture)
+                        g_GfxInternal_OGL->RenderTexturedQuad2D(
+                            textTexture->m_Texture, pos[0], pos[1], pos[2], pos[3],
+                            uv[0], uv[1], uv[2], uv[3], textColor);
+                }
                 break;
             case RenderList::CMD_ENDTEXT:
+                textTexture = nullptr;
                 break;
             case RenderList::CMD_BEGINSHADOW:
                 cursor.Skip(1);

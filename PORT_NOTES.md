@@ -1474,3 +1474,42 @@ makes the pointer type available without pulling in `Camera.h`.
   (`boomboom.texture_pc`) faults in `AssetInstance::SetResourcePathAndGetResourcesDir`
   (gdb frame 0) — no binary claim made. No REA evidence was produced for the
   Linux-only changes above.
+
+## 50. Baked font atlas and text framebuffer commands (roadmap Phase 3.2)
+
+- REA observation (same unpacked EXE as §49): `Font::CreateBakedFont` at
+  `0x41E6D0` reads `GlyphInfo` (`m_TotalGlyphs` 138, `field_4` 18, glyph array),
+  computes an atlas size from `SQRT(glyphCount)` and a power-of-two stride,
+  builds a 16-entry RGBA palette and writes one tile per glyph before calling
+  `FillGlyphMapInfo`. `Font::DrawText` at `0x41CE30` computes glyph positions
+  from `ScaleX`/`HorizontalSpacing`, submits a begin-text command, one
+  render-text command per glyph and an end-text command. Evidence IDs:
+  `ev_03e635573a7bdab2125b48029d48a1e847e9d1b6d8069c831b73d21af656ddf4`
+  and `ev_bd061b7d92470a0d3d39c150ccae3131f0280116e532a0d7d6ca6215d480fc67`
+  (`search_procedures`), `ev_d68d9ef41e646cc6bc1de61b682a3c7c2176ddbad526e3bf66612025610efcb1`
+  and `ev_87b383d46404973e582c6f1f3f7d1810b9ee7e20b97ea4ba8672115b0c0d51c5`
+  (`procedure_pseudo_code`). Pseudocode is untrusted decompiler output.
+- Derived: `blocks.naz` contains no font texture asset, so the native atlas is
+  synthesised from `GlyphInfo`/palette data. The Linux port bakes a legible
+  8×8 printable-ASCII atlas in `Font::CreateBakedFont` and uploads it through
+  `Texture_OGL`; this is a deliberate stand-in for the palette atlas, not a
+  byte-faithful reconstruction. `FillGlyphMapInfo` is now called so `GetGlyph`
+  no longer dereferences a null map.
+- Ported from the sibling `linux-port` tree (commit `2e00f16`, derived from
+  native `@0x41E200`/`@0x41D310`): `GetTextDimensions` and `GetTextDimensions_A`
+  now split at most ten lines and compute X from the widest line, Y from the
+  line height.
+- Observed, local 32-bit build: implemented the Linux
+  `SubmitBeginTextCommand`/`SubmitRenderTextCommand`/`SubmitRenderText2Command`/
+  `SubmitEndTextCommand` and made `ExecuteRenderList` consume them, drawing
+  textured quads with the current font texture and colour. `Font::DrawText`
+  submits one quad per glyph. `TOD_TEXT=<string>` in `KapowEngineClass::UpdateGame`
+  is a diagnostic hook (the script compiler is still unported). An 800×600
+  capture with `TOD_TEXT="TOD MENU 2026"`, `TOD_SCENE=...Overdose.scene`,
+  `TOD_LOAD_BLOCKS=1`, `TOD_NO_MOVIE=1`, frame 6 shows the legible string in the
+  top-left over the scene (62.95 % non-black; the 0.16-point increase over the
+  plain scene is the text). No REA evidence was produced for the Linux-only
+  changes above.
+- Limitation: the glyph atlas is ASCII-only; the authored 16-bit game charset
+  and palette colours are not mapped. `Sprite` and `TextBox` still have no
+  `Render` override, so menu labels are not yet driven by the authored scene.

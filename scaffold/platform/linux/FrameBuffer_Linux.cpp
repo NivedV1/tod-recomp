@@ -72,6 +72,54 @@ void FrameBuffer::SubmitRenderFullscreenTextureCommand(Texture* tex)
     m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(tex));
 }
 
+void FrameBuffer::SubmitBeginTextCommand(const int textlen, const void* textprop, const Vector4f& textdimens)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_BEGINTEXT);
+    m_RenderBuffer[0].push_back(textlen);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(textprop));
+    m_RenderBuffer[0].push_back(textdimens.x);
+    m_RenderBuffer[0].push_back(textdimens.y);
+    m_RenderBuffer[0].push_back(textdimens.z);
+    m_RenderBuffer[0].push_back(textdimens.a);
+}
+
+void FrameBuffer::SubmitRenderTextCommand(const Vector2f& topleft, const Vector2f& bottomleft,
+                                          const Vector2f& topright, const Vector2f& bottomright,
+                                          const bool a5)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERTEXT);
+    m_RenderBuffer[0].push_back(topleft.x);
+    m_RenderBuffer[0].push_back(topleft.y);
+    m_RenderBuffer[0].push_back(bottomleft.x);
+    m_RenderBuffer[0].push_back(bottomleft.y);
+    m_RenderBuffer[0].push_back(topright.x);
+    m_RenderBuffer[0].push_back(topright.y);
+    m_RenderBuffer[0].push_back(bottomright.x);
+    m_RenderBuffer[0].push_back(bottomright.y);
+    m_RenderBuffer[0].push_back(a5 != false);
+}
+
+void FrameBuffer::SubmitRenderText2Command(const Vector2f& p1, const Vector2f& p2,
+                                           const Vector2f& p3, const Vector2f& p4,
+                                           const Vector2f& p5, const Vector2f& p6,
+                                           const Vector2f& p7, const Vector2f& p8,
+                                           const bool a9)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERTEXT2);
+    const Vector2f* pts[8] = { &p1, &p2, &p3, &p4, &p5, &p6, &p7, &p8 };
+    for (const Vector2f* point : pts)
+    {
+        m_RenderBuffer[0].push_back(point->x);
+        m_RenderBuffer[0].push_back(point->y);
+    }
+    m_RenderBuffer[0].push_back(a9 != false);
+}
+
+void FrameBuffer::SubmitEndTextCommand()
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENDTEXT);
+}
+
 unsigned int FrameBuffer::SubmitSetModelMatrixCommand(const DirectX::XMMATRIX& mat)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETMODELMATRIX);
