@@ -1907,3 +1907,52 @@ makes the pointer type available without pulling in `Camera.h`.
   thread on demand now works, but authentic menu/HUD scripts still cannot be
   run until those 402 script classes and their method bodies are
   reconstructed.
+
+## 60. First compiled script class reconstructed: HUD_fade (M6, partial)
+
+- Observed in `FUN_006a65e0` (evidence
+  `ev_0610fbc6aab2df1bfb777321fe5b18c52507febedb4b85d51f8b38fffba6c684`):
+  the constructor calls the base with `("HUD_fade", "Node", 0, 1)`, assigns
+  `FUN_006a5e90` to `Scriptbaked+0x60`, registers five members
+  (`0x107c Fade_BG`, `0x107d FadeColor`, `0x107e FadeIn`, `0x936 FadeStayTime`,
+  `0x107f FadeOut`) and eight methods
+  (`0x11e, 0x11f, 0x13a, 0x1b5, 0x29a, 0x29b, 0x461, 0x4b0`). The member-id
+  mapping is derived from `database.bin` (`id - 711`) and agrees with the
+  sibling `linux-port` tree, which already carried the same five members.
+  The ctor flags differ from the old stub `(false, false)` — observed here as
+  `(0, 1)`, so the stub was wrong (the same pattern holds for `HUD_root`,
+  `HUD_menues`, `IntroInputCtrl`; `IntroCommon` uses `(1, 0)`).
+- `Scriptbaked::AddMethod` is `FUN_0048a690` (evidence
+  `ev_878470f34961f53370eda055783ee9adf2712cb3f8beac26a58118d606b83339`):
+  it writes the 0x0c-byte record `(id, entryHandler, bodyHandler)` and bumps
+  the count. `CalculateSize` now groups equal ids and stores the group length
+  on the first record, which `_48A7E0`/`_48A1B0` use to walk the group.
+- Observed thread handlers (evidence
+  `ev_b4aa7116c232ae223913e6a5d7ba7216df89fb1f9dca8a86d99792bf3e2783d54`,
+  `ev_feea2d111da2a25f37366af69362f1bc81a429cd80547fa755259773f4f2a202`,
+  `ev_b012861bf39e57f08787e193f747b10603fe93aae40aba93d483024245201ed1`)
+  are short state checks, but they read `ScriptThread+0x34/+0x3c/+0x40`; the
+  Linux `ScriptThread` layout is still approximate (native-heap ownership,
+  unimplemented defragmenting allocator), so they are **stubs** in the port.
+  The entry body `FUN_006a5f10` (evidence
+  `ev_fb33a4be3e335993a205c3ef0a41521e016daac9f3e371de12a168433020a9ae`)
+  and update body `FUN_006a5fb0` (evidence
+  `ev_9ad70651e79313437d64f3c4f5613e94f5c22daccc689d91ccd4814465398a6a`)
+  are likewise not ported. The reconstructed class therefore has the correct
+  shape and ids but no fade behaviour yet.
+- Open blocker: the numeric method ids are the compiled command ids, and the
+  shipped engine's built-in command table is not yet reconstructed. The port
+  registers 294 built-ins (291 unique names) before appending the 1410
+  `database.bin` commands, so id `0x13a` would name
+  `sample_almost_finished` in the port instead of the launch/update method it
+  denotes in the scene data. Candidate offsets imply shipped built-in counts
+  from 47 (`command_update`) to 257 (`deactive`), but none is confirmed.
+  Numeric ids are kept verbatim from the EXE; name-based `AddMethod` would be
+  wrong until the table is aligned. No command table claim is made here.
+- Verification (skip-intro engine run, `TOD_SCRIPT_FADE=1 TOD_SCRIPT_FIXTURE=1
+  TOD_SCRIPT_TRACE=1`, Xvfb + focused Escape shutdown): exit status **0**.
+  The trace logged `thread main`, `method 0x13a` and
+  `scriptData=… thread=…` for `HUD_fade`, then the original synthetic fixture
+  still logged `entry=1 body=1` and `ticks=2`; `Game init complete!` was
+  reached. This shows the reconstructed class is registered and creates a
+  tickable thread; it does **not** show any fade behaviour (bodies are stubs).

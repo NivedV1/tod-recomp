@@ -4148,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..9963426 100644
+index dd6b912..7d0bbdf 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4163,7 +4163,7 @@ index dd6b912..9963426 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,104 @@
+@@ -77,12 +83,131 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4231,6 +4231,33 @@ index dd6b912..9963426 100644
 +            return;
 +        g_ScriptFixtureRan = true;
 +
++        // Exercise the reconstructed HUD_fade class separately: its method
++        // ids and member list come from the shipped constructor, so a scene
++        // node carrying this script must produce a real thread.
++        if (std::getenv("TOD_SCRIPT_FADE"))
++        {
++            EntityType* const fadeType = DataType::GetScriptEntityByName("HUD_fade(Node)");
++            if (!fadeType || !fadeType->Script)
++                std::fprintf(stderr, "[script-fade] script entity missing\n");
++            else
++            {
++                Node* const fadeNode = new Node(NODE_MASK_EMPTY);
++                fadeNode->m_ScriptEntity = fadeType;
++                fadeNode->TriggerGlobalScript(0x13a, nullptr);
++                ScriptThread* const fadeThread =
++                    fadeNode->m_ScriptData ? fadeNode->m_ScriptData->m_ScriptThread : nullptr;
++                std::fprintf(stderr, "[script-fade] scriptData=%p thread=%p\n",
++                             static_cast<void*>(fadeNode->m_ScriptData),
++                             static_cast<void*>(fadeThread));
++                if (fadeThread)
++                    fadeThread->RunRestAndReset();
++                fadeNode->m_ScriptEntity = nullptr;
++                delete fadeNode->m_NodePosition;
++                fadeNode->m_NodePosition = nullptr;
++                delete fadeNode;
++            }
++        }
++
 +        ScriptFixture* script = new ScriptFixture();
 +        EntityType* const entityType = DataType::GetScriptEntityByName("TOD_M6Fixture(Node)");
 +        if (!entityType || entityType->Script != script)
@@ -4270,7 +4297,7 @@ index dd6b912..9963426 100644
  
  namespace Script
  {
-@@ -563,6 +661,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +688,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4291,7 +4318,7 @@ index dd6b912..9963426 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +744,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +771,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4306,7 +4333,7 @@ index dd6b912..9963426 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +785,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +812,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4356,7 +4383,7 @@ index dd6b912..9963426 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +836,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +863,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4370,7 +4397,7 @@ index dd6b912..9963426 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,6 +909,23 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +936,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4392,9 +4419,31 @@ index dd6b912..9963426 100644
 +#endif
 +
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
++
++#ifdef PLATFORM_LINUX
++    // Diagnostic: dump the built-in property table in registration order so it
++    // can be diffed against the shipped 711-entry table.
++    if (std::getenv("TOD_DUMP_PROPERTIES"))
++    {
++        std::fprintf(stderr, "[props] builtin count=%zu checksum=0x%08X\n",
++                     GlobalPropertiesList.size(), m_PropertiesBuiltinChecksum);
++        for (size_t i = 0; i < GlobalPropertiesList.size(); ++i)
++        {
++            String propname;
++            GlobalPropertiesList[i].GetNameAndType(propname);
++            std::fprintf(stderr, "[props] %zu %s\n", i, propname.m_Str);
++        }
++        std::fprintf(stderr, "[cmds] builtin count=%zu\n", GlobalCommandsList.size());
++        for (std::map<String, unsigned int>::const_iterator it = GlobalCommandsMap.cbegin();
++             it != GlobalCommandsMap.cend(); ++it)
++            std::fprintf(stderr, "[cmds] %u %s\n", it->second, it->first.m_Str);
++    }
++#endif
++
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -783,6 +970,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+ 
+@@ -783,6 +1018,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4406,7 +4455,7 @@ index dd6b912..9963426 100644
      return true;
  }
  
-@@ -862,7 +1054,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1102,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4512,7 +4561,7 @@ index dd6b912..9963426 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1177,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1225,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4528,7 +4577,7 @@ index dd6b912..9963426 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1202,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1250,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4536,7 +4585,7 @@ index dd6b912..9963426 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1210,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1258,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4545,7 +4594,7 @@ index dd6b912..9963426 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1711,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1759,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -11385,6 +11434,125 @@ index d3053f3..9f579a8 100644
      return outvec;
  }
  
+diff --git a/TOD1/scripts/HUD_fade.h b/TOD1/scripts/HUD_fade.h
+index c08030e..5bfeb1e 100644
+--- a/TOD1/scripts/HUD_fade.h
++++ b/TOD1/scripts/HUD_fade.h
+@@ -1,16 +1,102 @@
++// HUD_fade script class.
++//
++// Included from ScriptDatabase.cpp, which already includes the engine headers
++// and <cstdlib> used by Trace() below.
++//
++// Constructor data reconstructed from the shipped EXE:
++//   FUN_006a65e0  ev_0610fbc6aab2df1bfb777321fe5b18c52507febedb4b85d51f8b38fffba6c684
++//     Scriptbaked("HUD_fade", "Node", /*IsCompiled=*/0, /*_1=*/1)
++//     field_60 = FUN_006a5e90
++//     5 members, 8 methods (ids and handler wiring below).
++//
++// The native bodies of the script procedures are not reconstructed yet: the
++// compiled methods live in the EXE as FUN_006a5f10 / FUN_006a5fb0 and the
++// small thunks at 0x6a5e60, 0x6a5db0, 0x6a6420, 0x6a64b0, 0x6a6540,
++// 0x6a5f60 and 0x6a5f80.  The handlers here preserve the *shape* of the
++// class (ids, group lengths and thread-handler selection) so a scene node
++// creates and ticks a real thread; their effects are still stubs.
+ class HUD_fade : public Scriptbaked
+ {
++    static void Trace(const char* label)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++            LogDump::LogA((char*)label);
++    }
++
++    // Thread handlers (@6a5e90, @6a5cf0, @6a5d40). The EXE versions inspect
++    // thread state at +0x34/+0x3c/+0x40 and request a state change; the port
++    // cannot yet reproduce that state machine (ScriptThread's allocator-backed
++    // layout is approximate). Like the synthetic fixture's entry handler,
++    // they pop the frame so RunActiveThreadFunction terminates instead of
++    // re-running the same handler forever.
++    static void PopFrame(ScriptThread* thread) { thread->PopFromCallstack(); }
++    static void ThreadMain(ScriptThread* t)   { Trace("[HUD_fade] thread main\n");   PopFrame(t); }
++    static void ThreadFadeIn(ScriptThread* t) { Trace("[HUD_fade] thread fade in\n"); PopFrame(t); }
++    static void ThreadOther(ScriptThread* t)  { Trace("[HUD_fade] thread other\n");  PopFrame(t); }
++
++    // The real entry body queues follow-up frames (FUN_0048ce10, evidence
++    // ev_fb33a4be...). Until it is ported, keep two idle frames so the thread
++    // stays attached to the node and can be ticked, like the M6 fixture.
++    static void IdleTick(ScriptThread* thread)
++    {
++        Trace("[HUD_fade] idle tick\n");
++        thread->PopFromCallstack();
++        thread->AdjustAndPopStack();
++    }
++
++    // Method bodies, named by their observed numeric ids. They only trace
++    // until the compiled procedures are ported.
++    static void Method_11E(ScriptThread*, void*) { Trace("[HUD_fade] method 0x11e\n"); }
++    static void Method_11F(ScriptThread*, void*) { Trace("[HUD_fade] method 0x11f\n"); }
++    static void Method_13A(ScriptThread* t, void*)
++    {
++        Trace("[HUD_fade] method 0x13a\n");
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++    }
++    static void Method_1B5(ScriptThread*, void*) { Trace("[HUD_fade] method 0x1b5\n"); }
++    static void Method_29A(ScriptThread*, void*) { Trace("[HUD_fade] method 0x29a\n"); }
++    static void Method_29B(ScriptThread*, void*) { Trace("[HUD_fade] method 0x29b\n"); }
++    static void Method_461(ScriptThread*, void*) { Trace("[HUD_fade] method 0x461\n"); }
++    static void Method_4B0(ScriptThread*, void*) { Trace("[HUD_fade] method 0x4b0\n"); }
++
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("HUD_fade", "Node", false, false);
+-		
+-		//	TODO: add members and methods to HUD_fade.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    HUD_fade() : Scriptbaked("HUD_fade", "Node", false, true)
++    {
++        field_60 = &ThreadMain;
++
++        // Property ids from the constructor: 0x107c Fade_BG, 0x107d FadeColor,
++        // 0x107e FadeIn, 0x936 FadeStayTime, 0x107f FadeOut. The mapping is
++        // verified against database.bin (id - 711).
++        AddMember(0x107c, 0, 0);
++        AddMember(0x107d, 0, 0);
++        AddMember(0x107e, 0, 0);
++        AddMember(0x936,  0, 0);
++        AddMember(0x107f, 0, 0);
++
++        AddMethod(0x11e, &ThreadFadeIn, &Method_11E);
++        AddMethod(0x11f, &ThreadOther,  &Method_11F);
++        AddMethod(0x13a, &ThreadMain,   &Method_13A);
++        AddMethod(0x1b5, &ThreadOther,  &Method_1B5);
++        AddMethod(0x29a, &ThreadOther,  &Method_29A);
++        AddMethod(0x29b, &ThreadOther,  &Method_29B);
++        AddMethod(0x461, &ThreadMain,   &Method_461);
++        AddMethod(0x4b0, &ThreadMain,   &Method_4B0);
++
++        // The EXE also calls FUN_0048a700 (AddLocal) four times, with
++        // DAT_00a3ceb8 / 0 / 0 / DAT_00a3cec0 as local types. Those are
++        // script-compiler locals; their DataType counterparts are not yet
++        // identified, so the thread stack is left unextended for now.
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static HUD_fade* inst = new HUD_fade();
++        return inst;
++    }
+ };
+ 
+-HUD_fade::Create();
+\ No newline at end of file
++HUD_fade::Create();
 diff --git a/TOD1/stdafx.h b/TOD1/stdafx.h
 index c0b9dd7..ae3c891 100644
 --- a/TOD1/stdafx.h

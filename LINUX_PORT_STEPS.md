@@ -416,3 +416,11 @@ test. Section 47 records a separate open
 issue: the loaded block path now reaches init and submits mesh draws but
 the captured frame is black, consistent with authored transforms moving the
 geometry outside the test cameras.
+
+M6 script-class progress: `Scriptbaked::_48A7E0` now creates a thread on demand
+and the first real compiled class, `HUD_fade`, has been reconstructed from the
+shipped constructor (flags, five members, `field_60`, eight method ids and
+handler wiring). Its method bodies are still stubs, and the command-id offset
+between the shipped engine and the port's built-in command table is unresolved
+(section 60 of `PORT_NOTES.md`), so scene-driven HUD behaviour is not expected
+yet. The env-gated `TOD_SCRIPT_FADE=1` fixture exercises the new class.
