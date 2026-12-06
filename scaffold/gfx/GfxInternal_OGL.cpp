@@ -96,7 +96,7 @@ namespace
         if (fvf & kFvfDiffuse)
         {
             glEnableClientState(GL_COLOR_ARRAY);
-            glColorPointer(4, GL_BGRA, static_cast<GLsizei>(stride), base + offset);
+            glColorPointer(GL_BGRA, GL_UNSIGNED_BYTE, static_cast<GLsizei>(stride), base + offset);
             state.color = true;
             offset += sizeof(unsigned int);
         }

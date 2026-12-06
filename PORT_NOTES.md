@@ -1221,3 +1221,15 @@ makes the pointer type available without pulling in `Camera.h`.
   lifetime across initial selection, reselect, switch, clear, and reopen.
   The probe passed with AddressSanitizer and UndefinedBehaviorSanitizer.
   It runs independently of the game and its assets.
+
+## 43. Indexed Model draw with synthetic geometry
+
+- A local harness attached a Model node containing an original indexed triangle.
+  The node submitted its mesh through FrameBuffer and the indexed OpenGL draw.
+- OpenGL rejected the old color array declaration with GL_INVALID_ENUM.
+  The bridge now supplies GL_BGRA as the component order and GL_UNSIGNED_BYTE
+  as the component type.
+- At frame 150 in an 800×600 Xvfb run, the synthetic triangle occupied 21,736
+  magenta pixels. A run with the fixture disabled produced a black frame.
+  The fixture supplied geometry directly to the local model submission code.
+  Compiled model loading and material handling remain open.
