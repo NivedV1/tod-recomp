@@ -390,8 +390,10 @@ namespace
                 cursor.Skip(2);
                 break;
             case RenderList::CMD_ENABLEENVIRONMENTMAP:
+                g_GfxInternal_OGL->ToggleEnvironmentMap(cursor.Bool());
+                break;
             case RenderList::CMD_SETENVIRONMENTMAPCOEF:
-                cursor.Skip(1);
+                g_GfxInternal_OGL->SetEnvironmentMapCoef(cursor.Float());
                 break;
             case RenderList::CMD_RENDERTRIANGLE:
                 {
@@ -516,6 +518,18 @@ namespace
                             { 0.f, 0.f }, { 0.f, uv.y }, { uv.x, uv.y }, { uv.x, 0.f },
                             { 1.f, 1.f, 1.f, 1.f });
                     }
+                }
+                break;
+            case RenderList::CMD_DRAWNOISE:
+                {
+                    const Texture* noise = reinterpret_cast<const Texture*>(
+                        static_cast<intptr_t>(cursor.Int()));
+                    const float opacity = cursor.Float();
+                    const unsigned int blend = cursor.UInt();
+                    g_GfxInternal_OGL->SetMipMapping(false);
+                    g_GfxInternal_OGL->DrawNoise(
+                        noise ? noise->m_Texture : nullptr, opacity, blend);
+                    g_GfxInternal_OGL->SetMipMapping(true);
                 }
                 break;
             case RenderList::CMD_RENDERVERTEXBUFFER:

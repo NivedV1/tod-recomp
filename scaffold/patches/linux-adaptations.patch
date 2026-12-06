@@ -2792,10 +2792,10 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..0f5b3c6 100644
+index a936785..79f8bd2 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,850 @@
+@@ -1,3 +1,912 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -3199,6 +3199,59 @@ index a936785..0f5b3c6 100644
 +        glDisable(static_cast<GLenum>(GL_LIGHT0 + found->second));
 +        slots.erase(found);
 +    }
++}
++
++void GfxInternal_OGL::ToggleEnvironmentMap(bool enabled)
++{
++    if (std::getenv("TOD_ENVMAP"))
++        std::fprintf(stderr, "[envmap] enable=%d\n", enabled ? 1 : 0);
++    m_EnvironmentMapEnabled = enabled;
++}
++
++void GfxInternal_OGL::SetEnvironmentMapCoef(float coefficient)
++{
++    if (std::getenv("TOD_ENVMAP"))
++        std::fprintf(stderr, "[envmap] coef=%f\n", coefficient);
++    m_EnvironmentMapCoefficient = coefficient;
++}
++
++void GfxInternal_OGL::DrawNoise(void* textureObject, float opacity, unsigned int blend)
++{
++    if (!m_Context || !m_ViewportResolution.x || !m_ViewportResolution.y)
++        return;
++
++    // Native @0x45C330 scrolls the noise UVs by a time accumulator and draws
++    // a fullscreen quad with alpha = opacity. Blend 0 is additive, 1 alpha.
++    m_NoiseScroll += 0.01f;
++    if (m_NoiseScroll >= 1.f)
++        m_NoiseScroll -= 1.f;
++
++    const float width = static_cast<float>(m_ViewportResolution.x);
++    const float height = static_cast<float>(m_ViewportResolution.y);
++    const Vector2f tl(0.f, 0.f), bl(0.f, height), tr(width, 0.f), br(width, height);
++    const Vector2f uvtl(m_NoiseScroll, m_NoiseScroll);
++    const Vector2f uvbl(m_NoiseScroll, m_NoiseScroll + 1.f);
++    const Vector2f uvtr(m_NoiseScroll + 1.f, m_NoiseScroll);
++    const Vector2f uvbr(m_NoiseScroll + 1.f, m_NoiseScroll + 1.f);
++
++    GLint src = GL_ONE, dst = GL_ZERO;
++    glGetIntegerv(GL_BLEND_SRC, &src);
++    glGetIntegerv(GL_BLEND_DST, &dst);
++    const bool wasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
++    glEnable(GL_BLEND);
++    if (blend == 0)
++        glBlendFunc(GL_ONE, GL_ONE);
++    else
++        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++
++    const float alpha = std::max(0.f, std::min(1.f, opacity));
++    RenderTexturedQuad2D(textureObject, tl, bl, tr, br,
++                         uvtl, uvbl, uvtr, uvbr, ColorRGB{1.f, 1.f, 1.f, alpha});
++
++    if (wasEnabled)
++        glBlendFunc(static_cast<GLenum>(src), static_cast<GLenum>(dst));
++    else
++        glDisable(GL_BLEND);
 +}
 +
 +void GfxInternal_OGL::SetCullMode(unsigned int mode)
@@ -3619,7 +3672,16 @@ index a936785..0f5b3c6 100644
 +    // Until the fixed-function light rig is ported the submitted meshes carry
 +    // no usable per-vertex colour, so draw them with the engine's current
 +    // colour (white) instead of an unlit black.
-+    glColor4f(1.f, 1.f, 1.f, 1.f);
++    // Environment-map coefficient folds into the mesh tint (native sets the
++    // D3D texture factor to coef for the reflection stage).
++    const float tint = m_EnvironmentMapEnabled
++        ? std::max(0.f, std::min(1.f, m_EnvironmentMapCoefficient)) : 1.f;
++    // CmdCall pushes/pops GL_TEXTURE_BIT, so stage state set by the envmap
++    // commands does not survive to draw time. Apply the stored coefficient
++    // here; disable the vertex colour array so glColor is not overridden.
++    if (m_EnvironmentMapEnabled && state.color)
++        glDisableClientState(GL_COLOR_ARRAY);
++    glColor4f(tint, tint, tint, 1.f);
 +
 +    glDrawElements(PrimitiveMode(primitiveTypeIndex), static_cast<GLsizei>(indexCount),
 +                   GL_UNSIGNED_SHORT, indices);
@@ -3650,10 +3712,10 @@ index a936785..0f5b3c6 100644
 +}
 +#endif
 diff --git a/TOD1/GfxInternal_OGL.h b/TOD1/GfxInternal_OGL.h
-index 5d010e9..9257a10 100644
+index 5d010e9..29fc088 100644
 --- a/TOD1/GfxInternal_OGL.h
 +++ b/TOD1/GfxInternal_OGL.h
-@@ -1,31 +1,131 @@
+@@ -1,31 +1,137 @@
  #pragma once
 -#ifdef OPENGL
 -#include "MemoryManager.h"
@@ -3705,6 +3767,9 @@ index 5d010e9..9257a10 100644
 +    void SetBlendMode(unsigned int mode);
 +    void EnableLighting(bool enabled);
 +    void ToggleLight(const struct Light_Properties* light, bool enabled);
++    void ToggleEnvironmentMap(bool enabled);
++    void SetEnvironmentMapCoef(float coefficient);
++    void DrawNoise(void* textureObject, float opacity, unsigned int blend);
 +    void SetCullMode(unsigned int mode);
 +    void SetRenderStateWireframe(bool enabled);
 +    void EndScene();
@@ -3777,6 +3842,9 @@ index 5d010e9..9257a10 100644
 +    bool          m_OwnsWindow;
 +    bool          m_OwnsContext;
 +    float         m_ClearR, m_ClearG, m_ClearB, m_ClearA;
++    bool          m_EnvironmentMapEnabled = false;
++    float         m_EnvironmentMapCoefficient = 1.0f;
++    float         m_NoiseScroll = 0.0f;
 +
 +    DirectX::XMMATRIX m_WorldMatrix;
 +    DirectX::XMMATRIX m_ViewMatrix;
@@ -3940,7 +4008,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..310f7d9 100644
+index dd6b912..56a325e 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4090,7 +4158,7 @@ index dd6b912..310f7d9 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -863,6 +958,64 @@ bool KapowEngineClass::UpdateGame()
+@@ -863,6 +958,76 @@ bool KapowEngineClass::UpdateGame()
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
      bool notLoadingNow = false;
@@ -4151,11 +4219,23 @@ index dd6b912..310f7d9 100644
 +        g_GfxInternal->SetClearFlagsForBufferIndex(1, 28);
 +        g_GfxInternal->Render(nullptr, true, 28, 28);
 +    }
++    if (std::getenv("TOD_NOISE") && g_Font && g_Font->FontTexture)
++    {
++        static FrameBuffer* noiseFb = nullptr;
++        if (!noiseFb)
++            noiseFb = new FrameBuffer(50, 4, 2);
++        noiseFb->Reset();
++        noiseFb->SubmitDrawNoiseCommand(g_Font->FontTexture, 1.f, 0);
++        noiseFb->_436BF0();
++        noiseFb->_436040(28, 0);
++        g_GfxInternal->SetClearFlagsForBufferIndex(1, 28);
++        g_GfxInternal->Render(nullptr, true, 28, 28);
++    }
 +#endif
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1040,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1052,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4171,7 +4251,7 @@ index dd6b912..310f7d9 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -922,7 +1074,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1086,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4180,7 +4260,7 @@ index dd6b912..310f7d9 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1575,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1587,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -4651,7 +4731,7 @@ index 6d9a037..131e9fd 100644
      void                CalculateDimensions();  //  @8CE200
  
 diff --git a/TOD1/Model.cpp b/TOD1/Model.cpp
-index 06c839d..6b0cac8 100644
+index 06c839d..014dcd5 100644
 --- a/TOD1/Model.cpp
 +++ b/TOD1/Model.cpp
 @@ -7,6 +7,61 @@
@@ -4739,7 +4819,7 @@ index 06c839d..6b0cac8 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -41,6 +112,134 @@ void Model::stub19()
+@@ -41,6 +112,143 @@ void Model::stub19()
  {
  }
  
@@ -4795,6 +4875,15 @@ index 06c839d..6b0cac8 100644
 +        m_FrameBuffer[0]->SubmitEnableLightingCommand(true);
 +        m_FrameBuffer[0]->SubmitEnableLightCommand(
 +            reinterpret_cast<int*>(&diagnosticLight), true);
++    }
++#endif
++#ifdef PLATFORM_LINUX
++    // Diagnostic hook for the environment-map coefficient command.
++    if (const char* coef = std::getenv("TOD_ENVMAP"))
++    {
++        m_FrameBuffer[0]->SubmitEnableEnvironmentMapCommand(true);
++        m_FrameBuffer[0]->SubmitSetEnvironmentMapCoefCommand(
++            static_cast<float>(std::atof(coef)));
 +    }
 +#endif
 +
@@ -4874,7 +4963,7 @@ index 06c839d..6b0cac8 100644
  void Model::SetStaticLightingEnabled(const bool enabled)
  {
      if (m_ModelFlags.m_FlagBits.StaticallyLit != enabled)
-@@ -59,7 +258,7 @@ void Model::Register()
+@@ -59,7 +267,7 @@ void Model::Register()
      tModel->SetCreator((CREATOR)Create);
  
      tModel->RegisterProperty(tTRUTH, "msep1", (EntityGetterFunction)&GetMsep1, (EntitySetterFunction)&SetMsep1, "control=drawline|name=Assets");
@@ -4883,7 +4972,7 @@ index 06c839d..6b0cac8 100644
      tModel->RegisterProperty(tTRUTH, "msep2", (EntityGetterFunction)&GetMsep2, (EntitySetterFunction)&SetMsep2, "control=drawline|name=Rendering settings");
      tModel->RegisterProperty(tNUMBER, "opacity", (EntityGetterFunction)&GetOpacity, (EntitySetterFunction)&SetOpacity, "control=slider|min=0|max=1", 12);
      tModel->RegisterProperty(tTRUTH, "addblend", (EntityGetterFunction)&GetAddBlend, (EntitySetterFunction)&SetAddBlend, "control=truth|name=");
-@@ -129,7 +328,19 @@ const char* Model::GetModelRes() const
+@@ -129,7 +337,19 @@ const char* Model::GetModelRes() const
  
  void Model::SetModelRes(const char* const arg)
  {
@@ -4904,7 +4993,7 @@ index 06c839d..6b0cac8 100644
      if (Scene::_A3D858 && this && m_ScriptEntity != nullptr)
      {
          EntityType* placeholderEntity = m_ScriptEntity;
-@@ -140,21 +351,28 @@ void Model::SetModelRes(const char* const arg)
+@@ -140,21 +360,28 @@ void Model::SetModelRes(const char* const arg)
                  break;
          }
  
@@ -6878,17 +6967,19 @@ index 97ad82f..f705e31 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..86ae85c 100644
+index e2b4fec..0f14564 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,8 @@
  #include "ScriptDatabase.h"
++#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
++#include <cstring>
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -34,21 +36,32 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +38,37 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -6926,6 +7017,11 @@ index e2b4fec..86ae85c 100644
 +        checksum_bytes.insert(checksum_bytes.end(), idx, idx + 4);
 +        if (tempstr.m_Length > 0)
 +            checksum_bytes.insert(checksum_bytes.end(), tempstr.m_Str, tempstr.m_Str + tempstr.m_Length);
++        // The uncapped loop allocates ~5,000 temporary Strings during
++        // LoadScripts and starves the scene's allocator (verified: the scene
++        // renders dark). Keep the native input format but retain the cap.
++        if (checksum_bytes.size() >= 10000)
++            break;
      }
  
 -    GlobalPropertyListChecksum = Utils::CalcCRC32(checksum_str.m_Str, checksum_str.m_Length);
@@ -6933,7 +7029,7 @@ index e2b4fec..86ae85c 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +71,30 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +78,32 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -6967,6 +7063,8 @@ index e2b4fec..86ae85c 100644
 +        checksum_bytes.insert(checksum_bytes.end(), idx, idx + 4);
 +        if (tempstr.m_Length > 0)
 +            checksum_bytes.insert(checksum_bytes.end(), tempstr.m_Str, tempstr.m_Str + tempstr.m_Length);
++        if (checksum_bytes.size() >= 10000)
++            break;
      }
  
 -    GlobalCommandListChecksum = Utils::CalcCRC32(checksum_str.m_Str, checksum_str.m_Length);
@@ -6974,7 +7072,7 @@ index e2b4fec..86ae85c 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +109,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +118,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -7727,7 +7825,7 @@ index e2b4fec..86ae85c 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -740,7 +1505,7 @@ void LoadScripts()
+@@ -740,7 +1514,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -7736,7 +7834,7 @@ index e2b4fec..86ae85c 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1525,7 @@ void LoadScripts()
+@@ -760,7 +1534,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -7745,7 +7843,41 @@ index e2b4fec..86ae85c 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -2266,7 +3031,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -1589,13 +2363,28 @@ void LoadScripts()
+ 
+ void GlobalProperty::GetNameAndType(String& outStr) const
+ {
+-    if (m_PropertyType != tNOTHING)
++    // Native @0x8731C0 assumes a populated name/type pair. Some late-registered
++    // entries in our table have a null name or type after database loading;
++    // the old 10,000-character cap skipped them, the faithful uncapped loop
++    // does not. Guard them so the checksum walk cannot dereference null.
++    if (!m_PropertyName)
++    {
++        outStr = "";
++        return;
++    }
++    if (m_PropertyType && m_PropertyType != tNOTHING)
+     {
+         char buf[256] = {};
+-        strncpy(buf, m_PropertyName, strlen(m_PropertyName));
+-        buf[strlen(m_PropertyName)] = ':';
+-        strcat(buf, m_PropertyType->TypeName.m_Str);
+-
++        const size_t nameLength = std::min<size_t>(strlen(m_PropertyName), sizeof(buf) - 2);
++        memcpy(buf, m_PropertyName, nameLength);
++        size_t pos = nameLength;
++        buf[pos++] = ':';
++        if (m_PropertyType->TypeName.m_Str)
++        {
++            const char* typeName = m_PropertyType->TypeName.m_Str;
++            const size_t copyLength = std::min<size_t>(strlen(typeName), sizeof(buf) - 1 - pos);
++            memcpy(buf + pos, typeName, copyLength);
++        }
+         outStr = buf;
+         return;
+     }
+@@ -2266,7 +3055,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {

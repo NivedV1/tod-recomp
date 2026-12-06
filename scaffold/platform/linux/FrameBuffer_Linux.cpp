@@ -236,6 +236,28 @@ void FrameBuffer::SubmitEnableLightCommand(int* light, const bool enabled)
     m_LightsList.push_back(light);
 }
 
+void FrameBuffer::SubmitEnableEnvironmentMapCommand(const bool enabled)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEENVIRONMENTMAP);
+    m_RenderBuffer[0].push_back(enabled != false);
+}
+
+void FrameBuffer::SubmitSetEnvironmentMapCoefCommand(const float coeff)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETENVIRONMENTMAPCOEF);
+    m_RenderBuffer[0].push_back(coeff);
+}
+
+void FrameBuffer::SubmitDrawNoiseCommand(Texture* tex, const float intensity, const int blendmode)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_DRAWNOISE);
+    // Native ExecuteRenderCommand @0x434290 reads a texture pointer first;
+    // the decompiled SubmitDrawNoiseCommand omitted it.
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(tex));
+    m_RenderBuffer[0].push_back(intensity);
+    m_RenderBuffer[0].push_back(blendmode);
+}
+
 void FrameBuffer::SubmitEnableAlphaChannelCommand(const bool alphachannel)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEALPHACHANNEL);

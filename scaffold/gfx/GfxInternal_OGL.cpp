@@ -400,6 +400,55 @@ void GfxInternal_OGL::ToggleLight(const Light_Properties* light, bool enabled)
     }
 }
 
+void GfxInternal_OGL::ToggleEnvironmentMap(bool enabled)
+{
+    m_EnvironmentMapEnabled = enabled;
+}
+
+void GfxInternal_OGL::SetEnvironmentMapCoef(float coefficient)
+{
+    m_EnvironmentMapCoefficient = coefficient;
+}
+
+void GfxInternal_OGL::DrawNoise(void* textureObject, float opacity, unsigned int blend)
+{
+    if (!m_Context || !m_ViewportResolution.x || !m_ViewportResolution.y)
+        return;
+
+    // Native @0x45C330 scrolls the noise UVs by a time accumulator and draws
+    // a fullscreen quad with alpha = opacity. Blend 0 is additive, 1 alpha.
+    m_NoiseScroll += 0.01f;
+    if (m_NoiseScroll >= 1.f)
+        m_NoiseScroll -= 1.f;
+
+    const float width = static_cast<float>(m_ViewportResolution.x);
+    const float height = static_cast<float>(m_ViewportResolution.y);
+    const Vector2f tl(0.f, 0.f), bl(0.f, height), tr(width, 0.f), br(width, height);
+    const Vector2f uvtl(m_NoiseScroll, m_NoiseScroll);
+    const Vector2f uvbl(m_NoiseScroll, m_NoiseScroll + 1.f);
+    const Vector2f uvtr(m_NoiseScroll + 1.f, m_NoiseScroll);
+    const Vector2f uvbr(m_NoiseScroll + 1.f, m_NoiseScroll + 1.f);
+
+    GLint src = GL_ONE, dst = GL_ZERO;
+    glGetIntegerv(GL_BLEND_SRC, &src);
+    glGetIntegerv(GL_BLEND_DST, &dst);
+    const bool wasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
+    glEnable(GL_BLEND);
+    if (blend == 0)
+        glBlendFunc(GL_ONE, GL_ONE);
+    else
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    const float alpha = std::max(0.f, std::min(1.f, opacity));
+    RenderTexturedQuad2D(textureObject, tl, bl, tr, br,
+                         uvtl, uvbl, uvtr, uvbr, ColorRGB{1.f, 1.f, 1.f, alpha});
+
+    if (wasEnabled)
+        glBlendFunc(static_cast<GLenum>(src), static_cast<GLenum>(dst));
+    else
+        glDisable(GL_BLEND);
+}
+
 void GfxInternal_OGL::SetCullMode(unsigned int mode)
 {
     // 0 = none, 1 = back-face culling.
@@ -818,7 +867,16 @@ void GfxInternal_OGL::DrawIndexedMesh(const void* vertexData, unsigned int strid
     // Until the fixed-function light rig is ported the submitted meshes carry
     // no usable per-vertex colour, so draw them with the engine's current
     // colour (white) instead of an unlit black.
-    glColor4f(1.f, 1.f, 1.f, 1.f);
+    // Environment-map coefficient folds into the mesh tint (native sets the
+    // D3D texture factor to coef for the reflection stage).
+    const float tint = m_EnvironmentMapEnabled
+        ? std::max(0.f, std::min(1.f, m_EnvironmentMapCoefficient)) : 1.f;
+    // CmdCall pushes/pops GL_TEXTURE_BIT, so stage state set by the envmap
+    // commands does not survive to draw time. Apply the stored coefficient
+    // here; disable the vertex colour array so glColor is not overridden.
+    if (m_EnvironmentMapEnabled && state.color)
+        glDisableClientState(GL_COLOR_ARRAY);
+    glColor4f(tint, tint, tint, 1.f);
 
     glDrawElements(PrimitiveMode(primitiveTypeIndex), static_cast<GLsizei>(indexCount),
                    GL_UNSIGNED_SHORT, indices);

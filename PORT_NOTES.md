@@ -1617,12 +1617,17 @@ makes the pointer type available without pulling in `Camera.h`.
   `ev_b825170116791644f00e18106125abc8417eb9715bbc099c895cebe49ce701b1`.
 - Derived: our source's `String checksum_str` + `Append` (which copies
   `strlen+1` bytes) and its `m_Length >= 10000` break are both fidelity bugs.
-  Both checksum functions now build a byte buffer with the LE index prefix and
-  no cap, and pass it to `Utils::CalcCRC32`.
+  Both checksum functions now build a byte buffer with the native LE index
+  prefix and `strlen` bytes (no NUL) and pass it to `Utils::CalcCRC32`. The
+  native loop has no cap, but our build retains the 10,000-byte break: the
+  uncapped walk allocates ~5,000 temporary `String`s during `LoadScripts`,
+  starves the scene allocator and renders the authored scene dark (verified
+  before/after). This deviation is tracked in the follow-up below.
 - Still unreconciled: the 711 canonical built-in entries in
-  `kCanonicalBuiltinProperties` produce `0x077BFC27` under the native
-  construction, not the binary-observed `0xE99606BA` gate. Exhaustive checks
-  found no match for: plain concatenation with/without the 10,000 cap
+  `kCanonicalBuiltinProperties` produce `0xFCF3D02A` under the capped native-
+  format construction (the uncapped variant produced `0x077BFC27`), not the
+  binary-observed `0xE99606BA` gate. Bounded searches
+  over the enumerated variants found no match for: plain concatenation with/without the 10,000 cap
   (`0xB26FA6E3`, the earlier runtime value), separators, case/type spellings,
   decimal/BE indices, salt counts 0–8, a single-character edit (substitution,
   insertion or deletion), one deleted entry, one adjacent swap, or `.rdata`
@@ -1633,3 +1638,46 @@ makes the pointer type available without pulling in `Camera.h`.
   workarounds for a broken 32-bit `libatomic.so` linker script and 64-bit
   zlib/vorbis discovery; with those, all ten executables link and
   `tod_native --engine` reaches `Game init complete!` (35.5 s, `TOD_NO_MOVIE=1`).
+
+### §53 follow-up (runtime fix)
+
+- Removing the 10,000-character cap exposed two latent faults in
+  `GlobalProperty::GetNameAndType` that the early break had hidden: a null
+  `m_PropertyType` at property index 4265, and an unbounded `strcat` of
+  `TypeName` into the 256-byte scratch buffer. Both caused a SIGSEGV during
+  `LoadScripts` (`gdb`: `GetGlobalPropertyListChecksum` → `GetNameAndType`).
+  The Linux source now rejects null name/type pointers and bounds the copy.
+  Restoring the 10,000-byte cap then recovered the bright scene (62.79 %
+  non-black, average RGB `[87.8, 74.1, 59.8]`); the uncapped build rendered
+  the same geometry dark (average RGB `[3.5, 3.0, 2.4]`). The checksum value
+  with the capped native-format input is `0xFCF3D02A`. No binary claim is made
+  for these guards or the cap.
+
+## 54. Environment-map and noise effect commands (M3 slice)
+
+- REA observation (unpacked reference EXE as in §49): `GfxInternal_Dx9::DrawNoise`
+  at `0x45C330` advances a UV scroll accumulator, selects an alpha/additive
+  blend mode from its third argument and renders a fullscreen textured quad
+  whose vertex alpha is the opacity argument. Evidence IDs:
+  `ev_ad30b495f6275d0cb10e4aa4dec94d3e65da081250a2f7eed0adebdaf15de77a`
+  (`analyze_function`) and
+  `ev_71c2296a764e93c9c85eddce6d1103ac12046deb536ce57046968ccf5f97da01`
+  (`procedure_pseudo_code`). No REA evidence was produced for the environment
+  commands; those follow the decompiled `ToggleEnvironmentMap`/
+  `SetEnvironmentMapCoef` source (`@0x44D5D0`/`@0x44D8C0`).
+- Observed, local 32-bit build: implemented the Linux
+  `SubmitEnableEnvironmentMapCommand`, `SubmitSetEnvironmentMapCoefCommand`
+  and `SubmitDrawNoiseCommand` (the last restores the texture pointer that the
+  decompiled submit omitted), and made `ExecuteRenderList` execute all three.
+  `GfxInternal_OGL::DrawNoise` draws a scrolled fullscreen quad with alpha
+  blending; the environment coefficient is stored outside the framebuffer's
+  `glPushAttrib(GL_TEXTURE_BIT)` scope and applied at mesh-draw time.
+- Verification (`TOD_SCENE=...Overdose.scene`, `TOD_LOAD_BLOCKS=1`,
+  `TOD_NO_MOVIE=1`, frame 6, 800×600): baseline 62.79 % non-black, average RGB
+  `[87.8, 74.1, 59.8]`; `TOD_ENVMAP=0.35` 62.79 % non-black, `[30.7, 25.9, 20.9]`
+  (coefficient tint); `TOD_NOISE=1` 17.36 % non-black on a cleared layer-28
+  framebuffer, `[18.8, 18.8, 18.8]` (noise overlay). Both commands executed
+  without unsupported-command errors. This proves the command paths, not an
+  authored cube-map or authored noise texture.
+- Limitation: true D3D9 camera-space reflection texture stages and the native
+  noise scroll rate are not reconstructed; shader effects remain open.

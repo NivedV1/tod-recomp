@@ -38,6 +38,9 @@ public:
     void SetBlendMode(unsigned int mode);
     void EnableLighting(bool enabled);
     void ToggleLight(const struct Light_Properties* light, bool enabled);
+    void ToggleEnvironmentMap(bool enabled);
+    void SetEnvironmentMapCoef(float coefficient);
+    void DrawNoise(void* textureObject, float opacity, unsigned int blend);
     void SetCullMode(unsigned int mode);
     void SetRenderStateWireframe(bool enabled);
     void EndScene();
@@ -109,6 +112,9 @@ private:
     bool          m_OwnsWindow;
     bool          m_OwnsContext;
     float         m_ClearR, m_ClearG, m_ClearB, m_ClearA;
+    bool          m_EnvironmentMapEnabled = false;
+    float         m_EnvironmentMapCoefficient = 1.0f;
+    float         m_NoiseScroll = 0.0f;
 
     DirectX::XMMATRIX m_WorldMatrix;
     DirectX::XMMATRIX m_ViewMatrix;
