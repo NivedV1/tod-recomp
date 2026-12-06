@@ -2377,7 +2377,7 @@ index 5aceb5d..7663f90 100644
      static void         MakeCharactersMap(GlyphInfo& GlyphsInfo);   //  @938E10
  
 diff --git a/TOD1/FontAsset.cpp b/TOD1/FontAsset.cpp
-index acb7f6f..9b10bb4 100644
+index acb7f6f..2f13694 100644
 --- a/TOD1/FontAsset.cpp
 +++ b/TOD1/FontAsset.cpp
 @@ -1,4 +1,48 @@
@@ -2429,7 +2429,7 @@ index acb7f6f..9b10bb4 100644
  
  AssetInstance* FontAsset::Instance;
  
-@@ -18,6 +62,20 @@ AssetInstance* FontAsset::GetInstancePtr() const
+@@ -18,6 +62,27 @@ AssetInstance* FontAsset::GetInstancePtr() const
  #pragma message(TODO_IMPLEMENTATION)
  void FontAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtrk)
  {
@@ -2443,6 +2443,13 @@ index acb7f6f..9b10bb4 100644
 +        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
 +        assetInfoPtrk->InstanceDataSize = std::max(assetInfoPtrk->InstanceDataSize,
 +                                                   static_cast<int>(alignedExtent));
++
++        // Clear the serialized relative-offset placeholders inside this
++        // FontAsset header and instantiate a live Font with the baked
++        // Texture_OGL ASCII atlas so TextBox::Render can draw glyphs.
++        field_20 = nullptr;
++        Font::GlyphInfo emptyInfo{};
++        m_Font = new Font(emptyInfo);
 +    }
 +#else
 +    (void)assetInfoPtrk;
@@ -2450,7 +2457,7 @@ index acb7f6f..9b10bb4 100644
  }
  
  void FontAsset::CreateInstance()
-@@ -34,4 +92,4 @@ void FontAsset::CreateInstance()
+@@ -34,4 +99,4 @@ void FontAsset::CreateInstance()
  FontAsset* FontAsset::Create()
  {
      return new FontAsset;
@@ -8738,7 +8745,7 @@ index 0df6dfb..7e9c4ce 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..c304388 100644
+index 17d947a..6ea6862 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
 @@ -1,4 +1,5 @@
@@ -8747,7 +8754,17 @@ index 17d947a..c304388 100644
  #include "GfxInternal.h"
  #include "GfxInternal_Dx9.h"
  #include "InputMouse.h"
-@@ -646,7 +647,13 @@ void Sprite::TriggerMouseCallbacks()
+@@ -8,6 +9,9 @@
+ #include "IntegerType.h"
+ #include "TruthType.h"
+ #include "FrameBuffer.h"
++#ifdef PLATFORM_LINUX
++#include "TextureAsset.h"
++#endif
+ 
+ std::vector<Sprite*>* Sprite::SpritesList;
+ int Sprite::OnMouseEnterCommand = -1;
+@@ -646,7 +650,13 @@ void Sprite::TriggerMouseCallbacks()
      if (OnMouseOverCommand == -1)
          OnMouseOverCommand = GetCommandByName("OnMouseOver");
  
@@ -8761,6 +8778,110 @@ index 17d947a..c304388 100644
      ScreenResolution screenres;
      g_GfxInternal->GetScreenResolution(screenres);
      screenres =
+@@ -690,4 +700,86 @@ void Sprite::TriggerMouseCallbacks()
+             }
+         }
+     }
+-}
+\ No newline at end of file
++}
++
++#ifdef PLATFORM_LINUX
++void Sprite::Render()
++{
++    if (m_Flags.Disable || m_Flags.Invisible)
++        return;
++
++    if (!m_Texture || !m_Texture.m_AssetPtr)
++        return;
++
++    TextureAsset* texAsset = m_Texture.GetAsset<TextureAsset>();
++    Texture* tex = texAsset ? texAsset->m_Texture_1 : nullptr;
++    if (!tex || !tex->m_Texture)
++        return;
++
++    const float opacity = static_cast<float>(static_cast<unsigned char>(m_Opacity)) / 255.0f;
++    if (opacity < 0.1f)
++        return;
++
++    if (!m_FrameBuffer)
++        m_FrameBuffer = new FrameBuffer(70, 70, 2);
++    if (!m_FrameBuffer)
++        return;
++
++    m_FrameBuffer->Reset();
++    m_FrameBuffer->SubmitSetBlendModeCommand(m_SpriteFlags.BlendMode == eBlendMode::ADD ? 1 : 0);
++    m_FrameBuffer->SubmitSetCullModeCommand(m_SpriteFlags.CullMode == eCullMode::BACK ? 1 : 0);
++    if (static_cast<unsigned char>(m_Opacity) < 0xFE)
++        m_FrameBuffer->SubmitSetOpacityCommand(opacity, nullptr);
++
++    if (!m_SpriteFlags.Is3D)
++    {
++        DirectX::XMMATRIX worldMat;
++        GetWorldMatrix(worldMat);
++
++        float scaleX = 1.0f;
++        float scaleY = 1.0f;
++        if (m_SpriteFlags.IsScreenRelative && g_GfxInternal)
++        {
++            ScreenResolution res;
++            g_GfxInternal->GetScreenResolution(res);
++            if (res.x && res.y)
++            {
++                scaleX = static_cast<float>(res.x) * 0.00125f;
++                scaleY = static_cast<float>(res.y) * 0.0016666667f;
++            }
++        }
++
++        const float halfW = m_SpriteSize_X * 0.5f * scaleX;
++        const float halfH = m_SpriteSize_Y * 0.5f * scaleY;
++        const float centerX = XMMatrixComp(worldMat, 3, 0) * scaleX + halfW;
++        const float centerY = XMMatrixComp(worldMat, 3, 1) * scaleY + halfH;
++
++        const float ax = XMMatrixComp(worldMat, 0, 0);
++        const float ay = XMMatrixComp(worldMat, 0, 1);
++        const float bx = XMMatrixComp(worldMat, 1, 0);
++        const float by = XMMatrixComp(worldMat, 1, 1);
++
++        const Vector2f tl(centerX - ax * halfW - bx * halfH, centerY - ay * halfW - by * halfH);
++        const Vector2f bl(centerX - ax * halfW + bx * halfH, centerY - ay * halfW + by * halfH);
++        const Vector2f tr(centerX + ax * halfW - bx * halfH, centerY + ay * halfW - by * halfH);
++        const Vector2f br(centerX + ax * halfW + bx * halfH, centerY + ay * halfW + by * halfH);
++
++        const ColorRGB clr = {
++            static_cast<float>(m_ColorRGB_1.Red) / 255.0f,
++            static_cast<float>(m_ColorRGB_1.Green) / 255.0f,
++            static_cast<float>(m_ColorRGB_1.Blue) / 255.0f,
++            static_cast<float>(m_ColorRGB_1.Alpha) / 255.0f
++        };
++
++        m_FrameBuffer->SubmitRenderTexturedQuad2D_3Command(
++            tex, tl, bl, tr, br,
++            Vector2f(m_v1u, m_v1v), Vector2f(m_v2u, m_v2v),
++            Vector2f(m_v4u, m_v4v), Vector2f(m_v3u, m_v3v),
++            clr);
++    }
++
++    m_FrameBuffer->_436BF0();
++    const int prio = std::min(static_cast<int>(m_SpriteFlags.PriorityLayer), 4);
++    m_FrameBuffer->_436040(21 + prio, 0.0f);
++}
++#endif
+\ No newline at end of file
+diff --git a/TOD1/Sprite.h b/TOD1/Sprite.h
+index 1772852..2ec0e28 100644
+--- a/TOD1/Sprite.h
++++ b/TOD1/Sprite.h
+@@ -118,6 +118,9 @@ protected:
+ public:
+     Sprite(); // @8F6AA0
+     virtual ~Sprite();  //  @8F6C30
++#ifdef PLATFORM_LINUX
++    virtual void Render() override; //  @8F6CC0
++#endif
+ 
+     void* operator new (size_t size)
+     {
 diff --git a/TOD1/StackBasedSubAllocator.cpp b/TOD1/StackBasedSubAllocator.cpp
 index 2060fd4..e520090 100644
 --- a/TOD1/StackBasedSubAllocator.cpp
@@ -9491,10 +9612,22 @@ index cbae474..29eedef 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..22df273 100644
+index 9a2c0fd..822327e 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
-@@ -242,7 +242,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+@@ -9,6 +9,11 @@
+ #include "VectorType.h"
+ #include "StringType.h"
+ #include "BuiltinType.h"
++#ifdef PLATFORM_LINUX
++#include "FrameBuffer.h"
++#include "GfxInternal.h"
++#include <algorithm>
++#endif
+ 
+ EntityType* tTextBox;
+ 
+@@ -242,7 +247,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
                  return;
              }
  
@@ -9503,6 +9636,118 @@ index 9a2c0fd..22df273 100644
              *linescale = scaleActual;
  
              if (scaleActual > 4.f)
+@@ -772,4 +777,94 @@ void TextBox::Register()
+ TextBox* TextBox::Create(AllocatorIndex)
+ {
+     return new TextBox;
+-}
+\ No newline at end of file
++}
++
++#ifdef PLATFORM_LINUX
++void TextBox::Render()
++{
++    if (Node::m_Flags.Disable || Node::m_Flags.Invisible)
++        return;
++
++    if (!m_FontAsset || !m_FontAsset.m_AssetPtr)
++        return;
++
++    Font* font = m_FontAsset.GetAsset<FontAsset>()->m_Font;
++    if (!font || !font->FontTexture)
++        return;
++
++    const float opacity = static_cast<float>(static_cast<unsigned char>(m_Opacity)) / 255.0f;
++    if (opacity < 0.1f)
++        return;
++
++    std::vector<uint16_t> utf16;
++    if (m_Text && m_Text->m_Str && m_Text->m_Length > 0)
++    {
++        utf16.reserve(m_Text->m_Length + 1);
++        for (uint32_t i = 0; i < m_Text->m_Length && m_Text->m_Str[i]; ++i)
++            utf16.push_back(static_cast<uint8_t>(m_Text->m_Str[i]));
++        utf16.push_back(0);
++    }
++    else if (m_TextSlot && m_TextSlot->m_TextAsset && m_TextSlot->m_TextAsset.m_AssetPtr)
++    {
++        TextAsset* txtAsset = static_cast<TextAsset*>(m_TextSlot->m_TextAsset.m_AssetPtr);
++        const size_t idx = static_cast<size_t>(m_Flags.TextSlotIndex);
++        if (idx < txtAsset->m_TextIndicies.size() && txtAsset->m_TextIndicies[idx])
++        {
++            const uint16_t* src = reinterpret_cast<const uint16_t*>(txtAsset->m_TextIndicies[idx]);
++            for (; *src; ++src)
++                utf16.push_back(*src);
++            utf16.push_back(0);
++        }
++    }
++
++    if (utf16.size() <= 1)
++        return;
++
++    if (!m_FrameBuffer)
++        m_FrameBuffer = new FrameBuffer(100, 70, 2);
++    if (!m_FrameBuffer)
++        return;
++
++    m_FrameBuffer->Reset();
++    if (static_cast<unsigned char>(m_Opacity) < 0xFE)
++        m_FrameBuffer->SubmitSetOpacityCommand(opacity, nullptr);
++
++    font->ScaleX = m_ScaleX;
++    font->ScaleY = m_ScaleY;
++    font->HorizontalSpacing = m_HorizontalSpacing;
++    font->VerticalSpacing = m_VerticalSpacing;
++    font->SetColor(m_TextColor.ColorDword);
++
++    DirectX::XMMATRIX worldMat;
++    GetWorldMatrix(worldMat);
++
++    float scaleX = 1.0f;
++    float scaleY = 1.0f;
++    if (m_SpriteFlags.IsScreenRelative && g_GfxInternal)
++    {
++        ScreenResolution res;
++        g_GfxInternal->GetScreenResolution(res);
++        if (res.x && res.y)
++        {
++            scaleX = static_cast<float>(res.x) * 0.00125f;
++            scaleY = static_cast<float>(res.y) * 0.0016666667f;
++        }
++    }
++
++    const float x = XMMatrixComp(worldMat, 3, 0) * scaleX;
++    const float y = XMMatrixComp(worldMat, 3, 1) * scaleY;
++
++    font->DrawText(
++        m_FrameBuffer,
++        utf16.data(),
++        Vector2f(m_SpriteSize_X * scaleX, m_SpriteSize_Y * scaleY),
++        Vector2f(x, y),
++        1.0f,
++        1.0f,
++        0);
++
++    m_FrameBuffer->_436BF0();
++    const int prio = std::min(static_cast<int>(m_SpriteFlags.PriorityLayer), 4);
++    m_FrameBuffer->_436040(21 + prio, 0.0f);
++}
++#endif
+\ No newline at end of file
+diff --git a/TOD1/TextBox.h b/TOD1/TextBox.h
+index 2fdea9a..430aadf 100644
+--- a/TOD1/TextBox.h
++++ b/TOD1/TextBox.h
+@@ -71,6 +71,9 @@ public:
+     TextBox(); // @8FDAA0
+ 
+     virtual ~TextBox(); // @8FDBE0
++#ifdef PLATFORM_LINUX
++    virtual void Render() override; // @8FE280
++#endif
+     virtual Vector4f* GetBounds(Vector4f& outBounds) override; // @8FF220
+ 
+     void* operator new (size_t size)
 diff --git a/TOD1/Texture.cpp b/TOD1/Texture.cpp
 index 7134d00..652b768 100644
 --- a/TOD1/Texture.cpp

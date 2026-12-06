@@ -274,6 +274,14 @@ void FrameBuffer::SubmitSetBlendModeCommand(const int blendmode)
     m_CommandsBits.BlendMode = _A08704[34] == 1;
 }
 
+void FrameBuffer::SubmitSetCullModeCommand(const int cullmode)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETCULLMODE);
+    m_RenderBuffer[0].push_back(cullmode);
+
+    m_CommandsBits.CullMode = _A08704[32] == 1;
+}
+
 void FrameBuffer::SubmitSetZBiasCommand(const int zbias)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETZBIAS);
