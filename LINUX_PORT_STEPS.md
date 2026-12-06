@@ -163,9 +163,13 @@ full engine.
       submits a model matrix, texture and mesh draw. The `Locomotive_map10_
       dynamic_ground` box now rasterizes in the main-scene probe (see section 38
       of `PORT_NOTES.md`).
-- [ ] Express the remaining renderable node types. `Model::Render` still
-  submits nothing, and the fixed-function light rig is unported, so drawn
-  geometry is flat white.
+- [ ] Express the remaining renderable node types. `MockupBox::Render` now
+      resolves a material (a Linux-only fixture override or the authored
+      texture asset) and submits it with its mesh; a checkerboard fixture
+      reproduces section 38's lit extent with checkerboard greys instead of
+      flat white (section 46 of `PORT_NOTES.md`). `Model::Render` and the
+      fixed-function light rig remain unported, so authored model materials
+      are still open.
 - [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
       flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
       mip/filter state and 2D/3D primitives. REA evidence is recorded in
@@ -289,7 +293,7 @@ level path works.
 | M0 | Tooling + mapping report | **Complete** | days |
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
-| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad and rasterizes `MockupBox` scene geometry; `Model` geometry, lighting and effects remain pending | months |
+| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad and rasterizes `MockupBox` scene geometry with a resolved material; `Model` geometry, lighting and effects remain pending | months |
 | M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed emitters play through SDL. Occlusion, Doppler and non-streamed effects remain open | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
@@ -334,7 +338,9 @@ source-derived from `restools/AssetBlockReader` and validated against the actual
 `.main` bytes, not REA pseudocode. Scene geometry submission now works for
 `MockupBox` nodes: with node transforms, the view matrix and the GL matrix
 upload corrected (section 38 of `PORT_NOTES.md`), the `Locomotive_map10_
-dynamic_ground` box rasterizes in a captured frame. `Model` nodes still submit
-nothing and lighting is flat white. Next, apply fragment-authored `pos`/`orient`
+dynamic_ground` box rasterizes in a captured frame and now resolves its
+material in `Render` (fixture override or authored texture asset, section 46
+of `PORT_NOTES.md`). `Model` nodes still submit nothing and lighting is flat
+white. Next, apply fragment-authored `pos`/`orient`
 so the editor camera is placed by scene data, then port `Model::Render` and the
 light rig. The script tick and cutscene completion transition remain pending.

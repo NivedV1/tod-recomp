@@ -1263,3 +1263,28 @@ makes the pointer type available without pulling in `Camera.h`.
 - The engine intro still uploaded and displayed video frames. This slice
   covers stage zero. Resolving materials from compiled model records and
   secondary texture stages remain open.
+
+## 46. MockupBox material resolution in Render
+
+- A Linux-only fixture-material side table is keyed by `MockupBox*`. It lives
+  outside the class, so `ASSERT_CLASS_SIZE(MockupBox, 196)` and the authored
+  field order are unchanged; it uses static storage (1,024 entries) and holds
+  no game data. `Render` resolves a material before its mesh draw: a fixture
+  override first, then the authored `m_TextureAsset->m_Texture_1`, and submits
+  it through CMD_SETCURRENTTEXTURE stage zero (section 45).
+- With `TOD_FIXTURE_CHECKER=1`, a synthetic 4×2 white/dark checkerboard is
+  supplied as the override; without it, the original authored path is taken.
+  This follows the existing `TOD_*` debug-hook pattern and is test scaffolding,
+  not a claim about the shipped binary.
+- End-to-end capture in the loaded `Overdose.scene` with the section 38 camera
+  (`TOD_CAMERA_POS=0,0,-8`) wrote an 800×600 PPM with 30,276 non-black pixels,
+  matching section 38's lit extent. The lit pixels are checkerboard greys
+  (most common 0x92–0x96; 2,911 greys below 0x64) with zero pure-white pixels —
+  the resolved material reached the textured GL draw instead of the previous
+  flat-white fallback. A control capture without the override wrote the same
+  30,276 non-black pixels, all pure white (two colors total), so the geometry
+  extent is unchanged and only the resolved material differs.
+- The base `Render` path was validated against the binary earlier (section 38,
+  `@0x8CE930` fade/texture dispatch). No new REA evidence was produced for the
+  Linux-only override. Compiled model materials, secondary texture stages and
+  the light rig remain open.

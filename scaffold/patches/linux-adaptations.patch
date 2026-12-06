@@ -2055,10 +2055,16 @@ index 5002fe3..f3897be 100644
  
  void Fragment::ApplyFragment() const
 diff --git a/TOD1/FragmentAsset.cpp b/TOD1/FragmentAsset.cpp
-index c387d21..92aa9fc 100644
+index c387d21..7ff0419 100644
 --- a/TOD1/FragmentAsset.cpp
 +++ b/TOD1/FragmentAsset.cpp
-@@ -12,15 +12,34 @@ FragmentAsset::FragmentInfo::FragmentInfo(FragmentInfo** rhs, AllocatorIndex(*Fi
+@@ -1,4 +1,5 @@
+ #include "FragmentAsset.h"
++#include <cstdlib>
+ #include "Scene.h"
+ #include "Progress.h"
+ #include "StringType.h"
+@@ -12,15 +13,34 @@ FragmentAsset::FragmentInfo::FragmentInfo(FragmentInfo** rhs, AllocatorIndex(*Fi
      field_10 = FindSuitableAllocatorProc;
      field_0 = NULL;
      field_4 = nullptr;
@@ -2066,11 +2072,11 @@ index c387d21..92aa9fc 100644
 +    field_8 = 0x80000000;
      field_14 = owner;
 -    field_C = (*rhs)->field_C;
--
--    /*if (_f4)
--        _f4->_406350(DataSize & 0x7FFFFFFF);*/
 +    field_C = (rhs && *rhs) ? (*rhs)->field_C : 10240;
  
+-    /*if (_f4)
+-        _f4->_406350(DataSize & 0x7FFFFFFF);*/
+-
 -    field_4 = nullptr;
 -    field_8 = 0x80000000;
 +    if (rhs && *rhs)
@@ -2100,7 +2106,7 @@ index c387d21..92aa9fc 100644
  }
  
  FragmentAsset::FragmentInfo::~FragmentInfo()
-@@ -71,20 +90,22 @@ AssetInstance* FragmentAsset::GetInstancePtr() const
+@@ -71,20 +91,22 @@ AssetInstance* FragmentAsset::GetInstancePtr() const
  void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
  {
      const uint8_t* assetPtr = (uint8_t*)this;
@@ -2127,7 +2133,7 @@ index c387d21..92aa9fc 100644
  
      if ((field_24 & 1) != 0)
          GetAllocatorIndex = GetAllocatorForAsset;
-@@ -92,8 +113,9 @@ void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
+@@ -92,8 +114,9 @@ void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
      if (GetAllocatorIndex)
          suitableAllocatorIndex = GetAllocatorIndex(sizeof(FragmentInfo), this);
  
@@ -2138,16 +2144,19 @@ index c387d21..92aa9fc 100644
  }
  
  void FragmentAsset::CreateInstance()
-@@ -115,7 +137,7 @@ FragmentAsset* FragmentAsset::Create()
+@@ -113,9 +136,9 @@ FragmentAsset* FragmentAsset::Create()
+     return new FragmentAsset(0);
+ }
  
- void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+-void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
++void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool applyIdentityProperties)
  {
 -    if ((field_24 & 2) == 0)
 +    if ((field_24 & 2) != 0)
          return;
  
      FragmentInfo* fragmentData = (FragmentInfo*)ALIGN_4BYTES(FragmentData);
-@@ -133,7 +155,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -133,7 +156,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
  
      auto currentEntitiesIdsMap = g_AssetManager->m_EntityIdsMap;
      std::map<int, int> entitiesIdsMap;
@@ -2158,7 +2167,7 @@ index c387d21..92aa9fc 100644
  
      bool recordUnused;
      if (entityId <= 0)
-@@ -143,7 +167,7 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -143,7 +168,7 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
      }
      else
      {
@@ -2167,7 +2176,7 @@ index c387d21..92aa9fc 100644
          recordUnused = true;
      }
  
-@@ -163,26 +187,41 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -163,26 +188,59 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              if (nodeType == 1)
              {
                  nextFragmentNodePtr += tSTRING->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
@@ -2197,6 +2206,11 @@ index c387d21..92aa9fc 100644
                  const auto existingNode = g_AssetManager->FindEntityById(nodeId);
 -                auto nodeProperty = GlobalProperty::GetById(propertyIndex)->m_PropertyType;
 -                nextFragmentNodePtr += nodeProperty->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
+-
+-                if (existingNode && !(*(Entity::EntityId*)&nodeId).BlockId)
+-                    existingNode->CallPropertySetter(propertyIndex, nodePropertyData + 4);
+-
+-                nodeProperty->Delete(nodePropertyData + 4);
 +                if (propertyIndex >= GlobalPropertiesList.size())
 +                {
 +                    LogDump::LogA("Fragment property index %u out of range (max %zu) - stopping apply\n",
@@ -2207,17 +2221,33 @@ index c387d21..92aa9fc 100644
 +                auto nodeProperty = gp->m_PropertyType;
 +                const int consumed = nodeProperty->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
 +                nextFragmentNodePtr += consumed;
- 
-                 if (existingNode && !(*(Entity::EntityId*)&nodeId).BlockId)
--                    existingNode->CallPropertySetter(propertyIndex, nodePropertyData + 4);
++
++                // Native gate @0x85DB5D..0x85DBCF: call the setter when the
++                // node exists, unless this is a non-identity pass and the
++                // property is one of the unique_id fields (the loader owns
++                // those values). Block bits in the id do not matter here.
++                const bool isIdentityProperty =
++                    (propertyIndex == uniqueId0) ||
++                    (propertyIndex == uniqueId1) ||
++                    (propertyIndex == uniqueId2) ||
++                    (propertyIndex == uniqueId3);
++                const bool skipSetter = !applyIdentityProperties && isIdentityProperty;
++
++                if (std::getenv("TOD_APPLY_DEBUG"))
++                {
++                    static int dbg = 0;
++                    if (dbg++ < 100000)
++                        LogDump::LogA("APPLY node=%d prop=%u exists=%d skip=%d\n",
++                                      nodeId, propertyIndex, existingNode ? 1 : 0, skipSetter ? 1 : 0);
++                }
++                if (existingNode && !skipSetter)
 +                    existingNode->CallPropertySetter(propertyIndex, nodePropertyData);
- 
--                nodeProperty->Delete(nodePropertyData + 4);
++
 +                nodeProperty->Delete(nodePropertyData);
              }
          }
          else
-@@ -192,7 +231,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -192,7 +250,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              {
                  existingNode->Destroy();
                  if (recordUnused)
@@ -2227,7 +2257,7 @@ index c387d21..92aa9fc 100644
              }
          }
      }
-@@ -271,4 +312,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
+@@ -271,4 +331,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
          MemoryManager::ReleaseMemory((void*)(ALIGN_4BYTES(unk)), false);
  
      fragmentInfo->_4069F0();
@@ -2323,7 +2353,7 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..17d4a99 100644
+index a936785..122823c 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
 @@ -1,3 +1,694 @@
@@ -3491,10 +3521,28 @@ index c62e4ce..c107703 100644
  }
  
 diff --git a/TOD1/MeshBuffer.cpp b/TOD1/MeshBuffer.cpp
-index 23e9ff0..4c5cb28 100644
+index 23e9ff0..d9f88cf 100644
 --- a/TOD1/MeshBuffer.cpp
 +++ b/TOD1/MeshBuffer.cpp
-@@ -52,32 +52,39 @@ void MeshBuffer::FillFromMesh(const Mesh& mutablemesh, const int a2)
+@@ -17,6 +17,17 @@ MeshBuffer::MeshBuffer(Mesh* mutablemesh, const int a2)
+     FillFromMesh(*mutablemesh, a2);
+ }
+ 
++MeshBuffer::MeshBuffer(VertexBuffer* vertexBuffer, IndexBuffer* indexBuffer)
++{
++    MESSAGE_CLASS_CREATED(MeshBuffer);
++
++    m_Mesh = nullptr;
++    field_4 = 0;
++    field_8 = 0;
++    m_VertexBuffer = vertexBuffer;
++    m_IndexBuffer = indexBuffer;
++}
++
+ MeshBuffer::~MeshBuffer()
+ {
+     MESSAGE_CLASS_DESTROYED(MeshBuffer);
+@@ -52,32 +63,39 @@ void MeshBuffer::FillFromMesh(const Mesh& mutablemesh, const int a2)
              mutablemesh.GetFacePositionByIndex(facepos, i);
              mutablemesh.GetNormaPositionByIndex(normalpos, i);
  
@@ -3548,11 +3596,14 @@ index 23e9ff0..4c5cb28 100644
  
              offset += vbstride;
 diff --git a/TOD1/MeshBuffer.h b/TOD1/MeshBuffer.h
-index 22c78cb..e71d714 100644
+index 22c78cb..0055a2b 100644
 --- a/TOD1/MeshBuffer.h
 +++ b/TOD1/MeshBuffer.h
-@@ -21,6 +21,12 @@ public:
+@@ -19,8 +19,15 @@ protected:
+ 
+ public:
      MeshBuffer(Mesh* mutablemesh, const int); // @4617D0
++    MeshBuffer(VertexBuffer* vertexBuffer, IndexBuffer* indexBuffer);
      ~MeshBuffer(); // @4616F0
  
 +    // Linux framebuffer dispatcher accessors (kept non-virtual so the object
@@ -3612,14 +3663,63 @@ index 9877415..a60f60d 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/MockupBox.cpp b/TOD1/MockupBox.cpp
-index ec443df..35c1dc4 100644
+index ec443df..210d801 100644
 --- a/TOD1/MockupBox.cpp
 +++ b/TOD1/MockupBox.cpp
-@@ -142,18 +142,37 @@ Vector4f* MockupBox::GetBounds(Vector4f& bounds)
+@@ -1,5 +1,7 @@
+ #include "MockupBox.h"
+ #include "BuiltinType.h"
++#include "../gfx/Texture_OGL.h"
++#include <cstdlib>
+ #include "Mesh.h"
+ #include "IntegerType.h"
+ #include "NumberType.h"
+@@ -142,18 +144,119 @@ Vector4f* MockupBox::GetBounds(Vector4f& bounds)
      return &bounds;
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
++#ifdef PLATFORM_LINUX
++namespace
++{
++    struct FixtureMaterialEntry
++    {
++        MockupBox* box;
++        Texture*   material;
++    };
++
++    constexpr size_t kFixtureMaterialCapacity = 1024;
++    FixtureMaterialEntry* FixtureMaterials()
++    {
++        static FixtureMaterialEntry table[kFixtureMaterialCapacity] = {};
++        return table;
++    }
++}
++
++void MockupBox::SetFixtureMaterial(MockupBox* box, Texture* material)
++{
++    if (!box)
++        return;
++    FixtureMaterialEntry* table = FixtureMaterials();
++    for (size_t i = 0; i < kFixtureMaterialCapacity; ++i)
++        if (table[i].box == box || !table[i].box)
++        {
++            table[i].box = box;
++            table[i].material = material;
++            return;
++        }
++}
++
++Texture* MockupBox::GetFixtureMaterial(const MockupBox* box)
++{
++    FixtureMaterialEntry* table = FixtureMaterials();
++    for (size_t i = 0; i < kFixtureMaterialCapacity; ++i)
++        if (table[i].box == box)
++            return table[i].material;
++    return nullptr;
++}
++#endif
++
  void MockupBox::Render()
  {
 -    if (!m_QuadTree || m_QuadTree->m_Lod >= 6 || (m_QuadTree->m_LodFade * (float)(1 / 255)) == 0)
@@ -3645,8 +3745,49 @@ index ec443df..35c1dc4 100644
 +    GetWorldMatrix(worldMatrix);
 +    m_FrameBuffer->SubmitSetModelMatrixCommand(worldMatrix);
 +
++    // Material resolution lives in Render: a fixture-provided material takes
++    // precedence, then the authored texture asset. The fixture path lets a
++    // synthetic mesh select its texture without writing FrameBuffer commands.
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_CAM_DEBUG"))
++    {
++        static int n = 0;
++        if (n++ < 4)
++            LogDump::LogA("BOX '%s' pos=(%.1f %.1f %.1f) scale=(%.2f %.2f %.2f)\n",
++                m_Name?m_Name:"-",
++                XMMatrixComp(worldMatrix,3,0), XMMatrixComp(worldMatrix,3,1), XMMatrixComp(worldMatrix,3,2),
++                XMMatrixComp(worldMatrix,0,0), XMMatrixComp(worldMatrix,1,1), XMMatrixComp(worldMatrix,2,2));
++    }
++
++    static const bool fixtureChecker = std::getenv("TOD_FIXTURE_CHECKER") != nullptr;
++    if (fixtureChecker)
++    {
++        static Texture_OGL* checker = nullptr;
++        if (!checker)
++        {
++            static const unsigned char pixels[32] = {
++                255,255,255,255, 40,40,40,255, 255,255,255,255, 40,40,40,255,
++                 40,40,40,255, 255,255,255,255,  40,40,40,255, 255,255,255,255 };
++            checker = new Texture_OGL();
++            checker->Create(4, 2, pixels);
++        }
++        static Texture* wrapper = nullptr;
++        if (!wrapper)
++        {
++            ScreenResolution res;
++            res.x = 4; res.y = 2;
++            wrapper = new Texture(res, 0, 1);
++            wrapper->m_Texture = reinterpret_cast<LPDIRECT3DTEXTURE9>(checker);
++        }
++        SetFixtureMaterial(this, wrapper);
++    }
++#endif
++
 +    Texture* texture = nullptr;
-+    if (m_TextureAsset.m_AssetPtr)
++#ifdef PLATFORM_LINUX
++    texture = GetFixtureMaterial(this);
++#endif
++    if (!texture && m_TextureAsset.m_AssetPtr)
 +        texture = ((TextureAsset*)m_TextureAsset.m_AssetPtr)->m_Texture_1;
 +    m_FrameBuffer->SubmitSetCurrentTextureCommand(texture, 0);
 +
@@ -3656,23 +3797,194 @@ index ec443df..35c1dc4 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
+diff --git a/TOD1/MockupBox.h b/TOD1/MockupBox.h
+index 6d9a037..131e9fd 100644
+--- a/TOD1/MockupBox.h
++++ b/TOD1/MockupBox.h
+@@ -96,6 +96,13 @@ public:
+ 
+     static void         Register(); //  @8D1260
+ 
++#ifdef PLATFORM_LINUX
++    // A synthetic fixture can supply an already-decoded material without
++    // changing the class layout. Render resolves it before the AssetLoader.
++    static void         SetFixtureMaterial(MockupBox* box, Texture* material);
++    static Texture*    GetFixtureMaterial(const MockupBox* box);
++#endif
++
+ private:
+     void                CalculateDimensions();  //  @8CE200
+ 
+diff --git a/TOD1/Model.cpp b/TOD1/Model.cpp
+index 06c839d..c4e7788 100644
+--- a/TOD1/Model.cpp
++++ b/TOD1/Model.cpp
+@@ -41,6 +41,48 @@ void Model::stub19()
+ {
+ }
+ 
++#ifdef PLATFORM_LINUX
++void Model::Render()
++{
++    if (!m_ModelRes.m_AssetPtr)
++        return;
++
++    ModelAsset* modelAsset = static_cast<ModelAsset*>(m_ModelRes.m_AssetPtr);
++    std::vector<ParsedPivot>* geometry = ModelAsset::ParsedGeometry(modelAsset);
++    if (!geometry || geometry->empty())
++        return;
++
++    if (!m_FrameBuffer[0])
++        m_FrameBuffer[0] = new FrameBuffer(0, 36, 2);
++    m_FrameBuffer[0]->Reset();
++
++    DirectX::XMMATRIX nodeMatrix;
++    GetWorldMatrix(nodeMatrix);
++
++    for (uint32_t pivot = 0; pivot < geometry->size(); ++pivot)
++    {
++        if (m_SoloPivot >= 0 && static_cast<uint32_t>(m_SoloPivot) != pivot)
++            continue;
++
++        DirectX::XMMATRIX world =
++            DirectX::XMMatrixMultiply((*geometry)[pivot].m_LocalMatrix, nodeMatrix);
++        m_FrameBuffer[0]->SubmitSetModelMatrixCommand(world);
++
++        for (SkinnedMeshBuffer* skinned : (*geometry)[pivot].m_Meshes)
++        {
++            if (!skinned || !skinned->m_MeshBuffer)
++                continue;
++            MeshBuffer* meshBuffer = skinned->m_MeshBuffer;
++            if (meshBuffer->GetVertexBuffer() && meshBuffer->GetIndexBuffer())
++                m_FrameBuffer[0]->SubmitRenderMeshBufferCommand(meshBuffer, GetOpacity());
++        }
++    }
++
++    m_FrameBuffer[0]->_436BF0();
++    m_FrameBuffer[0]->_436040(2, 0);
++}
++#endif
++
+ void Model::SetStaticLightingEnabled(const bool enabled)
+ {
+     if (m_ModelFlags.m_FlagBits.StaticallyLit != enabled)
+@@ -59,7 +101,7 @@ void Model::Register()
+     tModel->SetCreator((CREATOR)Create);
+ 
+     tModel->RegisterProperty(tTRUTH, "msep1", (EntityGetterFunction)&GetMsep1, (EntitySetterFunction)&SetMsep1, "control=drawline|name=Assets");
+-    tModel->RegisterProperty(tSTRING, "modelres", (EntityGetterFunction)&GetModelRes, (EntitySetterFunction)&SetModelAsset, "control=resource|type=*.model", 10);
++    tModel->RegisterProperty(tSTRING, "modelres", (EntityGetterFunction)&GetModelRes, (EntitySetterFunction)&SetModelRes, "control=resource|type=*.model", 10);
+     tModel->RegisterProperty(tTRUTH, "msep2", (EntityGetterFunction)&GetMsep2, (EntitySetterFunction)&SetMsep2, "control=drawline|name=Rendering settings");
+     tModel->RegisterProperty(tNUMBER, "opacity", (EntityGetterFunction)&GetOpacity, (EntitySetterFunction)&SetOpacity, "control=slider|min=0|max=1", 12);
+     tModel->RegisterProperty(tTRUTH, "addblend", (EntityGetterFunction)&GetAddBlend, (EntitySetterFunction)&SetAddBlend, "control=truth|name=");
+@@ -129,7 +171,7 @@ const char* Model::GetModelRes() const
+ 
+ void Model::SetModelRes(const char* const arg)
+ {
+-    char* respath = (char*)arg;
++    const char* loadPath = arg;
+     if (Scene::_A3D858 && this && m_ScriptEntity != nullptr)
+     {
+         EntityType* placeholderEntity = m_ScriptEntity;
+@@ -140,21 +182,19 @@ void Model::SetModelRes(const char* const arg)
+                 break;
+         }
+ 
+-        if (placeholderEntity)
+-        {
+-            if (arg && strlen(arg))
+-                respath = nullptr;
+-        }
++        if (placeholderEntity && arg && *arg)
++            loadPath = nullptr;
+     }
+ 
+-    if (m_ModelRes.m_AssetPtr)
+-        respath = (char*)m_ModelRes.m_AssetPtr->GetName();
+-    else
+-        respath = nullptr;
++    // Native @0x888E10 records the previous resource name in the property,
++    // but resolves the *incoming* path into m_ModelRes. The decompiled body
++    // overwrote the incoming path with the old name and loaded nothing.
++    const char* previousName = m_ModelRes.m_AssetPtr
++        ? m_ModelRes.m_AssetPtr->GetName()
++        : nullptr;
++    StoreProperty(10, &previousName, tSTRING);
++    m_ModelRes = AssetLoader(loadPath);
+ 
+-    StoreProperty(10, &respath, tSTRING);
+-    m_ModelRes = AssetLoader(respath);
+-    
+     //  TODO: flags...
+ 
+     TryInstantiate();
+diff --git a/TOD1/Model.h b/TOD1/Model.h
+index 8e93f7f..c849632 100644
+--- a/TOD1/Model.h
++++ b/TOD1/Model.h
+@@ -97,6 +97,9 @@ public:
+     virtual Vector4f*   GetBounds(Vector4f& outBounds); //  @884450
+     virtual void        stub19();   //  @8CB190
+     virtual void        SetStaticLightingEnabled(const bool enabled);   //  @884190
++#ifdef PLATFORM_LINUX
++    virtual void        Render() override;
++#endif
+ 
+     void* operator new (size_t size)
+     {
 diff --git a/TOD1/ModelAsset.cpp b/TOD1/ModelAsset.cpp
-index 3aa51fe..741ee17 100644
+index 3aa51fe..952da16 100644
 --- a/TOD1/ModelAsset.cpp
 +++ b/TOD1/ModelAsset.cpp
-@@ -1,7 +1,58 @@
+@@ -1,6 +1,93 @@
++int DummyVbCount = 0;
  #include "ModelAsset.h"
 +#include "AssetManager.h"
  #include "SkinnedMeshBuffer.h"
  #include "GfxInternal.h"
- 
++#include "LogDump.h"
++
 +#ifdef PLATFORM_LINUX
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
++#include <cstdlib>
++#include <map>
 +
 +namespace
 +{
++    // The asset instance lives inside the resource block, so list pointers are
++    // self-relative: p + *(int32_t*)p. Validate every target against the same
++    // bounded record window used by ModelRecordEnd before dereferencing it.
++    struct BlockWindow
++    {
++        const uint8_t* base;
++        size_t size;
++
++        bool Contains(const void* pointer, size_t bytes) const
++        {
++            if (!pointer || !base)
++                return false;
++            const uintptr_t p = reinterpret_cast<uintptr_t>(pointer);
++            const uintptr_t begin = reinterpret_cast<uintptr_t>(base);
++            if (p < begin || p - begin > size || bytes > size - (p - begin))
++                return false;
++            return true;
++        }
++    };
++
++    const uint8_t* ResolveSelfRelative(const uint8_t* field, const BlockWindow& window)
++    {
++        int32_t relative = 0;
++        if (!window.Contains(field, sizeof(relative)))
++            return nullptr;
++        std::memcpy(&relative, field, sizeof(relative));
++        if (relative <= 0 || static_cast<size_t>(relative) > window.size)
++            return nullptr;
++        const uint8_t* target = field + relative;
++        return window.Contains(target, 1) ? target : nullptr;
++    }
++
 +    size_t ModelRecordEnd(const ModelAsset* asset)
 +    {
 +        const auto* base = reinterpret_cast<const uint8_t*>(asset);
@@ -3715,14 +4027,72 @@ index 3aa51fe..741ee17 100644
 +    }
 +}
 +#endif
-+
+ 
  AssetInstance* ModelAsset::Instance;
  
- int ModelAsset::PivotIndexByName(const char* const pivotname) const
-@@ -133,6 +184,24 @@ AssetInstance* ModelAsset::GetInstancePtr() const
+@@ -16,9 +103,20 @@ int ModelAsset::PivotIndexByName(const char* const pivotname) const
+     return -1;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void ModelAsset::GetPivotMatrix(DirectX::XMMATRIX& outMat, const int pivotIndex) const
+ {
++    if (pivotIndex < 0 || static_cast<size_t>(pivotIndex) >= m_PivotsList.size())
++    {
++        outMat = DirectX::XMMatrixIdentity();
++        return;
++    }
++
++    const Mesh& pivot = m_PivotsList[pivotIndex];
++    const DirectX::XMFLOAT4 quaternion(pivot.m_Orientation.x, pivot.m_Orientation.y,
++                                       pivot.m_Orientation.z, pivot.m_Orientation.w);
++    outMat = DirectX::XMMatrixRotationQuaternion(DirectX::XMLoadFloat4(&quaternion));
++    outMat.r[3] = DirectX::XMVectorSet(pivot.m_Position.x, pivot.m_Position.y,
++                                       pivot.m_Position.z, 1.f);
+ }
+ 
+ Vector4f& ModelAsset::GetBoundingRadius(Vector4f& outBoundings) const
+@@ -133,6 +231,216 @@ AssetInstance* ModelAsset::GetInstancePtr() const
      return Instance;
  }
  
++namespace
++{
++    struct GeometryEntry
++    {
++        const ModelAsset*             asset;
++        std::vector<ParsedPivot>*     geometry;
++    };
++
++    constexpr size_t kGeometryTableSize = 4096;
++    GeometryEntry* GeometryTable()
++    {
++        static GeometryEntry* table = new GeometryEntry[kGeometryTableSize]();
++        return table;
++    }
++}
++
++std::vector<ParsedPivot>* ModelAsset::ParsedGeometry(const ModelAsset* asset, bool create)
++{
++    GeometryEntry* table = GeometryTable();
++    for (size_t i = 0; i < kGeometryTableSize; ++i)
++        if (table[i].asset == asset && table[i].geometry)
++            return table[i].geometry;
++
++    if (!create)
++        return nullptr;
++
++    for (size_t i = 0; i < kGeometryTableSize; ++i)
++        if (!table[i].asset)
++        {
++            table[i].asset = asset;
++            table[i].geometry = new std::vector<ParsedPivot>();
++            return table[i].geometry;
++        }
++
++    return nullptr;
++}
++
 +void ModelAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
 +{
 +#ifdef PLATFORM_LINUX
@@ -3735,6 +4105,161 @@ index 3aa51fe..741ee17 100644
 +        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
 +        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
 +                                                  static_cast<int>(alignedExtent));
++
++        // Deserialize embedded geometry from the in-place record. The layout is
++        // the one used by ModelAsset::ApplyAssetData @0x857960: the pivot list
++        // header sits at this+0x30 (count at +0x34), each pivot is 0x7C bytes
++        // with its skinned-mesh list at +0x24 (count +0x28), and each skinned
++        // mesh references a MeshBuffer at +0x00. All links are self-relative.
++        // The decoded objects are stored off-record: writing into the block
++        // would corrupt the following asset records.
++        const BlockWindow window{ reinterpret_cast<const uint8_t*>(this),
++                                  std::min<size_t>(extent, sizeof(ModelAsset) + 0x1000) };
++        const uint8_t* pivotHeader = window.base + 0x30;
++        uint32_t pivotCount = 0;
++        if (window.Contains(pivotHeader, 8))
++            std::memcpy(&pivotCount, pivotHeader + 4, sizeof(pivotCount));
++
++        const char* parseMode = std::getenv("TOD_PARSE_MODEL");
++        if (parseMode && !std::strcmp(parseMode, "hdr"))
++        {
++            static int n = 0;
++            if (n++ < 8) LogDump::LogA("MDLHDR count=%u extent=%u this=%p\n", pivotCount, (unsigned)extent, (void*)this);
++            return;
++        }
++        if (parseMode && !std::strcmp(parseMode, "0"))
++            return;
++
++        if (!pivotCount || pivotCount > 4096)
++            return;
++
++        const uint8_t* pivots = ResolveSelfRelative(pivotHeader, window);
++        if (!pivots || !window.Contains(pivots, static_cast<size_t>(pivotCount) * 0x7C))
++            return;
++
++        if (parseMode && !std::strcmp(parseMode, "vec"))
++        {
++            static std::vector<ParsedPivot>* sink = new std::vector<ParsedPivot>();
++            sink->resize(pivotCount);
++            return;
++        }
++
++        std::vector<ParsedPivot>* geometry = ParsedGeometry(this, true);
++        geometry->resize(pivotCount);
++        uint32_t builtMeshes = 0;
++
++        for (uint32_t p = 0; p < pivotCount; ++p)
++        {
++            const uint8_t* pivot = pivots + static_cast<size_t>(p) * 0x7C;
++            ParsedPivot& target = (*geometry)[p];
++
++            Vector3f position{};
++            Orientation orientation{};
++            std::memcpy(&position, pivot, sizeof(position));
++            std::memcpy(&orientation, pivot + 0x0C, sizeof(orientation));
++
++            const DirectX::XMFLOAT4 quaternion(orientation.x, orientation.y,
++                                               orientation.z, orientation.w);
++            target.m_LocalMatrix =
++                DirectX::XMMatrixRotationQuaternion(DirectX::XMLoadFloat4(&quaternion));
++            target.m_LocalMatrix.r[3] =
++                DirectX::XMVectorSet(position.x, position.y, position.z, 1.f);
++
++            uint32_t skinnedCount = 0;
++            if (window.Contains(pivot + 0x28, 4))
++                std::memcpy(&skinnedCount, pivot + 0x28, sizeof(skinnedCount));
++            if (!skinnedCount || skinnedCount > 4096)
++                continue;
++
++            const uint8_t* skinnedList = ResolveSelfRelative(pivot + 0x24, window);
++            if (!skinnedList || !window.Contains(skinnedList, static_cast<size_t>(skinnedCount) * 0x3C))
++                continue;
++
++            for (uint32_t skinnedIndex = 0; skinnedIndex < skinnedCount; ++skinnedIndex)
++            {
++                const uint8_t* skinned = skinnedList + static_cast<size_t>(skinnedIndex) * 0x3C;
++                const uint8_t* meshBufferData = ResolveSelfRelative(skinned, window);
++                if (!meshBufferData || !window.Contains(meshBufferData, 0x14))
++                    continue;
++
++                const uint8_t* vertexBufferData = ResolveSelfRelative(meshBufferData + 0x0C, window);
++                const uint8_t* indexBufferData = ResolveSelfRelative(meshBufferData + 0x10, window);
++                if (!vertexBufferData || !window.Contains(vertexBufferData, 0x18) ||
++                    !indexBufferData || !window.Contains(indexBufferData, 0x14))
++                    continue;
++
++                uint32_t vertexCount = 0;
++                uint32_t fvf = 0;
++                uint16_t stride = 0;
++                std::memcpy(&vertexCount, vertexBufferData, sizeof(vertexCount));
++                std::memcpy(&fvf, vertexBufferData + 0x08, sizeof(fvf));
++                std::memcpy(&stride, vertexBufferData + 0x14, sizeof(stride));
++                const uint8_t* vertices = ResolveSelfRelative(vertexBufferData + 0x10, window);
++                if (!vertices || !vertexCount || vertexCount > 2000000 ||
++                    stride < 12 || stride > 256 ||
++                    !window.Contains(vertices, static_cast<size_t>(vertexCount) * stride))
++                    continue;
++
++                uint32_t indexCount = 0;
++                uint32_t primitiveType = 0;
++                std::memcpy(&indexCount, indexBufferData, sizeof(indexCount));
++                std::memcpy(&primitiveType, indexBufferData + 0x08, sizeof(primitiveType));
++                const uint8_t* indices = ResolveSelfRelative(indexBufferData + 0x0C, window);
++                if (!indices || indexCount < 3 || indexCount > 10000000 ||
++                    !window.Contains(indices, static_cast<size_t>(indexCount) * 2))
++                    continue;
++
++                bool indicesValid = true;
++                for (uint32_t i = 0; i < indexCount; ++i)
++                {
++                    uint16_t index = 0;
++                    std::memcpy(&index, indices + i * 2, sizeof(index));
++                    if (index >= vertexCount)
++                    {
++                        indicesValid = false;
++                        break;
++                    }
++                }
++                if (!indicesValid)
++                    continue;
++
++                int declaration = -1;
++                for (int i = 0; i < 12; ++i)
++                    if (VertexBuffer::VertexDeclarations[i].m_FVF == fvf &&
++                        VertexBuffer::VertexDeclarations[i].m_Stride == stride)
++                    {
++                        declaration = i;
++                        break;
++                    }
++                if (declaration < 0)
++                    continue;
++
++                if (parseMode && !std::strcmp(parseMode, "vb"))
++                {
++                    extern int DummyVbCount; (void)DummyVbCount;
++                    continue;
++                }
++                VertexBuffer* vertexBuffer = new VertexBuffer(declaration, vertexCount, 0);
++                char* vertexTarget = vertexBuffer->LockAndGetBufferPtr(VertexBuffer::MODE_1);
++                if (vertexTarget)
++                    std::memcpy(vertexTarget, vertices, static_cast<size_t>(vertexCount) * stride);
++                vertexBuffer->UnlockBuffer();
++
++                const int primitiveIndex = primitiveType == 4 ? 1 :
++                                           primitiveType == 5 ? 2 : 0;
++                IndexBuffer* indexBuffer = new IndexBuffer(indexCount, primitiveIndex, 0);
++                char* indexTarget = indexBuffer->LockAndGetBufferPtr(1);
++                if (indexTarget)
++                    std::memcpy(indexTarget, indices, static_cast<size_t>(indexCount) * 2);
++                indexBuffer->UnlockBuffer();
++
++                SkinnedMeshBuffer* mesh = new SkinnedMeshBuffer();
++                mesh->m_MeshBuffer = new MeshBuffer(vertexBuffer, indexBuffer);
++                mesh->m_Mesh = nullptr;
++                target.m_Meshes.push_back(mesh);
++                ++builtMeshes;
++            }
++        }
 +    }
 +#else
 +    (void)assetInfoPtr;
@@ -3744,7 +4269,7 @@ index 3aa51fe..741ee17 100644
  char ModelAsset::SetResourcePlaceholder()
  {
      Mesh mesh;
-@@ -174,4 +243,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
+@@ -174,4 +482,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
  ModelAsset::Mesh::~Mesh()
  {
      MESSAGE_CLASS_DESTROYED(Mesh);
@@ -3752,18 +4277,30 @@ index 3aa51fe..741ee17 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ModelAsset.h b/TOD1/ModelAsset.h
-index 79f8200..bffefb0 100644
+index 79f8200..d52c935 100644
 --- a/TOD1/ModelAsset.h
 +++ b/TOD1/ModelAsset.h
-@@ -1,6 +1,6 @@
+@@ -1,9 +1,18 @@
  #pragma once
  #include "TextureAsset.h"
 -#include <directxmath\include\DirectXMath.h>
++#include <vector>
 +#include <directxmath/include/DirectXMath.h>
  
  class SkinnedMeshBuffer;
  
-@@ -62,6 +62,7 @@ private:
++#ifdef PLATFORM_LINUX
++struct ParsedPivot
++{
++    DirectX::XMMATRIX                 m_LocalMatrix;
++    std::vector<SkinnedMeshBuffer*>   m_Meshes;
++};
++#endif
++
+ class ModelAsset : public Asset
+ {
+     friend class Model;
+@@ -62,6 +71,7 @@ private:
      int                 LoadTexture(const char* const texname); //  @8575B0
  public:
      virtual AssetInstance* GetInstancePtr() const override;
@@ -3771,7 +4308,17 @@ index 79f8200..bffefb0 100644
      virtual char        SetResourcePlaceholder() override;  //  @858380
  
      void                    _856E60();  //  @856E60
-@@ -82,4 +83,4 @@ public:
+@@ -78,8 +88,14 @@ public:
+ 
+     static AssetInstance*   Instance;   //  @A3BE30
+     static const int        DefaultSurfacePropFields = 0x2007C00;   //  @A11090
++
++#ifdef PLATFORM_LINUX
++    // Geometry decoded from an in-place resource record lives outside the
++    // block buffer; the record itself must never be written to.
++    static std::vector<ParsedPivot>* ParsedGeometry(const ModelAsset* asset, bool create = false);
++#endif
+ };
  
  
  ASSERT_CLASS_SIZE(ModelAsset, 96);
@@ -4229,16 +4776,18 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..821cef3 100644
+index 5cb12f7..ee4547b 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,7 @@
  #include "Node.h"
 +#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
  #include "Fragment.h"
  #include "AssetManager.h"
  #include "LogDump.h"
-@@ -46,11 +47,52 @@ void NodeMatrix::GetMatrixForNode(DirectX::XMMATRIX& outMat)
+@@ -46,11 +49,52 @@ void NodeMatrix::GetMatrixForNode(DirectX::XMMATRIX& outMat)
      GetMatrix(outMat);
  }
  
@@ -4292,7 +4841,7 @@ index 5cb12f7..821cef3 100644
  }
  
  void NodeMatrix::GetMatrix(DirectX::XMMATRIX& outMat) const
-@@ -327,9 +369,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -327,9 +371,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -4305,7 +4854,7 @@ index 5cb12f7..821cef3 100644
          (inPos.a)
      };
  }
-@@ -340,16 +382,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +384,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -4329,7 +4878,7 @@ index 5cb12f7..821cef3 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -470,9 +512,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +514,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -4342,7 +4891,7 @@ index 5cb12f7..821cef3 100644
              inPos.a
          };
      }
-@@ -693,10 +735,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +737,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -4360,7 +4909,7 @@ index 5cb12f7..821cef3 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +813,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +815,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -4369,7 +4918,7 @@ index 5cb12f7..821cef3 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -1088,6 +1137,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1139,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -4377,7 +4926,7 @@ index 5cb12f7..821cef3 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1421,56 +1471,57 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1473,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -4389,6 +4938,18 @@ index 5cb12f7..821cef3 100644
 +    // falls through to the attached script.
 +    EntityType* entityType = m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent : m_ScriptEntity;
 +    const auto propertyIndex = entityType->PropertiesMappings.find(propertyId);
++
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
++    {
++        static int n = 0;
++        if (n++ < 6)
++            LogDump::LogA("SETTER pos prop=12 type='%s' mapping=%s mapped=%d\n",
++                          m_ScriptEntity && m_ScriptEntity->TypeName.m_Str ? m_ScriptEntity->TypeName.m_Str : "?",
++                          propertyIndex == entityType->PropertiesMappings.end() ? "MISS" : "hit",
++                          propertyIndex == entityType->PropertiesMappings.end() ? -999 : (int)(short)propertyIndex->second);
++    }
++#endif
  
 -    if (propertyIndex->first)
 +    if (propertyIndex == entityType->PropertiesMappings.end())
@@ -4465,6 +5026,18 @@ index 5cb12f7..821cef3 100644
 +        scriptpropertyinfo = &script->GlobalPropertiesList[offset];
      }
 +
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
++    {
++        static int n = 0;
++        if (n++ < 6)
++            LogDump::LogA("DISPATCH pos script='%s' info=%d setter=%p rettype='%s' off=%d\n",
++                          script ? script->TypeName.m_Str : "?", scriptpropertyinfo ? 1 : 0,
++                          scriptpropertyinfo ? (void*)(scriptpropertyinfo->Setter) : nullptr,
++                          scriptpropertyinfo && scriptpropertyinfo->ReturnType ? scriptpropertyinfo->ReturnType->TypeName.m_Str : "?",
++                          script ? (int)(scriptpropertyinfo ? 0 : 0) : -1);
++    }
++#endif
 +    if (scriptpropertyinfo && scriptpropertyinfo->Setter)
 +        scriptpropertyinfo->ReturnType->CallSetterFunction(
 +            data,
@@ -4476,7 +5049,7 @@ index 5cb12f7..821cef3 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1571,13 +1622,13 @@ void Node::SetOrientation(const Orientation& orient)
+@@ -1571,13 +1648,13 @@ void Node::SetOrientation(const Orientation& orient)
      Orientation currentOrientation = BuiltinType::Orient;
  
      if (m_Position)
@@ -4495,7 +5068,7 @@ index 5cb12f7..821cef3 100644
  
      if (m_Position)
          currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1737,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1763,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -4508,7 +5081,7 @@ index 5cb12f7..821cef3 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1757,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +1783,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -4521,7 +5094,7 @@ index 5cb12f7..821cef3 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1792,8 +1843,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +1869,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -4536,7 +5109,7 @@ index 5cb12f7..821cef3 100644
  }
  
  void Node::Instantiate()
-@@ -1904,7 +1959,8 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,7 +1985,8 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -4546,7 +5119,7 @@ index 5cb12f7..821cef3 100644
  
      m_GlobalIdInSceneList = -1;
  }
-@@ -2000,7 +2056,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2082,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -4555,7 +5128,7 @@ index 5cb12f7..821cef3 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2071,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2097,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -4563,7 +5136,7 @@ index 5cb12f7..821cef3 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2078,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2104,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -4574,7 +5147,7 @@ index 5cb12f7..821cef3 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2129,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2155,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -4604,15 +5177,24 @@ index 5cb12f7..821cef3 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,7 +2169,6 @@ void Node::DestroyAddon()
+@@ -2087,18 +2195,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
  void Node::SetPos(const Vector4f& newpos)
  {
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_POS_DEBUG"))
++    {
++        static int n = 0;
++        if ((newpos.x || newpos.y || newpos.z) && n++ < 8)
++            LogDump::LogA("POS '%s' (%.2f %.2f %.2f)\n", m_Name ? m_Name : "-", newpos.x, newpos.y, newpos.z);
++    }
++#endif
      if (!m_Position)
-@@ -2096,9 +2177,9 @@ void Node::SetPos(const Vector4f& newpos)
+         return;
+ 
      if (m_Position->m_Owner != this)
          return;
  
@@ -4625,7 +5207,7 @@ index 5cb12f7..821cef3 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2240,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2274,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -4633,7 +5215,7 @@ index 5cb12f7..821cef3 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2332,6 +2414,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2448,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -4641,7 +5223,7 @@ index 5cb12f7..821cef3 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2428,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2462,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -4650,7 +5232,7 @@ index 5cb12f7..821cef3 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2613,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2647,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -4789,10 +5371,10 @@ index 5251329..2f1abc3 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/QuaternionType.cpp b/TOD1/QuaternionType.cpp
-index 9d6f34b..4f15bd6 100644
+index 9d6f34b..8f30173 100644
 --- a/TOD1/QuaternionType.cpp
 +++ b/TOD1/QuaternionType.cpp
-@@ -85,13 +85,13 @@ int QuaternionType::MakeFromString(const char* const input, char* const outdata)
+@@ -85,20 +85,36 @@ int QuaternionType::MakeFromString(const char* const input, char* const outdata)
  
  void QuaternionType::CallGetterFunction(const Node* callerNode, EntityGetterFunction getterPtr, int a3, int virtualMethodIndex, int a5, uint8_t* const outResult) const
  {
@@ -4809,7 +5391,31 @@ index 9d6f34b..4f15bd6 100644
  
      memcpy(outResult, result, sizeof(result) * Size);
  }
-@@ -379,7 +379,7 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void QuaternionType::CallSetterFunction(const void* data, Node* callerNode, EntitySetterFunction setterPtr, int a4, int virtualMethodIndex, int a6) const
+ {
++    // Source-derived from QuaternionType::CallSetterFunction @0x865A40: the
++    // native body copies all four floats from the wire value and passes the
++    // address of a local Orientation, because quaternion setters take
++    // `const Orientation&`.
++    typedef void (Entity::*QuaternionSetter)(const Orientation&);
++    const QuaternionSetter setter = *(const QuaternionSetter*)&setterPtr;
++
++    Orientation value;
++    value.w = ((const float*)data)[0];
++    value.x = ((const float*)data)[1];
++    value.y = ((const float*)data)[2];
++    value.z = ((const float*)data)[3];
++
++    if (a6)
++        ((Entity*)(callerNode + a4 + virtualMethodIndex + *(int*)(*(int*)(virtualMethodIndex + callerNode) + a6))->*setter)(value);
++    else
++        ((Entity*)(callerNode + a4)->*setter)(value);
+ }
+ 
+ bool QuaternionType::NotEqualTo(const void* const arg1, const void* const arg2) const
+@@ -379,7 +395,7 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
          float t = *((float*)params + tQUATERNION->Size * 2);
          DirectX::XMVECTOR outquat = DirectX::XMQuaternionSlerp(*firstvec, *secondvec, t);
  
@@ -4818,7 +5424,7 @@ index 9d6f34b..4f15bd6 100644
      }
      break;
      case 9:
-@@ -412,13 +412,11 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
+@@ -412,13 +428,11 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
          Orientation* firstvec = (Orientation*)((float*)params + tQUATERNION->Size);
          Orientation* secondvec = (Orientation*)((float*)params + tQUATERNION->Size + tVECTOR->Size);
          Orientation* thirdvec = (Orientation*)((float*)params + (tVECTOR->Size * 2) + tQUATERNION->Size);
@@ -4866,7 +5472,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..ca83f95 100644
+index 97ad82f..57b5a93 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -4912,7 +5518,7 @@ index 97ad82f..ca83f95 100644
  }
  
  void Scene::Render()
-@@ -280,11 +311,47 @@ void Scene::Render()
+@@ -280,11 +311,62 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -4933,9 +5539,26 @@ index 97ad82f..ca83f95 100644
 +
 +        m_ActiveCamera->UpdateCameraMatrix();
 +        Camera::StoreActiveCameraPosition();
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        DirectX::XMMATRIX cameraMatrix;
 +        m_ActiveCamera->GetMatrix(cameraMatrix);
++
++#ifdef PLATFORM_LINUX
++        if (std::getenv("TOD_CAM_DEBUG"))
++        {
++            static int n = 0;
++            if (n++ < 3)
++            {
++                const Vector4f p = m_ActiveCamera->m_Position ? m_ActiveCamera->m_Position->m_Position : Vector4f();
++                DirectX::XMMATRIX w; m_ActiveCamera->GetWorldMatrix(w);
++                LogDump::LogA("CAM '%s' pos=(%.2f %.2f %.2f) world3=(%.2f %.2f %.2f)\n",
++                    m_ActiveCamera->m_Name?m_ActiveCamera->m_Name:"-", p.x,p.y,p.z,
++                    XMMatrixComp(w,3,0),XMMatrixComp(w,3,1),XMMatrixComp(w,3,2));
++            }
++        }
++#endif
 +    }
 +
 +#ifdef PLATFORM_LINUX
@@ -4955,16 +5578,14 @@ index 97ad82f..ca83f95 100644
 +                }
 +            }
 +        };
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        NodeRenderPass::Run(m_FirstChild);
 +    }
 +#endif
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +359,12 @@ void Scene::Render()
+@@ -292,10 +374,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -4979,7 +5600,7 @@ index 97ad82f..ca83f95 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +888,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +903,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -5073,7 +5694,7 @@ index 97ad82f..ca83f95 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -1101,7 +1252,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1267,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -5084,7 +5705,7 @@ index 97ad82f..ca83f95 100644
              }
          }
      }
-@@ -1172,20 +1325,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1340,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -5113,7 +5734,7 @@ index 97ad82f..ca83f95 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1391,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1406,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -5122,7 +5743,7 @@ index 97ad82f..ca83f95 100644
      }
  }
  
-@@ -1311,4 +1464,4 @@ void Scene::Register()
+@@ -1311,4 +1479,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -7843,6 +8464,37 @@ index 7cfde4a..c8e4fbb 100644
      }
  
      static inline Quaternion<T> Inverse(const Quaternion<T>& vec)
+diff --git a/TOD1/VectorType.cpp b/TOD1/VectorType.cpp
+index b9b1ed4..18c8924 100644
+--- a/TOD1/VectorType.cpp
++++ b/TOD1/VectorType.cpp
+@@ -79,9 +79,25 @@ void VectorType::CallGetterFunction(const Node* callerNode, EntityGetterFunction
+ {
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void VectorType::CallSetterFunction(const void* data, Node* callerNode, EntitySetterFunction setterPtr, int a4, int virtualMethodIndex, int a6) const
+ {
++    // Source-derived from VectorType::CallSetterFunction @0x8648B0: the native
++    // body copies exactly three floats from the wire value and passes the
++    // address of a local Vector4f, because vector setters take `const
++    // Vector4f&`. Only 3 words are marshalled; the fourth lane is zeroed.
++    typedef void (Entity::*VectorSetter)(const Vector4f&);
++    const VectorSetter setter = *(const VectorSetter*)&setterPtr;
++
++    Vector4f value;
++    value.x = ((const float*)data)[0];
++    value.y = ((const float*)data)[1];
++    value.z = ((const float*)data)[2];
++    value.a = 0.f;
++
++    if (a6)
++        ((Entity*)(callerNode + a4 + virtualMethodIndex + *(int*)(*(int*)(virtualMethodIndex + callerNode) + a6))->*setter)(value);
++    else
++        ((Entity*)(callerNode + a4)->*setter)(value);
+ }
+ 
+ bool VectorType::NotEqualTo(const void* const arg1, const void* const arg2) const
 diff --git a/TOD1/VertexBuffer.cpp b/TOD1/VertexBuffer.cpp
 index 17f9623..ed329db 100644
 --- a/TOD1/VertexBuffer.cpp
