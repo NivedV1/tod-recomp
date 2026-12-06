@@ -1233,3 +1233,18 @@ makes the pointer type available without pulling in `Camera.h`.
   magenta pixels. A run with the fixture disabled produced a black frame.
   The fixture supplied geometry directly to the local model submission code.
   Compiled model loading and material handling remain open.
+
+## 44. File-backed checkerboard mesh probe
+
+- The local harness reads a synthetic fixture containing four positions and
+  UVs, a transform, 12 indices, and four RGBA texels. It checks the entire
+  fixture before allocating a Model or GPU texture. The indexed draw uses
+  the existing Model, FrameBuffer, and OpenGL path, with the harness
+  binding the fixture texture at draw time.
+- The 800×600 Xvfb capture contained 29,685 red and 29,679 cyan pixels.
+  Samples from opposing quadrants matched, confirming the checkerboard.
+  A second fixture translated the model by two world units, moving the
+  visible bounds 148 pixels left with the same camera.
+- Removing the final texel row caused the fixture loader to exit with
+  status 3 and produce no frame. This verifies the synthetic file path.
+  The compiled model reader and FrameBuffer material dispatcher remain open.
