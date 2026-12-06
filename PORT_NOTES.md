@@ -1769,3 +1769,37 @@ makes the pointer type available without pulling in `Camera.h`.
   and lookup past the final group returned `false`. Enter advanced through
   the first group to the final group, then reproduced the previously observed
   `SIGILL` in active-thread dispatch.
+
+### Active-thread dispatch
+
+- Static REA inspection of `0x48A7E0` found that the dispatcher checks each
+  stack frame in order for a method with the same state function. It passes
+  the original arguments and the matching frame's parameter and local
+  offsets to the handler. It stops propagation when the handler schedules a
+  transition. The Linux active-thread path now follows that dispatch and
+  restores the caller's context. Evidence
+  `ev_d824837b982d32cce3f19b8e27d2821220695716ff2498b6d193735718e3ab57`
+  and `ev_4f2988b2bc2d847d6d098e07db1079c5ab7cf306c1c4dec57aa17f9eb2c2282a`.
+- `RunRestAndReset` preserves the thread's allocation record before
+  detaching it from the node, following the ordering observed at
+  `0x48EDA0`. `0x48CC50` checks whether the thread is already executing;
+  dispatch skips finishing it while it is on that stack. Evidence
+  `ev_d33bce704de50381ebb0d9a02a449ec82f4bdd5a8f0bbd892f912af93f221ee9`
+  and `ev_d1f2b6cbd34182b415bced53ea1b62207f7fcb8ee453de3b99c04af6b28aa9ec`.
+- In the local Xvfb fixture, two separate Enter presses ran the registered
+  callback once each. An unset ID, an invalid encoded index, a gap between
+  IDs, and an ID past the final group returned `false`. An encoded command
+  detached a completed thread and retained its record in the cache. That
+  check used a controlled allocation record because a separate attempt to
+  allocate through the defragmenting arena faulted in
+  `BestFitAllocator::AllocateAligned`. Starting a thread on demand and
+  deferred state transitions remain unverified.
+
+- A full intro run with the pending teardown edits reached frame 3371 and
+  instantiated `Overdose.scene` automatically. The 800×600 capture after
+  loading was black. Pressing Escape afterward aborted in `Node::Destroy`
+  while freeing an `AuxQuadTree` during fragment cleanup. A separate
+  skip-to-scene shutdown logged the same tree being destroyed first by a
+  node other than its recorded owner, then by its owner. `Node::SetPos`
+  can borrow a parent tree, and `Node::Destroy` currently deletes the tree
+  unconditionally. The dispatch change leaves that ownership path intact.

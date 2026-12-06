@@ -7024,19 +7024,20 @@ index 97ad82f..bb8e309 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..60b6a89 100644
+index e2b4fec..0d9ce78 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
-@@ -1,4 +1,8 @@
+@@ -1,4 +1,9 @@
  #include "ScriptDatabase.h"
 +#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <iterator>
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -34,21 +38,37 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +39,37 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -7086,7 +7087,7 @@ index e2b4fec..60b6a89 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +78,32 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +79,32 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -7129,7 +7130,7 @@ index e2b4fec..60b6a89 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +118,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +119,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -7882,7 +7883,7 @@ index e2b4fec..60b6a89 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -740,7 +1514,7 @@ void LoadScripts()
+@@ -740,7 +1515,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -7891,7 +7892,7 @@ index e2b4fec..60b6a89 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1534,7 @@ void LoadScripts()
+@@ -760,7 +1535,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -7900,7 +7901,7 @@ index e2b4fec..60b6a89 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2363,28 @@ void LoadScripts()
+@@ -1589,13 +2364,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -7934,7 +7935,7 @@ index e2b4fec..60b6a89 100644
          outStr = buf;
          return;
      }
-@@ -1809,19 +2598,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2599,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -7964,7 +7965,129 @@ index e2b4fec..60b6a89 100644
      }
  }
  
-@@ -2266,7 +3053,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2020,65 +2808,81 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+     return true;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ bool Scriptbaked::_48A7E0(Node* node, int scriptId, void* args)
+ {
+-    if (scriptId == -1)
+-        return false;
+-
+-    if (!node->m_ScriptData)
++    if (!node || scriptId == -1 || !node->m_ScriptData)
+         return false;
+ 
+-    if (!node->m_ScriptData->m_ScriptThread)
++    ScriptThread* thread = node->m_ScriptData->m_ScriptThread;
++    if (!thread || thread->m_ThreadFlags.Suspended || thread->m_CallStack.empty())
+         return false;
+ 
+-    ScriptThread* scriptThread = node->m_ScriptData->m_ScriptThread;
+-    if (scriptThread->m_ThreadFlags.Suspended)
+-        return false;
+-
+-    if (scriptId < 0)
++    size_t first = scriptId < 0 ? static_cast<size_t>(-2 - scriptId) : 0;
++    if (scriptId >= 0)
+     {
+-        scriptId = -2 - scriptId;
+-    }
+-    else
+-    {
+-        if (!m_MethodsList.size())
+-            return false;
+-
+-        size_t i = 0;
+-        while (true)
++        while (first < m_MethodsList.size())
+         {
+-            if (m_MethodsList[i].m_Id == scriptId)
++            const auto id = static_cast<uint16_t>(m_MethodsList[first].m_Id);
++            if (id == scriptId)
+                 break;
+-
+-            if (m_MethodsList[i].m_Id > scriptId)
++            const short length = m_MethodsList[first].m_PropertyBlockId;
++            if (id > scriptId || length <= 0)
+                 return false;
+-
+-            i += m_MethodsList[i].m_PropertyBlockId;
+-            if (i >= m_MethodsList.size())
+-                break;
++            first += length;
+         }
+-
+-        scriptId = i;
+-
+-        if (i == m_MethodsList.size())
+-            return false;
+     }
+ 
+-    if (!scriptThread)
+-        return _48A1B0(node, scriptId, (uint8_t*)args);
++    if (first >= m_MethodsList.size())
++        return false;
+ 
+-    if (!scriptThread->m_CallStack.size())
++    const short length = m_MethodsList[first].m_PropertyBlockId;
++    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
++        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
+         return false;
+ 
+-    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
+-    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
++    const auto groupBegin = m_MethodsList.begin() + first;
++    const auto groupEnd = groupBegin + length;
++    const int previousParameterOffset = ScriptThread::CurrentParameterOffset;
++    const int previousLocalOffset = ScriptThread::CurrentLocalOffset;
++    Node* const previousScriptNode = ScriptThread::CurrentScriptNode;
++    bool handled = false;
++
++    for (size_t i = 0; i < thread->m_CallStack.size(); ++i)
+     {
+-        if (methodInfo.m_PropertyBlockId)
+-        {
++        const auto frame = thread->m_CallStack[i];
++        const auto method = std::find_if(groupBegin, groupEnd, [&frame](const Method& entry) {
++            return entry.m_ThreadHandler == frame.m_FuncPtr;
++        });
++        if (method == groupEnd)
++            continue;
++        if (!method->m_MethodPtr)
++            break;
+ 
+-        }
++        if (!handled)
++            node->StoreScriptData();
++
++        ScriptThread::CurrentParameterOffset = frame.m_ParameterOffset;
++        ScriptThread::CurrentLocalOffset = frame.m_LocalOffset;
++        ScriptThread::CurrentScriptNode = node;
++        ++thread->m_StateMessageCount;
++        ScriptThread::Threads[ScriptThread::CurrentThread++] = thread;
++        method->m_MethodPtr(thread, args);
++        --ScriptThread::CurrentThread;
++        handled = true;
++
++        if (!node->m_ScriptData || node->m_ScriptData->m_ScriptThread != thread || thread->m_CallStackRef)
++            break;
+     }
++
++    if (handled && node->m_ScriptData && node->m_ScriptData->m_ScriptThread == thread &&
++        !ScriptThread::IsThreadExists(thread) &&
++        (thread->m_CallStackRef || thread->m_ThreadFlags.MarkedForSuspend || thread->m_CallStack.size() < 2))
++        thread->RunRestAndReset();
++
++    ScriptThread::CurrentParameterOffset = previousParameterOffset;
++    ScriptThread::CurrentLocalOffset = previousLocalOffset;
++    ScriptThread::CurrentScriptNode = previousScriptNode;
++    return handled;
+ }
+ 
+ void Scriptbaked::ClearEntityProperties(Entity* ent)
+@@ -2266,7 +3070,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -7973,7 +8096,7 @@ index e2b4fec..60b6a89 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2477,4 +3264,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3281,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -8010,7 +8133,7 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..1be46a0 100644
+index 3deffde..a8b7e99 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -334,17 +334,17 @@ void ScriptThread::ResetCallStack()
@@ -8034,7 +8157,43 @@ index 3deffde..1be46a0 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -575,4 +575,14 @@ IScriptThread::~IScriptThread()
+@@ -493,21 +493,29 @@ void ScriptThread::RunRestAndReset()
+         m_ThreadFlags.Suspended = true;
+     }
+ 
+-    if (m_CallStack.size() > 1)
++    if (m_CallStack.size() > 1 || !m_ScriptNode)
++        return;
++
++    // Keep the allocation record available after detaching the node.
++    EntityScriptData* const scriptData = m_ScriptNode->m_ScriptData;
++    Defragmentator* const defragmentator = m_ScriptNode->m_Defragmentator;
++    if (!scriptData || !defragmentator || scriptData->m_ScriptThread != this)
+         return;
+ 
+     m_ScriptNode->SetScriptData(nullptr, nullptr);
+ 
+     if (LatestScriptDataCacheIndex == 6)
+     {
+-        m_ScriptNode->m_Defragmentator->Deallocate(((char*)m_ScriptNode->m_ScriptData - (char*)m_ScriptNode->m_Defragmentator->m_AllocatedSpace) / 12);
++        defragmentator->Deallocate((reinterpret_cast<char*>(scriptData) -
++            reinterpret_cast<char*>(defragmentator->m_AllocatedSpace)) /
++            sizeof(DefragmentatorBase::Defragmentator_Space));
+     }
+     else
+     {
+-        m_ScriptNode->m_ScriptData->m_ScriptThread->Reset();
+-        m_ScriptNode->m_ScriptData->m_ScriptThread->m_ScriptNode = nullptr;
+-        ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData = m_ScriptNode->m_ScriptData;
+-        ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator = m_ScriptNode->m_Defragmentator;
++        Reset();
++        m_ScriptNode = nullptr;
++        ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData = scriptData;
++        ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator = defragmentator;
+         LatestScriptDataCacheIndex++;
+     }
+ }
+@@ -575,4 +583,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -8051,7 +8210,6 @@ index 3deffde..1be46a0 100644
 +        RunActiveThreadFunction();
 +}
 +#endif
-\ No newline at end of file
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
 index eb29e05..47e0efc 100644
 --- a/TOD1/ScriptThread.h
