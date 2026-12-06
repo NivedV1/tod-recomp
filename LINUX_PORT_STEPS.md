@@ -344,6 +344,16 @@ method grouping, and registered callback dispatch on an active thread. The
 authored menu and creation of a script thread on demand remain open. See
 sections 55–58 of `PORT_NOTES.md`.
 
+On-demand thread creation is now implemented: `Scriptbaked::_48A7E0` calls
+`_48A1B0` when the node has no thread, matching `FUN_0048a7e0`, and `_48A1B0`
+matches the script's entry handler (`Scriptbaked+0x60`, set by every compiled
+script class constructor) before creating and pushing the thread. A synthetic
+fixture run (`TOD_SCRIPT_FIXTURE=1`) creates a thread, runs its entry and body
+handlers, ticks it twice and shuts down cleanly (status 0). The authored menu
+still cannot run because all 402 `TOD1/scripts/*.h` classes are empty stubs and
+the real method bodies exist only as native code in the shipped EXE. See
+section 59 of `PORT_NOTES.md`.
+
 ## Milestones
 
 | Milestone | Meaning | Status | Rough effort |
@@ -354,7 +364,7 @@ sections 55–58 of `PORT_NOTES.md`.
 | M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad, renders authored `Model`/`MockupBox` scene geometry with resolved textures (62.79 % non-black scene capture), draws 2D fullscreen loading-screen textures (99.91 %), legible text glyphs (`TOD_TEXT`), applies a fixed-function directional light (`TOD_LIGHT`) and executes shadow, environment-map and noise effect commands (`TOD_SHADOW`/`TOD_ENVMAP`/`TOD_NOISE`); shader effects remain pending | months |
 | M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed/effect/PCM emitters play through SDL with positional pan, attenuation, Doppler pitch shift, and low-pass occlusion filtering (world-geometry probe awaits `CollisionProbe::IsLineColliding_Impl` in M6) | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
-| M6 | Full game loop playable | Not started | years, team-scale |
+| M6 | Full game loop playable | **In progress** — script-thread creation and dispatch framework works (fixture); the 402 compiled game scripts are still empty stubs and their native method bodies exist only in the shipped EXE | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,
 source validation). It does not implement the missing renderer, audio backend

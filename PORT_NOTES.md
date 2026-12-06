@@ -1851,3 +1851,59 @@ makes the pointer type available without pulling in `Camera.h`.
   never run; the real menu remains blocked on the M6 script
   compiler/`ScriptThread` startup path, consistent with sections 55–57.
   The pre-swap capture helper now gives trustworthy frames for that work.
+
+## 59. On-demand ScriptThread creation and the compiled-script boundary (M6)
+
+- `Scriptbaked::_48A7E0` in the unpacked EXE (`FUN_0048a7e0`, evidence
+  `ev_ce8fe6ac855a1956a19d34f14fb25558f6c3c97e2498dbccbde8e1159a39c690`)
+  rejects script id `-1`, converts a negative id to `-2 - id`, resolves a
+  positive id by walking the method groups, and — crucially — when
+  `node->m_ScriptData` or its thread is null, calls `FUN_0048a1b0` and returns
+  its result. The Linux implementation previously returned `false` in that
+  case, so a script method could never create a thread on demand. It now
+  mirrors the binary and only dispatches into an existing call stack when a
+  live thread is present.
+- `FUN_0048a1b0` (evidence
+  `ev_0eca2e1c6741373ed21f0ad60bbaa00376f36a4d812ba151a990876cd9b5cd8d`)
+  scans the method group for the entry whose `m_ThreadHandler` equals
+  `Scriptbaked+0x60`, stores script data on the node, creates a `ScriptThread`,
+  pushes that handler and runs the body. `Scriptbaked::AddMethod`
+  (`FUN_0048a690`, evidence
+  `ev_66f18d7dbef76f72f470f570965e2630004bdf126837499bee779586d6cccbe8`)
+  writes `(id, entryHandler, bodyHandler)` into the 0x0c-byte method record,
+  confirming that `m_ThreadHandler` is the entry handler and `m_MethodPtr` the
+  body.
+- `Scriptbaked+0x60` is not an unset field: every compiled script class
+  constructor assigns its entry/state handler there right after calling the
+  base constructor. For example `FUN_004933d0` builds `AA_chain_gun` and
+  writes `FUN_0048f3e0` to `+0x60` (evidence
+  `ev_79ef321ddc271fb87eaeb1ff4f9da3237cac792a68e8e2301d18b814976bd0f8`);
+  the same pointer is also the entry handler passed to `AddMethod`. There are
+  400 direct callers of the base constructor (`ev_9e78ce6ce8a1767809883608582ebd1b7355680fda203526e3e60971d98b1c14`).
+- The port now stores the synthetic thread and its `EntityScriptData` record
+  on the native heap instead of inside the defragmenting allocator. The
+  Windows build places both in a defragmentation block; the port's
+  `BestFitAllocator` backend is not reconstructed (allocating a non-default
+  size class dereferences an empty block list), so ownership is explicit in
+  `Entity::~Entity` and `ScriptThread::ResetCallStack`. The object graph,
+  dispatch and caching behaviour are unchanged.
+- `Node::Node` now initialises `m_GlobalIdInBlockigList` to `-1`. It was left
+  uninitialised; a node not registered in `NodesWithUpdateOrBlockingScripts`
+  could take the `>= 0` branch in `Node::SetScriptData` and index the vector
+  out of bounds. Scene-loaded nodes happened to work, a fixture-created node
+  did not.
+- A runtime fixture gated by `TOD_SCRIPT_FIXTURE=1`
+  (`KapowEngineClass::OpenScene`) constructs a synthetic `Scriptbaked` with a
+  real entry/body pair, creates a bare `Node`, assigns the generated
+  `TOD_M6Fixture(Node)` entity type and calls `Node::TriggerGlobalScript`.
+  Observed log: `scriptData=… thread=… entry=1 body=1` followed by
+  `ticks=2`; the skip-intro run then shut down with status 0. The fixture is
+  diagnostic only and does nothing unless the environment variable is set.
+- Remaining blocker, unchanged in kind: all 402 `TOD1/scripts/*.h` stubs
+  instantiate an empty `Scriptbaked` and `LoadScripts()` is still
+  `TODO_IMPLEMENTATION`. The shipped `blocks.naz` contains no `.script`
+  sources (only `data_pc/scripts/stable/database.bin`), and the compiled
+  method bodies exist only as native functions in the shipped EXE. Creating a
+  thread on demand now works, but authentic menu/HUD scripts still cannot be
+  run until those 402 script classes and their method bodies are
+  reconstructed.

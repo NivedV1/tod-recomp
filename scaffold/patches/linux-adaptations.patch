@@ -1658,10 +1658,31 @@ index 59f98ae..3cb7cdd 100644
      virtual void stub57() {};
      virtual void stub58() {};
 diff --git a/TOD1/Entity.cpp b/TOD1/Entity.cpp
-index 7c5750b..9216482 100644
+index 7c5750b..438491b 100644
 --- a/TOD1/Entity.cpp
 +++ b/TOD1/Entity.cpp
-@@ -52,7 +52,12 @@ Entity::Entity()
+@@ -22,7 +22,19 @@ Entity::~Entity()
+ 
+     if (m_ScriptData && m_ScriptData->m_ScriptThread)
+     {
+-        m_Defragmentator->Deallocate(((char*)m_ScriptData - (char*)m_Defragmentator->m_AllocatedSpace) / 12);
++        if (m_Defragmentator)
++        {
++            // Defragmentation-block ownership: run the destructor, then
++            // release the block through its allocation record.
++            m_ScriptData->m_ScriptThread->~ScriptThread();
++            m_Defragmentator->Deallocate(((char*)m_ScriptData - (char*)m_Defragmentator->m_AllocatedSpace) / 12);
++        }
++        else
++        {
++            // Linux port: native-heap ownership (see Scriptbaked::_48A1B0).
++            delete m_ScriptData->m_ScriptThread;
++            delete m_ScriptData;
++        }
+         m_ScriptData = nullptr;
+     }
+ 
+@@ -52,7 +64,12 @@ Entity::Entity()
      memset(&m_ScriptSlots, NULL, sizeof(m_ScriptSlots));
      memset(&m_PropertiesSlots, NULL, sizeof(m_PropertiesSlots));
  
@@ -4127,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..a40d146 100644
+index dd6b912..9963426 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4142,7 +4163,7 @@ index dd6b912..a40d146 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,8 +83,8 @@
+@@ -77,12 +83,104 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4153,7 +4174,103 @@ index dd6b912..a40d146 100644
  #include "HavocPlaceHolder.h"
  #include "GoodiePlaceHolder.h"
  #include "WeaponPlaceHolder.h"
-@@ -563,6 +569,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+ #include "MemoryCards.h"
++#include "EntityType.h"
++#include "ScriptThread.h"
++
++#ifdef PLATFORM_LINUX
++// M6 diagnostic: exercise the Scriptbaked::_48A7E0 -> _48A1B0 thread-creation
++// path with a synthetic script until the compiled game scripts are
++// reconstructed. Enable with TOD_SCRIPT_FIXTURE=1.
++namespace
++{
++    int  g_ScriptFixtureEntryCalls = 0;
++    int  g_ScriptFixtureBodyCalls = 0;
++    int  g_ScriptFixtureTickCalls = 0;
++    bool g_ScriptFixtureRan = false;
++
++    void ScriptFixtureTick(ScriptThread* thread)
++    {
++        ++g_ScriptFixtureTickCalls;
++        thread->PopFromCallstack();
++        thread->AdjustAndPopStack();
++    }
++
++    void ScriptFixtureEntry(ScriptThread* thread)
++    {
++        ++g_ScriptFixtureEntryCalls;
++        thread->PopFromCallstack();
++    }
++
++    void ScriptFixtureBody(ScriptThread* thread, void* args)
++    {
++        (void)args;
++        ++g_ScriptFixtureBodyCalls;
++
++        // Leave two frames so _48A1B0 does not detach the thread at its
++        // "call stack <= 1" reset, and so the two Tick() calls below drain one
++        // frame each.
++        thread->PushToCallStack(&ScriptFixtureTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++        thread->PushToCallStack(&ScriptFixtureTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++    }
++
++    class ScriptFixture : public Scriptbaked
++    {
++    public:
++        ScriptFixture() : Scriptbaked("TOD_M6Fixture", "Node", false, false)
++        {
++            field_60 = &ScriptFixtureEntry;
++            AddMethod(0x7e, &ScriptFixtureEntry, &ScriptFixtureBody);
++            CalculateSize();
++        }
++    };
++
++    void RunScriptThreadFixture()
++    {
++        if (g_ScriptFixtureRan)
++            return;
++        g_ScriptFixtureRan = true;
++
++        ScriptFixture* script = new ScriptFixture();
++        EntityType* const entityType = DataType::GetScriptEntityByName("TOD_M6Fixture(Node)");
++        if (!entityType || entityType->Script != script)
++        {
++            std::fprintf(stderr, "[script-fixture] entity type or script missing\n");
++            return;
++        }
++
++        Node* const node = new Node(NODE_MASK_EMPTY);
++        node->m_ScriptEntity = entityType;
++
++        node->TriggerGlobalScript(0x7e, nullptr);
++
++        ScriptThread* thread = node->m_ScriptData ? node->m_ScriptData->m_ScriptThread : nullptr;
++        std::fprintf(stderr,
++                     "[script-fixture] scriptData=%p thread=%p entry=%d body=%d\n",
++                     static_cast<void*>(node->m_ScriptData), static_cast<void*>(thread),
++                     g_ScriptFixtureEntryCalls, g_ScriptFixtureBodyCalls);
++
++        if (thread)
++        {
++            thread->Tick();
++            thread->Tick();
++            std::fprintf(stderr, "[script-fixture] ticks=%d\n", g_ScriptFixtureTickCalls);
++            // Empty call stack: detaches the node and caches the thread for
++            // ScriptThread::ResetCallStack during scene teardown.
++            thread->RunRestAndReset();
++        }
++
++        node->m_ScriptEntity = nullptr;
++        delete node->m_NodePosition;
++        node->m_NodePosition = nullptr;
++        delete node;
++    }
++}
++#endif
+ 
+ namespace Script
+ {
+@@ -563,6 +661,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4174,7 +4291,7 @@ index dd6b912..a40d146 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +652,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +744,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4189,7 +4306,7 @@ index dd6b912..a40d146 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +693,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +785,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4239,7 +4356,7 @@ index dd6b912..a40d146 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +744,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +836,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4253,7 +4370,7 @@ index dd6b912..a40d146 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,6 +817,23 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,6 +909,23 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4277,7 +4394,19 @@ index dd6b912..a40d146 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -862,7 +957,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -783,6 +970,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+     Scene::SceneInstance->InstantiateAllChildren();
+     Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
+ 
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_SCRIPT_FIXTURE"))
++        RunScriptThreadFixture();
++#endif
++
+     return true;
+ }
+ 
+@@ -862,7 +1054,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4383,7 +4512,7 @@ index dd6b912..a40d146 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1080,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1177,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4399,7 +4528,7 @@ index dd6b912..a40d146 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1105,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1202,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4407,7 +4536,7 @@ index dd6b912..a40d146 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1113,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1210,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4416,7 +4545,7 @@ index dd6b912..a40d146 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1614,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1711,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -6147,7 +6276,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..6bec207 100644
+index 5cb12f7..f75f524 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -6541,7 +6670,7 @@ index 5cb12f7..6bec207 100644
  }
  
  void Node::Instantiate()
-@@ -1904,7 +2011,8 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,9 +2011,11 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -6550,8 +6679,11 @@ index 5cb12f7..6bec207 100644
 +        m_Flags._31 = 1;
  
      m_GlobalIdInSceneList = -1;
++    m_GlobalIdInBlockigList = -1;
  }
-@@ -2000,7 +2108,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+ 
+ Node::~Node()
+@@ -2000,7 +2109,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -6560,7 +6692,7 @@ index 5cb12f7..6bec207 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2123,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2124,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -6568,7 +6700,7 @@ index 5cb12f7..6bec207 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2130,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2131,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -6579,7 +6711,7 @@ index 5cb12f7..6bec207 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2181,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2182,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -6609,7 +6741,7 @@ index 5cb12f7..6bec207 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2221,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2222,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -6639,7 +6771,7 @@ index 5cb12f7..6bec207 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2300,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2301,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -6647,7 +6779,7 @@ index 5cb12f7..6bec207 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2332,6 +2474,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2475,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -6655,7 +6787,7 @@ index 5cb12f7..6bec207 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2488,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2489,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -6664,7 +6796,7 @@ index 5cb12f7..6bec207 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2673,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2674,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -7215,7 +7347,7 @@ index 97ad82f..323c437 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..0d9ce78 100644
+index e2b4fec..b09a6af 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,9 @@
@@ -8156,7 +8288,64 @@ index e2b4fec..0d9ce78 100644
      }
  }
  
-@@ -2020,65 +2808,81 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -1834,6 +2622,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+     //v8 = 0;
+     //v33 = v7;
+     //v32 = m_PropertyBlockId;
++    if (scriptId < 0 || static_cast<size_t>(scriptId) >= m_MethodsList.size())
++        return false;
++
+     if (!m_MethodsList[scriptId].m_PropertyBlockId)
+         return false;
+ 
+@@ -1847,7 +2638,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+         //++v7;
+         propertyRef++;
+         //if (v8 >= propertyBlockId)
+-        if (blockId++ >= propertyBlockId)
++        if (++blockId >= propertyBlockId)
+             return false;
+     }
+ 
+@@ -1869,27 +2660,20 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+ 
+         scriptCacheRef.m_ScriptData->m_ScriptThread->SetScriptNode(a2);
+         defragAllocatorPtr = scriptCacheRef.m_Defragmentator;
++        scriptDataPtr = scriptCacheRef.m_ScriptData;
+     }
+     else
+     {
+-        //  This below is an overloaded 'new' for defragmentator.
+-        /*v13 = MemoryManager::GetDefragmentator(ALLOCATOR_DEFRAGMENTING);
+-        v14 = v13->lpVtbl->Allocate(v13, 68, 48, (int)Empty, 792, 0, 0);
+-        DataPtr = (ScriptThread*)MemoryManager::GetDefragmentator(ALLOCATOR_DEFRAGMENTING)->m_AllocatedSpace[v14].DataPtr;
+-        if (DataPtr)
+-            v16 = ScriptThread::ScriptThread(DataPtr, a2);
+-        else
+-            v16 = 0;
+-
+-        v28 = v16;
+-        v17 = MemoryManager::GetDefragmentator(ALLOCATOR_DEFRAGMENTING);
+-        ScriptThreadSpaceIndex = Defragmentator::FindScriptThreadSpaceIndex(v17, v28);
+-        v19 = MemoryManager::GetDefragmentator(ALLOCATOR_DEFRAGMENTING);
+-        scriptDataPtr = (EntityScriptData*)&v19->m_AllocatedSpace[ScriptThreadSpaceIndex];
+-        defragAllocatorPtr = v19;*/
+-
++        //  The Windows build places the thread inside the defragmenting
++        //  allocator and uses that allocation record as EntityScriptData.
++        //  The port's BestFitAllocator backend is not reconstructed yet, so
++        //  own the thread and its record with the native heap instead. This is
++        //  the same object graph; only the storage owner differs, and
++        //  Entity::~Entity / ScriptThread::ResetCallStack release it.
+         auto newScriptThread = new ScriptThread(a2);
+-        scriptDataPtr = (EntityScriptData*)&defragAllocatorPtr->m_AllocatedSpace[defragAllocatorPtr->FindScriptThreadSpaceIndex(newScriptThread)];
++        scriptDataPtr = new EntityScriptData{};
++        scriptDataPtr->m_ScriptThread = newScriptThread;
++        defragAllocatorPtr = nullptr;
+     }
+ 
+     a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
+@@ -2020,65 +2804,106 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -8164,71 +8353,89 @@ index e2b4fec..0d9ce78 100644
  bool Scriptbaked::_48A7E0(Node* node, int scriptId, void* args)
  {
 -    if (scriptId == -1)
--        return false;
--
--    if (!node->m_ScriptData)
-+    if (!node || scriptId == -1 || !node->m_ScriptData)
++    // REA evidence ev_ce8fe6ac855a1956a19d34f14fb25558f6c3c97e2498dbccbde8e1159a39c690
++    // (FUN_0048a7e0): the binary rejects id -1, treats a missing node script
++    // data or thread as "no thread", and then calls _48A1B0 to create one.
++    if (!node || scriptId == -1)
          return false;
+ 
+-    if (!node->m_ScriptData)
+-        return false;
++    ScriptThread* thread = nullptr;
++    if (node->m_ScriptData)
++        thread = node->m_ScriptData->m_ScriptThread;
  
 -    if (!node->m_ScriptData->m_ScriptThread)
-+    ScriptThread* thread = node->m_ScriptData->m_ScriptThread;
-+    if (!thread || thread->m_ThreadFlags.Suspended || thread->m_CallStack.empty())
-         return false;
- 
--    ScriptThread* scriptThread = node->m_ScriptData->m_ScriptThread;
--    if (scriptThread->m_ThreadFlags.Suspended)
 -        return false;
 -
--    if (scriptId < 0)
-+    size_t first = scriptId < 0 ? static_cast<size_t>(-2 - scriptId) : 0;
-+    if (scriptId >= 0)
+-    ScriptThread* scriptThread = node->m_ScriptData->m_ScriptThread;
+-    if (scriptThread->m_ThreadFlags.Suspended)
++    if (thread && thread->m_ThreadFlags.Suspended)
+         return false;
+ 
++    size_t first = 0;
+     if (scriptId < 0)
      {
 -        scriptId = -2 - scriptId;
--    }
--    else
--    {
++        first = static_cast<size_t>(-2 - scriptId);
+     }
+     else
+     {
 -        if (!m_MethodsList.size())
 -            return false;
 -
 -        size_t i = 0;
 -        while (true)
++        bool found = false;
 +        while (first < m_MethodsList.size())
          {
 -            if (m_MethodsList[i].m_Id == scriptId)
 +            const auto id = static_cast<uint16_t>(m_MethodsList[first].m_Id);
 +            if (id == scriptId)
++            {
++                found = true;
                  break;
 -
 -            if (m_MethodsList[i].m_Id > scriptId)
-+            const short length = m_MethodsList[first].m_PropertyBlockId;
-+            if (id > scriptId || length <= 0)
-                 return false;
+-                return false;
 -
 -            i += m_MethodsList[i].m_PropertyBlockId;
 -            if (i >= m_MethodsList.size())
--                break;
++            }
++            const short length = m_MethodsList[first].m_PropertyBlockId;
++            if (id > scriptId || length <= 0)
+                 break;
 +            first += length;
          }
--
+ 
 -        scriptId = i;
 -
 -        if (i == m_MethodsList.size())
--            return false;
++        if (!found)
+             return false;
      }
  
 -    if (!scriptThread)
 -        return _48A1B0(node, scriptId, (uint8_t*)args);
 +    if (first >= m_MethodsList.size())
 +        return false;
++
++    // FUN_0048a7e0 calls FUN_0048a1b0 when the node has no live thread; that
++    // creates the thread, pushes field_60 and dispatches the method body.
++    if (!thread)
++        return _48A1B0(node, static_cast<int32_t>(first), static_cast<uint8_t*>(args));
  
 -    if (!scriptThread->m_CallStack.size())
-+    const short length = m_MethodsList[first].m_PropertyBlockId;
-+    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
-+        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
++    if (thread->m_CallStack.empty())
          return false;
  
 -    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
 -    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
++    const short length = m_MethodsList[first].m_PropertyBlockId;
++    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
++        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
++        return false;
++
 +    const auto groupBegin = m_MethodsList.begin() + first;
 +    const auto groupEnd = groupBegin + length;
 +    const int previousParameterOffset = ScriptThread::CurrentParameterOffset;
@@ -8278,7 +8485,7 @@ index e2b4fec..0d9ce78 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2266,7 +3070,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3091,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -8287,7 +8494,7 @@ index e2b4fec..0d9ce78 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2477,4 +3281,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3302,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -8324,18 +8531,36 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..a8b7e99 100644
+index 3deffde..0e550dd 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
-@@ -334,17 +334,17 @@ void ScriptThread::ResetCallStack()
+@@ -334,17 +334,34 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
 -            unsigned int chunkind = ((unsigned __int64)(0x2AAAAAAB * ((char*)ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData - (char*)defrag->m_AllocatedSpace)) >> 32) >> 1;
-+            unsigned int chunkind = ((uint64_t)(0x2AAAAAAB * ((char*)ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData - (char*)defrag->m_AllocatedSpace)) >> 32) >> 1;
-             defrag->Deallocate(chunkind + (chunkind >> 31));
+-            defrag->Deallocate(chunkind + (chunkind >> 31));
++            EntityScriptData* const data = ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData;
++            if (data && data->m_ScriptThread)
++            {
++                if (!defrag)
++                {
++                    // Linux port: native-heap ownership (see _48A1B0).
++                    delete data->m_ScriptThread;
++                    delete data;
++                }
++                else
++                {
++                    // Defragmentation-block ownership: run the destructor,
++                    // then release the block through its record.
++                    data->m_ScriptThread->~ScriptThread();
++                    unsigned int chunkind = ((uint64_t)(0x2AAAAAAB * ((char*)data - (char*)defrag->m_AllocatedSpace)) >> 32) >> 1;
++                    defrag->Deallocate(chunkind + (chunkind >> 31));
++                }
++            }
  
              ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData = nullptr;
++            ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator = nullptr;
          } while (LatestScriptDataCacheIndex);
      }
  
@@ -8348,7 +8573,7 @@ index 3deffde..a8b7e99 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -493,21 +493,29 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +510,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -8359,7 +8584,7 @@ index 3deffde..a8b7e99 100644
 +    // Keep the allocation record available after detaching the node.
 +    EntityScriptData* const scriptData = m_ScriptNode->m_ScriptData;
 +    Defragmentator* const defragmentator = m_ScriptNode->m_Defragmentator;
-+    if (!scriptData || !defragmentator || scriptData->m_ScriptThread != this)
++    if (!scriptData || scriptData->m_ScriptThread != this)
          return;
  
      m_ScriptNode->SetScriptData(nullptr, nullptr);
@@ -8367,9 +8592,17 @@ index 3deffde..a8b7e99 100644
      if (LatestScriptDataCacheIndex == 6)
      {
 -        m_ScriptNode->m_Defragmentator->Deallocate(((char*)m_ScriptNode->m_ScriptData - (char*)m_ScriptNode->m_Defragmentator->m_AllocatedSpace) / 12);
-+        defragmentator->Deallocate((reinterpret_cast<char*>(scriptData) -
-+            reinterpret_cast<char*>(defragmentator->m_AllocatedSpace)) /
-+            sizeof(DefragmentatorBase::Defragmentator_Space));
++        if (!defragmentator)
++        {
++            delete scriptData->m_ScriptThread;
++            delete scriptData;
++        }
++        else
++        {
++            defragmentator->Deallocate((reinterpret_cast<char*>(scriptData) -
++                reinterpret_cast<char*>(defragmentator->m_AllocatedSpace)) /
++                sizeof(DefragmentatorBase::Defragmentator_Space));
++        }
      }
      else
      {
@@ -8384,7 +8617,7 @@ index 3deffde..a8b7e99 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -575,4 +583,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +608,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
