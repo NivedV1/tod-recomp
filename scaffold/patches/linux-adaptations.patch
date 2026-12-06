@@ -604,7 +604,7 @@ index e819da4..015c3ac 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..03f924e 100644
+index 047aed2..4b36523 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -613,7 +613,7 @@ index 047aed2..03f924e 100644
  #include "Globals.h"
  #include "File.h"
  #include "LogDump.h"
-@@ -8,6 +9,99 @@
+@@ -8,6 +9,103 @@
  #include "GfxInternal.h"
  #include "Scene.h"
  #include "Model.h"
@@ -668,7 +668,7 @@ index 047aed2..03f924e 100644
 +    {
 +        const auto plausible = [end](const char* p) -> bool
 +        {
-+            if (end - p < 8)
++            if (p > end || end - p < 8)
 +                return false;
 +            uint32_t kind = 0;
 +            int32_t nameRel = 0;
@@ -697,6 +697,10 @@ index 047aed2..03f924e 100644
 +            return hasExtension;
 +        };
 +
++        // A computed extent can land past the snapshot end for trailing
++        // records; scanning from there would underflow the pointer distance.
++        if (start > end)
++            start = end;
 +        if (plausible(start))
 +            return start;
 +        // Localized text records can be tens of KiB long, so the next header
@@ -713,7 +717,7 @@ index 047aed2..03f924e 100644
  
  AssetManager* g_AssetManager;
  bool AssetManager::ChecksumChecked;
-@@ -343,13 +437,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
+@@ -343,13 +441,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
  void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
  {
      uint32_t uVar1;
@@ -731,7 +735,7 @@ index 047aed2..03f924e 100644
      uint32_t local_8;
      uint32_t local_4;
  
-@@ -360,7 +454,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -360,7 +458,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
      round = 2;
      do
      {
@@ -740,7 +744,7 @@ index 047aed2..03f924e 100644
          if ((uVar6 & 1) == 0)
          {
              uVar3 = uVar6 >> 1 & _f38;
-@@ -392,7 +486,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -392,7 +490,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -749,7 +753,7 @@ index 047aed2..03f924e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -421,7 +515,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -421,7 +519,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -758,7 +762,7 @@ index 047aed2..03f924e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -452,7 +546,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -452,7 +550,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -767,7 +771,7 @@ index 047aed2..03f924e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar6 = uVar3 >> 1 & _f38;
-@@ -484,7 +578,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -484,7 +582,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
              }
          }
  
@@ -776,7 +780,7 @@ index 047aed2..03f924e 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -621,6 +715,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -621,6 +719,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
  
      file->SetPosAligned(0);
      file->Read(resourcesInfoBuffer, resourcesInfoSize);
@@ -791,17 +795,22 @@ index 047aed2..03f924e 100644
  
      std::vector<Asset*> ResList;
  
-@@ -655,9 +757,32 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -655,9 +761,37 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
              *it = currasset;
  
              CompiledAssetInfo readyasset(CompiledAssetInfo::tAssetType::ZERO, nullptr, nullptr, 0, 2, -1);
 -            currasset->ApplyAssetData(&readyasset);
 +#ifdef PLATFORM_LINUX
-+            const size_t currentOffset = static_cast<size_t>(resourcesInfoBuffer - realBufferBegin);
++            // Clamp the cursor: a previous record can advance past the info
++            // buffer, and unsigned subtraction would turn that into a huge
++            // remaining size and read past the snapshot.
++            const size_t currentOffset = std::min<size_t>(
++                static_cast<size_t>(resourcesInfoBuffer - realBufferBegin), infoSnapshot.size());
 +            const size_t remaining = infoSnapshot.size() - currentOffset;
 +            const char* record = infoBufferBegin + currentOffset;
-+            uint32_t kind;
-+            std::memcpy(&kind, record, sizeof(kind));
++            uint32_t kind = 0;
++            if (remaining >= sizeof(kind))
++                std::memcpy(&kind, record, sizeof(kind));
 +            if (kind == 7)
 +                readyasset.InstanceDataSize = static_cast<SoundAsset*>(currasset)->BindCompiledSamples(record, remaining);
 +            else
@@ -826,7 +835,7 @@ index 047aed2..03f924e 100644
  
              currasset->m_ResourceTimestamp = fileTimestamp;
              currasset->m_Flags.ReferenceCount = -1;
-@@ -693,7 +818,12 @@ Entity* AssetManager::FindFirstEntity()
+@@ -693,7 +827,12 @@ Entity* AssetManager::FindFirstEntity()
  
  Entity* AssetManager::FindNextEntity(Entity* node)
  {
@@ -840,7 +849,7 @@ index 047aed2..03f924e 100644
      if (nodeid)
          return (m_NodesList[(nodeid >> 20) & 7][nodeid & 0xFF8FFFFF]);
      else
-@@ -759,12 +889,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+@@ -759,12 +898,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
      if (i >= m_ResourcesInstancesList.size())
          return m_ResourcesInstancesList[0];
  
@@ -857,7 +866,7 @@ index 047aed2..03f924e 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -866,28 +995,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+@@ -866,28 +1004,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
          const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
  
          std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
@@ -893,7 +902,7 @@ index 047aed2..03f924e 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,13 +1038,17 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +1047,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -916,7 +925,7 @@ index 047aed2..03f924e 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -1050,34 +1174,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1050,34 +1183,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -974,7 +983,7 @@ index 047aed2..03f924e 100644
      return NULL;
  }
  
-@@ -1198,9 +1324,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1333,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -990,7 +999,7 @@ index 047aed2..03f924e 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1522,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1531,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -1022,7 +1031,7 @@ index 047aed2..03f924e 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1587,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1596,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -1700,7 +1709,7 @@ index 774b8be..e911faa 100644
  public:
      virtual ~FileBuffer(); // @417E20
 diff --git a/TOD1/Folder.cpp b/TOD1/Folder.cpp
-index 2a026e3..425bc59 100644
+index 2a026e3..b391ed2 100644
 --- a/TOD1/Folder.cpp
 +++ b/TOD1/Folder.cpp
 @@ -35,7 +35,13 @@ void Folder_::DestroyAllChildren()
@@ -1717,7 +1726,17 @@ index 2a026e3..425bc59 100644
  
      if (assinfo->m_ResourceDataBufferPtr)
          LogDump::LogA("Read asset block file: %s\n", assfname);
-@@ -153,14 +159,8 @@ void Folder_::UnloadBlocks()
+@@ -138,6 +144,9 @@ Folder_::Folder_() : Node(NODE_MASK_EMPTY)
+     MESSAGE_CLASS_CREATED(Folder_);
+ 
+     m_BlockId = 0;
++    _29 = 0;
++    m_TaggedForUnload = 0;
++    _31 = 0;
+     m_AssetBlockInfo = nullptr;
+ }
+ 
+@@ -153,14 +162,8 @@ void Folder_::UnloadBlocks()
          if (m_BlockId < 0)
              g_AssetManager->m_BlocksUnloaded = 1;
  
@@ -1734,7 +1753,28 @@ index 2a026e3..425bc59 100644
  
          m_Fragment->LoadResourceFile(nullptr);
          DestroyAllChildren();
-@@ -254,11 +254,38 @@ void Folder_::LoadAssetBlock()
+@@ -216,10 +219,19 @@ void Folder_::SetBlockId(unsigned int blockid)
+     if (blockid)
+         m_Flags.HasFragment = false;
+ 
+-    if (_29 || m_TaggedForUnload || _31)
++    // Native @0x87E6A0 allocates a fresh 0x18-byte AssetInfo when the new
++    // block id is nonzero (the check masks the bitfield with 0x1fffffff,
++    // which is the id plus the _29 flag) and frees the old one when it
++    // becomes zero. The decompiled flag-only condition left the pointer null
++    // for authored folders, so LoadAssetBlock passed &null->field to the
++    // loader and crashed writing *resdatasize.
++    if (m_BlockId != 0)
+         m_AssetBlockInfo = new AssetInfo;
+     else
++    {
+         delete m_AssetBlockInfo;
++        m_AssetBlockInfo = nullptr;
++    }
+ }
+ 
+ void Folder_::UnloadAssets()
+@@ -254,11 +266,38 @@ void Folder_::LoadAssetBlock()
      FileBuffer::ExtractFileName(folderFragmentName, m_Fragment->m_Name);
      strcat(fragmentPlatformPath, folderFragmentName.m_Str);
  
@@ -1773,7 +1813,7 @@ index 2a026e3..425bc59 100644
  
      FileBuffer::FindFileEverywhere(assetSharedPath.m_Str, 0);
  
-@@ -284,24 +311,32 @@ void Folder_::LoadFragment()
+@@ -284,24 +323,32 @@ void Folder_::LoadFragment()
  
      m_Flags.HasFragment = true;
  

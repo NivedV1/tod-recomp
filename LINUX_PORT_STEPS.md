@@ -167,8 +167,9 @@ full engine.
       resolves a material (a Linux-only fixture override or the authored
       texture asset) and submits it with its mesh; a checkerboard fixture
       reproduces section 38's lit extent with checkerboard greys instead of
-      flat white (section 46 of `PORT_NOTES.md`). `Model::Render` and the
-      fixed-function light rig remain unported, so authored model materials
+      flat white (section 46 of `PORT_NOTES.md`). `Model::Render` submits
+      parsed geometry but does not resolve authored materials, and the
+      fixed-function light rig is unported, so model materials and lighting
       are still open.
 - [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
       flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
@@ -340,7 +341,10 @@ source-derived from `restools/AssetBlockReader` and validated against the actual
 upload corrected (section 38 of `PORT_NOTES.md`), the `Locomotive_map10_
 dynamic_ground` box rasterizes in a captured frame and now resolves its
 material in `Render` (fixture override or authored texture asset, section 46
-of `PORT_NOTES.md`). `Model` nodes still submit nothing and lighting is flat
-white. Next, apply fragment-authored `pos`/`orient`
-so the editor camera is placed by scene data, then port `Model::Render` and the
-light rig. The script tick and cutscene completion transition remain pending.
+of `PORT_NOTES.md`). `Model` nodes submit parsed geometry without authored
+materials and lighting is flat white. Next, apply fragment-authored
+`pos`/`orient` so the editor camera is placed by scene data, then resolve
+model materials and port the light rig. The script tick and cutscene
+completion transition remain pending. Section 47 records a separate
+in-progress regression: the loaded block path now reaches init but draws a
+black frame.

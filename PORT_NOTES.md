@@ -1288,3 +1288,36 @@ makes the pointer type available without pulling in `Camera.h`.
   `@0x8CE930` fade/texture dispatch). No new REA evidence was produced for the
   Linux-only override. Compiled model materials, secondary texture stages and
   the light rig remain open.
+
+## 47. Folder block-info allocation and loader snapshot bounds
+
+- GDB on `tod_native --engine` with `TOD_LOAD_BLOCKS=1` reproduced SIGSEGV in
+  `AssetManager::LoadResourceBlock` at `mov %edx,(%eax)` with `eax = 8`. The
+  caller `Folder_::ReadAssetBlockFile` computed
+  `&assinfo->m_ResourceDataBufferSize` from a null `m_AssetBlockInfo`; that
+  field sits at offset 8 of `AssetInfo::ActualAssetInfo`, so the null object
+  produced address 8.
+- REA pseudocode for native `Folder_::SetBlockId` (`@0x87E6A0`, evidence
+  `ev_98c3358742142c25e4fddfbafbc31a4a50d8d6e5951bfeaf30cab2453fc0d67e`,
+  parent `ev_b5f197fd682d9dd123fde18bb87bb51c8697f2d06d645fcf5bcdafbc40988944`)
+  allocates a 0x18-byte `AssetInfo` when `(newId & 0x1fffffff) != 0` and frees
+  the previous object when the id becomes zero. The decompiled condition used
+  `_29 || m_TaggedForUnload || _31`; those bits were never initialised and were
+  false for authored folders, so `m_AssetBlockInfo` stayed null. The port now
+  allocates on a nonzero block id, clears the pointer after `delete`, and
+  initialises the flag bits in the constructor. Native `Folder_::LoadAssetBlock`
+  (`@0x87E8D0`, `ev_b148a7170cf0b52e7c3b82faa40add5611f29b9ae13aea4adc636e67eafce6bf`)
+  dereferences the pointer without a lazy allocation, confirming `SetBlockId`
+  is the right fix site. Binary overview: `ev_c7f072100649b7d2505da1c8c037b6a3a5e9fad871adcabedc4615a27c97db0a`.
+- The in-progress snapshot path in `LoadResourceBlock` is now bounded: the
+  cursor is clamped to the snapshot before unsigned subtraction, the type tag
+  is read only when four bytes remain, and `AlignToNextAssetRecord` rejects
+  pointers past the end before computing scan distances. These are Linux-only
+  guards; no game bytes were changed.
+- Verified after the fix: the same command reaches `Game init complete!`,
+  loads blocks 1 and 2, and writes an 800×600 capture without crashing.
+  **New blocker:** the captured frame is entirely black, unlike section 46's
+  30,276 lit pixels. `TOD_CAM_DEBUG` shows the camera at `(0,0,-8)` with the
+  expected world matrix; no `MockupBox` render log is reached. The cause is
+  likely in the other in-progress fragment/property changes, not the loader
+  snapshot; it remains open.

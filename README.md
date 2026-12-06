@@ -16,7 +16,7 @@ Markers show milestone credit on a 20-cell scale. 🟩 done · 🟦 in progress 
 | Build scaffold + CI | CMake, Ninja, shims, patch set, workflow active | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 | Platform-neutral sources compiled | 117 / 118 candidates | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 | Native platform layer | SDL2 window/events, POSIX file I/O and linked engine initializer; startup completes, the intro scene loads and plays its cutscene | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛ |
-| OpenGL renderer | OpenGL renders the intro and Runaway Train mockup geometry through FrameBuffer. Model mesh rendering remains open. | 🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| OpenGL renderer | OpenGL renders the intro and Runaway Train mockup geometry through FrameBuffer. Model meshes draw without authored materials; lighting remains open. | 🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Audio / input | Game-facing streams, file-backed effects and embedded PCM play through SDL with independent voices, pitch and positional stereo. Occlusion and Doppler remain open. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the archived intro with its authored music slot. Standalone --intro also plays its soundtrack. | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | 711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |

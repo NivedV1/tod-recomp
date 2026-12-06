@@ -82,7 +82,7 @@ def main():
         renderer_done += 1
         renderer_detail = (
             "OpenGL renders the intro and Runaway Train mockup geometry through FrameBuffer. "
-            "Model mesh rendering remains open."
+            "Model meshes draw without authored materials; lighting remains open."
         )
     audio_input_done = ((ROOT / "scaffold/audio/Audio_Linux.cpp").exists() and
                         (ROOT / "scaffold/input/InputKeyboard_Linux.cpp").exists())
