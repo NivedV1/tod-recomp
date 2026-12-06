@@ -604,7 +604,7 @@ index e819da4..015c3ac 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..47ebf6c 100644
+index 047aed2..c83635d 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -938,7 +938,18 @@ index 047aed2..47ebf6c 100644
      auto& entList = m_NodesList[foundBlockId];
  
      if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
-@@ -1050,34 +1189,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1044,40 +1183,47 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+                 if (occupiedAssetIndex >= m_ResourcesInstancesList.size())
+                     break;
+             }
++
++            // Native @0x8759cb checks the index before the next array access
++            // and restarts the outer scan instead of reading past the end.
++            if (occupiedAssetIndex >= m_ResourcesInstancesList.size())
++                break;
+         } while (occupiedAssetIndex);
+     } while (danglingAssetFound);
+ }
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -996,7 +1007,7 @@ index 047aed2..47ebf6c 100644
      return NULL;
  }
  
-@@ -1198,9 +1339,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1344,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -1012,7 +1023,7 @@ index 047aed2..47ebf6c 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1537,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1542,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -1044,7 +1055,7 @@ index 047aed2..47ebf6c 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1602,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1607,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -1092,10 +1103,33 @@ index 93797bb..69791ac 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/BaseAsset.cpp b/TOD1/BaseAsset.cpp
-index eac0df0..d91cb05 100644
+index eac0df0..6ee4542 100644
 --- a/TOD1/BaseAsset.cpp
 +++ b/TOD1/BaseAsset.cpp
-@@ -17,7 +17,8 @@ AssetLoader::~AssetLoader()
+@@ -2,6 +2,22 @@
+ #include "AssetManager.h"
+ #include "ScriptDatabase.h"
+ 
++#ifdef PLATFORM_LINUX
++#include <set>
++
++namespace
++{
++    // Assets placement-constructed inside a loaded resource block. Their
++    // derived C++ members are raw serialized bytes, so Asset::Destroy must not
++    // run a derived destructor on them.
++    std::set<Asset*>& InPlaceAssetRecords()
++    {
++        static std::set<Asset*> records;
++        return records;
++    }
++}
++#endif
++
+ std::vector<String> Asset::OpenResourcesList;
+ unsigned int Asset::TotalResourcesCreated;
+ unsigned int Asset::TextureAssetAllocatorId;
+@@ -17,7 +33,8 @@ AssetLoader::~AssetLoader()
      if (m_AssetPtr)
          g_AssetManager->DecreaseResourceReferenceCount(m_AssetPtr);
  
@@ -1105,7 +1139,7 @@ index eac0df0..d91cb05 100644
  }
  
  AssetLoader& AssetLoader::operator=(const AssetLoader& rhs)
-@@ -61,7 +62,9 @@ Asset::~Asset()
+@@ -61,11 +78,24 @@ Asset::~Asset()
  {
      MESSAGE_CLASS_DESTROYED(Asset);
  
@@ -1116,9 +1150,60 @@ index eac0df0..d91cb05 100644
          g_AssetManager->m_ResourcesInstancesList[m_GlobalResourceId] = nullptr;
  
      --TotalResourcesCreated;
-@@ -197,7 +200,12 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
++#ifdef PLATFORM_LINUX
++    if (m_ResourcePath)
++    {
++        const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(this);
++        const uintptr_t pathAddr = reinterpret_cast<uintptr_t>(m_ResourcePath);
++        if (pathAddr < baseAddr || pathAddr - baseAddr >= 0x100000)
++            delete[] m_ResourcePath;
++        m_ResourcePath = nullptr;
++    }
++#else
+     delete[] m_ResourcePath;
++#endif
+ }
+ 
+ bool Asset::stub3(unsigned char a1, int, int)
+@@ -148,6 +178,9 @@ Asset::Asset(bool dontmakeglobal)
+ 
+ const char* Asset::GetName() const
+ {
++    if (!m_ResourcePath)
++        return nullptr;
++
+     //  NOTE: a special list to keep last open resources is an editor leftover.
+     static unsigned int LastOpenResourceIndex;
+     unsigned int resind = LastOpenResourceIndex;
+@@ -164,6 +197,18 @@ void Asset::GetInfoFilePath(String& outstr, const char* inpath, bool a3, bool a4
+ 
+ void Asset::Destroy(Asset* res)
+ {
++#ifdef PLATFORM_LINUX
++    // Block records are placement-constructed straight from serialized bytes:
++    // their C++ members were never constructed, so running a derived
++    // destructor (std::vector/std::string member destruction in the
++    // decompiled class headers) would free garbage. The block buffer owns all
++    // of their storage, so run only the base destructor for these objects.
++    if (InPlaceAssetRecords().erase(res) > 0)
++    {
++        res->Asset::~Asset();
++        return;
++    }
++#endif
+     res->~Asset();
+ 
+     if (res->m_Flags.NotUsed)
+@@ -195,9 +240,19 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
+ {
+     //  NOTE: first instantiate call will fill basic asset structure fields: vmt pointer, name pointer and global id.
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
++    {
++#ifdef PLATFORM_LINUX
++        InPlaceAssetRecords().insert(assetPtr);
++#endif
          *(uint32_t*)assetPtr = (uint32_t)AssetInstance::Assets[*(uint32_t*)assetPtr]->m_ResourceTypeMethods;
++    }
  
 -    assetBuffer->ParseAssetData((const uint8_t**)((uint32_t*)assetPtr + 4), 0, 0, -1);
 +    // The compiled asset's resource-name relative offset is the second DWORD
@@ -1130,7 +1215,7 @@ index eac0df0..d91cb05 100644
  
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
          assetPtr->m_GlobalResourceId = g_AssetManager->AddAssetReference(assetPtr);
-@@ -316,7 +324,11 @@ void Asset::SetResourcePath(const char* const respath)
+@@ -316,7 +371,11 @@ void Asset::SetResourcePath(const char* const respath)
  
      size_t respathlen = strlen(respath);
      m_ResourcePath = new char[respathlen + 1];
@@ -1143,7 +1228,7 @@ index eac0df0..d91cb05 100644
  }
  
  void Asset::_851430(CompiledAssetInfo* assetInfoPtr, CompiledAssetInfo** assetInfoDataPtr)
-@@ -341,8 +353,28 @@ void AssetLoader::LoadAssetByName(const char* const name)
+@@ -341,8 +400,28 @@ void AssetLoader::LoadAssetByName(const char* const name)
      String respath;
      g_AssetManager->GetResourcePath(respath, name);
      m_AssetPtr = g_AssetManager->FindLoadedAsset(respath.m_Str);
@@ -1808,10 +1893,35 @@ index 774b8be..e911faa 100644
  public:
      virtual ~FileBuffer(); // @417E20
 diff --git a/TOD1/Folder.cpp b/TOD1/Folder.cpp
-index 2a026e3..b391ed2 100644
+index 2a026e3..cd78bd2 100644
 --- a/TOD1/Folder.cpp
 +++ b/TOD1/Folder.cpp
-@@ -35,7 +35,13 @@ void Folder_::DestroyAllChildren()
+@@ -18,6 +18,16 @@ int Folder_::_A11B84[9] =
+ 
+ void Folder_::DestroyAllChildren()
+ {
++#ifdef PLATFORM_LINUX
++    while (m_FirstChild)
++    {
++        Node* child = m_FirstChild;
++        Node* next = child->m_NextSibling;
++        child->Destroy();
++        if (m_FirstChild == child)
++            m_FirstChild = next;
++    }
++#else
+     if (m_FirstChild)
+     {
+         Node* firstchild = m_FirstChild;
+@@ -28,6 +38,7 @@ void Folder_::DestroyAllChildren()
+             firstchild = nextsibling;
+         } while (nextsibling);
+     }
++#endif
+ 
+     m_FirstChild = nullptr;
+ }
+@@ -35,7 +46,13 @@ void Folder_::DestroyAllChildren()
  void Folder_::ReadAssetBlockFile(AssetInfo::ActualAssetInfo* assinfo, const char* const assfname) const
  {
      FileBuffer assfile(assfname, 161, true);
@@ -1825,7 +1935,7 @@ index 2a026e3..b391ed2 100644
  
      if (assinfo->m_ResourceDataBufferPtr)
          LogDump::LogA("Read asset block file: %s\n", assfname);
-@@ -138,6 +144,9 @@ Folder_::Folder_() : Node(NODE_MASK_EMPTY)
+@@ -138,6 +155,9 @@ Folder_::Folder_() : Node(NODE_MASK_EMPTY)
      MESSAGE_CLASS_CREATED(Folder_);
  
      m_BlockId = 0;
@@ -1835,7 +1945,7 @@ index 2a026e3..b391ed2 100644
      m_AssetBlockInfo = nullptr;
  }
  
-@@ -153,14 +162,8 @@ void Folder_::UnloadBlocks()
+@@ -153,14 +173,8 @@ void Folder_::UnloadBlocks()
          if (m_BlockId < 0)
              g_AssetManager->m_BlocksUnloaded = 1;
  
@@ -1852,7 +1962,7 @@ index 2a026e3..b391ed2 100644
  
          m_Fragment->LoadResourceFile(nullptr);
          DestroyAllChildren();
-@@ -216,10 +219,19 @@ void Folder_::SetBlockId(unsigned int blockid)
+@@ -216,10 +230,19 @@ void Folder_::SetBlockId(unsigned int blockid)
      if (blockid)
          m_Flags.HasFragment = false;
  
@@ -1873,7 +1983,7 @@ index 2a026e3..b391ed2 100644
  }
  
  void Folder_::UnloadAssets()
-@@ -254,11 +266,38 @@ void Folder_::LoadAssetBlock()
+@@ -254,11 +277,38 @@ void Folder_::LoadAssetBlock()
      FileBuffer::ExtractFileName(folderFragmentName, m_Fragment->m_Name);
      strcat(fragmentPlatformPath, folderFragmentName.m_Str);
  
@@ -1912,7 +2022,7 @@ index 2a026e3..b391ed2 100644
  
      FileBuffer::FindFileEverywhere(assetSharedPath.m_Str, 0);
  
-@@ -284,24 +323,32 @@ void Folder_::LoadFragment()
+@@ -284,24 +334,32 @@ void Folder_::LoadFragment()
  
      m_Flags.HasFragment = true;
  
@@ -2799,10 +2909,10 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..79f8bd2 100644
+index a936785..05b8a46 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,912 @@
+@@ -1,3 +1,914 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -3289,12 +3399,12 @@ index a936785..79f8bd2 100644
 +
 +void GfxInternal_OGL::Present()
 +{
-+    SwapBuffers();
-+
 +#ifdef PLATFORM_LINUX
 +    // Headless verification helper: TOD_SCREENSHOT=<path.ppm> writes one frame
 +    // at TOD_SCREENSHOT_FRAME (default 60); TOD_SCREENSHOT_2 does the same at
 +    // TOD_SCREENSHOT_FRAME_2 (default 300), so a single run can prove motion.
++    // Capture before SwapBuffers: the back buffer holds the frame we just
++    // rendered, whereas after the swap its contents are undefined.
 +    auto writeFrame = [](const char* path)
 +    {
 +        GLint viewport[4] = {};
@@ -3344,6 +3454,8 @@ index a936785..79f8bd2 100644
 +            writeFrame(path);
 +    }
 +#endif
++
++    SwapBuffers();
 +}
 +
 +void GfxInternal_OGL::Clear(unsigned char flags, const ColorRGB& color)
@@ -4015,7 +4127,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..a0aa15d 100644
+index dd6b912..a40d146 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4165,7 +4277,7 @@ index dd6b912..a0aa15d 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -862,7 +957,104 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +957,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4175,10 +4287,11 @@ index dd6b912..a0aa15d 100644
 +    // into Overdose.scene (unless TOD_SCENE or TOD_NO_TRANSITION is set).
 +    if (MoviePlayer::Instance && g_KapowEngine && g_KapowEngine->m_ShouldStartGame)
 +    {
-+        const bool skipPressed = g_InputKeyboard &&
-+            ((g_InputKeyboard->m_ButtonStates[0x01] & 0x80) != 0 ||  // DIK_ESCAPE
-+             (g_InputKeyboard->m_ButtonStates[0x1C] & 0x80) != 0 ||  // DIK_RETURN
-+             (g_InputKeyboard->m_ButtonStates[0x39] & 0x80) != 0);   // DIK_SPACE
++        const bool skipPressed = (std::getenv("TOD_SKIP_INTRO") != nullptr) ||
++            (g_InputKeyboard &&
++             ((g_InputKeyboard->m_ButtonStates[0x01] & 0x80) != 0 ||  // DIK_ESCAPE
++              (g_InputKeyboard->m_ButtonStates[0x1C] & 0x80) != 0 ||  // DIK_RETURN
++              (g_InputKeyboard->m_ButtonStates[0x39] & 0x80) != 0));  // DIK_SPACE
 +        const bool movieFinished = MoviePlayer::Instance->IsPlaybackFinished();
 +
 +        if (skipPressed || movieFinished)
@@ -4270,7 +4383,7 @@ index dd6b912..a0aa15d 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1079,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1080,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4286,6 +4399,14 @@ index dd6b912..a0aa15d 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
+@@ -913,7 +1105,6 @@ bool KapowEngineClass::UpdateGame()
+ 
+     if (g_KapowEngine->m_SceneName.Empty())
+     {
+-        Scene::SceneInstance->Reset();
+         Scene::SceneInstance->Destroy();
+         g_Progress->Enable();
+         g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
 @@ -922,7 +1113,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
@@ -6026,7 +6147,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..ee4547b 100644
+index 5cb12f7..6bec207 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -6091,7 +6212,68 @@ index 5cb12f7..ee4547b 100644
  }
  
  void NodeMatrix::GetMatrix(DirectX::XMMATRIX& outMat) const
-@@ -327,9 +371,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -71,31 +115,57 @@ void NodeMatrix::SetTransformationFromMatrix(const DirectX::XMMATRIX& mat)
+ 
+ void Node::Destroy()
+ {
++#ifdef PLATFORM_LINUX
++    while (m_FirstChild)
++    {
++        Node* child = m_FirstChild;
++        Node* next = child->m_NextSibling;
++        child->Destroy();
++        if (m_FirstChild == child)
++            m_FirstChild = next;
++    }
++#else
+     if (m_FirstChild)
+         for (auto child = m_FirstChild->m_NextSibling; child; child = child->m_NextSibling)
+             child->Destroy();
++#endif
+     m_FirstChild = nullptr;
+ 
+     SetParent(nullptr);
+ 
+     delete m_Fragment;
++    m_Fragment = nullptr;
+ 
+     if (m_Position && m_Position->m_Owner == this)
+         delete m_Position;
++    m_Position = nullptr;
+ 
+-    delete m_QuadTree;
++    // A node owns the AuxQuadTree allocated in its constructor, but SetPos()
++    // may store a borrowed pointer to an ancestor's tree. Only free the tree
++    // whose owner is this node; for a borrowed tree just drop the reference so
++    // the owning node remains responsible for releasing it.
++    if (m_QuadTree)
++    {
++        if (m_QuadTree->m_Owner == this)
++            delete m_QuadTree;
++        m_QuadTree = nullptr;
++    }
+     delete m_Collision;
++    m_Collision = nullptr;
+     delete[] m_Name;
++    m_Name = nullptr;
+ 
+     if (m_GlobalIdInBlockigList >= 0)
+     {
+-        NodesWithUpdateOrBlockingScripts[m_GlobalIdInBlockigList].m_Flags.m_Id = NULL;
++        if (static_cast<size_t>(m_GlobalIdInBlockigList) < NodesWithUpdateOrBlockingScripts.size())
++            NodesWithUpdateOrBlockingScripts[m_GlobalIdInBlockigList].m_Flags.m_Id = NULL;
+         m_GlobalIdInBlockigList = -1;
+     }
+ 
+     if (m_GlobalIdInSceneList >= 0)
+     {
+-        NodesList[m_GlobalIdInSceneList].QDTree = nullptr;
++        if (static_cast<size_t>(m_GlobalIdInSceneList) < NodesList.size())
++            NodesList[m_GlobalIdInSceneList].QDTree = nullptr;
+         m_GlobalIdInSceneList = -1;
+     }
+ 
+@@ -327,9 +397,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -6104,7 +6286,7 @@ index 5cb12f7..ee4547b 100644
          (inPos.a)
      };
  }
-@@ -340,16 +384,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +410,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -6128,7 +6310,7 @@ index 5cb12f7..ee4547b 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -470,9 +514,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +540,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -6141,7 +6323,7 @@ index 5cb12f7..ee4547b 100644
              inPos.a
          };
      }
-@@ -693,10 +737,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +763,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -6159,7 +6341,7 @@ index 5cb12f7..ee4547b 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +815,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +841,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -6168,7 +6350,7 @@ index 5cb12f7..ee4547b 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -1088,6 +1139,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1165,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -6176,7 +6358,7 @@ index 5cb12f7..ee4547b 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1421,56 +1473,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1499,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -6274,7 +6456,7 @@ index 5cb12f7..ee4547b 100644
 +        if (offset < 0 || offset >= (int)script->GlobalPropertiesList.size())
 +            return;
 +        scriptpropertyinfo = &script->GlobalPropertiesList[offset];
-     }
++    }
 +
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
@@ -6286,7 +6468,7 @@ index 5cb12f7..ee4547b 100644
 +                          scriptpropertyinfo ? (void*)(scriptpropertyinfo->Setter) : nullptr,
 +                          scriptpropertyinfo && scriptpropertyinfo->ReturnType ? scriptpropertyinfo->ReturnType->TypeName.m_Str : "?",
 +                          script ? (int)(scriptpropertyinfo ? 0 : 0) : -1);
-+    }
+     }
 +#endif
 +    if (scriptpropertyinfo && scriptpropertyinfo->Setter)
 +        scriptpropertyinfo->ReturnType->CallSetterFunction(
@@ -6299,7 +6481,7 @@ index 5cb12f7..ee4547b 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1571,13 +1648,13 @@ void Node::SetOrientation(const Orientation& orient)
+@@ -1571,13 +1674,13 @@ void Node::SetOrientation(const Orientation& orient)
      Orientation currentOrientation = BuiltinType::Orient;
  
      if (m_Position)
@@ -6318,7 +6500,7 @@ index 5cb12f7..ee4547b 100644
  
      if (m_Position)
          currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1763,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1789,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -6331,7 +6513,7 @@ index 5cb12f7..ee4547b 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1783,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +1809,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -6344,7 +6526,7 @@ index 5cb12f7..ee4547b 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1792,8 +1869,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +1895,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -6359,7 +6541,7 @@ index 5cb12f7..ee4547b 100644
  }
  
  void Node::Instantiate()
-@@ -1904,7 +1985,8 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,7 +2011,8 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -6369,7 +6551,7 @@ index 5cb12f7..ee4547b 100644
  
      m_GlobalIdInSceneList = -1;
  }
-@@ -2000,7 +2082,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2108,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -6378,7 +6560,7 @@ index 5cb12f7..ee4547b 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2097,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2123,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -6386,7 +6568,7 @@ index 5cb12f7..ee4547b 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2104,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2130,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -6397,7 +6579,7 @@ index 5cb12f7..ee4547b 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2155,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2181,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -6427,7 +6609,7 @@ index 5cb12f7..ee4547b 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2195,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2221,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -6457,7 +6639,7 @@ index 5cb12f7..ee4547b 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2274,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2300,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -6465,7 +6647,7 @@ index 5cb12f7..ee4547b 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2332,6 +2448,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2474,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -6473,7 +6655,7 @@ index 5cb12f7..ee4547b 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2462,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2488,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -6482,7 +6664,7 @@ index 5cb12f7..ee4547b 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2647,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2673,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -6722,7 +6904,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..bb8e309 100644
+index 97ad82f..323c437 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -6732,6 +6914,15 @@ index 97ad82f..bb8e309 100644
  #include "SceneSaveLoad.h"
  #include "LogDump.h"
  #include "Timer.h"
+@@ -225,7 +227,7 @@ void Scene::Destroy()
+             allocator->RemoveLast();
+     }
+ 
+-    ((Folder_*)this)->Destroy();
++    Folder_::Destroy();
+ 
+     g_AssetManager->m_BlocksUnloaded = false;
+ 
 @@ -244,6 +246,47 @@ void Scene::Destroy()
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::Update()
@@ -8252,6 +8443,32 @@ index da34c8c..62ff4a5 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/Shadow.cpp b/TOD1/Shadow.cpp
+index d6cca36..d6e076a 100644
+--- a/TOD1/Shadow.cpp
++++ b/TOD1/Shadow.cpp
+@@ -15,7 +15,9 @@ MeshBuffer* Shadow::ShadowMeshBuffer;
+ 
+ EntityType* tShadow;
+ 
+-Shadow::Shadow() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
++Shadow::Shadow() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE),
++    m_FrameBuffer_1(nullptr), m_FrameBuffer_2(nullptr), m_CollisionProbe(nullptr),
++    m_Bone(nullptr), field_80(nullptr), m_HintNode(nullptr), m_HintCollisionVolume(nullptr)
+ {
+     MESSAGE_CLASS_CREATED(Shadow);
+ }
+@@ -35,7 +37,9 @@ void Shadow::Destroy()
+     delete m_FrameBuffer_1;
+     delete m_FrameBuffer_2;
+ 
+-    m_CollisionProbe->Destroy();
++    if (m_CollisionProbe)
++        m_CollisionProbe->Destroy();
++    m_CollisionProbe = nullptr;
+ 
+     field_80 = 0;
+ 
 diff --git a/TOD1/SoundAsset.cpp b/TOD1/SoundAsset.cpp
 index da9d773..b0a5b63 100644
 --- a/TOD1/SoundAsset.cpp
@@ -9760,7 +9977,7 @@ index 5cf92f0..40e57ec 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
-index c9ca67a..f5c830f 100644
+index c9ca67a..cc9ff7d 100644
 --- a/TOD1/TextAsset.cpp
 +++ b/TOD1/TextAsset.cpp
 @@ -1,5 +1,73 @@
@@ -9837,7 +10054,7 @@ index c9ca67a..f5c830f 100644
  char* TextAsset::_A3CE80;
  int TextAsset::_A3CE84;
  AssetInstance* TextAsset::Instance;
-@@ -9,6 +77,24 @@ AssetInstance* TextAsset::GetInstancePtr() const
+@@ -9,6 +77,41 @@ AssetInstance* TextAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -9853,6 +10070,23 @@ index c9ca67a..f5c830f 100644
 +        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
 +        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
 +                                                  static_cast<int>(alignedExtent));
++
++        // Block records are placement-constructed from serialized bytes, so
++        // the list descriptors and the character map still hold self-relative
++        // offsets. Convert them to real pointers in place (native ApplyAssetData
++        // does the same via OffsetToPtr). The resolved pointers stay inside the
++        // asset block, which owns them; nothing here is heap-owned.
++        auto* base = reinterpret_cast<uint8_t*>(this);
++        const size_t pointerOffsets[4] = { 0x20, 0x30, 0x40, 0x50 };
++        for (const size_t offset : pointerOffsets)
++        {
++            int32_t relative = 0;
++            std::memcpy(&relative, base + offset, sizeof(relative));
++            if (relative == 0 || relative == INT32_MIN)
++                continue;
++            auto* resolved = reinterpret_cast<uint8_t*>(base + offset) + relative;
++            std::memcpy(base + offset, &resolved, sizeof(resolved));
++        }
 +    }
 +#else
 +    (void)assetInfoPtr;
@@ -9862,7 +10096,7 @@ index c9ca67a..f5c830f 100644
  void TextAsset::CreateInstance()
  {
      Instance = new AssetInstance("textres", (CREATOR)Create);
-@@ -146,4 +232,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
+@@ -146,4 +249,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
          else
              gamestring[i] = (unsigned short)instring[i];
      }
@@ -9870,10 +10104,44 @@ index c9ca67a..f5c830f 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/TextAsset.h b/TOD1/TextAsset.h
-index cbae474..29eedef 100644
+index cbae474..cf82d23 100644
 --- a/TOD1/TextAsset.h
 +++ b/TOD1/TextAsset.h
-@@ -26,6 +26,7 @@ private:
+@@ -15,10 +15,30 @@ protected:
+         short           m_Contents;
+     };
+ 
++    // The serialized text record stores each list as a 16-byte descriptor:
++    // self-relative element pointer, element count and two padding words
++    // (observed in GetTextContents @0x6F89E0, which reads the count at
++    // this+0x34). A std::vector is only 12 bytes and owns memory, so using
++    // one here both mismatched the record layout and made the destructor free
++    // block-owned data. This POD view stays 16 bytes and never owns.
++    template <class ElementType>
++    struct SerializedList
++    {
++        ElementType    *m_Elements;
++        unsigned int    m_Size;
++        unsigned int    field_8;
++        unsigned int    field_C;
++
++        unsigned int size() const { return m_Size; }
++
++        ElementType& operator[](const size_t index) { return m_Elements[index]; }
++        const ElementType& operator[](const size_t index) const { return m_Elements[index]; }
++    };
++
+     int                 field_1C;
+-    std::vector<int>    m_List_1;
+-    std::vector<unsigned short> m_TextIndicies;
+-    std::vector<char>   m_List_3;
++    SerializedList<int> m_List_1;
++    SerializedList<unsigned short> m_TextIndicies;
++    SerializedList<char> m_List_3;
+     Dictionary         *field_50;
+     int                 field_54;
+ 
+@@ -26,6 +46,7 @@ private:
      TextAsset();    //  @862380
  
  public:
@@ -9881,7 +10149,7 @@ index cbae474..29eedef 100644
      void                GetIdentifierByIndex(String& outString, const unsigned int ind) const;  //  @8A9E70
      void                GetTextContents(String& outString, const unsigned int ind) const;   //  @6F89E0
      void                GetGameString(const unsigned short indicieslistindex, unsigned short* outString, const unsigned int maxlength, const bool contents) const;    //  @861800
-@@ -47,4 +48,4 @@ public:
+@@ -47,4 +68,4 @@ public:
      static AssetInstance*   Instance; //  @A3CE7C
  };
  
@@ -9889,7 +10157,7 @@ index cbae474..29eedef 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..822327e 100644
+index 9a2c0fd..c405dfa 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
 @@ -9,6 +9,11 @@
@@ -9904,7 +10172,18 @@ index 9a2c0fd..822327e 100644
  
  EntityType* tTextBox;
  
-@@ -242,7 +247,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+@@ -64,7 +69,10 @@ void TextBox::SetTextresMode(const int mode)
+     m_Flags.TextResMode = mode;
+ 
+     if (m_Flags.TextResMode)
++    {
+         delete m_Text;
++        m_Text = nullptr;
++    }
+     else
+         if (!m_Text)
+             m_Text = new String;
+@@ -242,7 +250,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
                  return;
              }
  
@@ -9913,7 +10192,7 @@ index 9a2c0fd..822327e 100644
              *linescale = scaleActual;
  
              if (scaleActual > 4.f)
-@@ -772,4 +777,94 @@ void TextBox::Register()
+@@ -772,4 +780,93 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -9939,11 +10218,10 @@ index 9a2c0fd..822327e 100644
 +        return;
 +
 +    std::vector<uint16_t> utf16;
-+    if (m_Text && m_Text->m_Str && m_Text->m_Length > 0)
++    if (!m_Flags.TextResMode && m_Text && m_Text->m_Str && m_Text->m_Str[0])
 +    {
-+        utf16.reserve(m_Text->m_Length + 1);
-+        for (uint32_t i = 0; i < m_Text->m_Length && m_Text->m_Str[i]; ++i)
-+            utf16.push_back(static_cast<uint8_t>(m_Text->m_Str[i]));
++        for (const char* p = m_Text->m_Str; *p && utf16.size() < 4096; ++p)
++            utf16.push_back(static_cast<uint8_t>(*p));
 +        utf16.push_back(0);
 +    }
 +    else if (m_TextSlot && m_TextSlot->m_TextAsset && m_TextSlot->m_TextAsset.m_AssetPtr)
@@ -10193,7 +10471,7 @@ index 7134d00..652b768 100644
  
  void Texture::InitTexturesMap()
 diff --git a/TOD1/TextureAsset.cpp b/TOD1/TextureAsset.cpp
-index ce24c51..2068c8f 100644
+index ce24c51..670166d 100644
 --- a/TOD1/TextureAsset.cpp
 +++ b/TOD1/TextureAsset.cpp
 @@ -1,5 +1,298 @@
@@ -10495,7 +10773,42 @@ index ce24c51..2068c8f 100644
  
  AssetInstance* TextureAsset::Instance;
  
-@@ -50,6 +343,60 @@ void TextureAsset::GetResourcesDir(String& outDir, PlatformId platformId) const
+@@ -7,7 +300,15 @@ TextureAsset::TextureAsset() : Asset(false)
+ {
+     MESSAGE_CLASS_CREATED(TextureAsset);
+ 
++#ifdef PLATFORM_LINUX
++    // On Linux the Tex metadata normally lives inside the compiled asset
++    // block (the record field at +0x20 is a self-relative offset, not a heap
++    // pointer), so this object must not own a heap Tex. Creating-created
++    // instances simply leave the field null.
++    m_Texture = nullptr;
++#else
+     m_Texture = new Tex;
++#endif
+     m_Texture_1 = nullptr;
+ 
+     SetReferenceCount(1);
+@@ -17,8 +318,18 @@ TextureAsset::~TextureAsset()
+ {
+     MESSAGE_CLASS_DESTROYED(TextureAsset);
+ 
++#ifdef PLATFORM_LINUX
++    // Linux resolves m_Texture_1 to either the Texture header embedded in the
++    // compiled asset block or a shared checkerboard texture owned by
++    // GfxInternal. Block-loaded records are placement-constructed from the
++    // serialized data, so neither this field nor the Tex field at +0x20 is a
++    // heap pointer owned by the asset. Do not free either one here.
++    m_Texture = nullptr;
++    m_Texture_1 = nullptr;
++#else
+     delete m_Texture_1;
+     delete m_Texture;
++#endif
+ }
+ 
+ AssetInstance* TextureAsset::GetInstancePtr() const
+@@ -50,6 +361,60 @@ void TextureAsset::GetResourcesDir(String& outDir, PlatformId platformId) const
  #pragma message(TODO_IMPLEMENTATION)
  void TextureAsset::ApplyAssetData(CompiledAssetInfo* assetdata)
  {
@@ -10556,7 +10869,7 @@ index ce24c51..2068c8f 100644
  }
  
  char TextureAsset::SetResourcePlaceholder()
-@@ -88,4 +435,4 @@ TextureAsset* TextureAsset::Create()
+@@ -88,4 +453,4 @@ TextureAsset* TextureAsset::Create()
  TextureAsset::Tex::~Tex()
  {
      MESSAGE_CLASS_DESTROYED(Tex);

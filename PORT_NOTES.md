@@ -1803,3 +1803,51 @@ makes the pointer type available without pulling in `Camera.h`.
   node other than its recorded owner, then by its owner. `Node::SetPos`
   can borrow a parent tree, and `Node::Destroy` currently deletes the tree
   unconditionally. The dispatch change leaves that ownership path intact.
+
+## 58. Quadtree ownership, clean shutdown and the post-transition frame
+
+- Task 1, quadtree ownership. The native `Node::Destroy` at `0x88F770`
+  (`FUN_0088f770`) unconditionally frees the node's `m_QuadTree` pointer at
+  `+0x30` and calls the `AuxQuadTree` destructor. `Node::SetPos` can borrow a
+  parent tree, so the Linux port now deletes `m_QuadTree` only when
+  `m_QuadTree->m_Owner == this`, then always clears the member. Borrowed
+  parent trees are left for their owner. This is a deliberate Linux-port
+  deviation from the observed binary; evidence
+  `ev_9e7defed20a38c39e5e25d08a5096070ac4993809e4220b6af4b224053381c48`.
+  The crash in section 57's final bullet no longer reproduces.
+- Task 2, clean shutdown. Two local runs use the same build: (a) the
+  intro-skip path (`TOD_SKIP_INTRO=1`, settle after `Scene instantiate all
+  completed`, then Escape), (b) full intro playback to end of stream, then
+  Escape after `Overdose.scene` loads. Both runs exit with status 0 through
+  the normal allocator teardown with no double-free or `SIGABRT`; markers in
+  the full run include `cutscene finished; transitioning to Overdose.scene`,
+  the `Overdose.main` block reads and the main `Scene instantiate all
+  completed`. Logs are local (`/tmp/tod-shutdown-fixed8/engine.log` and
+  `/tmp/tod-shutdown-full2/engine.log`) and are not committed.
+- Task 3, why the post-transition frame is black. The engine-side screenshot
+  helper used to call `SwapBuffers()` before `glReadPixels`, which reads an
+  undefined back buffer. It now captures before the swap; the fix is in both
+  `TOD1/GfxInternal_OGL.cpp` (engine) and `gfx/GfxInternal_OGL.cpp` (smoke
+  targets).
+- Runtime counters over a full run show no script activity in the loaded
+  scene: `scriptthread_ctor=0`, `setscriptdata=0`, `assign_48A1B0=0` and
+  `scriptthread_tick=0`, while `entity_setscript=547` records registrations
+  only. The authored `HUD_menues`/menu scripts therefore have no thread to
+  populate or drive the menu.
+- The renderer is not idle. After `Overdose.scene` loads, a trace counts
+  1,710 executed textured 2D quads over 118 frames (about 14.5 per frame),
+  all small HUD elements — not the missing 3D scene. The submitted UI is:
+  a constant `TEXT IN MENU :` label at `(585,1)` with RGB `(0,0,0)` and
+  alpha 0; a `0.0 kph` label at `(293,535)` with RGB `(255,255,255)` and
+  alpha 0; the `subtitle_record.bmp` icon at `(769..801, 0..31)`; and a
+  full-screen `Black.bmp` sprite. A screen capture taken while the scene was
+  up had its only bright pixels at `(293,535)-(345,541)`, exactly the
+  `0.0 kph` glyphs, plus a red strip at `x770..799, y0..30` matching the
+  subtitle icon. The language-selection screen (flags and cyan labels) does
+  submit correctly for the early frames of the scene.
+- Conclusion: the black frame is the authored HUD drawn over an unrendered
+  black 3D background, not failed sprite submission. The visible text is
+  placeholder content (`TEXT IN MENU :`, `0.0 kph`) because the menu scripts
+  never run; the real menu remains blocked on the M6 script
+  compiler/`ScriptThread` startup path, consistent with sections 55–57.
+  The pre-swap capture helper now gives trustworthy frames for that work.

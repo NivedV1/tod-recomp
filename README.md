@@ -103,6 +103,12 @@ Highlights:
   alpha-modulated textured triangle (`TOD_SHADOW`, section 52). Environment-map
   and noise commands tint meshes and draw a scrolled noise overlay
   (`TOD_ENVMAP`/`TOD_NOISE`, section 54). Shader effects remain open.
+  Scene teardown now frees only owned quadtrees, and both the intro-skip and
+  full-intro paths shut down cleanly after `Overdose.scene` loads. The
+  post-transition frame is still black, but the trace shows the authored HUD
+  (`TEXT IN MENU :`, `0.0 kph`, subtitle icon, black fullscreen sprite) over an
+  unrendered 3D background and no created `ScriptThread`; the authored menu is
+  blocked on M6 (`PORT_NOTES.md` §58).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.

@@ -477,12 +477,12 @@ bool GfxInternal_OGL::BeginScene()
 
 void GfxInternal_OGL::Present()
 {
-    SwapBuffers();
-
 #ifdef PLATFORM_LINUX
     // Headless verification helper: TOD_SCREENSHOT=<path.ppm> writes one frame
     // at TOD_SCREENSHOT_FRAME (default 60); TOD_SCREENSHOT_2 does the same at
     // TOD_SCREENSHOT_FRAME_2 (default 300), so a single run can prove motion.
+    // Capture before SwapBuffers: the back buffer holds the frame we just
+    // rendered, whereas after the swap its contents are undefined.
     auto writeFrame = [](const char* path)
     {
         GLint viewport[4] = {};
@@ -532,6 +532,8 @@ void GfxInternal_OGL::Present()
             writeFrame(path);
     }
 #endif
+
+    SwapBuffers();
 }
 
 void GfxInternal_OGL::Clear(unsigned char flags, const ColorRGB& color)

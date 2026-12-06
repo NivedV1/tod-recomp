@@ -328,15 +328,21 @@ and one sound from `sounds.naz` without Windows tooling.
 **Done when:** all systems in Steps 3–7 run together and the main menu → first
 level path works.
 
-With the pending local scene-teardown patch applied, normal intro playback
-reaches end of stream and automatically loads and instantiates `Overdose.scene`.
-The post-transition frame is nearly black. An original HUD fixture verified
-that the Linux renderer draws legible text after isolating glyph draws from
-scene lighting. The loaded scene still has no usable menu. See sections 55 and
-56 of `PORT_NOTES.md`. An interactive fixture verified keyboard input and
-queued script callbacks through `Scene::Update`, bounded method grouping,
-and registered callback dispatch on an active thread. The authored menu
-and creation of a script thread on demand remain open. See section 57.
+With the local scene-teardown patch applied, normal intro playback reaches end
+of stream, automatically loads and instantiates `Overdose.scene`, and both the
+intro-skip and full-intro runs now shut down cleanly (status 0, no double-free)
+after the `Node::Destroy` quadtree-ownership fix. The post-transition frame is
+still nearly black, but the trace in section 58 of `PORT_NOTES.md` shows this
+is the authored HUD (`TEXT IN MENU :`, `0.0 kph`, a subtitle icon and a
+full-screen black sprite) over an unrendered 3D background, not missing HUD
+submission. The loaded scene creates no `ScriptThread` (`scriptthread_ctor=0`,
+`scriptthread_tick=0`), so the authored menu is never populated or driven. An
+original HUD fixture verified that the Linux renderer draws legible text after
+isolating glyph draws from scene lighting. An interactive fixture verified
+keyboard input and queued script callbacks through `Scene::Update`, bounded
+method grouping, and registered callback dispatch on an active thread. The
+authored menu and creation of a script thread on demand remain open. See
+sections 55–58 of `PORT_NOTES.md`.
 
 ## Milestones
 
