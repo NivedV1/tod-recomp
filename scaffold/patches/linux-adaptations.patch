@@ -5994,15 +5994,16 @@ index da34c8c..62ff4a5 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/SoundAsset.cpp b/TOD1/SoundAsset.cpp
-index da9d773..dfe8e04 100644
+index da9d773..5ff9c95 100644
 --- a/TOD1/SoundAsset.cpp
 +++ b/TOD1/SoundAsset.cpp
-@@ -3,6 +3,56 @@
+@@ -3,6 +3,57 @@
  #include "LogDump.h"
  #include "StreamedSoundBuffer.h"
  
 +#ifdef PLATFORM_LINUX
 +#include "AssetManager.h"
++#include "../audio/GameSound_Linux.h"
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
@@ -6054,11 +6055,16 @@ index da9d773..dfe8e04 100644
  AssetInstance* SoundAsset::Instance;
  
  SoundAsset::SoundFileInfo::SoundFileInfo(const char* const filepath)
-@@ -123,6 +173,22 @@ AssetInstance* SoundAsset::GetInstancePtr() const
+@@ -123,6 +174,27 @@ AssetInstance* SoundAsset::GetInstancePtr() const
      return Instance;
  }
  
 +#ifdef PLATFORM_LINUX
++StreamedSoundBuffer* SoundAsset::OpenPlayback(const char* path, bool spatial, bool cutAtMax)
++{
++    return GameSound::OpenEffect(path, spatial, cutAtMax);
++}
++
 +void SoundAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
 +{
 +    if (assetInfoPtr && assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
@@ -6078,21 +6084,22 @@ index da9d773..dfe8e04 100644
  {
      SoundFileInfo sndfile(resPath);
 diff --git a/TOD1/SoundAsset.h b/TOD1/SoundAsset.h
-index eb2cdc1..1bde08a 100644
+index eb2cdc1..23a3c06 100644
 --- a/TOD1/SoundAsset.h
 +++ b/TOD1/SoundAsset.h
-@@ -41,6 +41,9 @@ public:
+@@ -41,6 +41,10 @@ public:
      virtual             ~SoundAsset();  //  @85C450
      virtual AssetInstance* GetInstancePtr() const override;
      virtual void        LoadResource(const char* const resPath) override;    //  @85BE70
 +#ifdef PLATFORM_LINUX
++    static StreamedSoundBuffer* OpenPlayback(const char* path, bool spatial, bool cutAtMax);
 +    virtual void        ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
 +#endif
  
      static void         CreateInstance(); // @85C010
      static SoundAsset*  Create(); // @85C430
 diff --git a/TOD1/SoundEmitter.cpp b/TOD1/SoundEmitter.cpp
-index ceb019b..f272dd2 100644
+index ceb019b..ed44a0e 100644
 --- a/TOD1/SoundEmitter.cpp
 +++ b/TOD1/SoundEmitter.cpp
 @@ -1,4 +1,8 @@
@@ -6147,7 +6154,7 @@ index ceb019b..f272dd2 100644
  }
  
  void SoundEmitter::PlaySlot(int* args)
-@@ -264,22 +280,79 @@ void SoundEmitter::PlayModeStop(int* args)
+@@ -264,22 +280,82 @@ void SoundEmitter::PlayModeStop(int* args)
  
  void SoundEmitter::DeallocCurrStream(int* args)
  {
@@ -6168,7 +6175,10 @@ index ceb019b..f272dd2 100644
 +    SetNextPlayAs2D(false);
 +    if (!slot || !g_StreamedSoundBuffers || !g_StreamedSoundBuffers->m_Sound)
 +        return;
-+    m_NativeStream = GameSound::Open(slot->GetStreamingSound(), spatial, slot->CutAtMaxRange());
++    const char* streamPath = slot->GetStreamingSound();
++    m_NativeStream = streamPath
++        ? GameSound::Open(streamPath, spatial, slot->CutAtMaxRange())
++        : SoundAsset::OpenPlayback(slot->GetSound(), spatial, slot->CutAtMaxRange());
 +    if (!m_NativeStream) return;
 +    m_SoundSlot = slot;
 +    slot->AddSoundEmitter(this);
@@ -6228,7 +6238,7 @@ index ceb019b..f272dd2 100644
      if (!m_SoundSlot)
          return;
  
-@@ -296,10 +369,14 @@ void SoundEmitter::Pause_Impl()
+@@ -296,10 +372,14 @@ void SoundEmitter::Pause_Impl()
          sndBuffer->SetPause(m_ActiveStreamSlot, m_SoundSlot->m_Flags.HardPause);
  
      m_PausedStreamSlot = m_ActiveStreamSlot;
@@ -6243,7 +6253,7 @@ index ceb019b..f272dd2 100644
      if (m_PausedStreamSlot < 0 || !m_SoundSlot)
          return;
  
-@@ -308,10 +385,19 @@ void SoundEmitter::UnPause_Impl()
+@@ -308,10 +388,19 @@ void SoundEmitter::UnPause_Impl()
          sndBuffer->UnPause(m_PausedStreamSlot, m_SoundSlot->m_Flags.HardPause);
  
      m_PausedStreamSlot = -1;
@@ -6263,7 +6273,7 @@ index ceb019b..f272dd2 100644
      if (!m_SoundSlot)
          return;
  
-@@ -320,6 +406,7 @@ void SoundEmitter::Stop_Impl()
+@@ -320,6 +409,7 @@ void SoundEmitter::Stop_Impl()
          sndBuffer->Stop(m_ActiveStreamSlot);
  
      m_ActiveStreamSlot = 0;
@@ -6306,7 +6316,7 @@ index ef22b81..a82eda0 100644
      void                    PlaySlot_Impl(SoundSlot* soundslot, const int stopCommand);   //  @89BB00
      void                    PlayEmitter_Impl(SoundSlot* soundslot, const int stopCommand);  //  @89B5C0
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
-index 0df6dfb..02e28b2 100644
+index 0df6dfb..405d9e6 100644
 --- a/TOD1/SoundSlot.cpp
 +++ b/TOD1/SoundSlot.cpp
 @@ -1,4 +1,8 @@
@@ -6348,7 +6358,45 @@ index 0df6dfb..02e28b2 100644
  
      delete m_StreamBuffer;
      delete[] m_StreamingSoundName;
-@@ -175,12 +185,15 @@ void SoundSlot::SetCutAtMaxRange(const bool cut)
+@@ -87,6 +97,9 @@ String* SoundSlot::GetResourceName(String* outResourceName)
+ 
+ const char* const SoundSlot::GetSound() const
+ {
++#ifdef PLATFORM_LINUX
++    return m_Sound.m_Length ? m_Sound.m_Str : nullptr;
++#else
+     if (m_SoundResource)
+         return m_SoundResource.m_AssetPtr->GetName();
+ 
+@@ -94,10 +107,19 @@ const char* const SoundSlot::GetSound() const
+         return m_Sound.m_Str;
+ 
+     return nullptr;
++#endif
+ }
+ 
+ void SoundSlot::SetSound(const char* const sound)
+ {
++#ifdef PLATFORM_LINUX
++    if (sound && *sound && m_StreamingSoundName)
++        return;
++
++    String path(sound);
++    DeallocateStream_Impl();
++    m_Sound = path;
++#else
+     if (!m_StreamingSoundResource)
+     {
+         LogDump::LogA("ERROR: You cannot specify a NON-STREAMED sound-file on a SoundSlot, if you already have specified a STREAMED sound-file. Clear the STREAMED sound-file first, before selecting a NON-STREAMED sound-file.\n");
+@@ -105,6 +127,7 @@ void SoundSlot::SetSound(const char* const sound)
+     }
+ 
+     //  TODO: !
++#endif
+ }
+ 
+ const float SoundSlot::GetMinRange() const
+@@ -175,12 +198,15 @@ void SoundSlot::SetCutAtMaxRange(const bool cut)
  
  const float SoundSlot::GetVolume() const
  {
@@ -6365,7 +6413,7 @@ index 0df6dfb..02e28b2 100644
  }
  
  const float SoundSlot::GetLFELevel() const
-@@ -237,6 +250,9 @@ const float SoundSlot::GetPitch() const
+@@ -237,6 +263,9 @@ const float SoundSlot::GetPitch() const
  void SoundSlot::SetPitch(const float pitch)
  {
      m_Pitch = (unsigned short)(pitch * 10000.f);
@@ -6375,7 +6423,7 @@ index 0df6dfb..02e28b2 100644
  }
  
  const bool SoundSlot::HasHardPause() const
-@@ -322,6 +338,9 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
+@@ -322,6 +351,9 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
  
  const char* const SoundSlot::GetStreamingSound()
  {
@@ -6385,7 +6433,7 @@ index 0df6dfb..02e28b2 100644
      delete[] m_StreamingSoundName;
  
      if (!m_StreamingSoundResource)
-@@ -332,10 +351,25 @@ const char* const SoundSlot::GetStreamingSound()
+@@ -332,10 +364,25 @@ const char* const SoundSlot::GetStreamingSound()
      strcpy(strrchr(m_StreamingSoundName, '.'), ".wav");
  
      return m_StreamingSoundName;
@@ -6411,7 +6459,7 @@ index 0df6dfb..02e28b2 100644
      if (sound && (m_SoundResource || !m_Sound.Empty()))
      {
          LogDump::LogA("ERROR: You cannot specify a STREAMED sound-file on a SoundSlot, if you already have specified a NON-STREAMED sound-file. Clear the NON-STREAMED sound-file first, before selecting a STREAMED sound-file.\n");
-@@ -363,6 +397,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
+@@ -363,6 +410,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
  
      if (m_StreamingSoundResource)
          m_Flags.HasStreamedSound = 1;
@@ -6419,7 +6467,7 @@ index 0df6dfb..02e28b2 100644
  }
  
  const bool SoundSlot::Is3DEnabled() const
-@@ -414,6 +449,9 @@ const bool SoundSlot::IsPlaying() const
+@@ -414,6 +462,9 @@ const bool SoundSlot::IsPlaying() const
  
  const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
  {
@@ -6429,7 +6477,7 @@ index 0df6dfb..02e28b2 100644
      if (!m_StreamingSoundResource)
          return nullptr;
  
-@@ -424,6 +462,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
+@@ -424,6 +475,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
      StreamingSoundPath = buffer;
  
      return StreamingSoundPath.m_Str;
@@ -6437,7 +6485,7 @@ index 0df6dfb..02e28b2 100644
  }
  
  const int SoundSlot::GetGroup() const
-@@ -448,7 +487,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
+@@ -448,7 +500,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
  
  void SoundSlot::PlayAt(int* args)
  {
@@ -6448,7 +6496,7 @@ index 0df6dfb..02e28b2 100644
      Play_Impl(pos);
  }
  
-@@ -542,7 +583,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
+@@ -542,7 +596,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
  
  void SoundSlot::RemoveSoundEmitter(SoundEmitter* soundemitter)
  {
@@ -6458,12 +6506,12 @@ index 0df6dfb..02e28b2 100644
  }
  
  void SoundSlot::LoadSoundResource(const char* const sound)
-@@ -568,6 +610,18 @@ void SoundSlot::LoadSoundResource(const char* const sound)
+@@ -568,6 +623,18 @@ void SoundSlot::LoadSoundResource(const char* const sound)
  #pragma message(TODO_IMPLEMENTATION)
  void SoundSlot::Play_Impl(const Vector4f& pos)
  {
 +#ifdef PLATFORM_LINUX
-+    if (!g_StreamedSoundBuffers || !g_StreamedSoundBuffers->m_Sound || !m_StreamingSoundName)
++    if (!g_StreamedSoundBuffers || !g_StreamedSoundBuffers->m_Sound || (!m_StreamingSoundName && !GetSound()))
 +        return;
 +    if (!m_StreamBuffer)
 +        AllocateStream_Impl(nullptr, !m_Flags.Is3D);
@@ -6477,7 +6525,7 @@ index 0df6dfb..02e28b2 100644
  }
  
  void SoundSlot::StopSound()
-@@ -580,8 +634,10 @@ void SoundSlot::StopSound()
+@@ -580,8 +647,10 @@ void SoundSlot::StopSound()
  
          sndBuffer->Stop(m_StreamBufferIndex);
  
@@ -6488,13 +6536,58 @@ index 0df6dfb..02e28b2 100644
      }
  }
  
-@@ -693,6 +749,16 @@ bool SoundSlot::UnloadRes(const bool b)
+@@ -616,6 +685,12 @@ void SoundSlot::SetUnPause()
+ 
+ bool SoundSlot::LoadRes(const bool b)
+ {
++#ifdef PLATFORM_LINUX
++    if (m_Flags.StaticMode || !GetSound() || IsPlaying())
++        return false;
++    AllocateStream_Impl(nullptr, !m_Flags.Is3D);
++    return m_StreamBuffer != nullptr;
++#else
+     if (m_Flags.StaticMode)
+         return false;
+ 
+@@ -648,6 +723,7 @@ bool SoundSlot::LoadRes(const bool b)
+         LogDump::LogA("Couldn't find Sound-file '%s'.\n", m_Sound.m_Str);
+         return false;
+     }
++#endif
+ }
+ 
+ const char* const SoundSlot::GetSoundName()
+@@ -668,6 +744,12 @@ const char* const SoundSlot::GetSoundName()
+ 
+ bool SoundSlot::UnloadRes(const bool b)
+ {
++#ifdef PLATFORM_LINUX
++    if (m_Flags.StaticMode || !GetSound() || IsPlaying())
++        return false;
++    DeallocateStream_Impl();
++    return true;
++#else
+     if (m_Flags.StaticMode || m_StreamingSoundResource)
+         return false;
+ 
+@@ -688,11 +770,27 @@ bool SoundSlot::UnloadRes(const bool b)
+ 
+     m_SoundResource.m_AssetPtr = nullptr;
+     return true;
++#endif
+ }
+ 
  void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool stereoStream)
  {
      m_StreamAllocationCallback = allocationCallbackNode;
 +#ifdef PLATFORM_LINUX
 +    if (!m_StreamBuffer)
-+        m_StreamBuffer = GameSound::Open(m_StreamingSoundName, m_Flags.Is3D && !stereoStream, CutAtMaxRange());
++    {
++        const bool spatial = m_Flags.Is3D && !stereoStream;
++        m_StreamBuffer = m_StreamingSoundName
++            ? GameSound::Open(m_StreamingSoundName, spatial, CutAtMaxRange())
++            : SoundAsset::OpenPlayback(GetSound(), spatial, CutAtMaxRange());
++    }
 +    if (!m_StreamBuffer && m_StreamAllocationCallback)
 +    {
 +        m_StreamAllocationCallback->TriggerGlobalScript(StreamAllocateFailedCommand, nullptr);
@@ -6505,7 +6598,7 @@ index 0df6dfb..02e28b2 100644
      if (m_StreamingSoundResource)
      {
          if (Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_STOP || !m_StreamBuffer)
-@@ -723,10 +789,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
+@@ -723,10 +821,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
              m_StreamAllocationCallback = nullptr;
          }
      }
@@ -6521,7 +6614,7 @@ index 0df6dfb..02e28b2 100644
      if (!m_StreamBuffer)
          return;
  
-@@ -734,8 +805,12 @@ void SoundSlot::DeallocateStream_Impl()
+@@ -734,8 +837,12 @@ void SoundSlot::DeallocateStream_Impl()
          m_SoundEmittersList[i]->m_SoundSlot = nullptr;
  
      m_SoundEmittersList.clear();
@@ -6534,7 +6627,7 @@ index 0df6dfb..02e28b2 100644
  }
  
  void SoundSlot::DumpStreamedSoundsToConsole()
-@@ -863,6 +938,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
+@@ -863,6 +970,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
  
  bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const bool monosound, const bool loopedsound)
  {
@@ -6547,7 +6640,7 @@ index 0df6dfb..02e28b2 100644
      delete GlobalStreamedSound;
  
      GlobalSoundLooped = loopedsound;
-@@ -874,16 +955,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
+@@ -874,16 +987,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
  
      delete GlobalStreamedSound;
      return false;
@@ -6567,7 +6660,7 @@ index 0df6dfb..02e28b2 100644
              return false;
  
      GlobalStreamedSound->field_B = GlobalStreamedSound->field_A;
-@@ -893,9 +976,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
+@@ -893,9 +1008,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
  
      GlobalStreamedSound->SetVolume(0, 1.f);
      GlobalStreamedSound->SetFrequency(0, 1.f);
@@ -6578,7 +6671,7 @@ index 0df6dfb..02e28b2 100644
  }
  
  bool SoundSlot::StopGlobalStreamedSound()
-@@ -914,7 +995,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
+@@ -914,7 +1027,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
          return false;
  
      float volumeModifier = 0;

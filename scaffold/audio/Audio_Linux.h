@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <vector>
 
 // Native replacement for the device level of DSound. Voices are 16-bit stereo
@@ -12,9 +13,11 @@
 class Audio_Linux
 {
 public:
+    using Samples = std::shared_ptr<const std::vector<Uint8>>;
+
     struct Voice
     {
-        std::vector<Uint8> data;
+        Samples     data;
         double      frame;
         float       rate;
         bool        paused;
@@ -42,6 +45,7 @@ public:
     // Multi-voice streaming API. Returns a stable voice id or -1.
     int  AddVoice(const void* data, std::size_t bytes,
                   float volume = 1.0f, float pan = 0.0f, bool loop = false);
+    int AddVoice(Samples data, float volume, float pan, bool loop);
     bool RemoveVoice(int id);
     bool SetVoiceVolume(int id, float volume);
     bool SetVoicePan(int id, float pan);

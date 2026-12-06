@@ -202,7 +202,9 @@ the correct resolution, with no `d3d9.dll` dependency.
       FFmpeg and `Audio_Linux`. The engine intro uses its authored music slot.
 - [x] Replace DieselPower device calls on the Linux stream path with SDL
       mixing, pitch, gain, distance attenuation and listener-relative pan.
-- [ ] Implement occlusion, Doppler and the non-streamed sound effects path.
+- [x] Play file-backed short sound effects through SoundSlot and SoundEmitter.
+- [ ] Support effects available only as embedded compiled SoundAsset samples,
+      plus occlusion and Doppler.
 - [x] Replace `DInput8.dll`/`DirectInput8Create` with SDL2-backed
       `Input::Keyboard`/`Input::Mouse` implementations.
 - [x] Add `InputGamepad_Linux` on SDL2 `SDL_GameController` with `gamepad_smoke`.

@@ -110,7 +110,8 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   `MoviePlayer`, so `--engine` plays the intro cutscene (640×360, 30 fps) via
   render layer 23 with music from the authored SoundSlot. Streamed slots and
   emitters use SDL for playback, pitch, pan and distance attenuation.
-  Non-streamed effects, occlusion and Doppler remain open.
+  File-backed short effects also mix through SDL. Embedded compiled samples,
+  occlusion and Doppler remain open.
 - M5 (assets): `.naz` fully mapped; `naz_extract.py` lists/extracts real
   archives (validated with OGG and Bink assets). `AssetManager::LoadResourceBlock`
   loads the `OverdoseIntro` shared/localized `.main` blocks, the full fragment
@@ -138,7 +139,7 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
    built-in property checksum, replace the `FindNodeById` stub, and load a
    second block to prove generality. The `.naz` reader/extractor is done.
 5. **M4 integration**: engine video and streamed sound use native backends.
-   Extend audio to non-streamed effects, occlusion and Doppler while preserving
+   Extend audio to embedded samples, occlusion and Doppler while preserving
    the existing device smoke paths.
 6. **M6 vertical slice**: port the script compiler/`ScriptThread` tick, then
    connect startup, asset loading, rendering and input to move past the

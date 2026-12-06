@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 class Audio_Linux;
@@ -27,11 +28,14 @@ public:
 
     void SetFrequency(float rate);
 
-    const std::vector<uint8_t>& PCM() const { return m_PCM; }
+    using Samples = std::shared_ptr<const std::vector<uint8_t>>;
+    const std::vector<uint8_t>& PCM() const { return *m_PCM; }
+    Samples SharedPCM() const { return m_PCM; }
+    void Open(Samples pcm);
 
 private:
     Audio_Linux&         m_Device;
-    std::vector<uint8_t> m_PCM;
+    Samples m_PCM = std::make_shared<const std::vector<uint8_t>>();
     int                  m_Voice;
     float                m_Volume;
     float                m_Pan;

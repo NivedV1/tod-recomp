@@ -15,6 +15,7 @@ namespace
     Audio_Linux mixer;
     Vector4f listener(0, 0, 0, 0);
     Vector4f right(1, 0, 0, 0);
+    std::map<std::string, std::weak_ptr<const std::vector<uint8_t>>> effects;
     bool globalPause = false;
     class Buffer;
     std::vector<Buffer*> buffers;
@@ -39,10 +40,22 @@ namespace
         {
             buffers.erase(std::find(buffers.begin(), buffers.end(), this));
         }
-        bool Open(const std::string& path)
+        bool Open(const std::string& path, bool effect)
         {
+            if (effect)
+            {
+                const auto found = effects.find(path);
+                if (found != effects.end())
+                    if (auto samples = found->second.lock())
+                    {
+                        stream.Open(std::move(samples));
+                        Flags.PreLoaded = true;
+                        return true;
+                    }
+            }
             ArchiveInput input(path.c_str());
             Flags.PreLoaded = input.Context() && stream.Open(*input.Context());
+            if (effect && Flags.PreLoaded) effects[path] = stream.SharedPCM();
             return Flags.PreLoaded;
         }
         void Refresh()
@@ -98,21 +111,22 @@ void GameSound::Close()
 {
     for (auto* buffer : buffers) buffer->Stop(0);
     mixer.Close();
+    effects.clear();
     globalPause = false;
 }
-StreamedSoundBuffer* GameSound::Open(const char* name, bool spatial, bool cutAtMax)
+static StreamedSoundBuffer* OpenSound(const char* name, bool spatial, bool cutAtMax, bool effect)
 {
     if (!name || !*name || !mixer.IsReady()) return nullptr;
     std::string path(name);
     std::replace(path.begin(), path.end(), '\\', '/');
     auto buffer = std::make_unique<Buffer>(spatial, cutAtMax);
     const auto tryPath = [&](std::string candidate) {
-        if (buffer->Open(candidate)) return true;
+        if (buffer->Open(candidate, effect)) return true;
         const auto dot = candidate.find_last_of('.');
         if (dot == std::string::npos || strcasecmp(candidate.c_str() + dot, ".wav"))
             return false;
         candidate.replace(dot, std::string::npos, ".ogg");
-        return buffer->Open(candidate);
+        return buffer->Open(candidate, effect);
     };
     if (tryPath(path)) return buffer.release();
     const size_t first = path.find_first_not_of('/');
@@ -121,6 +135,16 @@ StreamedSoundBuffer* GameSound::Open(const char* name, bool spatial, bool cutAtM
         return buffer.release();
     return nullptr;
 }
+StreamedSoundBuffer* GameSound::Open(const char* path, bool spatial, bool cutAtMax)
+{
+    return OpenSound(path, spatial, cutAtMax, false);
+}
+
+StreamedSoundBuffer* GameSound::OpenEffect(const char* path, bool spatial, bool cutAtMax)
+{
+    return OpenSound(path, spatial, cutAtMax, true);
+}
+
 void GameSound::Listener(float x, float y, float z)
 {
     if (listener.x == x && listener.y == y && listener.z == z) return;

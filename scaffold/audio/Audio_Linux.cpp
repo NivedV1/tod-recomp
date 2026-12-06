@@ -124,9 +124,17 @@ int Audio_Linux::AddVoice(const void* data, std::size_t bytes,
     if (!data || !bytes)
         return -1;
 
+    const auto* begin = static_cast<const Uint8*>(data);
+    return AddVoice(std::make_shared<const std::vector<Uint8>>(begin, begin + bytes), volume, pan, loop);
+}
+
+int Audio_Linux::AddVoice(Samples data, float volume, float pan, bool loop)
+{
+    if (!data || data->size() < 4)
+        return -1;
+
     Voice voice;
-    const Uint8* begin = static_cast<const Uint8*>(data);
-    voice.data.assign(begin, begin + bytes);
+    voice.data = std::move(data);
     voice.frame = 0;
     voice.rate = 1;
     voice.paused = false;
@@ -231,9 +239,9 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
         for (auto& entry : self->m_Voices)
         {
             Voice& voice = entry.second;
-            if (!voice.active || voice.paused || voice.rate <= 0 || voice.data.size() < 4)
+            if (!voice.active || voice.paused || voice.rate <= 0 || voice.data->size() < 4)
                 continue;
-            const auto framesInVoice = voice.data.size() / 4;
+            const auto framesInVoice = voice.data->size() / 4;
             if (voice.frame >= framesInVoice)
             {
                 if (voice.loop)
@@ -248,8 +256,8 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
 
             Sint16 sampleLeft = 0;
             Sint16 sampleRight = 0;
-            std::memcpy(&sampleLeft, voice.data.data() + position, sizeof(Sint16));
-            std::memcpy(&sampleRight, voice.data.data() + position + 2, sizeof(Sint16));
+            std::memcpy(&sampleLeft, voice.data->data() + position, sizeof(Sint16));
+            std::memcpy(&sampleRight, voice.data->data() + position + 2, sizeof(Sint16));
             voice.frame += voice.rate;
             anyVoice = true;
 

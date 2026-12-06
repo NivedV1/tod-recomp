@@ -136,22 +136,36 @@ AudioStream_Linux::~AudioStream_Linux()
 bool AudioStream_Linux::Open(const char* path)
 {
     Stop();
-    return DecodeAudioFile(path, nullptr, m_PCM);
+    auto pcm = std::make_shared<std::vector<uint8_t>>();
+    const bool ok = DecodeAudioFile(path, nullptr, *pcm);
+    if (!ok) pcm->clear();
+    m_PCM = std::move(pcm);
+    return ok;
 }
 
 bool AudioStream_Linux::Open(AVIOContext& input)
 {
     Stop();
-    return DecodeAudioFile(nullptr, &input, m_PCM);
+    auto pcm = std::make_shared<std::vector<uint8_t>>();
+    const bool ok = DecodeAudioFile(nullptr, &input, *pcm);
+    if (!ok) pcm->clear();
+    m_PCM = std::move(pcm);
+    return ok;
+}
+
+void AudioStream_Linux::Open(Samples pcm)
+{
+    Stop();
+    m_PCM = std::move(pcm);
 }
 
 bool AudioStream_Linux::Play(bool loop)
 {
-    if (m_PCM.empty())
+    if (!m_PCM || m_PCM->empty())
         return false;
     if (m_Voice >= 0)
         m_Device.RemoveVoice(m_Voice);
-    m_Voice = m_Device.AddVoice(m_PCM.data(), m_PCM.size(), m_Volume, m_Pan, loop);
+    m_Voice = m_Device.AddVoice(m_PCM, m_Volume, m_Pan, loop);
     if (m_Voice >= 0) m_Device.SetVoiceRate(m_Voice, m_Rate);
     return m_Voice >= 0;
 }

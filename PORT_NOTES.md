@@ -1165,3 +1165,22 @@ makes the pointer type available without pulling in `Camera.h`.
   distance, and became silent past the configured cutoff.
 - Limits. Each opened voice decodes its complete clip into memory. DieselPower
   occlusion, Doppler and non-streamed SoundAsset playback remain open.
+
+## 40. File-backed short sound effects
+
+- The Linux SoundSlot accepts the non-streamed sound property and opens
+  file-backed effects through SoundAsset. SoundSlot and SoundEmitter each
+  own their playback voice. Concurrent instances share immutable decoded
+  PCM for the same path. Gain, pause and playback position belong to each
+  voice. The cache releases PCM when the last buffer releases it.
+- Reference evidence at `0x89e0e0` confirms a guard against assigning a
+  non-streamed sound to a slot that already has a streamed sound.
+  REA record `ev_623d4ccbe9250105be3eb823d17f1116701bd0038c51dcd8fcbe85a2344ed89b`.
+- The Linux engine harness assigned a generated WAV using SoundSlot::SetSound.
+  It verified two independent slots, two emitters using one slot, and
+  clearing a slot while another continues. The SDL disk capture measured
+  1.995 times the single-voice RMS while both equal-gain slots played.
+  The existing streamed playback-control checks also passed.
+- Current coverage is WAV or Ogg available by path through FileBuffer.
+  Playback of samples embedded only in compiled SoundAsset records, occlusion
+  and Doppler need further work.
