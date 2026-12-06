@@ -229,6 +229,6 @@ source, and is treated as untrusted data.
 1. Port the fixed-function lighting rig and remaining effects/shaders onto the Linux renderer.
 2. Port the script compiler and `ScriptThread` tick so cutscene completion can drive the scene transition from the intro to the main menu without the native bootstrap.
 3. Extend positional audio with occlusion and Doppler.
-4. Reconcile the remaining built-in checksum difference (`0xB26FA6E3` vs `0xE99606BA`) and validate the `.main` fingerprint path.
+4. Reconcile the remaining built-in checksum difference: the native input construction (4-byte LE index + `name:type` per property, no cap) is now mirrored in source and yields `0x077BFC27` from our 711-entry table, but the binary gate is `0xE99606BA`; validate the `.main` fingerprint path (PORT_NOTES §49).
 
 Keep all game data outside the repositories.

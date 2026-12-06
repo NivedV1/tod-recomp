@@ -6211,7 +6211,7 @@ index 97ad82f..f705e31 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..f74fb5f 100644
+index e2b4fec..86ae85c 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,6 @@
@@ -6221,7 +6221,93 @@ index e2b4fec..f74fb5f 100644
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -85,10 +87,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -34,21 +36,32 @@ unsigned int GetGlobalPropertyListChecksum()
+     if (GlobalPropertyListChecksumObtained)
+         return GlobalPropertyListChecksum;
+ 
+-    String checksum_str;
+-    if (GlobalPropertiesList.size() > 0)
++    // REA evidence: ev_e7a60cd63d5a148f88a22c2800963638cfa126f0f77bc49102d13fc80a0cc202
++    // (thunk @873440 -> @873445), ev_95f434f6800d9a5c0ab14bb1f588dee4f8f1f50c5951d6079adf65dc418bd096
++    // (pseudocode), ev_421a2bba945ff7ab6c68ace4e21b718d049a2f7259cb4cba7b97e0ea8c410637
++    // (assembly). The native loop appends a 4-byte little-endian property index
++    // before each name/type string, copies exactly strlen bytes (no terminator),
++    // and has no 10,000-character cap. Utils::CalcCRC32 adds HashSalt[0..3].
++    std::vector<char> checksum_bytes;
++    uint32_t index = 0;
++    for (std::vector<GlobalProperty>::const_iterator it = GlobalPropertiesList.cbegin(); it != GlobalPropertiesList.cend(); ++it)
+     {
+-        for (std::vector<GlobalProperty>::const_iterator it = GlobalPropertiesList.cbegin(); it != GlobalPropertiesList.cend(); ++it)
+-        {
+-            String tempstr;
+-            it->GetNameAndType(tempstr);
+-
+-            if (checksum_str.m_Length >= 10000)
+-                break;
+-            checksum_str.Append(tempstr.m_Str);
+-        }
++        String tempstr;
++        it->GetNameAndType(tempstr);
++
++        const uint32_t le_index = index++;
++        const char idx[4] = {
++            static_cast<char>(le_index & 0xFF),
++            static_cast<char>((le_index >> 8) & 0xFF),
++            static_cast<char>((le_index >> 16) & 0xFF),
++            static_cast<char>((le_index >> 24) & 0xFF)
++        };
++        checksum_bytes.insert(checksum_bytes.end(), idx, idx + 4);
++        if (tempstr.m_Length > 0)
++            checksum_bytes.insert(checksum_bytes.end(), tempstr.m_Str, tempstr.m_Str + tempstr.m_Length);
+     }
+ 
+-    GlobalPropertyListChecksum = Utils::CalcCRC32(checksum_str.m_Str, checksum_str.m_Length);
++    GlobalPropertyListChecksum = Utils::CalcCRC32(checksum_bytes.data(), checksum_bytes.size());
+     GlobalPropertyListChecksumObtained = true;
+     return GlobalPropertyListChecksum;
+ }
+@@ -58,19 +71,30 @@ unsigned int GetGlobalCommandListChecksum()
+     if (GlobalCommandListChecksumObtained)
+         return GlobalCommandListChecksum;
+ 
+-    String checksum_str;
+-    if (GlobalCommandsList.size() > 0)
++    // REA evidence: ev_136335fba72258545939284dff968f6f265443d6b3c0247b62ea7a671ecd3da7
++    // (thunk @871DD0 -> @871DD5) and ev_b825170116791644f00e18106125abc8417eb9715bbc099c895cebe49ce701b1
++    // (pseudocode). Same construction as the property checksum: a 4-byte
++    // little-endian command index precedes each return-type string.
++    std::vector<char> checksum_bytes;
++    uint32_t index = 0;
++    for (std::vector<GlobalCommand>::iterator it = GlobalCommandsList.begin(); it != GlobalCommandsList.end(); ++it)
+     {
+-        for (std::vector<GlobalCommand>::iterator it = GlobalCommandsList.begin(); it != GlobalCommandsList.end(); ++it)
+-        {
+-            String tempstr;
+-            it->GetReturnTypeString(tempstr);
+-
+-            checksum_str.Append(tempstr.m_Str);
+-        }
++        String tempstr;
++        it->GetReturnTypeString(tempstr);
++
++        const uint32_t le_index = index++;
++        const char idx[4] = {
++            static_cast<char>(le_index & 0xFF),
++            static_cast<char>((le_index >> 8) & 0xFF),
++            static_cast<char>((le_index >> 16) & 0xFF),
++            static_cast<char>((le_index >> 24) & 0xFF)
++        };
++        checksum_bytes.insert(checksum_bytes.end(), idx, idx + 4);
++        if (tempstr.m_Length > 0)
++            checksum_bytes.insert(checksum_bytes.end(), tempstr.m_Str, tempstr.m_Str + tempstr.m_Length);
+     }
+ 
+-    GlobalCommandListChecksum = Utils::CalcCRC32(checksum_str.m_Str, checksum_str.m_Length);
++    GlobalCommandListChecksum = Utils::CalcCRC32(checksum_bytes.data(), checksum_bytes.size());
+     GlobalCommandListChecksumObtained = true;
+     return GlobalCommandListChecksum;
+ }
+@@ -85,10 +109,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -6974,7 +7060,7 @@ index e2b4fec..f74fb5f 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -740,7 +1483,7 @@ void LoadScripts()
+@@ -740,7 +1505,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -6983,7 +7069,7 @@ index e2b4fec..f74fb5f 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1503,7 @@ void LoadScripts()
+@@ -760,7 +1525,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -6992,7 +7078,7 @@ index e2b4fec..f74fb5f 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -2266,7 +3009,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3031,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
