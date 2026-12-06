@@ -1209,3 +1209,15 @@ makes the pointer type available without pulling in `Camera.h`.
   without a WAV on disk. The SDL capture measured a 2.0004 RMS ratio
   between overlapping playback and the remaining single voice. The second
   record declared more PCM bytes than it contained and produced no voice.
+
+## 42. Block metadata lifetime probe
+
+- In the working-tree diagnostic, the first shared block read received a
+  null metadata pointer. GDB stopped on the block-size write at address
+  `0x8`. Changing the preceding allocation pattern changed the initial
+  folder flag bits and whether block metadata was allocated.
+- `tools/test_block_info_lifetime.cpp` models the failure with initialized
+  flags and synthetic metadata. It verifies a selection-owned metadata
+  lifetime across initial selection, reselect, switch, clear, and reopen.
+  The probe passed with AddressSanitizer and UndefinedBehaviorSanitizer.
+  It runs independently of the game and its assets.
