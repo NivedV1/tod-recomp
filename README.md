@@ -82,8 +82,13 @@ Highlights:
   FrameBuffer. `MockupBox::Render` now resolves its material (a Linux-only
   fixture override or the authored texture asset) before submitting the mesh;
   a checkerboard fixture reproduced section 38's 30,276-pixel lit extent with
-  checkerboard greys instead of flat white (`PORT_NOTES.md` §46). Model mesh
-  rendering, effects and shaders remain open.
+  checkerboard greys instead of flat white (`PORT_NOTES.md` §46). Compiled
+  `ModelAsset` records now deserialize pivots, skinned meshes, vertex/index
+  buffers and texture references, and `TextureAsset` decodes/uploads DXT/RGB
+  payloads to `Texture_OGL`. `Model::Render` is wired to submit them, but at
+  runtime authored model paths are not linked to the instantiated assets
+  (`GetResourcePath` is a stub), so model geometry still does not render
+  (`PORT_NOTES.md` §48). Lighting, effects and shaders remain open.
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.

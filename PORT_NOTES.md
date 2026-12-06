@@ -1325,3 +1325,73 @@ makes the pointer type available without pulling in `Camera.h`.
   transforms, so the box is outside both test cameras. Confirming the authored
   world position and a matching camera is the next check; this is separate
   from the loader snapshot fix.
+
+## 48. Block-bit entity resolution and compiled model/texture materialization (roadmap Phases 1–2)
+
+- Build-derived root cause of the earlier `std::bad_alloc`: the previous session's
+  last `cmake --build` piped through `grep` reported no errors but never relinked
+  `tod_native` (its mtime predated the edited `ModelAsset.cpp`/`Model.cpp`
+  objects). The stale binary still contained the old
+  `std::vector<ModelAsset::TextureSet>::push_back` inside
+  `ModelAsset::ApplyAssetData`; a GDB `catch throw` backtrace showed the throw at
+  that template expansion, called from `AssetManager::LoadResourceBlock`. A full
+  rebuild (191 objects) relinked the binary and the same command reached
+  `Game init complete!` with **no** `bad_alloc`. No binary claim is made here —
+  this is source/build evidence.
+- Phase 1.1 (observed, local 32-bit build): `TOD_POS_DEBUG=1` shows property id
+  12 (`pos`) resolved through the signed local/global property mapping and
+  applied to `IntroCommon`, `common_animslot`, `EditorCamera`, `common_trigger`,
+  `cache` and `Light` nodes (`SETTER pos ... mapping=hit mapped=3`,
+  `DISPATCH pos script='Node' ... setter=<non-null> rettype='vector'`).
+  `AssetManager::FindEntityById` decodes the composite id with
+  `((id >> 20) & 7) - 1` and the low 19 bits, so ids carrying
+  `(block+1)<<20` now resolve to the owning block's entity vector instead of
+  being skipped. `TOD_CAM_DEBUG` reports the authored `editorcamera` at
+  `(431.86, -45.27, 48.80)`, i.e. a non-zero transform supplied by the fragment.
+- Phase 2.2 (observed, local build): with `TOD_LOAD_BLOCKS=1`, the main-scene
+  records instantiate 320 `ModelAsset`s and build 789 `SkinnedMeshBuffer`s, 790
+  `IndexBuffer`s and 1,579 `MeshBuffer`s from the compiled records. The
+  `ParsedGeometry`/`ParsedTextures` side tables keep decoded geometry and texture
+  references off-record so the block bytes stay intact.
+- Phase 2.1 (source- and binary-derived): compiled texture payloads are raw
+  surfaces (no DDS header — `restools/AssetBlockReader::CompiledTextureAsset::
+  DumpData` synthesizes the header itself). `TextureAsset::ApplyAssetData`
+  decodes DXT1/3/5 and RGB formats from `assetdata->AssetDataPtr` to RGBA8 and
+  uploads the base level with `Texture_OGL::Create`. The record's `+0x28` field
+  is a self-relative pointer to the embedded `Texture` (`GfxTexture`) object;
+  direct disassembly of the reference EXE at `0x8539a9` shows native
+  `ApplyAssetData` resolving that field through `OffsetToPtr` (`@0x41f3b0`).
+  Our port now assigns the resolved object to `m_Texture_1`, which
+  `Model::Render` reads when submitting `CMD_SETCURRENTTEXTURE` — previously it
+  passed the unresolved raw offset. No REA evidence ID was produced for this
+  entry; the binary statements come from `objdump`, not REA.
+- Phase 2.3 (source-derived, **runtime-blocked**): `Model::Render` walks
+  `ParsedGeometry`, submits a world matrix per pivot and, for each parsed mesh, a
+  stage-zero texture command plus `CMD_RENDERMESHBUFFER`. Env-gated
+  `TOD_MODEL_DEBUG` hooks log the reason for an early return, `SetModelRes`
+  paths/results and pivot/mesh/texture counts. Runtime observation: 320 `Model`
+  nodes are created and `SetModelRes` is called with authored paths (e.g.
+  `/Models/Map10_DeadMansGorge/.../Empty_Freight_Wagon.model`), but every
+  `AssetLoader` result is null and `Model::Render` reports `MODEL no-resource`.
+  Root cause: `AssetManager::GetResourcePath` is still a stub that returns the
+  authored path unchanged, while the instantiated assets carry a `/data`
+  prefix (`/data/Models/Map10_DeadMansGorge/.../Empty_Freight_Wagon.model`);
+  `AssetLoader::LoadAssetByName` uses exact-name `FindLoadedAsset`, so no model
+  resource is linked. An experimental one-line `/data` prepend did link the
+  resources but exposed a SIGSEGV in `Character::SetPhysBreastLDamping` during
+  fragment property application (gdb backtrace through
+  `Node::CallPropertySetter` → `NumberType::CallSetterFunction`), so it was
+  reverted; that setter bug is game-logic scope (M6), not Phase 2.
+- Consequence: only `MockupBox` geometry (§47's `DrawIndexed count=36 prim=1
+  err=0x0`) and its authored/fixture material reach the renderer. An 800×600
+  capture at Present frames 3/6 is entirely black both with
+  `TOD_CAMERA_POS=0,0,-8` and with the authored camera at
+  `(431.86, -45.27, 48.80)`; the submitted box is logged at
+  `(405.1, 3.0, -1031.2)`. The black frame is consistent with camera framing
+  or a near/far-plane mismatch, **not** proven absence of rendering. The
+  fixed-function light rig (flat shading) remains unported.
+- Phase 1.2 (not verified): no `MainMenu`/`Menu` fragment was observed in this
+  scene — `TOD_SCENE` selects the Runaway Train main scene, whose menu nodes are
+  absent. The node hierarchy here has attached children and a selected editor
+  camera; menu-specific hierarchy verification belongs with the Phase 4
+  cutscene→menu transition.'

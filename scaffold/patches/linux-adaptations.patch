@@ -604,7 +604,7 @@ index e819da4..015c3ac 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..4b36523 100644
+index 047aed2..47ebf6c 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -925,7 +925,20 @@ index 047aed2..4b36523 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -1050,34 +1183,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -935,6 +1068,12 @@ Node* AssetManager::FindEntityById(const int id)
+ 
+     foundEntIndex = id & 0xFF8FFFFF;
+     foundBlockId = ((id >> 20) & 7) - 1;
++    // Fragment ids serialised without block bits resolve against the active
++    // block, matching EntityType::CopyAndAllocate and AddEntity's placement.
++    if (foundBlockId < 0)
++        foundBlockId = (m_ActiveBlockId == -1) ? 0 : m_ActiveBlockId;
++    if (foundBlockId < 0 || foundBlockId >= 6)
++        return 0;
+     auto& entList = m_NodesList[foundBlockId];
+ 
+     if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
+@@ -1050,34 +1189,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -983,7 +996,7 @@ index 047aed2..4b36523 100644
      return NULL;
  }
  
-@@ -1198,9 +1333,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1339,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -999,7 +1012,7 @@ index 047aed2..4b36523 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1531,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1537,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -1031,7 +1044,7 @@ index 047aed2..4b36523 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1596,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1602,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -3378,18 +3391,19 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..e3d7aee 100644
+index dd6b912..7e2fbf1 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,8 @@
  #include "KapowEngineClass.h"
  
 +#include <cstdlib>
++#include <cstring>
 +
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,8 +79,8 @@
+@@ -77,8 +80,8 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -3400,7 +3414,7 @@ index dd6b912..e3d7aee 100644
  #include "HavocPlaceHolder.h"
  #include "GoodiePlaceHolder.h"
  #include "WeaponPlaceHolder.h"
-@@ -563,6 +565,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +566,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -3421,7 +3435,7 @@ index dd6b912..e3d7aee 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +648,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +649,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -3435,7 +3449,57 @@ index dd6b912..e3d7aee 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -673,6 +696,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +689,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+     if (profileVariables)
+         delete profileVariables;
+ 
++#ifdef PLATFORM_LINUX
++    // Linux-only verification aid for the block-bit entity resolution and
++    // scene-transform roadmap: dump authored transforms and menu nodes from
++    // the loader's own entity vectors. No game data is written.
++    if (std::getenv("TOD_SCENE_DEBUG"))
++    {
++        for (int block = 0; block < 6; ++block)
++        {
++            const std::vector<Entity*>& nodes = g_AssetManager->m_NodesList[block];
++            size_t nonZero = 0, menuNodes = 0, printed = 0;
++            for (Entity* ent : nodes)
++            {
++                Node* node = static_cast<Node*>(ent);
++                if (!node)
++                    continue;
++                const char* name = node->m_Name ? node->m_Name : "";
++                const Vector4f pos = node->m_Position ? node->m_Position->m_Position : Vector4f();
++                const Orientation orient = node->m_Position ? node->m_Position->m_Orientation : Orientation();
++                const bool hasPos = pos.x != 0.f || pos.y != 0.f || pos.z != 0.f;
++                const bool isMenu = std::strstr(name, "menu") || std::strstr(name, "Menu");
++                if (hasPos)
++                    ++nonZero;
++                if (isMenu)
++                    ++menuNodes;
++                if (printed < 24 && (hasPos || isMenu || std::strstr(name, "camera")))
++                {
++                    DirectX::XMMATRIX world;
++                    node->GetWorldMatrix(world);
++                    LogDump::LogA("SCENENODE block=%d name='%s' pos=(%.2f %.2f %.2f) "
++                                  "orient=(%.3f %.3f %.3f %.3f) world=(%.2f %.2f %.2f)\n",
++                                  block, name, pos.x, pos.y, pos.z,
++                                  orient.x, orient.y, orient.z, orient.w,
++                                  XMMatrixComp(world, 3, 0), XMMatrixComp(world, 3, 1),
++                                  XMMatrixComp(world, 3, 2));
++                    ++printed;
++                }
++            }
++            LogDump::LogA("SCENEBLOCK block=%d nodes=%zu nonzero=%zu menu=%zu\n",
++                          block, nodes.size(), nonZero, menuNodes);
++        }
++    }
++#endif
++
+ #ifdef INCLUDE_FIXES
+     debug("Game init complete! Took %i ms\n", clock() - timeStart);
+ #endif
+@@ -673,6 +740,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -3449,7 +3513,7 @@ index dd6b912..e3d7aee 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,6 +769,23 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,6 +813,23 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -3473,7 +3537,7 @@ index dd6b912..e3d7aee 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -887,11 +934,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +978,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -3489,7 +3553,7 @@ index dd6b912..e3d7aee 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -922,7 +968,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1012,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -3498,7 +3562,7 @@ index dd6b912..e3d7aee 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1469,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1513,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -3856,10 +3920,21 @@ index 6d9a037..131e9fd 100644
      void                CalculateDimensions();  //  @8CE200
  
 diff --git a/TOD1/Model.cpp b/TOD1/Model.cpp
-index 06c839d..c4e7788 100644
+index 06c839d..e2b9521 100644
 --- a/TOD1/Model.cpp
 +++ b/TOD1/Model.cpp
-@@ -41,6 +41,48 @@ void Model::stub19()
+@@ -7,6 +7,10 @@
+ #include "SkinnedMeshBuffer.h"
+ #include "Scene.h"
+ #include "Placeholder.h"
++#ifdef PLATFORM_LINUX
++#include <cstdlib>
++#include "LogDump.h"
++#endif
+ 
+ EntityType* tModel;
+ 
+@@ -41,6 +45,103 @@ void Model::stub19()
  {
  }
  
@@ -3867,12 +3942,29 @@ index 06c839d..c4e7788 100644
 +void Model::Render()
 +{
 +    if (!m_ModelRes.m_AssetPtr)
++    {
++        if (std::getenv("TOD_MODEL_DEBUG"))
++        {
++            static int nores = 0;
++            if (nores++ < 3)
++                LogDump::LogA("MODEL no-resource name='%s'\n", GetName() ? GetName() : "?");
++        }
 +        return;
++    }
 +
 +    ModelAsset* modelAsset = static_cast<ModelAsset*>(m_ModelRes.m_AssetPtr);
 +    std::vector<ParsedPivot>* geometry = ModelAsset::ParsedGeometry(modelAsset);
 +    if (!geometry || geometry->empty())
++    {
++        if (std::getenv("TOD_MODEL_DEBUG"))
++        {
++            static int nogeo = 0;
++            if (nogeo++ < 3)
++                LogDump::LogA("MODEL no-geometry asset='%s'\n", modelAsset->GetName() ? modelAsset->GetName() : "?");
++        }
 +        return;
++    }
++    std::vector<TextureAsset*>* textures = ModelAsset::ParsedTextures(modelAsset);
 +
 +    if (!m_FrameBuffer[0])
 +        m_FrameBuffer[0] = new FrameBuffer(0, 36, 2);
@@ -3880,6 +3972,33 @@ index 06c839d..c4e7788 100644
 +
 +    DirectX::XMMATRIX nodeMatrix;
 +    GetWorldMatrix(nodeMatrix);
++
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_MODEL_DEBUG"))
++    {
++        static int logged = 0;
++        if (logged++ < 24)
++        {
++            const char* name = modelAsset->GetName() ? modelAsset->GetName() : "?";
++            SkinnedMeshBuffer* first = geometry->front().m_Meshes.empty()
++                ? nullptr : geometry->front().m_Meshes.front();
++            Texture* firstTex = nullptr;
++            if (!first || first->m_TextureSets.empty())
++                ;
++            else if (textures)
++            {
++                const int ti = first->m_TextureSets.front();
++                if (ti >= 0 && static_cast<size_t>(ti) < textures->size())
++                    firstTex = (*textures)[ti] ? (*textures)[ti]->m_Texture_1 : nullptr;
++            }
++            LogDump::LogA("MODEL '%s' pivots=%zu textures=%zu world=(%.1f %.1f %.1f) tex=%p gpu=%p\n",
++                          name, geometry->size(), textures ? textures->size() : 0,
++                          XMMatrixComp(nodeMatrix, 3, 0), XMMatrixComp(nodeMatrix, 3, 1),
++                          XMMatrixComp(nodeMatrix, 3, 2),
++                          (void*)firstTex, (void*)(firstTex ? firstTex->m_Texture : nullptr));
++        }
++    }
++#endif
 +
 +    for (uint32_t pivot = 0; pivot < geometry->size(); ++pivot)
 +    {
@@ -3895,8 +4014,19 @@ index 06c839d..c4e7788 100644
 +            if (!skinned || !skinned->m_MeshBuffer)
 +                continue;
 +            MeshBuffer* meshBuffer = skinned->m_MeshBuffer;
-+            if (meshBuffer->GetVertexBuffer() && meshBuffer->GetIndexBuffer())
-+                m_FrameBuffer[0]->SubmitRenderMeshBufferCommand(meshBuffer, GetOpacity());
++            if (!meshBuffer->GetVertexBuffer() || !meshBuffer->GetIndexBuffer())
++                continue;
++
++            Texture* texture = nullptr;
++            if (!skinned->m_TextureSets.empty())
++            {
++                const int setIndex = skinned->m_TextureSets[0];
++                if (textures && setIndex >= 0 &&
++                    static_cast<size_t>(setIndex) < textures->size())
++                    texture = (*textures)[setIndex]->m_Texture_1;
++            }
++            m_FrameBuffer[0]->SubmitSetCurrentTextureCommand(texture, 0);
++            m_FrameBuffer[0]->SubmitRenderMeshBufferCommand(meshBuffer, GetOpacity());
 +        }
 +    }
 +
@@ -3908,7 +4038,7 @@ index 06c839d..c4e7788 100644
  void Model::SetStaticLightingEnabled(const bool enabled)
  {
      if (m_ModelFlags.m_FlagBits.StaticallyLit != enabled)
-@@ -59,7 +101,7 @@ void Model::Register()
+@@ -59,7 +160,7 @@ void Model::Register()
      tModel->SetCreator((CREATOR)Create);
  
      tModel->RegisterProperty(tTRUTH, "msep1", (EntityGetterFunction)&GetMsep1, (EntitySetterFunction)&SetMsep1, "control=drawline|name=Assets");
@@ -3917,16 +4047,28 @@ index 06c839d..c4e7788 100644
      tModel->RegisterProperty(tTRUTH, "msep2", (EntityGetterFunction)&GetMsep2, (EntitySetterFunction)&SetMsep2, "control=drawline|name=Rendering settings");
      tModel->RegisterProperty(tNUMBER, "opacity", (EntityGetterFunction)&GetOpacity, (EntitySetterFunction)&SetOpacity, "control=slider|min=0|max=1", 12);
      tModel->RegisterProperty(tTRUTH, "addblend", (EntityGetterFunction)&GetAddBlend, (EntitySetterFunction)&SetAddBlend, "control=truth|name=");
-@@ -129,7 +171,7 @@ const char* Model::GetModelRes() const
+@@ -129,7 +230,19 @@ const char* Model::GetModelRes() const
  
  void Model::SetModelRes(const char* const arg)
  {
 -    char* respath = (char*)arg;
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_MODEL_DEBUG"))
++    {
++        static int setCount = 0;
++        if (setCount++ < 12)
++            LogDump::LogA("SETMODELRES name='%s' arg='%s' script='%s'\n",
++                          GetName() ? GetName() : "?",
++                          arg ? arg : "(null)",
++                          m_ScriptEntity && m_ScriptEntity->TypeName.m_Str
++                              ? m_ScriptEntity->TypeName.m_Str : "?");
++    }
++#endif
 +    const char* loadPath = arg;
      if (Scene::_A3D858 && this && m_ScriptEntity != nullptr)
      {
          EntityType* placeholderEntity = m_ScriptEntity;
-@@ -140,21 +182,19 @@ void Model::SetModelRes(const char* const arg)
+@@ -140,21 +253,28 @@ void Model::SetModelRes(const char* const arg)
                  break;
          }
  
@@ -3951,6 +4093,15 @@ index 06c839d..c4e7788 100644
 +        : nullptr;
 +    StoreProperty(10, &previousName, tSTRING);
 +    m_ModelRes = AssetLoader(loadPath);
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_MODEL_DEBUG"))
++    {
++        static int resCount = 0;
++        if (resCount++ < 12)
++            LogDump::LogA("SETMODELRES result name='%s' ptr=%p\n",
++                          GetName() ? GetName() : "?", (void*)m_ModelRes.m_AssetPtr);
++    }
++#endif
  
 -    StoreProperty(10, &respath, tSTRING);
 -    m_ModelRes = AssetLoader(respath);
@@ -3973,7 +4124,7 @@ index 8e93f7f..c849632 100644
      void* operator new (size_t size)
      {
 diff --git a/TOD1/ModelAsset.cpp b/TOD1/ModelAsset.cpp
-index 3aa51fe..952da16 100644
+index 3aa51fe..fd5bd67 100644
 --- a/TOD1/ModelAsset.cpp
 +++ b/TOD1/ModelAsset.cpp
 @@ -1,6 +1,93 @@
@@ -4092,7 +4243,7 @@ index 3aa51fe..952da16 100644
  }
  
  Vector4f& ModelAsset::GetBoundingRadius(Vector4f& outBoundings) const
-@@ -133,6 +231,216 @@ AssetInstance* ModelAsset::GetInstancePtr() const
+@@ -133,6 +231,291 @@ AssetInstance* ModelAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -4102,6 +4253,7 @@ index 3aa51fe..952da16 100644
 +    {
 +        const ModelAsset*             asset;
 +        std::vector<ParsedPivot>*     geometry;
++        std::vector<TextureAsset*>*   textures;
 +    };
 +
 +    constexpr size_t kGeometryTableSize = 4096;
@@ -4127,7 +4279,30 @@ index 3aa51fe..952da16 100644
 +        {
 +            table[i].asset = asset;
 +            table[i].geometry = new std::vector<ParsedPivot>();
++            table[i].textures = new std::vector<TextureAsset*>();
 +            return table[i].geometry;
++        }
++
++    return nullptr;
++}
++
++std::vector<TextureAsset*>* ModelAsset::ParsedTextures(const ModelAsset* asset, bool create)
++{
++    GeometryEntry* table = GeometryTable();
++    for (size_t i = 0; i < kGeometryTableSize; ++i)
++        if (table[i].asset == asset && table[i].textures)
++            return table[i].textures;
++
++    if (!create)
++        return nullptr;
++
++    for (size_t i = 0; i < kGeometryTableSize; ++i)
++        if (!table[i].asset)
++        {
++            table[i].asset = asset;
++            table[i].geometry = new std::vector<ParsedPivot>();
++            table[i].textures = new std::vector<TextureAsset*>();
++            return table[i].textures;
 +        }
 +
 +    return nullptr;
@@ -4153,8 +4328,9 @@ index 3aa51fe..952da16 100644
 +        // mesh references a MeshBuffer at +0x00. All links are self-relative.
 +        // The decoded objects are stored off-record: writing into the block
 +        // would corrupt the following asset records.
-+        const BlockWindow window{ reinterpret_cast<const uint8_t*>(this),
-+                                  std::min<size_t>(extent, sizeof(ModelAsset) + 0x1000) };
++        // The record is `extent` bytes long; bound the walk to that rather than
++        // a fixed window, so the skinned-mesh and vertex/index lists are reachable.
++        const BlockWindow window{ reinterpret_cast<const uint8_t*>(this), extent };
 +        const uint8_t* pivotHeader = window.base + 0x30;
 +        uint32_t pivotCount = 0;
 +        if (window.Contains(pivotHeader, 8))
@@ -4187,6 +4363,36 @@ index 3aa51fe..952da16 100644
 +        std::vector<ParsedPivot>* geometry = ParsedGeometry(this, true);
 +        geometry->resize(pivotCount);
 +        uint32_t builtMeshes = 0;
++
++        // Resolve the compiled texture reference list at +0x20 (count +0x24)
++        // into the off-record texture table (the record's std::vector members
++        // are uninitialised raw bytes). Each entry is 8 bytes: a null runtime
++        // TextureAsset* followed by a self-relative path string.
++        {
++            std::vector<TextureAsset*>* textures = ParsedTextures(this, true);
++            uint32_t texRefCount = 0;
++            if (window.Contains(window.base + 0x24, 4))
++                std::memcpy(&texRefCount, window.base + 0x24, sizeof(texRefCount));
++            const uint8_t* texRefs = ResolveSelfRelative(window.base + 0x20, window);
++            if (textures && texRefs && texRefCount && texRefCount <= 4096 &&
++                window.Contains(texRefs, static_cast<size_t>(texRefCount) * 8))
++            {
++                for (uint32_t t = 0; t < texRefCount; ++t)
++                {
++                    const uint8_t* entry = texRefs + static_cast<size_t>(t) * 8;
++                    const uint8_t* name = ResolveSelfRelative(entry + 4, window);
++                    TextureAsset* texAsset = nullptr;
++                    if (name && window.Contains(name, 1))
++                    {
++                        AssetLoader loader(reinterpret_cast<const char*>(name));
++                        texAsset = static_cast<TextureAsset*>(loader.m_AssetPtr);
++                        if (texAsset)
++                            g_AssetManager->IncreaseResourceReferenceCount(texAsset);
++                    }
++                    textures->push_back(texAsset);
++                }
++            }
++        }
 +
 +        for (uint32_t p = 0; p < pivotCount; ++p)
 +        {
@@ -4296,6 +4502,26 @@ index 3aa51fe..952da16 100644
 +                SkinnedMeshBuffer* mesh = new SkinnedMeshBuffer();
 +                mesh->m_MeshBuffer = new MeshBuffer(vertexBuffer, indexBuffer);
 +                mesh->m_Mesh = nullptr;
++
++                // Per-mesh texture-set indices (uint32) at skinned+0x08
++                // (count +0x0c); each indexes into m_TextureResources.
++                {
++                    uint32_t texSetCount = 0;
++                    if (window.Contains(skinned + 0x0C, 4))
++                        std::memcpy(&texSetCount, skinned + 0x0C, sizeof(texSetCount));
++                    const uint8_t* texSets = ResolveSelfRelative(skinned + 0x08, window);
++                    if (texSets && texSetCount && texSetCount <= 4096 &&
++                        window.Contains(texSets, static_cast<size_t>(texSetCount) * 4))
++                    {
++                        for (uint32_t ts = 0; ts < texSetCount; ++ts)
++                        {
++                            int32_t index = 0;
++                            std::memcpy(&index, texSets + static_cast<size_t>(ts) * 4, sizeof(index));
++                            mesh->m_TextureSets.push_back(index);
++                        }
++                    }
++                }
++
 +                target.m_Meshes.push_back(mesh);
 +                ++builtMeshes;
 +            }
@@ -4309,7 +4535,7 @@ index 3aa51fe..952da16 100644
  char ModelAsset::SetResourcePlaceholder()
  {
      Mesh mesh;
-@@ -174,4 +482,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
+@@ -174,4 +557,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
  ModelAsset::Mesh::~Mesh()
  {
      MESSAGE_CLASS_DESTROYED(Mesh);
@@ -4317,7 +4543,7 @@ index 3aa51fe..952da16 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ModelAsset.h b/TOD1/ModelAsset.h
-index 79f8200..d52c935 100644
+index 79f8200..6f9960c 100644
 --- a/TOD1/ModelAsset.h
 +++ b/TOD1/ModelAsset.h
 @@ -1,9 +1,18 @@
@@ -4348,7 +4574,7 @@ index 79f8200..d52c935 100644
      virtual char        SetResourcePlaceholder() override;  //  @858380
  
      void                    _856E60();  //  @856E60
-@@ -78,8 +88,14 @@ public:
+@@ -78,8 +88,15 @@ public:
  
      static AssetInstance*   Instance;   //  @A3BE30
      static const int        DefaultSurfacePropFields = 0x2007C00;   //  @A11090
@@ -4357,6 +4583,7 @@ index 79f8200..d52c935 100644
 +    // Geometry decoded from an in-place resource record lives outside the
 +    // block buffer; the record itself must never be written to.
 +    static std::vector<ParsedPivot>* ParsedGeometry(const ModelAsset* asset, bool create = false);
++    static std::vector<TextureAsset*>* ParsedTextures(const ModelAsset* asset, bool create = false);
 +#endif
  };
  
@@ -8337,17 +8564,19 @@ index 7134d00..652b768 100644
  
  void Texture::InitTexturesMap()
 diff --git a/TOD1/TextureAsset.cpp b/TOD1/TextureAsset.cpp
-index ce24c51..1b642b6 100644
+index ce24c51..2068c8f 100644
 --- a/TOD1/TextureAsset.cpp
 +++ b/TOD1/TextureAsset.cpp
-@@ -1,6 +1,46 @@
+@@ -1,5 +1,298 @@
  #include "TextureAsset.h"
  #include "GfxInternal.h"
- 
++#include "../gfx/Texture_OGL.h"
++
 +#ifdef PLATFORM_LINUX
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
++#include <vector>
 +
 +namespace
 +{
@@ -8381,21 +8610,267 @@ index ce24c51..1b642b6 100644
 +        includeRelative(0x28, 0x2c);
 +        return end;
 +    }
++
++    uint8_t Expand5(uint8_t v) { return static_cast<uint8_t>((v << 3) | (v >> 2)); }
++    uint8_t Expand6(uint8_t v) { return static_cast<uint8_t>((v << 2) | (v >> 4)); }
++
++    // Decode a 4x4 DXT1/DXT3/DXT5 colour block into `col[4][16]` RGBA. `interpolate`
++    // selects the DXT1 c0<=c1 transparency case when false.
++    void DecodeDxtColor(const uint8_t* in, uint8_t col[4][16], bool interpolate)
++    {
++        const uint16_t c0 = static_cast<uint16_t>(in[0] | (in[1] << 8));
++        const uint16_t c1 = static_cast<uint16_t>(in[2] | (in[3] << 8));
++        uint8_t cr[4], cg[4], cb[4];
++        cr[0] = Expand5(static_cast<uint8_t>((c0 >> 11) & 0x1f));
++        cg[0] = Expand6(static_cast<uint8_t>((c0 >> 5) & 0x3f));
++        cb[0] = Expand5(static_cast<uint8_t>(c0 & 0x1f));
++        cr[1] = Expand5(static_cast<uint8_t>((c1 >> 11) & 0x1f));
++        cg[1] = Expand6(static_cast<uint8_t>((c1 >> 5) & 0x3f));
++        cb[1] = Expand5(static_cast<uint8_t>(c1 & 0x1f));
++        if (interpolate || c0 > c1)
++        {
++            cr[2] = static_cast<uint8_t>((2 * cr[0] + cr[1]) / 3);
++            cg[2] = static_cast<uint8_t>((2 * cg[0] + cg[1]) / 3);
++            cb[2] = static_cast<uint8_t>((2 * cb[0] + cb[1]) / 3);
++            cr[3] = static_cast<uint8_t>((cr[0] + 2 * cr[1]) / 3);
++            cg[3] = static_cast<uint8_t>((cg[0] + 2 * cg[1]) / 3);
++            cb[3] = static_cast<uint8_t>((cb[0] + 2 * cb[1]) / 3);
++        }
++        else
++        {
++            cr[2] = static_cast<uint8_t>((cr[0] + cr[1]) / 2);
++            cg[2] = static_cast<uint8_t>((cg[0] + cg[1]) / 2);
++            cb[2] = static_cast<uint8_t>((cb[0] + cb[1]) / 2);
++            cr[3] = cg[3] = cb[3] = 0;
++        }
++        const uint32_t bits = in[4] | (in[5] << 8) | (in[6] << 16) | (static_cast<uint32_t>(in[7]) << 24);
++        for (unsigned int y = 0; y < 4; ++y)
++            for (unsigned int x = 0; x < 4; ++x)
++            {
++                const int idx = (bits >> (2 * (4 * y + x))) & 3;
++                col[y][x * 4 + 0] = cr[idx];
++                col[y][x * 4 + 1] = cg[idx];
++                col[y][x * 4 + 2] = cb[idx];
++                col[y][x * 4 + 3] = (idx == 3 && !interpolate && c0 <= c1) ? 0 : 255;
++            }
++    }
++
++    void DecodeDxt3Alpha(const uint8_t* in, uint8_t alpha[16])
++    {
++        for (unsigned int i = 0; i < 16; ++i)
++        {
++            const uint8_t nibble = (i & 1) ? (in[i / 2] >> 4) : (in[i / 2] & 0xf);
++            alpha[i] = static_cast<uint8_t>((nibble << 4) | nibble);
++        }
++    }
++
++    void DecodeDxt5Alpha(const uint8_t* in, uint8_t alpha[16])
++    {
++        const uint8_t a0 = in[0];
++        const uint8_t a1 = in[1];
++        uint8_t palette[8];
++        palette[0] = a0;
++        palette[1] = a1;
++        if (a0 > a1)
++        {
++            for (int i = 1; i < 7; ++i)
++                palette[1 + i] = static_cast<uint8_t>(((7 - i) * a0 + i * a1) / 7);
++        }
++        else
++        {
++            for (int i = 1; i < 5; ++i)
++                palette[1 + i] = static_cast<uint8_t>(((5 - i) * a0 + i * a1) / 5);
++            palette[6] = 0;
++            palette[7] = 255;
++        }
++        const uint64_t bits = static_cast<uint64_t>(in[2]) |
++                              (static_cast<uint64_t>(in[3]) << 8) |
++                              (static_cast<uint64_t>(in[4]) << 16) |
++                              (static_cast<uint64_t>(in[5]) << 24) |
++                              (static_cast<uint64_t>(in[6]) << 32) |
++                              (static_cast<uint64_t>(in[7]) << 40);
++        for (unsigned int i = 0; i < 16; ++i)
++            alpha[i] = palette[(bits >> (3 * i)) & 7];
++    }
++
++    // Decode the base level of a compiled texture payload into RGBA8. `format`
++    // is the GfxTexture::m_Format index (AssetBlockReader::TextureFormatString).
++    std::vector<uint8_t> DecodeTextureSurface(const uint8_t* data, size_t dataSize,
++                                              unsigned int width, unsigned int height,
++                                              unsigned int format, unsigned int bitsPerPixel)
++    {
++        std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * 4, 0);
++        const unsigned int blocksW = (width + 3) / 4;
++        const unsigned int blocksH = (height + 3) / 4;
++        const unsigned int pitch = width * 4;
++
++        switch (format)
++        {
++        case 7: // DXT1
++        {
++            const size_t need = static_cast<size_t>(blocksW) * blocksH * 8;
++            if (!data || dataSize < need)
++                return rgba;
++            for (unsigned int by = 0; by < blocksH; ++by)
++                for (unsigned int bx = 0; bx < blocksW; ++bx)
++                {
++                    uint8_t col[4][16];
++                    DecodeDxtColor(data + (by * blocksW + bx) * 8, col, false);
++                    for (unsigned int y = 0; y < 4; ++y)
++                    {
++                        const unsigned int py = by * 4 + y;
++                        if (py >= height)
++                            break;
++                        for (unsigned int x = 0; x < 4; ++x)
++                        {
++                            const unsigned int px = bx * 4 + x;
++                            if (px >= width)
++                                break;
++                            std::memcpy(&rgba[py * pitch + px * 4], &col[y][x * 4], 4);
++                        }
++                    }
++                }
++            return rgba;
++        }
++        case 9: case 8: // DXT3 / DXT2
++        {
++            const size_t need = static_cast<size_t>(blocksW) * blocksH * 16;
++            if (!data || dataSize < need)
++                return rgba;
++            for (unsigned int by = 0; by < blocksH; ++by)
++                for (unsigned int bx = 0; bx < blocksW; ++bx)
++                {
++                    const uint8_t* block = data + (by * blocksW + bx) * 16;
++                    uint8_t alpha[16];
++                    DecodeDxt3Alpha(block, alpha);
++                    uint8_t col[4][16];
++                    DecodeDxtColor(block + 8, col, true);
++                    for (unsigned int y = 0; y < 4; ++y)
++                    {
++                        const unsigned int py = by * 4 + y;
++                        if (py >= height)
++                            break;
++                        for (unsigned int x = 0; x < 4; ++x)
++                        {
++                            const unsigned int px = bx * 4 + x;
++                            if (px >= width)
++                                break;
++                            std::memcpy(&rgba[py * pitch + px * 4], &col[y][x * 4], 4);
++                            rgba[py * pitch + px * 4 + 3] = alpha[y * 4 + x];
++                        }
++                    }
++                }
++            return rgba;
++        }
++        case 11: case 10: // DXT5 / DXT4
++        {
++            const size_t need = static_cast<size_t>(blocksW) * blocksH * 16;
++            if (!data || dataSize < need)
++                return rgba;
++            for (unsigned int by = 0; by < blocksH; ++by)
++                for (unsigned int bx = 0; bx < blocksW; ++bx)
++                {
++                    const uint8_t* block = data + (by * blocksW + bx) * 16;
++                    uint8_t alpha[16];
++                    DecodeDxt5Alpha(block, alpha);
++                    uint8_t col[4][16];
++                    DecodeDxtColor(block + 8, col, true);
++                    for (unsigned int y = 0; y < 4; ++y)
++                    {
++                        const unsigned int py = by * 4 + y;
++                        if (py >= height)
++                            break;
++                        for (unsigned int x = 0; x < 4; ++x)
++                        {
++                            const unsigned int px = bx * 4 + x;
++                            if (px >= width)
++                                break;
++                            std::memcpy(&rgba[py * pitch + px * 4], &col[y][x * 4], 4);
++                            rgba[py * pitch + px * 4 + 3] = alpha[y * 4 + x];
++                        }
++                    }
++                }
++            return rgba;
++        }
++        case 1: // A8R8G8B8
++        {
++            const size_t need = static_cast<size_t>(width) * height * 4;
++            if (!data || dataSize < need)
++                return rgba;
++            for (size_t i = 0; i < width * height; ++i)
++            {
++                const uint8_t b = data[i * 4 + 0];
++                const uint8_t g = data[i * 4 + 1];
++                const uint8_t r = data[i * 4 + 2];
++                const uint8_t a = data[i * 4 + 3];
++                rgba[i * 4 + 0] = r;
++                rgba[i * 4 + 1] = g;
++                rgba[i * 4 + 2] = b;
++                rgba[i * 4 + 3] = a;
++            }
++            return rgba;
++        }
++        case 0: // R8G8B8
++        {
++            const size_t need = static_cast<size_t>(width) * height * 3;
++            if (!data || dataSize < need)
++                return rgba;
++            for (size_t i = 0; i < width * height; ++i)
++            {
++                rgba[i * 4 + 0] = data[i * 3 + 0];
++                rgba[i * 4 + 1] = data[i * 3 + 1];
++                rgba[i * 4 + 2] = data[i * 3 + 2];
++                rgba[i * 4 + 3] = 255;
++            }
++            return rgba;
++        }
++        case 2: case 3: case 4: // R5G6B5 / A1R5G5B5 / A4R4G4B4
++        {
++            const size_t need = static_cast<size_t>(width) * height * 2;
++            if (!data || dataSize < need)
++                return rgba;
++            for (size_t i = 0; i < width * height; ++i)
++            {
++                const uint16_t v = static_cast<uint16_t>(data[i * 2] | (data[i * 2 + 1] << 8));
++                if (format == 2)
++                {
++                    rgba[i * 4 + 0] = Expand5(static_cast<uint8_t>((v >> 11) & 0x1f));
++                    rgba[i * 4 + 1] = Expand6(static_cast<uint8_t>((v >> 5) & 0x3f));
++                    rgba[i * 4 + 2] = Expand5(static_cast<uint8_t>(v & 0x1f));
++                    rgba[i * 4 + 3] = 255;
++                }
++                else if (format == 3)
++                {
++                    rgba[i * 4 + 0] = Expand5(static_cast<uint8_t>((v >> 10) & 0x1f));
++                    rgba[i * 4 + 1] = Expand5(static_cast<uint8_t>((v >> 5) & 0x1f));
++                    rgba[i * 4 + 2] = Expand5(static_cast<uint8_t>(v & 0x1f));
++                    rgba[i * 4 + 3] = (v & 0x8000) ? 255 : 0;
++                }
++                else
++                {
++                    rgba[i * 4 + 0] = static_cast<uint8_t>(((v >> 8) & 0xf) << 4 | ((v >> 8) & 0xf));
++                    rgba[i * 4 + 1] = static_cast<uint8_t>(((v >> 4) & 0xf) << 4 | ((v >> 4) & 0xf));
++                    rgba[i * 4 + 2] = static_cast<uint8_t>((v & 0xf) << 4 | (v & 0xf));
++                    rgba[i * 4 + 3] = static_cast<uint8_t>(((v >> 12) & 0xf) << 4 | ((v >> 12) & 0xf));
++                }
++            }
++            return rgba;
++        }
++        default: // P8 paletted and unknown formats are unsupported for now.
++            (void)bitsPerPixel;
++            return rgba;
++        }
++    }
 +}
 +#endif
-+
+ 
  AssetInstance* TextureAsset::Instance;
  
- TextureAsset::TextureAsset() : Asset(false)
-@@ -50,6 +90,24 @@ void TextureAsset::GetResourcesDir(String& outDir, PlatformId platformId) const
+@@ -50,6 +343,60 @@ void TextureAsset::GetResourcesDir(String& outDir, PlatformId platformId) const
  #pragma message(TODO_IMPLEMENTATION)
  void TextureAsset::ApplyAssetData(CompiledAssetInfo* assetdata)
  {
 +#ifdef PLATFORM_LINUX
-+    // This adapter computes the extent needed to walk the serialized header.
-+    // Full D3D texture creation remains unsupported on Linux. Asset::Instantiate
-+    // has already resolved m_ResourcePath, while these two embedded pointers
-+    // remain record-relative until a renderer-side texture loader is added.
 +    if (assetdata->AssetType == CompiledAssetInfo::tAssetType::ZERO)
 +    {
 +        const size_t extent = TextureRecordEnd(this);
@@ -8406,13 +8881,53 @@ index ce24c51..1b642b6 100644
 +        assetdata->InstanceDataSize = std::max(assetdata->InstanceDataSize,
 +                                               static_cast<int>(alignedExtent));
 +    }
++    else if (assetdata->AssetType == CompiledAssetInfo::tAssetType::THREE &&
++             assetdata->AssetDataPtr)
++    {
++        // The GfxTexture metadata is embedded in the record at +0x28 as a
++        // self-relative pointer. Its pixel payload sits in the separate data
++        // buffer (assetdata->AssetDataPtr) as a base-level DDS image.
++        const uint8_t* base = reinterpret_cast<const uint8_t*>(this);
++        int32_t relative = 0;
++        std::memcpy(&relative, base + 0x28, sizeof(relative));
++        if (relative == 0 || relative == INT32_MIN)
++            return;
++
++        Texture* texture = reinterpret_cast<Texture*>(const_cast<uint8_t*>(base + 0x28 + relative));
++        const unsigned int width = texture->m_SurfaceSize.x;
++        const unsigned int height = texture->m_SurfaceSize.y;
++        if (!width || !height)
++            return;
++
++        std::vector<uint8_t> rgba = DecodeTextureSurface(
++            reinterpret_cast<const uint8_t*>(assetdata->AssetDataPtr),
++            kMaxAssetRecordOffset, width, height,
++            texture->m_Format,
++            static_cast<unsigned int>(static_cast<unsigned char>(texture->m_BitsPerPixel)));
++
++        Texture_OGL* ogl = new Texture_OGL();
++        if (ogl->Create(width, height, rgba.data()))
++        {
++            texture->m_Texture = reinterpret_cast<LPDIRECT3DTEXTURE9>(ogl);
++            // The record's +0x28 field is a self-relative pointer to this
++            // embedded Texture object. Asset::Instantiate only fixes the
++            // resource path at +4, so resolve it here (native ApplyAssetData
++            // @0x8539a9 calls OffsetToPtr on this+0x28). Model::Render reads
++            // m_Texture_1 to submit CMD_SETCURRENTTEXTURE, so without this
++            // assignment it would pass the raw relative offset, not the
++            // GPU-backed texture.
++            m_Texture_1 = texture;
++        }
++        else
++            delete ogl;
++    }
 +#else
 +    (void)assetdata;
 +#endif
  }
  
  char TextureAsset::SetResourcePlaceholder()
-@@ -88,4 +146,4 @@ TextureAsset* TextureAsset::Create()
+@@ -88,4 +435,4 @@ TextureAsset* TextureAsset::Create()
  TextureAsset::Tex::~Tex()
  {
      MESSAGE_CLASS_DESTROYED(Tex);

@@ -163,14 +163,21 @@ full engine.
       submits a model matrix, texture and mesh draw. The `Locomotive_map10_
       dynamic_ground` box now rasterizes in the main-scene probe (see section 38
       of `PORT_NOTES.md`).
-- [ ] Express the remaining renderable node types. `MockupBox::Render` now
-      resolves a material (a Linux-only fixture override or the authored
-      texture asset) and submits it with its mesh; a checkerboard fixture
-      reproduces section 38's lit extent with checkerboard greys instead of
-      flat white (section 46 of `PORT_NOTES.md`). `Model::Render` submits
-      parsed geometry but does not resolve authored materials, and the
-      fixed-function light rig is unported, so model materials and lighting
-      are still open.
+- [ ] Express the remaining renderable node types. `MockupBox::Render` resolves
+      a material (a Linux-only fixture override or the authored texture asset)
+      and submits it with its mesh; a checkerboard fixture reproduces section
+      38's lit extent with checkerboard greys instead of flat white (section 46
+      of `PORT_NOTES.md`). Compiled `ModelAsset` records now deserialize pivots,
+      skinned meshes, vertex/index buffers and texture references into off-record
+      side tables (section 48). `TextureAsset::ApplyAssetData` decodes DXT/RGB
+      payloads to RGBA8 and uploads them through `Texture_OGL`, and its
+      `m_Texture_1` field resolves to the GPU-backed `Texture` object.
+      `Model::Render` is wired to submit model matrices, textures and mesh draws,
+      but at runtime every `Model` node has a null resource: `GetResourcePath`
+      does not add the `/data` VFS prefix, so `AssetLoader` cannot link authored
+      model paths to the instantiated assets. Fixing that prefix exposes a
+      separate `Character` property-setter crash (M6), so model rendering is
+      still blocked. The fixed-function light rig (flat shading) is unported.
 - [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
       flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
       mip/filter state and 2D/3D primitives. REA evidence is recorded in
