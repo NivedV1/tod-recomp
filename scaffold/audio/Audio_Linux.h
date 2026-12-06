@@ -23,6 +23,9 @@ public:
         bool        paused;
         float       volume;
         float       pan;     // -1 = left, 0 = centre, 1 = right
+        float       occlusion; // 0 = clear, 1 = fully occluded
+        float       lpLeft;
+        float       lpRight;
         bool        loop;
         bool        active;
     };
@@ -50,10 +53,14 @@ public:
     bool SetVoiceVolume(int id, float volume);
     bool SetVoicePan(int id, float pan);
     bool SetVoiceRate(int id, float rate);
+    bool SetVoiceOcclusion(int id, float occlusion);
     bool PauseVoice(int id, bool paused);
     bool VoicePlaying(int id) const;
     bool StartVoice(int id);
     bool StopVoice(int id);
+
+    // Renders `length` bytes of 16-bit stereo PCM into `stream` (used by SDL callback and tests).
+    void RenderFrames(Uint8* stream, int length);
 
 private:
     SDL_AudioDeviceID m_Device;

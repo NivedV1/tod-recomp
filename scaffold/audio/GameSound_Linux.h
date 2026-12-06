@@ -14,6 +14,8 @@ namespace GameSound
     StreamedSoundBuffer* OpenPCM(const void* samples, size_t bytes, int rate, int channels,
                                  bool spatial, bool cutAtMax);
     void Listener(float x, float y, float z);
+    void GetListener(float& x, float& y, float& z);
     void Orientation(float w, float x, float y, float z);
     void Update(bool muted, bool paused);
+    void Step(float dtSeconds);
 }

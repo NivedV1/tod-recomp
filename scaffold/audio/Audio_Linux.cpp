@@ -140,6 +140,9 @@ int Audio_Linux::AddVoice(Samples data, float volume, float pan, bool loop)
     voice.paused = false;
     voice.volume = Clamp(volume, 0.0f, 1.0f);
     voice.pan = Clamp(pan, -1.0f, 1.0f);
+    voice.occlusion = 0.0f;
+    voice.lpLeft = 0.0f;
+    voice.lpRight = 0.0f;
     voice.loop = loop;
     voice.active = true;
     AudioDeviceLock lock(m_Device);
@@ -200,6 +203,15 @@ bool Audio_Linux::SetVoiceRate(int id, float rate)
     return true;
 }
 
+bool Audio_Linux::SetVoiceOcclusion(int id, float occlusion)
+{
+    AudioDeviceLock lock(m_Device);
+    auto it = m_Voices.find(id);
+    if (it == m_Voices.end() || !std::isfinite(occlusion)) return false;
+    it->second.occlusion = Clamp(occlusion, 0.0f, 1.0f);
+    return true;
+}
+
 bool Audio_Linux::StartVoice(int id)
 {
     AudioDeviceLock lock(m_Device);
@@ -207,6 +219,8 @@ bool Audio_Linux::StartVoice(int id)
     if (it == m_Voices.end())
         return false;
     it->second.frame = 0;
+    it->second.lpLeft = 0.0f;
+    it->second.lpRight = 0.0f;
     it->second.paused = false;
     it->second.active = true;
     return true;
@@ -227,7 +241,11 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
     Audio_Linux* self = static_cast<Audio_Linux*>(userdata);
     if (!self)
         return;
+    self->RenderFrames(stream, length);
+}
 
+void Audio_Linux::RenderFrames(Uint8* stream, int length)
+{
     const int frames = length / static_cast<int>(2 * sizeof(Sint16));
     Sint16* output = reinterpret_cast<Sint16*>(stream);
 
@@ -236,7 +254,7 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
         double left = 0.0;
         double right = 0.0;
         bool anyVoice = false;
-        for (auto& entry : self->m_Voices)
+        for (auto& entry : m_Voices)
         {
             Voice& voice = entry.second;
             if (!voice.active || voice.paused || voice.rate <= 0 || voice.data->size() < 4)
@@ -261,25 +279,42 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
             voice.frame += voice.rate;
             anyVoice = true;
 
+            float filteredLeft = static_cast<float>(sampleLeft);
+            float filteredRight = static_cast<float>(sampleRight);
+            if (voice.occlusion > 0.001f)
+            {
+                const float cutoff = 18000.0f * std::pow(700.0f / 18000.0f, voice.occlusion);
+                const float alpha = Clamp(6.2831853f * cutoff / static_cast<float>(m_Spec.freq), 0.01f, 1.0f);
+                voice.lpLeft += alpha * (filteredLeft - voice.lpLeft);
+                voice.lpRight += alpha * (filteredRight - voice.lpRight);
+                filteredLeft = voice.lpLeft;
+                filteredRight = voice.lpRight;
+            }
+            else
+            {
+                voice.lpLeft = filteredLeft;
+                voice.lpRight = filteredRight;
+            }
+
             const float leftGain = voice.volume * (voice.pan <= 0.0f ? 1.0f : 1.0f - voice.pan);
             const float rightGain = voice.volume * (voice.pan >= 0.0f ? 1.0f : 1.0f + voice.pan);
-            left += sampleLeft * leftGain;
-            right += sampleRight * rightGain;
+            left += filteredLeft * leftGain;
+            right += filteredRight * rightGain;
         }
 
-        if (!anyVoice && self->m_Hertz > 0.0f)
+        if (!anyVoice && m_Hertz > 0.0f)
         {
             const Sint16 tone = static_cast<Sint16>(
-                std::sin(self->m_Phase) * 12000.0 * self->m_Volume);
+                std::sin(m_Phase) * 12000.0 * m_Volume);
             left = right = tone;
-            const double step = 6.283185307179586 * self->m_Hertz / self->m_Spec.freq;
-            self->m_Phase += step;
-            if (self->m_Phase > 6.283185307179586)
-                self->m_Phase -= 6.283185307179586;
+            const double step = 6.283185307179586 * m_Hertz / m_Spec.freq;
+            m_Phase += step;
+            if (m_Phase > 6.283185307179586)
+                m_Phase -= 6.283185307179586;
         }
 
-        output[frame * 2] = ClampS16(left * self->m_Volume);
-        output[frame * 2 + 1] = ClampS16(right * self->m_Volume);
+        output[frame * 2] = ClampS16(left * m_Volume);
+        output[frame * 2 + 1] = ClampS16(right * m_Volume);
     }
 
     if (static_cast<std::size_t>(length) > static_cast<std::size_t>(frames) * 4)

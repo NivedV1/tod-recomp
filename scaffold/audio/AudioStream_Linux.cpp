@@ -166,7 +166,11 @@ bool AudioStream_Linux::Play(bool loop)
     if (m_Voice >= 0)
         m_Device.RemoveVoice(m_Voice);
     m_Voice = m_Device.AddVoice(m_PCM, m_Volume, m_Pan, loop);
-    if (m_Voice >= 0) m_Device.SetVoiceRate(m_Voice, m_Rate);
+    if (m_Voice >= 0)
+    {
+        m_Device.SetVoiceRate(m_Voice, m_Rate);
+        m_Device.SetVoiceOcclusion(m_Voice, m_Occlusion);
+    }
     return m_Voice >= 0;
 }
 
@@ -207,4 +211,10 @@ void AudioStream_Linux::SetFrequency(float rate)
 {
     m_Rate = rate;
     if (m_Voice >= 0) m_Device.SetVoiceRate(m_Voice, rate);
+}
+
+void AudioStream_Linux::SetOcclusion(float occlusion)
+{
+    m_Occlusion = std::clamp(occlusion, 0.0f, 1.0f);
+    if (m_Voice >= 0) m_Device.SetVoiceOcclusion(m_Voice, m_Occlusion);
 }

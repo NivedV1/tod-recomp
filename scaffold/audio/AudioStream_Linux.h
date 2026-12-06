@@ -25,8 +25,8 @@ public:
 
     void SetVolume(float volume);
     void SetPan(float pan);
-
     void SetFrequency(float rate);
+    void SetOcclusion(float occlusion);
 
     using Samples = std::shared_ptr<const std::vector<uint8_t>>;
     const std::vector<uint8_t>& PCM() const { return *m_PCM; }
@@ -40,4 +40,5 @@ private:
     float                m_Volume;
     float                m_Pan;
     float                m_Rate = 1.0f;
+    float                m_Occlusion = 0.0f;
 };
