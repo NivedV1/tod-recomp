@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -57,6 +59,11 @@ namespace
             Flags.PreLoaded = input.Context() && stream.Open(*input.Context());
             if (effect && Flags.PreLoaded) effects[path] = stream.SharedPCM();
             return Flags.PreLoaded;
+        }
+        void OpenPCM(AudioStream_Linux::Samples samples)
+        {
+            stream.Open(std::move(samples));
+            Flags.PreLoaded = true;
         }
         void Refresh()
         {
@@ -143,6 +150,31 @@ StreamedSoundBuffer* GameSound::Open(const char* path, bool spatial, bool cutAtM
 StreamedSoundBuffer* GameSound::OpenEffect(const char* path, bool spatial, bool cutAtMax)
 {
     return OpenSound(path, spatial, cutAtMax, true);
+}
+
+StreamedSoundBuffer* GameSound::OpenPCM(const void* samples, size_t bytes, int rate, int channels,
+                                        bool spatial, bool cutAtMax)
+{
+    if (!mixer.IsReady() || !samples || !bytes)
+        return nullptr;
+
+    SDL_AudioCVT converter{};
+    if (SDL_BuildAudioCVT(&converter, AUDIO_S16LSB, channels, rate,
+                          AUDIO_S16SYS, 2, mixer.Spec().freq) < 0 ||
+        converter.len_mult <= 0 || bytes > size_t(std::numeric_limits<int>::max()) / converter.len_mult)
+        return nullptr;
+
+    auto pcm = std::make_shared<std::vector<uint8_t>>(bytes * converter.len_mult);
+    converter.buf = pcm->data();
+    converter.len = static_cast<int>(bytes);
+    std::memcpy(converter.buf, samples, bytes);
+    if (SDL_ConvertAudio(&converter) < 0 || converter.len_cvt <= 0)
+        return nullptr;
+
+    pcm->resize(converter.len_cvt);
+    auto buffer = std::make_unique<Buffer>(spatial, cutAtMax);
+    buffer->OpenPCM(std::move(pcm));
+    return buffer.release();
 }
 
 void GameSound::Listener(float x, float y, float z)

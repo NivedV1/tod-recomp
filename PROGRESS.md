@@ -9,7 +9,7 @@ Legend: 🟩 done · 🟦 in progress · ⬛ not started (each row is 20 cells)
 | Platform-neutral sources compiled | 117 / 118 candidates | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 | Native platform layer | SDL2 window/events, POSIX file I/O and linked engine initializer; startup completes, the intro scene loads and plays its cutscene | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛ |
 | OpenGL renderer | OGL state/clear/present, 2D textured quads and a subset of framebuffer commands; full scene rendering pending | 🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Audio / input | Streamed sounds and file-backed effects use SDL with independent voices, pitch and positional stereo. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Audio / input | Streamed sounds and file-backed or embedded PCM effects use SDL with independent voices, pitch and positional stereo. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the archived intro with its authored music slot. Standalone --intro also plays its soundtrack. | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | 711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Game logic / TODOs | ~790 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |

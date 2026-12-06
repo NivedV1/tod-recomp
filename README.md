@@ -17,7 +17,7 @@ Legend: 🟩 done · 🟦 in progress · ⬛ not started (each row is 20 cells)
 | Platform-neutral sources compiled | 117 / 118 candidates | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 | Native platform layer | SDL2 window/events, POSIX file I/O and linked engine initializer; startup completes, the intro scene loads and plays its cutscene | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛ |
 | OpenGL renderer | OGL state/clear/present, 2D textured quads and a subset of framebuffer commands; full scene rendering pending | 🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Audio / input | Streamed sounds and file-backed effects use SDL with independent voices, pitch and positional stereo. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Audio / input | Streamed sounds and file-backed or embedded PCM effects use SDL with independent voices, pitch and positional stereo. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the archived intro with its authored music slot. Standalone --intro also plays its soundtrack. | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | 711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Game logic / TODOs | ~790 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
@@ -84,8 +84,8 @@ Highlights:
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.
   The engine intro starts its authored music slot in the movie bootstrap.
-  File-backed short effects use the same mixer and can overlap independently.
-  Embedded compiled samples, occlusion and Doppler remain open.
+  File-backed effects and embedded 16-bit PCM use the same mixer and can
+  overlap independently. Occlusion and Doppler remain open.
 - Step 6 is functional in the engine path: `Video_Linux` decodes FFmpeg-supported
   formats (including Bink) to RGBA frames; a Linux `BinkWrapper` feeds the
   game's own `MoviePlayer` from `.naz`-mounted `.bik` files, and
@@ -214,7 +214,7 @@ source, and is treated as untrusted data.
 
 1. Connect scene nodes and model assets to FrameBuffer/OpenGL mesh submission and verify a non-black engine scene frame. Both main-scene blocks now instantiate fully, so the asset path is no longer the blocker.
 2. Port the script compiler and `ScriptThread` tick so cutscene completion can drive the scene transition from the intro to the main menu without the native bootstrap.
-3. Extend game audio to embedded SoundAsset samples, occlusion and Doppler.
+3. Extend positional audio with occlusion and Doppler.
 4. Reconcile the remaining built-in checksum difference (`0xB26FA6E3` vs `0xE99606BA`) and validate the `.main` fingerprint path, and replace the `AssetManager::FindNodeById` stub.
 
 Keep all game data outside the repositories.

@@ -604,7 +604,7 @@ index e819da4..015c3ac 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..529a52e 100644
+index 047aed2..03f924e 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -613,10 +613,12 @@ index 047aed2..529a52e 100644
  #include "Globals.h"
  #include "File.h"
  #include "LogDump.h"
-@@ -9,6 +10,98 @@
+@@ -8,6 +9,99 @@
+ #include "GfxInternal.h"
  #include "Scene.h"
  #include "Model.h"
- 
++#include "SoundAsset.h"
++
 +#ifdef PLATFORM_LINUX
 +#include <cstdint>
 +#include <cstring>
@@ -708,11 +710,10 @@ index 047aed2..529a52e 100644
 +    }
 +}
 +#endif
-+
+ 
  AssetManager* g_AssetManager;
  bool AssetManager::ChecksumChecked;
- bool AssetManager::_A3D7C0;
-@@ -343,13 +436,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
+@@ -343,13 +437,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
  void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
  {
      uint32_t uVar1;
@@ -730,7 +731,7 @@ index 047aed2..529a52e 100644
      uint32_t local_8;
      uint32_t local_4;
  
-@@ -360,7 +453,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -360,7 +454,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
      round = 2;
      do
      {
@@ -739,7 +740,7 @@ index 047aed2..529a52e 100644
          if ((uVar6 & 1) == 0)
          {
              uVar3 = uVar6 >> 1 & _f38;
-@@ -392,7 +485,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -392,7 +486,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -748,7 +749,7 @@ index 047aed2..529a52e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -421,7 +514,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -421,7 +515,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -757,7 +758,7 @@ index 047aed2..529a52e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -452,7 +545,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -452,7 +546,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -766,7 +767,7 @@ index 047aed2..529a52e 100644
          if ((uVar3 & 1) == 0)
          {
              uVar6 = uVar3 >> 1 & _f38;
-@@ -484,7 +577,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -484,7 +578,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
              }
          }
  
@@ -775,7 +776,7 @@ index 047aed2..529a52e 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -621,6 +714,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -621,6 +715,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
  
      file->SetPosAligned(0);
      file->Read(resourcesInfoBuffer, resourcesInfoSize);
@@ -790,19 +791,27 @@ index 047aed2..529a52e 100644
  
      std::vector<Asset*> ResList;
  
-@@ -657,7 +758,25 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
-             CompiledAssetInfo readyasset(CompiledAssetInfo::tAssetType::ZERO, nullptr, nullptr, 0, 2, -1);
-             currasset->ApplyAssetData(&readyasset);
+@@ -655,9 +757,32 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+             *it = currasset;
  
--            resourcesInfoBuffer += readyasset.GetAssetSize() + AssetInstance::AssetAlignment[0] - 1 & (~(AssetInstance::AssetAlignment[0] - 1));
-+            size_t advance = readyasset.GetAssetSize() + AssetInstance::AssetAlignment[0] - 1;
-+            advance &= ~(static_cast<size_t>(AssetInstance::AssetAlignment[0]) - 1);
+             CompiledAssetInfo readyasset(CompiledAssetInfo::tAssetType::ZERO, nullptr, nullptr, 0, 2, -1);
+-            currasset->ApplyAssetData(&readyasset);
 +#ifdef PLATFORM_LINUX
 +            const size_t currentOffset = static_cast<size_t>(resourcesInfoBuffer - realBufferBegin);
 +            const size_t remaining = infoSnapshot.size() - currentOffset;
 +            const char* record = infoBufferBegin + currentOffset;
 +            uint32_t kind;
 +            std::memcpy(&kind, record, sizeof(kind));
++            if (kind == 7)
++                readyasset.InstanceDataSize = static_cast<SoundAsset*>(currasset)->BindCompiledSamples(record, remaining);
++            else
++#endif
++                currasset->ApplyAssetData(&readyasset);
+ 
+-            resourcesInfoBuffer += readyasset.GetAssetSize() + AssetInstance::AssetAlignment[0] - 1 & (~(AssetInstance::AssetAlignment[0] - 1));
++            size_t advance = readyasset.GetAssetSize() + AssetInstance::AssetAlignment[0] - 1;
++            advance &= ~(static_cast<size_t>(AssetInstance::AssetAlignment[0]) - 1);
++#ifdef PLATFORM_LINUX
 +            if (kind == 10 && advance == 0)
 +            {
 +                const size_t span = LightingRecordSpan(record, remaining);
@@ -817,7 +826,7 @@ index 047aed2..529a52e 100644
  
              currasset->m_ResourceTimestamp = fileTimestamp;
              currasset->m_Flags.ReferenceCount = -1;
-@@ -693,7 +812,12 @@ Entity* AssetManager::FindFirstEntity()
+@@ -693,7 +818,12 @@ Entity* AssetManager::FindFirstEntity()
  
  Entity* AssetManager::FindNextEntity(Entity* node)
  {
@@ -831,7 +840,7 @@ index 047aed2..529a52e 100644
      if (nodeid)
          return (m_NodesList[(nodeid >> 20) & 7][nodeid & 0xFF8FFFFF]);
      else
-@@ -759,12 +883,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+@@ -759,12 +889,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
      if (i >= m_ResourcesInstancesList.size())
          return m_ResourcesInstancesList[0];
  
@@ -848,7 +857,7 @@ index 047aed2..529a52e 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -866,28 +989,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+@@ -866,28 +995,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
          const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
  
          std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
@@ -884,7 +893,7 @@ index 047aed2..529a52e 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,13 +1032,17 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +1038,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -907,7 +916,7 @@ index 047aed2..529a52e 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -1050,34 +1168,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1050,34 +1174,36 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
  
  void AssetManager::AddTypesListItemAtPos(Asset* element, unsigned int index)
  {
@@ -965,7 +974,7 @@ index 047aed2..529a52e 100644
      return NULL;
  }
  
-@@ -1198,9 +1318,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1324,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -981,7 +990,7 @@ index 047aed2..529a52e 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1516,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1522,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -1013,7 +1022,7 @@ index 047aed2..529a52e 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1581,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1587,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -5994,10 +6003,10 @@ index da34c8c..62ff4a5 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/SoundAsset.cpp b/TOD1/SoundAsset.cpp
-index da9d773..5ff9c95 100644
+index da9d773..b0a5b63 100644
 --- a/TOD1/SoundAsset.cpp
 +++ b/TOD1/SoundAsset.cpp
-@@ -3,6 +3,57 @@
+@@ -3,6 +3,35 @@
  #include "LogDump.h"
  #include "StreamedSoundBuffer.h"
  
@@ -6007,93 +6016,151 @@ index da9d773..5ff9c95 100644
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
++#include <string>
 +
 +namespace
 +{
-+    size_t SoundRecordEnd(const SoundAsset* asset)
++    template<typename T>
++    T ReadField(const char* bytes, size_t offset)
 +    {
-+        const auto* base = reinterpret_cast<const uint8_t*>(asset);
-+        size_t end = sizeof(SoundAsset);
-+
-+        const auto* path = asset->m_ResourcePath;
-+        const uintptr_t pathAddress = reinterpret_cast<uintptr_t>(path);
-+        const uintptr_t baseAddress = reinterpret_cast<uintptr_t>(base);
-+        if (path && pathAddress >= baseAddress && pathAddress - baseAddress < kMaxAssetRecordOffset)
-+            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
-+                                     strnlen(path, kMaxAssetRecordOffset) + 1);
-+
-+        // Source-derived from restools CompiledSoundAsset::SkipSpecificData:
-+        // the record ends at SoundName + sizeof(String) + m_Length, where
-+        // SoundName lives inside the StreamBuffer pointed to from +0x20.
-+        int32_t streamRelative = 0;
-+        std::memcpy(&streamRelative, base + 0x20, sizeof(streamRelative));
-+        if (streamRelative > 0 && streamRelative < kMaxAssetRecordOffset)
-+        {
-+            const int64_t streamBuffer = 0x20ll + streamRelative;
-+            if (streamBuffer + 0x2c < kMaxAssetRecordOffset)
-+            {
-+                int32_t nameRelative = 0;
-+                std::memcpy(&nameRelative, base + streamBuffer + 0x28, sizeof(nameRelative));
-+                if (nameRelative > 0 && nameRelative < kMaxAssetRecordOffset)
-+                {
-+                    const int64_t soundName = streamBuffer + 0x28 + nameRelative;
-+                    if (soundName + 0x10 < kMaxAssetRecordOffset)
-+                    {
-+                        uint32_t nameLength = 0;
-+                        std::memcpy(&nameLength, base + soundName, sizeof(nameLength));
-+                        if (nameLength < kMaxAssetRecordOffset - 0x10)
-+                            end = std::max(end, static_cast<size_t>(soundName) + 0x10 + nameLength);
-+                    }
-+                }
-+            }
-+        }
-+        return end;
++        T value;
++        std::memcpy(&value, bytes + offset, sizeof(value));
++        return value;
 +    }
++
++    size_t RelativeField(const char* record, size_t field, size_t available)
++    {
++        const int32_t offset = ReadField<int32_t>(record, field);
++        if (offset <= 0 || static_cast<size_t>(offset) > available - field)
++            return available;
++        return field + offset;
++    }
++
 +}
 +#endif
 +
  AssetInstance* SoundAsset::Instance;
  
  SoundAsset::SoundFileInfo::SoundFileInfo(const char* const filepath)
-@@ -123,6 +174,27 @@ AssetInstance* SoundAsset::GetInstancePtr() const
+@@ -110,7 +139,11 @@ SoundAsset::SoundAsset() : Asset(false)
+ {
+     MESSAGE_CLASS_CREATED(SoundAsset);
+ 
++#ifdef PLATFORM_LINUX
++    m_CompiledStreamOffset = 0;
++#else
+     m_StreamBuffer = nullptr;
++#endif
+ }
+ 
+ SoundAsset::~SoundAsset()
+@@ -123,8 +156,74 @@ AssetInstance* SoundAsset::GetInstancePtr() const
      return Instance;
  }
  
 +#ifdef PLATFORM_LINUX
 +StreamedSoundBuffer* SoundAsset::OpenPlayback(const char* path, bool spatial, bool cutAtMax)
 +{
++    if (!path || !*path)
++        return nullptr;
++
++    std::string key(path);
++    std::replace(key.begin(), key.end(), '\\', '/');
++    if (g_AssetManager)
++    {
++        Asset* asset = g_AssetManager->FindLoadedAsset(key.data());
++        const auto first = key.find_first_not_of('/');
++        if (!asset && first != std::string::npos && strncasecmp(key.c_str() + first, "data/", 5))
++        {
++            key = "/data/" + key.substr(first);
++            asset = g_AssetManager->FindLoadedAsset(key.data());
++        }
++        if (asset && asset->GetInstancePtr() == Instance)
++        {
++            const auto* sound = static_cast<const SoundAsset*>(asset);
++            if (sound->m_CompiledStreamOffset)
++            {
++                const auto* stream = reinterpret_cast<const char*>(sound) + sound->m_CompiledStreamOffset;
++                return GameSound::OpenPCM(stream + 0x24 + ReadField<int32_t>(stream, 0x24),
++                    ReadField<uint32_t>(stream, 0x10), ReadField<uint32_t>(stream, 4),
++                    ReadField<uint8_t>(stream, 8), spatial, cutAtMax);
++            }
++        }
++    }
 +    return GameSound::OpenEffect(path, spatial, cutAtMax);
 +}
 +
-+void SoundAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
++size_t SoundAsset::BindCompiledSamples(const char* record, size_t available)
 +{
-+    if (assetInfoPtr && assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
-+    {
-+        const size_t extent = SoundRecordEnd(this);
-+        const unsigned int alignment = AssetInstance::AssetAlignment[0]
-+                                           ? AssetInstance::AssetAlignment[0]
-+                                           : 16;
-+        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
-+        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
-+                                                  static_cast<int>(alignedExtent));
-+    }
++    m_CompiledStreamOffset = 0;
++    if (available < sizeof(SoundAsset))
++        return available;
++
++    const size_t stream = RelativeField(record, 0x20, available);
++    if (stream < sizeof(SoundAsset) || available - stream < 0x50)
++        return sizeof(SoundAsset);
++
++    // The serialized name follows the sample payload and bounds it.
++    const size_t name = RelativeField(record, stream + 0x28, available);
++    if (name < stream + 0x50 || available - name < 16)
++        return stream + 0x50;
++    const uint32_t nameLength = ReadField<uint32_t>(record, name);
++    const size_t nameData = RelativeField(record, name + 4, available);
++    if (nameData < name + 16 || nameLength > available - nameData)
++        return name + 16;
++
++    const size_t data = RelativeField(record, stream + 0x24, available);
++    const uint32_t rate = ReadField<uint32_t>(record, stream + 4);
++    const uint8_t channels = ReadField<uint8_t>(record, stream + 8);
++    const uint32_t frames = ReadField<uint32_t>(record, stream + 0x0c);
++    const uint32_t bytes = ReadField<uint32_t>(record, stream + 0x10);
++    if (data >= stream + 0x50 && data <= name && bytes <= name - data &&
++        rate >= 8000 && rate <= 192000 && (channels == 1 || channels == 2) &&
++        ReadField<float>(record, stream + 0x18) == 2.0f &&
++        frames && uint64_t(frames) * channels * 2 == bytes)
++        m_CompiledStreamOffset = stream;
++    return nameData + nameLength;
 +}
 +#endif
 +
  void SoundAsset::LoadResource(const char* const resPath)
  {
++#ifndef PLATFORM_LINUX
      SoundFileInfo sndfile(resPath);
+     LogDump::LogA("loading sound: %s\n", resPath);
+ 
+@@ -146,6 +245,7 @@ void SoundAsset::LoadResource(const char* const resPath)
+     }
+     else
+         delete m_StreamBuffer;
++#endif
+ }
+ 
+ void SoundAsset::CreateInstance()
 diff --git a/TOD1/SoundAsset.h b/TOD1/SoundAsset.h
-index eb2cdc1..23a3c06 100644
+index eb2cdc1..818c7ea 100644
 --- a/TOD1/SoundAsset.h
 +++ b/TOD1/SoundAsset.h
-@@ -41,6 +41,10 @@ public:
+@@ -32,7 +32,11 @@ class SoundAsset : public Asset
+ 
+ protected:
+     int                 field_1C;
+-    StreamedSoundBuffer       *m_StreamBuffer;
++#ifdef PLATFORM_LINUX
++    uint32_t            m_CompiledStreamOffset;
++#else
++    StreamedSoundBuffer* m_StreamBuffer;
++#endif
+     int                 field_24;
+ 
+ public:
+@@ -41,6 +45,10 @@ public:
      virtual             ~SoundAsset();  //  @85C450
      virtual AssetInstance* GetInstancePtr() const override;
      virtual void        LoadResource(const char* const resPath) override;    //  @85BE70
 +#ifdef PLATFORM_LINUX
 +    static StreamedSoundBuffer* OpenPlayback(const char* path, bool spatial, bool cutAtMax);
-+    virtual void        ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;
++    size_t              BindCompiledSamples(const char* record, size_t available);
 +#endif
  
      static void         CreateInstance(); // @85C010

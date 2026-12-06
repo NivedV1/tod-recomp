@@ -1184,3 +1184,28 @@ makes the pointer type available without pulling in `Camera.h`.
 - Current coverage is WAV or Ogg available by path through FileBuffer.
   Playback of samples embedded only in compiled SoundAsset records, occlusion
   and Doppler need further work.
+
+## 41. Embedded PCM playback
+
+- The compiled SoundAsset carries a relative stream descriptor at offset
+  `0x20`. The descriptor contains the sample rate, channel count, frame
+  count, sample byte count and bytes per sample. It points to PCM followed
+  by the serialized sound name. The layout comes from
+  `restools/AssetBlockReader` and was checked against the local archive.
+  The localized main block contained 188 observed mono 16-bit descriptors
+  at 11,025, 22,050 or 44,100 Hz.
+- The loader checks relative offsets and requires a complete sample payload
+  before the name. Playback resolves the registered asset by path and feeds
+  its PCM to SDL for stereo conversion. Each playing voice owns its
+  converted samples, so it remains independent of the block allocation.
+  The implemented format is signed little-endian 16-bit mono or stereo PCM
+  at 8–192 kHz. Other encodings remain outside the verified path.
+- Reference binary evidence for the legacy file-loading entry point
+  `0x85be70` is
+  `ev_d9041354f172b9576a0e5332e20a8c61598315bf7632c238baa429bc1670b3a6`.
+  Format details above are source and archive observations.
+- A local engine harness loaded a synthetic two-record block through
+  AssetManager. Two SoundSlots played the same generated 22,050 Hz tone
+  without a WAV on disk. The SDL capture measured a 2.0004 RMS ratio
+  between overlapping playback and the remaining single voice. The second
+  record declared more PCM bytes than it contained and produced no voice.
