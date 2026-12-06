@@ -1316,8 +1316,12 @@ makes the pointer type available without pulling in `Camera.h`.
   guards; no game bytes were changed.
 - Verified after the fix: the same command reaches `Game init complete!`,
   loads blocks 1 and 2, and writes an 800×600 capture without crashing.
-  **New blocker:** the captured frame is entirely black, unlike section 46's
-  30,276 lit pixels. `TOD_CAM_DEBUG` shows the camera at `(0,0,-8)` with the
-  expected world matrix; no `MockupBox` render log is reached. The cause is
-  likely in the other in-progress fragment/property changes, not the loader
-  snapshot; it remains open.
+  **Open issue:** the captured frame is entirely black, unlike section 46's
+  30,276 lit pixels, both with and without `TOD_CAMERA_POS=0,0,-8`.
+  `TOD_CAM_DEBUG` reports the expected camera/world matrix, and
+  `TOD_RENDER_DEBUG=1` shows `[ogl] DrawIndexed count=36 prim=1 err=0x0` —
+  geometry is submitted with no GL error. Inference (not observed): the
+  sibling-derived `VectorType`/`QuaternionType` setters now apply authored
+  transforms, so the box is outside both test cameras. Confirming the authored
+  world position and a matching camera is the next check; this is separate
+  from the loader snapshot fix.

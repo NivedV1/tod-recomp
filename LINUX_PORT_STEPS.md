@@ -345,6 +345,7 @@ of `PORT_NOTES.md`). `Model` nodes submit parsed geometry without authored
 materials and lighting is flat white. Next, apply fragment-authored
 `pos`/`orient` so the editor camera is placed by scene data, then resolve
 model materials and port the light rig. The script tick and cutscene
-completion transition remain pending. Section 47 records a separate
-in-progress regression: the loaded block path now reaches init but draws a
-black frame.
+completion transition remain pending. Section 47 records a separate open
+issue: the loaded block path now reaches init and submits mesh draws but
+the captured frame is black, consistent with authored transforms moving the
+geometry outside the test cameras.
