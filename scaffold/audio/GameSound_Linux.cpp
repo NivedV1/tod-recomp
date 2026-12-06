@@ -1,0 +1,143 @@
+#include "GameSound_Linux.h"
+#include "ArchiveInput_Linux.h"
+#include "AudioStream_Linux.h"
+#include "Audio_Linux.h"
+#include "StreamedSoundBuffer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace
+{
+    Audio_Linux mixer;
+    Vector4f listener(0, 0, 0, 0);
+    Vector4f right(1, 0, 0, 0);
+    bool globalPause = false;
+    class Buffer;
+    std::vector<Buffer*> buffers;
+
+    class Buffer final : public StreamedSoundBuffer
+    {
+        AudioStream_Linux stream;
+        bool spatial;
+        bool cutAtMax;
+        float pan = 0;
+
+    public:
+        Buffer(bool isSpatial, bool cutoff)
+            : StreamedSoundBuffer(), stream(mixer), spatial(isSpatial), cutAtMax(cutoff)
+        {
+            Volume = Frequency = RollOff = MinDistance = 1;
+            MaxDistance = 100;
+            Position = listener;
+            buffers.push_back(this);
+        }
+        ~Buffer() override
+        {
+            buffers.erase(std::find(buffers.begin(), buffers.end(), this));
+        }
+        bool Open(const std::string& path)
+        {
+            ArchiveInput input(path.c_str());
+            Flags.PreLoaded = input.Context() && stream.Open(*input.Context());
+            return Flags.PreLoaded;
+        }
+        void Refresh()
+        {
+            float gain = Volume;
+            float balance = pan;
+            if (spatial)
+            {
+                const float x = Position.x - listener.x, y = Position.y - listener.y, z = Position.z - listener.z;
+                const float distance = std::sqrt(x*x + y*y + z*z);
+                const float near = std::max(0.01f, MinDistance);
+                const float far = std::max(near, MaxDistance);
+                gain *= near / (near + std::max(0.f, RollOff) * (std::clamp(distance, near, far) - near));
+                if (cutAtMax && distance > far) gain = 0;
+                if (distance > 0.001f)
+                    balance += (x*right.x + y*right.y + z*right.z) / distance;
+            }
+            stream.SetVolume(gain);
+            stream.SetPan(balance);
+        }
+        bool IsCreated() const override { return Flags.PreLoaded && mixer.IsReady(); }
+        bool Is3DSound(uint32_t) const override { return spatial; }
+        int Play(uint32_t, bool loop, int) override
+        {
+            Flags.Looped = loop;
+            Flags.Paused = false;
+            Refresh();
+            if (!IsCreated() || !stream.Play(loop)) return -1;
+            stream.Pause(globalPause);
+            return 0;
+        }
+        void Stop(uint32_t) override { stream.Stop(); Flags.Paused = false; }
+        bool IsPlaying(uint32_t) const override { return stream.IsPlaying(); }
+        bool IsPaused(uint32_t) const override { return Flags.Paused || globalPause; }
+        void SyncPause() { stream.Pause(IsPaused(0)); }
+        void SetPause(uint32_t, bool) override { Flags.Paused = true; SyncPause(); }
+        void UnPause(uint32_t, bool) override { Flags.Paused = false; SyncPause(); }
+        void SetVolume(uint32_t, float v) override { Volume = v; Refresh(); }
+        float GetVolume(uint32_t) const override { return Volume; }
+        void SetFrequency(uint32_t, float rate) override { Frequency = rate; stream.SetFrequency(rate); }
+        float GetFrequency(uint32_t) const override { return Frequency; }
+        void SetPan(uint32_t, float p) override { pan = p; Refresh(); }
+        float GetPan(uint32_t) override { return pan; }
+        void SetSoundPosition(uint32_t, const Vector4f& p) override { Position = p; Refresh(); }
+        void GetPosition(Vector4f& out, uint32_t) const override { out = Position; }
+        void SetSoundProperties(uint32_t, float min, float max, float roll) override
+        { MinDistance = min; MaxDistance = max; RollOff = roll; Refresh(); }
+    };
+}
+
+bool GameSound::Init() { return mixer.IsReady() || mixer.Init(); }
+void GameSound::Close()
+{
+    for (auto* buffer : buffers) buffer->Stop(0);
+    mixer.Close();
+    globalPause = false;
+}
+StreamedSoundBuffer* GameSound::Open(const char* name, bool spatial, bool cutAtMax)
+{
+    if (!name || !*name || !mixer.IsReady()) return nullptr;
+    std::string path(name);
+    std::replace(path.begin(), path.end(), '\\', '/');
+    auto buffer = std::make_unique<Buffer>(spatial, cutAtMax);
+    const auto tryPath = [&](std::string candidate) {
+        if (buffer->Open(candidate)) return true;
+        const auto dot = candidate.find_last_of('.');
+        if (dot == std::string::npos || strcasecmp(candidate.c_str() + dot, ".wav"))
+            return false;
+        candidate.replace(dot, std::string::npos, ".ogg");
+        return buffer->Open(candidate);
+    };
+    if (tryPath(path)) return buffer.release();
+    const size_t first = path.find_first_not_of('/');
+    if (first != std::string::npos && strncasecmp(path.c_str() + first, "data/", 5) &&
+        tryPath("/data/" + path.substr(first)))
+        return buffer.release();
+    return nullptr;
+}
+void GameSound::Listener(float x, float y, float z)
+{
+    if (listener.x == x && listener.y == y && listener.z == z) return;
+    listener = Vector4f(x, y, z, 0);
+    for (auto* buffer : buffers) buffer->Refresh();
+}
+void GameSound::Orientation(float w, float x, float y, float z)
+{
+    const Vector4f axis(1 - 2*(y*y + z*z), 2*(x*y + w*z), 2*(x*z - w*y), 0);
+    if (right.x == axis.x && right.y == axis.y && right.z == axis.z) return;
+    right = axis;
+    for (auto* buffer : buffers) buffer->Refresh();
+}
+void GameSound::Update(bool muted, bool paused)
+{
+    mixer.SetVolume(muted ? 0.f : 1.f);
+    if (globalPause == paused) return;
+    globalPause = paused;
+    for (auto* buffer : buffers) buffer->SyncPause();
+}

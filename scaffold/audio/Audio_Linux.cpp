@@ -55,6 +55,8 @@ Audio_Linux::~Audio_Linux()
 
 bool Audio_Linux::Init(int frequency, int channels)
 {
+    if (m_Device) return true;
+    if (channels != 2 || frequency <= 0) return false;
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
         return false;
 
@@ -67,7 +69,10 @@ bool Audio_Linux::Init(int frequency, int channels)
 
     m_Device = SDL_OpenAudioDevice(nullptr, 0, &m_Spec, nullptr, 0);
     if (!m_Device)
+    {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return false;
+    }
 
     SDL_PauseAudioDevice(m_Device, 0);
     return true;
@@ -79,6 +84,7 @@ void Audio_Linux::Close()
     {
         SDL_CloseAudioDevice(m_Device);
         m_Device = 0;
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
     m_Voices.clear();
     m_PCMVoice = -1;
@@ -121,14 +127,16 @@ int Audio_Linux::AddVoice(const void* data, std::size_t bytes,
     Voice voice;
     const Uint8* begin = static_cast<const Uint8*>(data);
     voice.data.assign(begin, begin + bytes);
-    voice.position = 0;
+    voice.frame = 0;
+    voice.rate = 1;
+    voice.paused = false;
     voice.volume = Clamp(volume, 0.0f, 1.0f);
     voice.pan = Clamp(pan, -1.0f, 1.0f);
     voice.loop = loop;
     voice.active = true;
     AudioDeviceLock lock(m_Device);
     const int id = m_NextVoiceId++;
-    m_Voices[id] = voice;
+    m_Voices.emplace(id, std::move(voice));
     return id;
 }
 
@@ -159,13 +167,39 @@ bool Audio_Linux::SetVoicePan(int id, float pan)
     return true;
 }
 
+bool Audio_Linux::VoicePlaying(int id) const
+{
+    AudioDeviceLock lock(m_Device);
+    auto it = m_Voices.find(id);
+    return it != m_Voices.end() && it->second.active && !it->second.paused;
+}
+
+bool Audio_Linux::PauseVoice(int id, bool paused)
+{
+    AudioDeviceLock lock(m_Device);
+    auto it = m_Voices.find(id);
+    if (it == m_Voices.end()) return false;
+    it->second.paused = paused;
+    return true;
+}
+
+bool Audio_Linux::SetVoiceRate(int id, float rate)
+{
+    AudioDeviceLock lock(m_Device);
+    auto it = m_Voices.find(id);
+    if (it == m_Voices.end() || !std::isfinite(rate)) return false;
+    it->second.rate = std::clamp(rate, 0.0f, 5.0f);
+    return true;
+}
+
 bool Audio_Linux::StartVoice(int id)
 {
     AudioDeviceLock lock(m_Device);
     auto it = m_Voices.find(id);
     if (it == m_Voices.end())
         return false;
-    it->second.position = 0;
+    it->second.frame = 0;
+    it->second.paused = false;
     it->second.active = true;
     return true;
 }
@@ -197,26 +231,26 @@ void Audio_Linux::Callback(void* userdata, Uint8* stream, int length)
         for (auto& entry : self->m_Voices)
         {
             Voice& voice = entry.second;
-            if (!voice.active || voice.data.empty())
+            if (!voice.active || voice.paused || voice.rate <= 0 || voice.data.size() < 4)
                 continue;
-            if (voice.position + 4 > voice.data.size())
+            const auto framesInVoice = voice.data.size() / 4;
+            if (voice.frame >= framesInVoice)
             {
                 if (voice.loop)
-                    voice.position = 0;
+                    voice.frame = std::fmod(voice.frame, double(framesInVoice));
                 else
                 {
                     voice.active = false;
                     continue;
                 }
             }
-            if (voice.position + 4 > voice.data.size())
-                continue;
+            const auto position = static_cast<std::size_t>(voice.frame) * 4;
 
             Sint16 sampleLeft = 0;
             Sint16 sampleRight = 0;
-            std::memcpy(&sampleLeft, voice.data.data() + voice.position, sizeof(Sint16));
-            std::memcpy(&sampleRight, voice.data.data() + voice.position + 2, sizeof(Sint16));
-            voice.position += 4;
+            std::memcpy(&sampleLeft, voice.data.data() + position, sizeof(Sint16));
+            std::memcpy(&sampleRight, voice.data.data() + position + 2, sizeof(Sint16));
+            voice.frame += voice.rate;
             anyVoice = true;
 
             const float leftGain = voice.volume * (voice.pan <= 0.0f ? 1.0f : 1.0f - voice.pan);

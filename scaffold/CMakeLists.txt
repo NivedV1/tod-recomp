@@ -115,6 +115,7 @@ add_executable(tod_native
     TOD1/GfxInternal_OGL.cpp
     gfx/Texture_OGL.cpp
     gfx/MeshBuffer_OGL.cpp
+    audio/GameSound_Linux.cpp
     video/Intro_Linux.cpp
     video/MoviePlayer_Linux.cpp
     video/BinkWrapper_Linux.cpp

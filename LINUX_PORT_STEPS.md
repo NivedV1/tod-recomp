@@ -2,7 +2,7 @@
 
 Status: M0 complete; M1 compiles 117 of 118 neutral candidates (the original DInput
 `InputKeyboard.cpp` is replaced by the SDL2 wrapper). The current Linux build has
-190 objects. `tod_native --engine` loads the intro fragment, attaches its parent
+191 objects. `tod_native --engine` loads the intro fragment, attaches its parent
 links, selects the `EditorCamera`, opens the Bink intro and uploads frames. Main
 scene model sizing/rendering and script-driven transitions remain incomplete.
 Last updated 2026-12-05.
@@ -12,13 +12,13 @@ Last updated 2026-12-05.
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
-| Linux CMake scaffold (`scaffold/`) | The 32-bit build has 190 objects and `tod_core` compiles 117 neutral sources |
+| Linux CMake scaffold (`scaffold/`) | The 32-bit build has 191 objects and `tod_core` compiles 117 neutral sources |
 | Win32/DX compatibility shim (`scaffold/stdafx_linux.h`) | Done — placeholders, to be replaced by real Linux code |
 | Source classification (`source_groups.json`) | Done — 152 `.cpp` files grouped |
 | SDL2 + OpenGL + FFmpeg dev packages | Installed (32-bit), including the FFmpeg Bink decoder |
 | SDL2 platform layer (`Platform_Linux` + original `Platform` API, POSIX `FileBufferImpl`, `tod_smoke`) | Working headlessly |
 | OpenGL backend (`GfxInternal_OGL`, `gfx_smoke`) | Context, render states, textured quads and FrameBuffer command dispatch work; scene mesh geometry/effects pending |
-| Current build | 190 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
+| Current build | 191 objects. `tod_native` links the core, initializer, scene, renderer, input, and platform objects |
 | Game-facing asset loading and engine initialization | `tod_native --engine` completes initialization, attaches intro scene children, selects the `EditorCamera`, and opens/uploads the 640×360 Bink intro through the engine `MoviePlayer`. `--check-asset` verifies archive reads through native `FileBuffer` |
 
 ## Ground rules
@@ -198,16 +198,14 @@ the correct resolution, with no `d3d9.dll` dependency.
       PCM playback (`LoadPCM`) and `audio_smoke` / `pcm_smoke`.
 - [x] Add `AudioStream_Linux`: FFmpeg decoding of WAV/OGG to 44.1 kHz stereo
       PCM, played as volume/pan-controlled voices via `stream_smoke`.
-- [ ] Connect the game's `DSOUND.dll` streamed sound buffers to `Audio_Linux`
-      (device-level streaming exists; game classes still use placeholders).
-- [ ] Reimplement or bypass `DieselPowerImplementation.dll` (Diesel Power 3D
-      sound engine) — maintain gain, occlusion and stream mixing.
+- [x] Route game-facing streamed slots, emitters and global streams through
+      FFmpeg and `Audio_Linux`. The engine intro uses its authored music slot.
+- [x] Replace DieselPower device calls on the Linux stream path with SDL
+      mixing, pitch, gain, distance attenuation and listener-relative pan.
+- [ ] Implement occlusion, Doppler and the non-streamed sound effects path.
 - [x] Replace `DInput8.dll`/`DirectInput8Create` with SDL2-backed
       `Input::Keyboard`/`Input::Mouse` implementations.
 - [x] Add `InputGamepad_Linux` on SDL2 `SDL_GameController` with `gamepad_smoke`.
-- [ ] Port the game-facing sound stream classes to actually use `Audio_Linux`.
-      The six classes compile against placeholder DSound/semaphore shims and
-      do not produce sound yet; `pcm_smoke` only proves the device path works.
 
 **Done when:** sound plays, music streams, and input reaches game logic with
 no Windows audio/input DLLs.
@@ -290,7 +288,7 @@ level path works.
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad and rasterizes `MockupBox` scene geometry; `Model` geometry, lighting and effects remain pending | months |
-| M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; device-level audio/input paths exist; game audio wiring pending | months |
+| M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed emitters play through SDL. Occlusion, Doppler and non-streamed effects remain open | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
 

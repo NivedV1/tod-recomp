@@ -700,13 +700,17 @@ time_t FileBuffer::GetFileTimestamp(const char* filename)
 {
     String pathStr;
     GetPathFromDirectoryMappings(pathStr, filename);
-    int zipslot = NULL;
-    ZipArch::FileInfo zipFileInfo;
-
-    if (ZipArch::SlotId <= 0 || !ZipArch::FindFile(pathStr.m_Str, zipFileInfo, &zipslot))
-        return GetFileTimestamp_Impl(pathStr.m_Str);
-
-    return GetFileTimestamp_Impl(FileBufferImpl::ZipFilesArray[0]->m_WorkingDir.m_Str);
+    const auto key = ArchiveName(pathStr.m_Str);
+    {
+        std::lock_guard<std::mutex> lock(archiveMutex);
+        for (const auto& archive : archives)
+            if (archive.entries.find(key) != archive.entries.end())
+            {
+                const time_t ts = GetFileTimestamp_Impl(archive.path.c_str());
+                return ts ? ts : 1;
+            }
+    }
+    return GetFileTimestamp_Impl(pathStr.m_Str);
 }
 
 time_t FileBuffer::GetFileTimestamp_Impl(const char* path)

@@ -1133,3 +1133,35 @@ makes the pointer type available without pulling in `Camera.h`.
   Shading is currently flat white because the fixed-function light rig is not
   ported. `Model` nodes still submit nothing; only `MockupBox` geometry is
   drawn.
+
+## 39. Game-facing audio on Linux
+
+- The Linux backend accepts streamed sounds from SoundSlot, SoundEmitter and
+  global stream calls. It opens files through FileBuffer and decodes WAV or
+  Ogg to stereo PCM for the SDL callback. The intro movie bootstrap starts
+  the music slot authored in the intro scene and stops it when the movie ends.
+  This exercises the same playback entry point a script can call.
+- Reference evidence. The SoundSlot playback and allocation procedures are
+  at `0x89d970` and `0x89d450`, with REA records
+  `ev_315f94de969b516224a6d0622941012e0efd1fd65e3cf70821e74808ce70f91e`
+  and `ev_6bff092694311fcc3e00b4ea6187358dff68079342d55aab33fd9d1dbc88a6a6`.
+  The two emitter entry points have separate settings paths and virtual play
+  calls (`ev_273b3460e702ee7d331d71688c649f9ab4470596123192f4f240b071d27dc6c7`,
+  `ev_c12e1eed700ffa51d857b5181f626fdff11e09823f760e8c79718780568ea268`).
+  SDL stereo placement and attenuation are Linux implementations.
+- Clean-checkout dependency. Use the mounted archive index in
+  `FileBuffer::GetFileTimestamp`. The previous scaffold queried the legacy
+  ZIP reader, giving the loaded intro fragment a zero timestamp and skipping
+  its application. The shared build tree already contained this correction.
+- Runtime verification. Captured the SDL device output with the disk driver
+  during `tod_native --engine --game-dir "$GAME_DIR"`. The first intro frame
+  uploaded and the captured left channel correlated above 0.99999 with an
+  independent FFmpeg decode of entry 1 in `sounds.naz` after aligning the
+  initial silence. All audio captures stayed outside the repository.
+- A local engine harness exercised slot pause/resume/stop, 2× playback rate,
+  natural completion, looping, two independent emitters, deallocation, global
+  streams and missing-file handling. A positional tone moved between channels,
+  fell to approximately one tenth the amplitude at ten times the minimum
+  distance, and became silent past the configured cutoff.
+- Limits. Each opened voice decodes its complete clip into memory. DieselPower
+  occlusion, Doppler and non-streamed SoundAsset playback remain open.

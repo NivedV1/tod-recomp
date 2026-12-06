@@ -1,7 +1,5 @@
-// Linux implementation of StreamedSoundBuffers. The original class is a
-// DirectSound/DieselPower mixer; until a real audio backend is ported this
-// keeps the public API, volume defaults and listener state so game code links
-// and runs with silent output.
+// Linux game mixer and listener state.
+#include "../../audio/GameSound_Linux.h"
 #include "StreamedSoundBuffers.h"
 #include "LogDump.h"
 #include "Scene.h"
@@ -127,21 +125,21 @@ StreamedSoundBuffers::StreamedSoundBuffers(char channels, int sampleRate)
     // neutral value is stereo, which is what the mixer assumes anyway.
     m_SpeakerConfig = SPEAKER_CONFIG_STEREO;
 
-    // No DirectSound/DieselPower device is opened on Linux. Mark the backend
-    // undefined so device-specific branches stay inert.
-    m_SoundSystem = SOUND_SYSTEM_UNDEFINED;
-    SoundRendererId = SOUND_SYSTEM_UNDEFINED;
-
+    m_SoundSystem = GameSound::Init() ? SOUND_SYSTEM_SDL : SOUND_SYSTEM_UNDEFINED;
+    SoundRendererId = m_SoundSystem;
+    DefaultFxVolume = DefaultAmbienceVolume = 1.f;
+    DefaultMusicVolume = DefaultSpeaksVolume = 0.75f;
     m_GlobalPauseCalled = false;
     m_GlobalPause = false;
     m_Muted = false;
 
-    LogDump::LogA("streamed sound buffers: no audio backend on Linux, running silent\n");
+    LogDump::LogA("Linux game audio device: %s\n", m_SoundSystem == SOUND_SYSTEM_SDL ? "SDL stereo" : "unavailable");
 }
 
 StreamedSoundBuffers::~StreamedSoundBuffers()
 {
     MESSAGE_CLASS_DESTROYED(StreamedSoundBuffers);
+    GameSound::Close();
 
     for (unsigned int ind = 0; ind < m_DieselPowerSoundBuffers.size(); ++ind)
         delete m_DieselPowerSoundBuffers[ind];
@@ -168,23 +166,32 @@ float StreamedSoundBuffers::GetDefaultVolumeForType(int type)
 
 void StreamedSoundBuffers::SetListener3DPos(const Vector4f& pos)
 {
-    // No 3D audio device is open; the listener position is not consumed.
-    (void)pos;
+    GameSound::Listener(pos.x, pos.y, pos.z);
 }
+
+static Orientation listenerOrientation(1, 0, 0, 0);
 
 void StreamedSoundBuffers::SetListener3DOrientation(const Orientation& orient)
 {
-    (void)orient;
+    listenerOrientation = orient;
+    GameSound::Orientation(orient.w, orient.x, orient.y, orient.z);
 }
 
 void StreamedSoundBuffers::GetListener3DOrientation(Orientation& outOrient)
 {
-    outOrient = Orientation(0.0f, 0.0f, 0.0f, 0.0f);
+    outOrient = listenerOrientation;
+}
+
+void StreamedSoundBuffers::SetGlobalPause(bool pause)
+{
+    m_GlobalPause = pause;
+    UpdateSoundBuffers();
 }
 
 void StreamedSoundBuffers::UpdateSoundBuffers()
 {
-    // No streaming backend yet; nothing to advance.
+    GameSound::Update(m_Muted || !m_Sound, m_GlobalPause);
+    m_GlobalPauseCalled = false;
 }
 
 void StreamedSoundBuffers::WaitForSoftPause()

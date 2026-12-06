@@ -19,15 +19,13 @@ public:
     bool Open(AVIOContext& input);
     bool Play(bool loop = false);
     void Stop();
-    bool IsPlaying() const { return m_Voice >= 0; }
+    bool IsPlaying() const;
+    void Pause(bool paused);
 
     void SetVolume(float volume);
     void SetPan(float pan);
 
-    // Game-facing 3D/pitch controls. Not implemented yet — the native device
-    // currently mixes stereo voices only.
-    void SetPosition(float, float, float) {}
-    void SetFrequency(float) {}
+    void SetFrequency(float rate);
 
     const std::vector<uint8_t>& PCM() const { return m_PCM; }
 
@@ -37,4 +35,5 @@ private:
     int                  m_Voice;
     float                m_Volume;
     float                m_Pan;
+    float                m_Rate = 1.0f;
 };

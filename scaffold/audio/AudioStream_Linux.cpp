@@ -152,6 +152,7 @@ bool AudioStream_Linux::Play(bool loop)
     if (m_Voice >= 0)
         m_Device.RemoveVoice(m_Voice);
     m_Voice = m_Device.AddVoice(m_PCM.data(), m_PCM.size(), m_Volume, m_Pan, loop);
+    if (m_Voice >= 0) m_Device.SetVoiceRate(m_Voice, m_Rate);
     return m_Voice >= 0;
 }
 
@@ -176,4 +177,20 @@ void AudioStream_Linux::SetPan(float pan)
     m_Pan = pan;
     if (m_Voice >= 0)
         m_Device.SetVoicePan(m_Voice, pan);
+}
+
+bool AudioStream_Linux::IsPlaying() const
+{
+    return m_Device.VoicePlaying(m_Voice);
+}
+
+void AudioStream_Linux::Pause(bool paused)
+{
+    m_Device.PauseVoice(m_Voice, paused);
+}
+
+void AudioStream_Linux::SetFrequency(float rate)
+{
+    m_Rate = rate;
+    if (m_Voice >= 0) m_Device.SetVoiceRate(m_Voice, rate);
 }

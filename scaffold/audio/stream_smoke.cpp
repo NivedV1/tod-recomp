@@ -37,6 +37,13 @@ int main(int argc, char** argv)
 
     std::printf("Streaming %zu + %zu PCM bytes as two voices\n",
                 left.PCM().size(), right.PCM().size());
+    left.Pause(true);
+    if (left.IsPlaying() || !right.IsPlaying())
+        return 1;
+    left.SetFrequency(1.5f);
+    left.Pause(false);
+    if (!left.IsPlaying())
+        return 1;
     SDL_Delay(300);
 
     left.Stop();

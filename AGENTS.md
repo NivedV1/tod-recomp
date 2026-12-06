@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-05 (M1 at 117/118 neutral sources; current local build has 190 objects).
+Snapshot: 2026-12-05 (M1 at 117/118 neutral sources; current local build has 191 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -108,9 +108,9 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   `Video_Linux` and `MoviePlayer_Linux` exist. A native `BinkWrapper`
   (`video/BinkWrapper_Linux.cpp`, FFmpeg over `FileBuffer`) feeds the game's own
   `MoviePlayer`, so `--engine` plays the intro cutscene (640×360, 30 fps) via
-  render layer 23; `--intro` additionally plays its soundtrack. The engine path
-  itself is still silent: DieselPower/DSound classes and 3D/pitch controls
-  remain unported.
+  render layer 23 with music from the authored SoundSlot. Streamed slots and
+  emitters use SDL for playback, pitch, pan and distance attenuation.
+  Non-streamed effects, occlusion and Doppler remain open.
 - M5 (assets): `.naz` fully mapped; `naz_extract.py` lists/extracts real
   archives (validated with OGG and Bink assets). `AssetManager::LoadResourceBlock`
   loads the `OverdoseIntro` shared/localized `.main` blocks, the full fragment
@@ -120,7 +120,7 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   committed.
 - M6 (game logic/TODOs): not started; the script compiler/`ScriptThread` tick is
   unported, so script-driven commands (including movie `play`) do not run.
-- Current local build: **190 object files**. CI is active; check the latest run before reporting done.
+- Current local build: **191 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
 ## 4. Work order — do these in order
@@ -137,9 +137,9 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
    loads the intro `.main` blocks and applies the fragment; reconcile the
    built-in property checksum, replace the `FindNodeById` stub, and load a
    second block to prove generality. The `.naz` reader/extractor is done.
-5. **M4 integration**: engine-path video works (native Bink bridge); next
-   connect game-facing streamed audio to `Audio_Linux` and preserve the
-   existing device smoke paths.
+5. **M4 integration**: engine video and streamed sound use native backends.
+   Extend audio to non-streamed effects, occlusion and Doppler while preserving
+   the existing device smoke paths.
 6. **M6 vertical slice**: port the script compiler/`ScriptThread` tick, then
    connect startup, asset loading, rendering and input to move past the
    cutscene to the main menu and first level. Fix TODOs as they block that path.

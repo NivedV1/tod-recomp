@@ -15,7 +15,9 @@ public:
     struct Voice
     {
         std::vector<Uint8> data;
-        std::size_t position;
+        double      frame;
+        float       rate;
+        bool        paused;
         float       volume;
         float       pan;     // -1 = left, 0 = centre, 1 = right
         bool        loop;
@@ -43,6 +45,9 @@ public:
     bool RemoveVoice(int id);
     bool SetVoiceVolume(int id, float volume);
     bool SetVoicePan(int id, float pan);
+    bool SetVoiceRate(int id, float rate);
+    bool PauseVoice(int id, bool paused);
+    bool VoicePlaying(int id) const;
     bool StartVoice(int id);
     bool StopVoice(int id);
 
