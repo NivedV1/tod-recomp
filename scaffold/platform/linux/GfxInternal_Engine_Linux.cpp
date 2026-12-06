@@ -342,6 +342,25 @@ void GfxInternal::ExecuteRenderBuffer(int first, int last, int)
 
 namespace
 {
+    void DrawTextQuad(const Texture* texture, const Vector2f (&positions)[4],
+                      const Vector2f (&uvs)[4], const ColorRGB& color)
+    {
+        if (!texture || !texture->m_Texture)
+            return;
+
+        // Glyphs are screen-space quads. Scene lighting must not dim them.
+        const bool lightingEnabled = glIsEnabled(GL_LIGHTING) == GL_TRUE;
+        if (lightingEnabled)
+            glDisable(GL_LIGHTING);
+
+        g_GfxInternal_OGL->RenderTexturedQuad2D(
+            texture->m_Texture, positions[0], positions[1], positions[2], positions[3],
+            uvs[0], uvs[1], uvs[2], uvs[3], color);
+
+        if (lightingEnabled)
+            glEnable(GL_LIGHTING);
+    }
+
     bool ExecuteRenderList(RenderList& list, int depth)
     {
         if (!g_GfxInternal_OGL || !list.m_ParamsArray || list.m_CurrentParamIndex == 0)
@@ -578,16 +597,12 @@ namespace
                 break;
             case RenderList::CMD_RENDERTEXT:
                 {
-                    const Vector2f tl = cursor.Vec2();
-                    const Vector2f bl = cursor.Vec2();
-                    const Vector2f tr = cursor.Vec2();
-                    const Vector2f br = cursor.Vec2();
+                    const Vector2f positions[] = {
+                        cursor.Vec2(), cursor.Vec2(), cursor.Vec2(), cursor.Vec2()
+                    };
+                    const Vector2f uvs[] = { { 0.f, 0.f }, { 0.f, 1.f }, { 1.f, 0.f }, { 1.f, 1.f } };
                     cursor.Int(); // per-vertex colour flag
-                    if (textTexture && textTexture->m_Texture)
-                        g_GfxInternal_OGL->RenderTexturedQuad2D(
-                            textTexture->m_Texture, tl, bl, tr, br,
-                            { 0.f, 0.f }, { 0.f, 1.f }, { 1.f, 0.f }, { 1.f, 1.f },
-                            textColor);
+                    DrawTextQuad(textTexture, positions, uvs, textColor);
                 }
                 break;
             case RenderList::CMD_RENDERTEXT2:
@@ -599,10 +614,7 @@ namespace
                     for (Vector2f& coord : uv)
                         coord = cursor.Vec2();
                     cursor.Int(); // per-vertex colour flag
-                    if (textTexture && textTexture->m_Texture)
-                        g_GfxInternal_OGL->RenderTexturedQuad2D(
-                            textTexture->m_Texture, pos[0], pos[1], pos[2], pos[3],
-                            uv[0], uv[1], uv[2], uv[3], textColor);
+                    DrawTextQuad(textTexture, pos, uv, textColor);
                 }
                 break;
             case RenderList::CMD_ENDTEXT:

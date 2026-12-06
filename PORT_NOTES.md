@@ -1681,3 +1681,45 @@ makes the pointer type available without pulling in `Camera.h`.
   authored cube-map or authored noise texture.
 - Limitation: true D3D9 camera-space reflection texture stages and the native
   noise scroll rate are not reconstructed; shader effects remain open.
+
+## 55. Automatic intro-to-main-scene transition
+
+- Observed with the pending local `linux-adaptations.patch` applied on top of
+  `b68c9c8`. The native engine reached end of stream at frame 3371, logged
+  `cutscene finished; transitioning to Overdose.scene`, read the shared and UK
+  `Overdose.main` blocks, and logged `Scene instantiate all completed` again.
+  The engine was still running when the Xvfb display was captured. The run
+  was stopped manually after capture.
+- The 800×600 post-transition frame had 543 pixels with any nonzero color
+  channel out of 480,000. The highest channel value was 10 out of 255.
+  No menu controls were legible. The earlier skip-test capture showed a
+  similarly dark screen.
+- Source inspection found empty `IntroInputCtrl` and `HUD_menues` method
+  registrations. The run also logged property and command checksum
+  mismatches. This test did not isolate the cause of the blank menu.
+- Run from the research repository with the original archives mounted locally:
+
+  ```bash
+  env -u TOD_SKIP_INTRO -u TOD_SCENE -u TOD_NO_TRANSITION -u TOD_NO_MOVIE \
+    xvfb-run -a -s '-screen 0 800x600x24' \
+    timeout -k 5 540 env LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 \
+    SDL_AUDIODRIVER=dummy ../build-linux/tod_native --engine --game-dir /tmp/tod-game
+  ```
+
+## 56. Isolating HUD text after the transition
+
+- An original three-label `TextBox` fixture ran in an isolated Linux build
+  against the same loaded scene, with no menu script calls. The labels had
+  white glyphs but rendered at RGB `(10, 10, 10)`. A per-layer readback showed
+  that layer 14 enabled lighting and that it was still on at the layer 23
+  glyph draw. Later layers preserved the dim pixel value.
+- The Linux framebuffer bridge now disables lighting around each glyph draw
+  and restores the previous enable state. The same sample reached RGB
+  `(255, 255, 255)`, all three labels were legible, and the trace confirmed
+  lighting was still enabled after the draw. Both text commands use the same
+  glyph draw helper. No reference-binary behavior is asserted.
+- With the temporary fixture removed, a skip-to-main-scene run of the fixed
+  build again instantiated the scene. The capture contained no usable menu.
+  Separately, requesting shutdown after capture produced a heap double-free
+  (`SIGABRT`, wrapper exit 134), also observed before the text fix. The
+  working tree's pending scene-teardown patch was applied for these runs.

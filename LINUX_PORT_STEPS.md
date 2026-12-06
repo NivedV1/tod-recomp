@@ -328,6 +328,13 @@ and one sound from `sounds.naz` without Windows tooling.
 **Done when:** all systems in Steps 3–7 run together and the main menu → first
 level path works.
 
+With the pending local scene-teardown patch applied, normal intro playback
+reaches end of stream and automatically loads and instantiates `Overdose.scene`.
+The post-transition frame is nearly black. An original HUD fixture verified
+that the Linux renderer draws legible text after isolating glyph draws from
+scene lighting. The loaded scene still has no usable menu. See sections 55 and
+56 of `PORT_NOTES.md`.
+
 ## Milestones
 
 | Milestone | Meaning | Status | Rough effort |
@@ -385,8 +392,8 @@ material in `Render` (fixture override or authored texture asset, section 46
 of `PORT_NOTES.md`). `Model` nodes submit parsed geometry without authored
 materials and lighting is flat white. Next, apply fragment-authored
 `pos`/`orient` so the editor camera is placed by scene data, then resolve
-model materials and port the light rig. The script tick and cutscene
-completion transition remain pending. Section 47 records a separate open
+model materials and port the light rig. See Step 8 for the latest transition
+test. Section 47 records a separate open
 issue: the loaded block path now reaches init and submits mesh draws but
 the captured frame is black, consistent with authored transforms moving the
 geometry outside the test cameras.
