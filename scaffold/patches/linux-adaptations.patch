@@ -4015,7 +4015,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..56a325e 100644
+index dd6b912..a0aa15d 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4165,9 +4165,37 @@ index dd6b912..56a325e 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -863,6 +958,76 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +957,104 @@ bool KapowEngineClass::UpdateGame()
+     Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
++#ifdef PLATFORM_LINUX
++    // Phase 4.2: While Introcutscene_ctrl/IntroInputCtrl scripts remain empty,
++    // handle cutscene end-of-stream or Escape/Enter/Space skip and transition
++    // into Overdose.scene (unless TOD_SCENE or TOD_NO_TRANSITION is set).
++    if (MoviePlayer::Instance && g_KapowEngine && g_KapowEngine->m_ShouldStartGame)
++    {
++        const bool skipPressed = g_InputKeyboard &&
++            ((g_InputKeyboard->m_ButtonStates[0x01] & 0x80) != 0 ||  // DIK_ESCAPE
++             (g_InputKeyboard->m_ButtonStates[0x1C] & 0x80) != 0 ||  // DIK_RETURN
++             (g_InputKeyboard->m_ButtonStates[0x39] & 0x80) != 0);   // DIK_SPACE
++        const bool movieFinished = MoviePlayer::Instance->IsPlaybackFinished();
++
++        if (skipPressed || movieFinished)
++        {
++            std::fprintf(stderr, "[MoviePlayer] %s; transitioning to Overdose.scene\n",
++                         skipPressed ? "skipped by user" : "cutscene finished");
++            MoviePlayer::Instance->StopAndClear();
++
++            if (!std::getenv("TOD_SCENE") && !std::getenv("TOD_NO_TRANSITION") &&
++                !g_KapowEngine->m_SceneName.Empty())
++            {
++                g_KapowEngine->m_SceneName = "/data/Overdose_THE_GAME/Overdose.scene";
++            }
++        }
++    }
++#endif
++
      bool notLoadingNow = false;
 +#ifdef PLATFORM_LINUX
 +    // Diagnostic hook for Phase 3.1: with the script compiler still unported
@@ -4242,7 +4270,7 @@ index dd6b912..56a325e 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1052,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1079,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4258,7 +4286,7 @@ index dd6b912..56a325e 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -922,7 +1086,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1113,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4267,7 +4295,7 @@ index dd6b912..56a325e 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1587,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1614,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -5611,7 +5639,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..2b8c0d5 100644
+index c731e5b..831846b 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -5633,7 +5661,7 @@ index c731e5b..2b8c0d5 100644
  
  EntityType* tMoviePlayer;
  String MoviePlayer::MovieName;
-@@ -47,6 +54,103 @@ void MoviePlayer::SetMovie(const char* const moviename)
+@@ -47,6 +54,111 @@ void MoviePlayer::SetMovie(const char* const moviename)
      g_AssetManager->GetResourcePath(m_FrameInfo.m_MovieName, fullMovieDataPath);
  }
  
@@ -5670,6 +5698,14 @@ index c731e5b..2b8c0d5 100644
 +    m_FrameInfo.m_MovieStopped = true;
 +    m_FrameInfo.m_PlayingMovie = false;
 +    m_FrameInfo.PlayAllocated();
++}
++
++void MoviePlayer::StopAndClear()
++{
++    m_FrameInfo.Stop();
++    if (Instance == this)
++        Instance = nullptr;
++    MovieOpen = false;
 +}
 +
 +bool MoviePlayer::StartFirstMovieInScene(Node* root)
@@ -5737,7 +5773,7 @@ index c731e5b..2b8c0d5 100644
  void MoviePlayer::SetRenderSubtitleNode(int* args)
  {
      m_SubtitleNode = (Node*)args[0];
-@@ -197,8 +301,14 @@ void MoviePlayer::Update()
+@@ -197,8 +309,14 @@ void MoviePlayer::Update()
          m_Flags.MovieClosed = false;
      }
  
@@ -5752,7 +5788,7 @@ index c731e5b..2b8c0d5 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -330,8 +440,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +448,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -5777,7 +5813,7 @@ index c731e5b..2b8c0d5 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +466,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +474,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -5851,7 +5887,7 @@ index c731e5b..2b8c0d5 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +569,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +577,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -5885,7 +5921,7 @@ index c731e5b..2b8c0d5 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +611,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +619,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -5893,7 +5929,7 @@ index c731e5b..2b8c0d5 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +629,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +637,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }
@@ -5901,10 +5937,10 @@ index c731e5b..2b8c0d5 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/MoviePlayer.h b/TOD1/MoviePlayer.h
-index b7ef47a..09516a2 100644
+index b7ef47a..46dee4a 100644
 --- a/TOD1/MoviePlayer.h
 +++ b/TOD1/MoviePlayer.h
-@@ -84,6 +84,14 @@ public:
+@@ -84,6 +84,16 @@ public:
  
      const char*             GetMovie() const;   //  @88B020
      void                    SetMovie(const char* const moviename);  //  @88B150
@@ -5915,6 +5951,8 @@ index b7ef47a..09516a2 100644
 +    // Native bootstrap: find the first MoviePlayer in the scene graph and start
 +    // its already-resolved movie resource. Returns true when one was started.
 +    static bool             StartFirstMovieInScene(Node* root);
++    bool                    IsPlaybackFinished() const { return !m_Flags.MovieClosed && !m_FrameInfo.m_PlayingMovie; }
++    void                    StopAndClear();
 +#endif
      void                    SetRenderSubtitleNode(int* args);   //  @88ABC0
      void                    DeallocateStream(int* args);    //  @88B830
@@ -6684,7 +6722,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..f705e31 100644
+index 97ad82f..bb8e309 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -6694,7 +6732,7 @@ index 97ad82f..f705e31 100644
  #include "SceneSaveLoad.h"
  #include "LogDump.h"
  #include "Timer.h"
-@@ -244,6 +246,35 @@ void Scene::Destroy()
+@@ -244,6 +246,47 @@ void Scene::Destroy()
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::Update()
  {
@@ -6721,6 +6759,18 @@ index 97ad82f..f705e31 100644
 +    if (SceneInstance)
 +        NodeTick::Run(SceneInstance->m_FirstChild, 0);
 +
++    // Tick active ScriptThreads registered in NodesWithUpdateOrBlockingScripts
++    // (Phase 4.1: Scene::Update @0x897450 script scheduler slice).
++    for (size_t i = 0; i < Node::NodesWithUpdateOrBlockingScripts.size(); ++i)
++    {
++        Node* scriptNode = Node::NodesWithUpdateOrBlockingScripts[i].m_Node;
++        if (!scriptNode || !scriptNode->m_ScriptData || !scriptNode->m_ScriptData->m_ScriptThread)
++            continue;
++
++        ScriptThread* thread = scriptNode->m_ScriptData->m_ScriptThread;
++        thread->Tick();
++    }
++
 +    // The .main fragment loader does not link the scene tree yet, so the
 +    // bootstrap movie is ticked directly. Scene::Render already dispatches
 +    // MoviePlayer::Instance->Render().
@@ -6730,7 +6780,7 @@ index 97ad82f..f705e31 100644
  }
  
  void Scene::Render()
-@@ -280,11 +311,73 @@ void Scene::Render()
+@@ -280,11 +323,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -6808,7 +6858,7 @@ index 97ad82f..f705e31 100644
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +385,12 @@ void Scene::Render()
+@@ -292,10 +397,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -6823,7 +6873,7 @@ index 97ad82f..f705e31 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +914,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +926,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -6917,7 +6967,7 @@ index 97ad82f..f705e31 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -1101,7 +1278,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1290,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -6928,7 +6978,7 @@ index 97ad82f..f705e31 100644
              }
          }
      }
-@@ -1172,20 +1351,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1363,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -6957,7 +7007,7 @@ index 97ad82f..f705e31 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1417,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1429,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -6966,7 +7016,7 @@ index 97ad82f..f705e31 100644
      }
  }
  
-@@ -1311,4 +1490,4 @@ void Scene::Register()
+@@ -1311,4 +1502,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -7923,7 +7973,7 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..e46e8a8 100644
+index 3deffde..1be46a0 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -334,17 +334,17 @@ void ScriptThread::ResetCallStack()
@@ -7947,6 +7997,38 @@ index 3deffde..e46e8a8 100644
  }
  
  const int ScriptThread::GetSceneTime() const
+@@ -575,4 +575,14 @@ IScriptThread::~IScriptThread()
+ int IScriptThread::CopyTo(void*)
+ {
+     return 0;
+-}
+\ No newline at end of file
++}
++
++#ifdef PLATFORM_LINUX
++void ScriptThread::Tick()
++{
++    if (m_CallStackRef)
++        EnqueueScriptMethod();
++    if (m_CallStack.size())
++        RunActiveThreadFunction();
++}
++#endif
+\ No newline at end of file
+diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
+index eb29e05..47e0efc 100644
+--- a/TOD1/ScriptThread.h
++++ b/TOD1/ScriptThread.h
+@@ -117,6 +117,9 @@ public:
+     void                        StoreMethodInformation(void (*a1)(ScriptThread*), int a2, void (*a3)(ScriptThread*), Node* a4, Scriptbaked* a5);   //  @48CD70
+     void                        Reset();    //  @48E930
+     void                        RunActiveThreadFunction();  //  @48E390
++#ifdef PLATFORM_LINUX
++    void                        Tick();
++#endif
+     void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
+     const int                   GetSceneTime() const;    //  @48CD00
+     void                        DecreaseStateMessageCount();    //  @48CD50
 diff --git a/TOD1/SequentialSubAllocator.cpp b/TOD1/SequentialSubAllocator.cpp
 index da34c8c..62ff4a5 100644
 --- a/TOD1/SequentialSubAllocator.cpp
