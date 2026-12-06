@@ -1,6 +1,8 @@
 #include "AudioStream_Linux.h"
 #include "Audio_Linux.h"
 
+#include <algorithm>
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
