@@ -223,7 +223,9 @@ the correct resolution, with no `d3d9.dll` dependency.
       mixing, pitch, gain, distance attenuation and listener-relative pan.
 - [x] Play file-backed short sound effects through SoundSlot and SoundEmitter.
 - [x] Play embedded 16-bit PCM from compiled SoundAsset records.
-- [ ] Implement occlusion and Doppler.
+- [x] Implement occlusion and Doppler (`Audio_Linux` per-voice low-pass filter,
+      `GameSound_Linux` velocity-based Doppler pitch shift and occlusion
+      attenuation, `SoundEmitter`/`SoundSlot` Doppler factor and probe hookup).
 - [x] Replace `DInput8.dll`/`DirectInput8Create` with SDL2-backed
       `Input::Keyboard`/`Input::Mouse` implementations.
 - [x] Add `InputGamepad_Linux` on SDL2 `SDL_GameController` with `gamepad_smoke`.
@@ -309,7 +311,7 @@ level path works.
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad and renders authored `Model`/`MockupBox` scene geometry with resolved textures (62.79 % non-black scene capture); lighting, effects and shaders remain pending | months |
-| M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed emitters play through SDL. Occlusion, Doppler and non-streamed effects remain open | months |
+| M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed/effect/PCM emitters play through SDL with positional pan, attenuation, Doppler pitch shift, and low-pass occlusion filtering (world-geometry probe awaits `CollisionProbe::IsLineColliding_Impl` in M6) | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |
 
