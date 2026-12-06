@@ -4,6 +4,7 @@
 #include "GfxInternal.h"
 #include "GfxInternal_OGL.h"
 #include "Texture.h"
+#include "Light.h"
 #include "../../gfx/Texture_OGL.h"
 #include "Timer.h"
 
@@ -605,7 +606,12 @@ namespace
                 g_GfxInternal_OGL->EnableLighting(cursor.Bool());
                 break;
             case RenderList::CMD_ENABLELIGHT:
-                cursor.Skip(2);
+                {
+                    const Light_Properties* light = reinterpret_cast<const Light_Properties*>(
+                        static_cast<intptr_t>(cursor.Int()));
+                    const bool enabled = cursor.Bool();
+                    g_GfxInternal_OGL->ToggleLight(light, enabled);
+                }
                 break;
             case RenderList::CMD_ENABLEZWRITE:
                 g_GfxInternal_OGL->EnableZWrite(cursor.Bool());

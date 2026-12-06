@@ -193,6 +193,14 @@ void FrameBuffer::SubmitEnableLightingCommand(const bool lighting)
     m_CommandsBits.EnableLighting = _A08704[12] == 1;
 }
 
+void FrameBuffer::SubmitEnableLightCommand(int* light, const bool enabled)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLELIGHT);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(light));
+    m_RenderBuffer[0].push_back(enabled != false);
+    m_LightsList.push_back(light);
+}
+
 void FrameBuffer::SubmitEnableAlphaChannelCommand(const bool alphachannel)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEALPHACHANNEL);

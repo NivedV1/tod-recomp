@@ -37,6 +37,7 @@ public:
     void EnableAlphaChannel(bool enabled);
     void SetBlendMode(unsigned int mode);
     void EnableLighting(bool enabled);
+    void ToggleLight(const struct Light_Properties* light, bool enabled);
     void SetCullMode(unsigned int mode);
     void SetRenderStateWireframe(bool enabled);
     void EndScene();

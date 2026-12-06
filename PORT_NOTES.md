@@ -1513,3 +1513,40 @@ makes the pointer type available without pulling in `Camera.h`.
 - Limitation: the glyph atlas is ASCII-only; the authored 16-bit game charset
   and palette colours are not mapped. `Sprite` and `TextBox` still have no
   `Render` override, so menu labels are not yet driven by the authored scene.
+
+## 51. Fixed-function light rig (M3 slice)
+
+- REA observation (unpacked reference EXE as in §49): `GfxInternal_Dx9::ToggleLight`
+  at `0x45DBA0` special-cases `Light_Properties::m_Flags.LightType == 3` (point):
+  enabling/disabling adds or subtracts the packed light colour from the scene's
+  ambient term. Other light types find a slot in the device light array and
+  call `IDirect3DDevice9::SetLight` through vtable slot `0xcc`, building colour
+  from the packed D3DCOLOR and attenuation from range/brightness. Evidence IDs:
+  `ev_ce5f432e76cb8bc5a6b9e3103862c980b246e3317725f3ba52068365740f3eb4`
+  (`analyze_function`) and
+  `ev_a7858b5e1aa463a9f3f8b46ff45cc03c70f281e28e0f6d74936c0fc032c02fb1`
+  (`procedure_pseudo_code`). Pseudocode is untrusted decompiler output; the
+  switch table at the light-type dispatch was not recovered.
+- Derived from `TOD1/Light.cpp`: `Light_Properties::LightType` values are
+  0 = ambient, 2 = directional, 3 = point (`SetLightType` maps `eLightType`
+  AMBIENT/DIRECTIONAL/POINT this way); the constructor defaults to 1.
+- Observed, local 32-bit build: implemented
+  `FrameBuffer::SubmitEnableLightCommand`, consumed `CMD_ENABLELIGHT` in the
+  Linux render-list executor, and added `GfxInternal_OGL::ToggleLight`: ambient
+  and point lights fold into an ambient term, directional lights take GL light
+  slots 1–7 with position `(-direction, 0)`, and `EnableLighting(true)` enables
+  `GL_COLOR_MATERIAL` so vertex colours participate. An 800×600 capture with
+  `TOD_LIGHT=1`, `TOD_SCENE=...Overdose.scene`, `TOD_LOAD_BLOCKS=1`,
+  `TOD_NO_MOVIE=1`, frame 6 shows a red directional tint on the authored
+  terrain: average RGB changes from `[87.4, 75.2, 60.5]` (baseline) to
+  `[45.9, 12.6, 10.1]` (lit). `TOD_LIGHT` is a diagnostic hook in
+  `Model::Render`; no REA evidence was produced for the Linux-only changes.
+- Finding (source-derived, runtime-observed): `Scene::m_FrameBuffers[i]` are
+  registered with `SetBufferRenderBufferPointerByIndex` (`FrameBufferPtr`) but
+  `GfxInternal::ExecuteRenderBuffer` only walks each layer's `_f10` chain. Their
+  state commands — including `SubmitEnableLightingCommand(0)` in `Scene::Render`
+  — are therefore never executed; model framebuffers are. This is why the light
+  hook lives in `Model::Render` rather than `Scene::Render`. Executing
+  `FrameBufferPtr` remains open.
+- Limitation: `CMD_BEGINSHADOW`/`CMD_RENDERSHADOW`/`CMD_ENDSHADOW` and the
+  environment-map/noise commands are still skipped; no shader pipeline exists.
