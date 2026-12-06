@@ -333,7 +333,11 @@ reaches end of stream and automatically loads and instantiates `Overdose.scene`.
 The post-transition frame is nearly black. An original HUD fixture verified
 that the Linux renderer draws legible text after isolating glyph draws from
 scene lighting. The loaded scene still has no usable menu. See sections 55 and
-56 of `PORT_NOTES.md`.
+56 of `PORT_NOTES.md`. An interactive fixture verified keyboard input and
+queued script callbacks through `Scene::Update`. Dispatch of a registered
+method on an active thread stops inside `Scriptbaked::_48A7E0`. The fixture
+now verifies bounded method sizing through normal registration, including
+empty, single-method and final groups. See section 57.
 
 ## Milestones
 

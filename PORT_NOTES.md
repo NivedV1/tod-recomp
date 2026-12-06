@@ -1723,3 +1723,49 @@ makes the pointer type available without pulling in `Camera.h`.
   Separately, requesting shutdown after capture produced a heap double-free
   (`SIGABRT`, wrapper exit 134), also observed before the text fix. The
   working tree's pending scene-teardown patch was applied for these runs.
+
+## 57. Interactive fixture for script dispatch
+
+- The fixture used an original two-item menu in an isolated `tod_native`
+  build with the pending teardown patch. X11 key events reached SDL. Down
+  and Up changed the rendered selection through `Scene::Update` and
+  `ScriptThread::Tick`. Space queued a confirmation through the same path.
+  The log recorded two moves and one confirmation.
+- Enter targeted a single method added with `Scriptbaked::AddMethod` on a
+  separate node with an active script thread. GDB stopped on `SIGILL` at
+  `Scriptbaked::_48A7E0 + 495`, on the `ud2` instruction before the callback
+  ran. In the Linux source, the active-thread branch ends with an empty
+  loop body and reaches the end of the `bool` function without returning.
+- The fixture set the method group length to one explicitly. Source review
+  found that `CalculateSize` accesses `m_MethodsList[i + 1]` even when `i`
+  points to the final method. This run isolates dispatch from that
+  registration defect. It exercises the local build with original fixture
+  callbacks and makes no claim about the reference executable or the
+  authored menu's scripts.
+- The fixture bundle contains a two-file patch for an isolated `TOD_tools`
+  checkout and an Xvfb runner. Apply the patch with `patch -p1`, build
+  `tod_native` with CMake/Ninja, and run:
+
+  ```bash
+  xvfb-run -a -s '-screen 0 800x600x24' bash run-fixture.sh \
+    /path/to/tod_native /tmp/tod-game
+  ```
+
+  Exit 2 means the keyboard and scheduler checks passed and the registered
+  callback failed to complete. The GDB output and screenshots are saved locally.
+
+### Bounded method grouping
+
+- Static REA inspection of `CalculateSize` at `0x48AA60` shows a bounds
+  check before reading the next method ID and a 16-bit group length written
+  to the first entry. Evidence `ev_4abcca698a66d57733d09b85c409a04aa4dd13b25e0147b5ed052e37b773ae13`
+  (pseudocode), `ev_ab13f75f6b143a07b06f8f38ee42a6f2e3c831cc315268563b64efbe3505d3c4`
+  (function), and `ev_6838eea3df451da8b45b0b9b3ca8c818864db527d576eb439db73dd7939fe`
+  (references). The Linux patch applies this layout to contiguous equal IDs.
+  Lookup expects ascending group IDs. Lengths must fit the existing `short`.
+- The fixture now calls `CalculateSize` through normal registration. Before
+  the fix, its single-method check failed. After the fix, empty and
+  single-method lists passed, both singleton and repeated final groups passed,
+  and lookup past the final group returned `false`. Enter advanced through
+  the first group to the final group, then reproduced the previously observed
+  `SIGILL` in active-thread dispatch.

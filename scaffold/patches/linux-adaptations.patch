@@ -7024,7 +7024,7 @@ index 97ad82f..bb8e309 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..0f14564 100644
+index e2b4fec..60b6a89 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,8 @@
@@ -7934,7 +7934,37 @@ index e2b4fec..0f14564 100644
          outStr = buf;
          return;
      }
-@@ -2266,7 +3055,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -1809,19 +2598,17 @@ void Scriptbaked::CalculateSize()
+ 
+     AssignScriptToEntity(m_BaseEntity);
+ 
+-    if (m_MethodsList.size() > 0)
++    const size_t methodCount = m_MethodsList.size();
++    for (size_t first = 0; first < methodCount; )
+     {
+-        for (unsigned int i = 0; i < m_MethodsList.size(); ++i)
+-        {
+-            unsigned int j = 1;
+-            if (i < m_MethodsList.size())
+-            {
+-                for (; i < m_MethodsList.size(); ++i, ++j)
+-                    if (m_MethodsList[i + 1].m_Id != m_MethodsList[i].m_Id)
+-                        break;
+-            }
+-            m_MethodsList[i + 1].m_PropertyBlockId = j;
+-        }
++        const short methodId = m_MethodsList[first].m_Id;
++        size_t end = first + 1;
++        while (end < methodCount && m_MethodsList[end].m_Id == methodId)
++            ++end;
++
++        // The dispatcher skips each group using the count on its first entry.
++        m_MethodsList[first].m_PropertyBlockId = static_cast<short>(end - first);
++        first = end;
+     }
+ }
+ 
+@@ -2266,7 +3053,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -7943,6 +7973,13 @@ index e2b4fec..0f14564 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
+@@ -2477,4 +3264,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+     m_PropertyName = argname;
+     m_ScriptType = (DataType*)argtype;
+     m_TotalSizeBytes = argsize;
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
 index bc9fc0a..c974dc7 100644
 --- a/TOD1/ScriptDatabase.h
