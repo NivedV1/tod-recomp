@@ -64,6 +64,14 @@ void FrameBuffer::_436BF0()
     m_Flags.m_FlagBits._4 = 1;
 }
 
+void FrameBuffer::SubmitRenderFullscreenTextureCommand(Texture* tex)
+{
+    // Native @0x4320E0 queues one pointer argument. The Linux executor
+    // (GfxInternal::ExecuteRenderBuffer) reads it back with cursor.Int().
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERFULLSCREENTEXTURE);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(tex));
+}
+
 unsigned int FrameBuffer::SubmitSetModelMatrixCommand(const DirectX::XMMATRIX& mat)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETMODELMATRIX);

@@ -3477,7 +3477,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..63cec2e 100644
+index dd6b912..d847eb0 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,8 @@
@@ -3624,7 +3624,29 @@ index dd6b912..63cec2e 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -887,11 +979,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -863,6 +955,21 @@ bool KapowEngineClass::UpdateGame()
+     g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
+ 
+     bool notLoadingNow = false;
++#ifdef PLATFORM_LINUX
++    // Diagnostic hook for Phase 3.1: with the script compiler still unported
++    // (M6), LoadScreenNode never calls Enable(), so allow the authored loading
++    // screen to be exercised directly.
++    if (const char* loadscreen = std::getenv("TOD_LOADSCREEN"))
++    {
++        if (g_LoadScreenInfo)
++        {
++            if (loadscreen[0] == '/')
++                g_LoadScreenInfo->SetTexturePath(loadscreen);
++            if (!g_LoadScreenInfo->m_Enabled)
++                g_LoadScreenInfo->Enable(nullptr);
++        }
++    }
++#endif
+     if (!g_LoadScreenInfo->m_Enabled)
+     {
+         Scene::SceneInstance->Render();
+@@ -887,11 +994,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -3640,7 +3662,7 @@ index dd6b912..63cec2e 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -922,7 +1013,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1028,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -3649,7 +3671,7 @@ index dd6b912..63cec2e 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1514,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1529,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -3674,30 +3696,143 @@ index bb71c14..1f2d4a1 100644
  
  void Light_Properties::SetPosition(const Vector3f& position)
 diff --git a/TOD1/LoadScreenInfo.cpp b/TOD1/LoadScreenInfo.cpp
-index 6396641..c62e651 100644
+index 6396641..16d35c9 100644
 --- a/TOD1/LoadScreenInfo.cpp
 +++ b/TOD1/LoadScreenInfo.cpp
-@@ -61,6 +61,12 @@ void LoadScreenInfo::Enable(Node* topNode)
- #pragma message(TODO_IMPLEMENTATION)
- void LoadScreenInfo::Show(Node* topNode)
- {
+@@ -7,13 +7,19 @@
+ #include "Camera.h"
+ #include "Scene.h"
+ 
 +#ifdef PLATFORM_LINUX
-+    // The Dx9 framebuffer presentation path is not ported; keep the load
-+    // screen inert instead of submitting commands to a null device.
-+    (void)topNode;
-+    LogDump::LogA("LoadScreen::Show (%s) skipped on Linux\n", m_TexturePath.m_Str);
-+#else
-     DWORD timestart = Timer::GetMilliseconds();
-     float f9758 = g_GfxInternal_Dx9->field_9758;
- 
-@@ -104,6 +110,7 @@ void LoadScreenInfo::Show(Node* topNode)
-     Asset::Destroy(m_TextureResource);
- 
-     LogDump::LogA("LoadScreen::Show (%s) took %ims\n", m_TexturePath.m_Str, Timer::GetMilliseconds() - timestart);
++#include <strings.h>
 +#endif
++
+ LoadScreenInfo* g_LoadScreenInfo = nullptr;
+ unsigned int LoadScreenInfo::AllocatorIdForTextureResourceLoading;
+ bool LoadScreenInfo::IsLoadingLoadScreenTexture;
+ 
+ void LoadScreenInfo::LoadTexture()
+ {
+-    if (m_TexturePath.Empty())
++    // The decompiled String::Empty() is inverted, so it cannot be used here:
++    // an unset path must fall back to the authored default loading screen.
++    if (!m_TexturePath.m_Length || !m_TexturePath.m_Str || !m_TexturePath.m_Str[0])
+         m_TexturePath = LOADSCREEN_DEFAULT_TEXTURE;
+ 
+     AllocatorIdForTextureResourceLoading = RENDERLIST;
+@@ -25,13 +31,55 @@ void LoadScreenInfo::LoadTexture()
+     LogDump::LogA("LoadScreen:%s\n", respath.m_Str);
+     m_TextureResource = (TextureAsset*)g_AssetManager->LoadNativeResource(respath.m_Str);
+ 
+-    if (g_GfxInternal->m_CheckerboardTextures[0] == m_TextureResource->m_Texture_1)
++    if (!m_TextureResource)
++    {
++        LogDump::LogA("LoadScreen texture not found: %s\n", respath.m_Str);
++        IsLoadingLoadScreenTexture = false;
++        AllocatorIdForTextureResourceLoading = DEFAULT;
++        return;
++    }
++
++    // The Linux renderer does not initialise the Dx9 checkerboard texture
++    // array, so guard the native comparison instead of indexing an empty
++    // vector.
++    if (!g_GfxInternal->m_CheckerboardTextures.empty() &&
++        g_GfxInternal->m_CheckerboardTextures[0] == m_TextureResource->m_Texture_1)
+         LogDump::LogA("TEXTURE NOT FOUND!!!!!\n");
+ 
+     IsLoadingLoadScreenTexture = false;
+     AllocatorIdForTextureResourceLoading = DEFAULT;
  }
  
- void LoadScreenInfo::Deactivate()
++#ifdef PLATFORM_LINUX
++namespace
++{
++    // A texture created on demand by LoadNativeResource can be an empty
++    // placeholder while the real instance (with decoded pixel data) lives in
++    // the loaded-asset list. The loading screen must draw the real one.
++    Texture* ResolveLoadScreenTexture(const TextureAsset* asset)
++    {
++        if (!asset)
++            return nullptr;
++        if (asset->m_Texture_1)
++            return asset->m_Texture_1;
++        if (!asset->m_ResourcePath || !asset->m_ResourcePath[0])
++            return nullptr;
++
++        for (Asset* ass : g_AssetManager->m_ResourcesInstancesList)
++        {
++            if (!ass || ass == asset || !ass->m_ResourcePath)
++                continue;
++            if (strcasecmp(ass->m_ResourcePath, asset->m_ResourcePath) != 0)
++                continue;
++            TextureAsset* candidate = static_cast<TextureAsset*>(ass);
++            if (candidate->m_Texture_1)
++                return candidate->m_Texture_1;
++        }
++        return nullptr;
++    }
++}
++#endif
++
+ LoadScreenInfo::LoadScreenInfo(const char* texturePath)
+ {
+     MESSAGE_CLASS_CREATED(LoadScreenInfo);
+@@ -58,20 +106,33 @@ void LoadScreenInfo::Enable(Node* topNode)
+     m_Enabled = true;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void LoadScreenInfo::Show(Node* topNode)
+ {
+     DWORD timestart = Timer::GetMilliseconds();
++#ifndef PLATFORM_LINUX
+     float f9758 = g_GfxInternal_Dx9->field_9758;
++#endif
+ 
+     g_AssetManager->DestroySceneNodesFrameBuffers(true);
+     LoadTexture();
+ 
++    Texture* texture = nullptr;
++#ifdef PLATFORM_LINUX
++    texture = ResolveLoadScreenTexture(m_TextureResource);
++#else
++    texture = m_TextureResource ? m_TextureResource->m_Texture_1 : nullptr;
++#endif
++    if (!texture)
++    {
++        LogDump::LogA("LoadScreen::Show (%s) no texture\n", m_TexturePath.m_Str);
++        return;
++    }
++
+     FrameBuffer* fb = new FrameBuffer(50, 4, 2);
+     for (unsigned int i = 3; i; i--)
+     {
+         fb->Reset();
+-        fb->SubmitRenderFullscreenTextureCommand(m_TextureResource->m_Texture_1);
++        fb->SubmitRenderFullscreenTextureCommand(texture);
+         fb->_436BF0();
+         fb->_436040(23, 0);
+ 
+@@ -97,11 +158,17 @@ void LoadScreenInfo::Show(Node* topNode)
+         g_GfxInternal->Render(nullptr, true, 23, 28);
+     }
+ 
++#ifndef PLATFORM_LINUX
+     g_GfxInternal_Dx9->field_9758 += f9758;
++#endif
+     delete fb;
+ 
+-    g_AssetManager->DestroyTextureAsset(*m_TextureResource);
+-    Asset::Destroy(m_TextureResource);
++    if (m_TextureResource)
++    {
++        g_AssetManager->DestroyTextureAsset(*m_TextureResource);
++        Asset::Destroy(m_TextureResource);
++        m_TextureResource = nullptr;
++    }
+ 
+     LogDump::LogA("LoadScreen::Show (%s) took %ims\n", m_TexturePath.m_Str, Timer::GetMilliseconds() - timestart);
+ }
 diff --git a/TOD1/MemoryCards.cpp b/TOD1/MemoryCards.cpp
 index c62e4ce..c107703 100644
 --- a/TOD1/MemoryCards.cpp

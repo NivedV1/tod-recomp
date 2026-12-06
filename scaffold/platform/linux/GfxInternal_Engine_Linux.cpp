@@ -474,7 +474,38 @@ namespace
                 }
                 break;
             case RenderList::CMD_RENDERFULLSCREENTEXTURE:
-                cursor.Skip(1);
+                {
+                    // Native GfxInternal_Dx9::RenderFullscreenTexture @0x45D940
+                    // builds a 4:3 rectangle from the display resolution and
+                    // calls RenderTexturedQuad2D_1 with unit UVs.
+                    const Texture* texture =
+                        reinterpret_cast<const Texture*>(static_cast<intptr_t>(cursor.Int()));
+                    const ScreenResolution& res = g_GfxInternal_OGL->m_ViewportResolution;
+                    if (texture && texture->m_Texture && res.x && res.y)
+                    {
+                        const float scaleX = static_cast<float>(res.x) * 0.00125f;
+                        const float scaleY = g_GfxInternal->WideScreen
+                            ? static_cast<float>(res.y) * 0.0022222223f : scaleX;
+                        const Vector2f size(scaleX * 800.f, scaleY * 600.f);
+                        const Vector2f top((static_cast<float>(res.x) - size.x) * 0.5f,
+                                           (static_cast<float>(res.y) - size.y) * 0.5f);
+                        const Vector2f tl(top.x, top.y);
+                        const Vector2f bl(top.x, top.y + size.y);
+                        const Vector2f tr(top.x + size.x, top.y);
+                        const Vector2f br(top.x + size.x, top.y + size.y);
+
+                        // Native RenderTexturedQuad2D_2 @0x45C610 derives the
+                        // UV scale from m_Resolution / m_SurfaceSize.y.
+                        const float denom = texture->m_SurfaceSize.y
+                            ? static_cast<float>(texture->m_SurfaceSize.y) : 1.f;
+                        const Vector2f uv(static_cast<float>(texture->m_Resolution.x) / denom,
+                                          static_cast<float>(texture->m_Resolution.y) / denom);
+                        g_GfxInternal_OGL->RenderTexturedQuad2D(
+                            texture->m_Texture, tl, bl, tr, br,
+                            { 0.f, 0.f }, { 0.f, uv.y }, { uv.x, uv.y }, { uv.x, 0.f },
+                            { 1.f, 1.f, 1.f, 1.f });
+                    }
+                }
                 break;
             case RenderList::CMD_RENDERVERTEXBUFFER:
                 {

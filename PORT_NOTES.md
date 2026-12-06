@@ -1430,3 +1430,47 @@ makes the pointer type available without pulling in `Camera.h`.
   absent. The node hierarchy here has attached children and a selected editor
   camera; menu-specific hierarchy verification belongs with the Phase 4
   cutscene→menu transition.'
+
+## 49. 2D fullscreen loading screen (roadmap Phase 3.1)
+
+- REA observation (unpacked reference EXE, sha256
+  `d0335df0…f58431fb6f4c3ffab1`): `LoadScreenInfo::Show` at `0x87C430` calls
+  `LoadTexture`, constructs `FrameBuffer(50, 4, 2)`, loops three times over
+  `Reset` → `SubmitRenderFullscreenTextureCommand` (native `@0x4320E0`) →
+  `_436040(23, 0)`, optionally builds a `CameraMatrix` from the active camera
+  and calls `Node::_88C310`, then calls `GfxInternal::Render(nullptr, true,
+  23, 28)` and finally destroys the framebuffer and texture. Evidence IDs:
+  `ev_9da80b76844ff1c4c85560212c2afa89385c8151a073ae869274220968594eef`
+  (`search_procedures`), `ev_4b9cd66457a177133dd9c0d3fe6e113c03e9af6cccf3ebc2347d9179088e5cda`
+  (`analyze_function`), `ev_b5b7d8c98adee146faeb513612926076a4f77749bbef81793a6b019399575a8e`
+  (`procedure_pseudo_code`), `ev_733ef63a8920165a1d32fe4f5f44115b40d5849fc820584c393611ff6c58b418`
+  (`procedure_callees`). `ev_c7f072100649b7d2505da1c8c037b6a3a5e9fad871adcabedc4615a27c97db0a`
+  records `binary_overview` for the target. Treat pseudocode as untrusted
+  decompiler output, not original source.
+- Derived from native disassembly (objdump, **not** REA): `RenderFullscreenTexture`
+  `@0x45D940` derives a 4:3 rectangle from the display resolution and calls
+  `RenderTexturedQuad2D_1`; `RenderTexturedQuad2D_2` `@0x45C610` supplies UVs
+  from `m_Resolution / m_SurfaceSize`. The Linux bridge now executes
+  `CMD_RENDERFULLSCREENTEXTURE` with that geometry/UV formula.
+- Observed, local 32-bit build: the Linux implementation of
+  `FrameBuffer::SubmitRenderFullscreenTextureCommand` and the corresponding
+  render command were added; `LoadScreenInfo::Show` now runs its native sequence
+  on Linux. `TOD_LOADSCREEN=<path>` in `KapowEngineClass::UpdateGame` is a
+  diagnostic trigger that calls `Enable` (the script compiler is still unported).
+  An 800×600 capture at Present frame 6 with
+  `TOD_LOADSCREEN=/data/textures/characters/angel.bmp`, `TOD_LOAD_BLOCKS=1`,
+  `TOD_NO_MOVIE=1` is **99.91 % non-black** and shows the authored texture drawn
+  as a fullscreen quad. This proves the 2D screen-space submission path, not a
+  real menu background: `default_loadscreen.bmp` is absent from `blocks.naz`,
+  and `Sprite::Render` has no implementation in the decompiled sources or in
+  the sibling `linux-port` tree, so menu sprites remain Phase 3 work.
+- Build-derived fixes while enabling the path: `String::Empty()` is inverted in
+  the decompiled source, so `LoadTexture` now checks `m_Length`/`m_Str` directly
+  for the default path; `g_GfxInternal->m_CheckerboardTextures[0]` is guarded
+  because the Linux renderer never populates that Dx9 array (gdb fault at
+  `LoadScreenInfo::LoadTexture` +332); a placeholder texture is re-resolved by
+  path against `m_ResourcesInstancesList`.
+- Known limitation: on-demand loading of a `.texture_pc` loadscreen entry
+  (`boomboom.texture_pc`) faults in `AssetInstance::SetResourcePathAndGetResourcesDir`
+  (gdb frame 0) — no binary claim made. No REA evidence was produced for the
+  Linux-only changes above.
