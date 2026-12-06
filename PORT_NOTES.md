@@ -1390,6 +1390,41 @@ makes the pointer type available without pulling in `Camera.h`.
   `(405.1, 3.0, -1031.2)`. The black frame is consistent with camera framing
   or a near/far-plane mismatch, **not** proven absence of rendering. The
   fixed-function light rig (flat shading) remains unported.
+- Phase 2.4 (observed, local 32-bit build): authored scene geometry now renders
+  textured with `TOD_NO_MOVIE=1`. An 800×600 Present capture is 62.79 % non-black
+  terrain and `TOD_MODEL_DEBUG` shows real geometry with resolved textures
+  (e.g. `/characters/angel/angel_train_pose.model pivots=1 textures=1
+  tex=<non-null> gpu=<non-null>`). The chain of fixes, each verified by rebuild
+  and capture:
+  - `Asset::SetResourcePath` allocated `strlen+1` but copied only `strlen` bytes
+    with `strncpy`, leaving the terminator uninitialised. Direct disassembly of
+    the reference EXE at `0x851DF0` copies `strlen+1` bytes (including the NUL).
+    The corruption produced paths like `/data/textures/characters/angel.bmp[`,
+    which missed `FindLoadedAsset` and created phantom assets. Our port now uses
+    `memcpy(..., respathlen + 1)`.
+  - `Scene::Render` computes the active camera matrix but the Linux bridge never
+    applied it: `GfxInternal::SetGameCameraMatrix` is a no-op and `RenderMeshBuffer`
+    is a stub. `Scene::Render` now calls `SetBufferViewMatrixByIndex(cameraMatrix, 2)`
+    and `SetBufferProjectionMatrixParams(...)` for the 3D layer that `Model` and
+    `MockupBox` submit to (layer 2).
+  - `Model::m_SoloPivot` was `uint16_t`, so `m_SoloPivot >= 0` was always true and
+    every pivot was skipped. Native `@0x884C99` stores `-1` over
+    `m_ActiveTextureSet`/`m_SoloPivot` and `GetSoloPivot`/`SetSoloPivot` return
+    `short`; the field is now `int16_t` and the constructor stores `-1`.
+  - `ParsedPivot::m_LocalMatrix` was a 16-byte-aligned `DirectX::XMMATRIX` inside
+    `std::vector<ParsedPivot>`. 32-bit `malloc` only guarantees 8-byte alignment,
+    so `XMMatrixMultiply` faulted on `movaps`. The matrix is now stored as
+    `XMFLOAT4X4` and loaded with `XMLoadFloat4x4`.
+  - A model can be parsed before the texture block it references is instantiated;
+    `AssetLoader` then returns an empty `TextureAsset` that never receives pixel
+    data, and `FindLoadedAsset` returns that same placeholder (first path match).
+    `Model::Render` re-resolves the stored path against
+    `AssetManager::m_ResourcesInstancesList` for an instance whose `m_Texture_1`
+    is populated (memoised). `Character::Character()` also zero-initialises the
+    physics pointers (native `@0x914320`) so the property setters no longer
+    dereference garbage.
+- The intro cutscene path is unchanged: a capture with the movie enabled remains
+  100 % non-black. Effects, lighting and shaders are still unported.
 - Phase 1.2 (not verified): no `MainMenu`/`Menu` fragment was observed in this
   scene — `TOD_SCENE` selects the Runaway Train main scene, whose menu nodes are
   absent. The node hierarchy here has attached children and a selected editor

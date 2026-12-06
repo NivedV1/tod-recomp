@@ -173,11 +173,18 @@ full engine.
       payloads to RGBA8 and uploads them through `Texture_OGL`, and its
       `m_Texture_1` field resolves to the GPU-backed `Texture` object.
       `Model::Render` is wired to submit model matrices, textures and mesh draws,
-      but at runtime every `Model` node has a null resource: `GetResourcePath`
-      does not add the `/data` VFS prefix, so `AssetLoader` cannot link authored
-      model paths to the instantiated assets. Fixing that prefix exposes a
-      separate `Character` property-setter crash (M6), so model rendering is
-      still blocked. The fixed-function light rig (flat shading) is unported.
+      and the authored scene now renders textured geometry. The remaining
+      blockers were: `Asset::SetResourcePath` copied `strlen` bytes without the
+      null terminator (native `@0x851DF0` copies `strlen+1`), corrupting asset
+      names and creating phantom assets; `Scene::Render` never handed the active
+      camera's view/projection to the 3D render layer; `Model::m_SoloPivot` was
+      unsigned so `>= 0` skipped every pivot; `ParsedPivot::m_LocalMatrix` used a
+      16-byte-aligned `XMMATRIX` inside a 32-bit `std::vector` (misaligned
+      `movaps`); and a model parsed before its texture block linked an empty
+      texture placeholder, so texture paths are re-resolved against the loaded
+      asset set at render time. An 800×600 capture with `TOD_NO_MOVIE=1` is now
+      62.79 % non-black textured terrain (section 48 of `PORT_NOTES.md`). The
+      fixed-function light rig (flat shading) is unported.
 - [x] Map the next Dx9 subset onto `GfxInternal_OGL`: `BeginScene`/`Present`,
       flag-based `Clear`, fog enable/properties, alpha test/threshold, Z bias,
       mip/filter state and 2D/3D primitives. REA evidence is recorded in
@@ -301,7 +308,7 @@ level path works.
 | M0 | Tooling + mapping report | **Complete** | days |
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
-| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad and rasterizes `MockupBox` scene geometry with a resolved material; `Model` geometry, lighting and effects remain pending | months |
+| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad and renders authored `Model`/`MockupBox` scene geometry with resolved textures (62.79 % non-black scene capture); lighting, effects and shaders remain pending | months |
 | M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed emitters play through SDL. Occlusion, Doppler and non-streamed effects remain open | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |

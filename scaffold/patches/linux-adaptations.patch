@@ -1092,7 +1092,7 @@ index 93797bb..69791ac 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/BaseAsset.cpp b/TOD1/BaseAsset.cpp
-index eac0df0..dbf17f5 100644
+index eac0df0..d91cb05 100644
 --- a/TOD1/BaseAsset.cpp
 +++ b/TOD1/BaseAsset.cpp
 @@ -17,7 +17,8 @@ AssetLoader::~AssetLoader()
@@ -1130,7 +1130,42 @@ index eac0df0..dbf17f5 100644
  
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
          assetPtr->m_GlobalResourceId = g_AssetManager->AddAssetReference(assetPtr);
-@@ -344,5 +352,6 @@ void AssetLoader::LoadAssetByName(const char* const name)
+@@ -316,7 +324,11 @@ void Asset::SetResourcePath(const char* const respath)
+ 
+     size_t respathlen = strlen(respath);
+     m_ResourcePath = new char[respathlen + 1];
+-    strncpy((char*)m_ResourcePath, respath, respathlen);
++    // Native @0x851DF0 copies strlen+1 bytes, i.e. including the null
++    // terminator. Copying only `respathlen` left the final byte uninitialised,
++    // which corrupted asset names (e.g. "/...angel.bmp["), making
++    // FindLoadedAsset miss and creating phantom assets.
++    memcpy((char*)m_ResourcePath, respath, respathlen + 1);
+ }
+ 
+ void Asset::_851430(CompiledAssetInfo* assetInfoPtr, CompiledAssetInfo** assetInfoDataPtr)
+@@ -341,8 +353,28 @@ void AssetLoader::LoadAssetByName(const char* const name)
+     String respath;
+     g_AssetManager->GetResourcePath(respath, name);
+     m_AssetPtr = g_AssetManager->FindLoadedAsset(respath.m_Str);
++
++#ifdef PLATFORM_LINUX
++    // Compiled fragments author resource paths without the /data VFS root
++    // (e.g. "/Models/.../Wagon.model"), while instantiated assets carry it
++    // ("/data/Models/.../Wagon.model"). FindLoadedAsset compares exact names.
++    // Resolve the prefixed name *before* falling back to LoadNativeResource,
++    // otherwise every authored model path would try to load a phantom asset
++    // from disk (slow, and it can hand back a dangling resource). This stays
++    // local to AssetLoader so scene/fragment path handling is unchanged.
++    if (!m_AssetPtr && respath.m_Str[0] == '/' &&
++        strncmp(respath.m_Str, "/data/", 6) != 0 &&
++        strncmp(respath.m_Str, "/data_", 6) != 0)
++    {
++        String dataPath("/data");
++        dataPath.Append(respath.m_Str);
++        m_AssetPtr = g_AssetManager->FindLoadedAsset(dataPath.m_Str);
++    }
++#endif
++
      if (!m_AssetPtr)
          m_AssetPtr = g_AssetManager->LoadNativeResource(respath.m_Str);
  
@@ -1350,6 +1385,57 @@ index 2dfe607..6c02a1a 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/Character.cpp b/TOD1/Character.cpp
+index f63268a..3d20604 100644
+--- a/TOD1/Character.cpp
++++ b/TOD1/Character.cpp
+@@ -16,6 +16,34 @@ int Character::UpdateBoneCtrlCommand = -1;
+ Character::Character() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
+ {
+     MESSAGE_CLASS_CREATED(Character);
++
++    // Native @0x914320 explicitly zeroes the physics-system pointers (and the
++    // scalar rest-length state) before registering properties. The decompiled
++    // body was empty, so the property setters could see a garbage non-null
++    // pointer and dereference it (observed SIGSEGV in
++    // Character::SetPhysBreastLDamping while applying a scene fragment).
++    m_PhysPony = nullptr;
++    m_PhysPonyZAxisEnd = 0.f;
++    m_PhysPonyRestlength = 0.f;
++
++    m_PhysBreastL = nullptr;
++    m_PhysBreastLRestLength = 0.f;
++
++    m_PhysBreastR = nullptr;
++    m_PhysBreastRRestLength = 0.f;
++
++    m_PhysBelly = nullptr;
++    m_PhysBellyRestlength = 0.f;
++
++    m_PhysTrouserL = nullptr;
++    m_PhysTrouserLRestLength = 0;
++    m_PhysTrouserLXLimit = 0.f;
++    m_PhysTrouserSidewayTolerance = 0.f;
++    m_PhysTrouserWideness = 0.f;
++
++    m_PhysTrouserR = nullptr;
++    m_PhysTrouserRRestLength = 0.f;
++    m_PhysTrouserRXLimit = 0.f;
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+@@ -591,7 +619,10 @@ const float Character::GetPhysTrouserRRestlength() const
+ void Character::SetPhysTrouserRRestlength(const float restlength)
+ {
+     m_PhysTrouserRRestLength = restlength;
+-    if (m_PhysTrouserRRestLength)
++    // Native @0x915b90 loads the m_PhysTrouserR pointer (+0x1a0) and tests it
++    // before touching its rest-length vector; the decompiled source guarded on
++    // the float field instead and dereferenced a null pointer.
++    if (m_PhysTrouserR)
+     {
+         auto& phyTrouserRRestLength = m_PhysTrouserR->m_RestLength;
+         for (unsigned int i = 0; i < phyTrouserRRestLength.size(); ++i)
 diff --git a/TOD1/CharacterPlaceholder.cpp b/TOD1/CharacterPlaceholder.cpp
 index 8b7183c..81dc533 100644
 --- a/TOD1/CharacterPlaceholder.cpp
@@ -3391,7 +3477,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..7e2fbf1 100644
+index dd6b912..63cec2e 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,8 @@
@@ -3435,21 +3521,22 @@ index dd6b912..7e2fbf1 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +649,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +649,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
 +#ifdef PLATFORM_LINUX
 +    // The baked global scripts that normally call MoviePlayer.play are not
 +    // compiled yet, so start the scene's first MoviePlayer directly.
-+    if (m_ShouldStartGame)
++    // TOD_NO_MOVIE=1 suppresses this for headless scene/geometry capture.
++    if (m_ShouldStartGame && !std::getenv("TOD_NO_MOVIE"))
 +        MoviePlayer::StartFirstMovieInScene(Scene::SceneInstance);
 +#endif
 +
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +689,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +690,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -3499,7 +3586,7 @@ index dd6b912..7e2fbf1 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +740,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +741,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -3513,7 +3600,7 @@ index dd6b912..7e2fbf1 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,6 +813,23 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,6 +814,23 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -3537,7 +3624,7 @@ index dd6b912..7e2fbf1 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -887,11 +978,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +979,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -3553,7 +3640,7 @@ index dd6b912..7e2fbf1 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -922,7 +1012,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1013,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -3562,7 +3649,7 @@ index dd6b912..7e2fbf1 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1513,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1514,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -3920,21 +4007,95 @@ index 6d9a037..131e9fd 100644
      void                CalculateDimensions();  //  @8CE200
  
 diff --git a/TOD1/Model.cpp b/TOD1/Model.cpp
-index 06c839d..e2b9521 100644
+index 06c839d..4195bf1 100644
 --- a/TOD1/Model.cpp
 +++ b/TOD1/Model.cpp
-@@ -7,6 +7,10 @@
+@@ -7,6 +7,61 @@
  #include "SkinnedMeshBuffer.h"
  #include "Scene.h"
  #include "Placeholder.h"
 +#ifdef PLATFORM_LINUX
 +#include <cstdlib>
++#include <string>
++#include <strings.h>
++#include <unordered_map>
 +#include "LogDump.h"
++#include "AssetManager.h"
++#include "TextureAsset.h"
++
++namespace
++{
++    // A model's texture references are resolved while its block is parsed,
++    // which can happen before the referenced texture asset is instantiated.
++    // AssetLoader then hands back an empty TextureAsset that never receives
++    // pixel data (ApplyAssetData runs later on the real instance). Re-resolve
++    // the stored path against the loaded asset set at render time so the
++    // populated instance is used.
++    Texture* ResolveModelTexture(TextureAsset* ta)
++    {
++        if (!ta)
++            return nullptr;
++        if (ta->m_Texture_1)
++            return ta->m_Texture_1;
++        if (!ta->m_ResourcePath || !ta->m_ResourcePath[0])
++            return nullptr;
++
++        // The parse-time instance can be an empty placeholder created by
++        // LoadNativeResource before the block that owns the texture was
++        // instantiated. FindLoadedAsset would return that same placeholder
++        // (first match), so scan the full instance list for another asset with
++        // the same path that actually received pixel data. Memoise the result:
++        // a scene is loaded once and this scan is otherwise O(instances) per
++        // model per frame.
++        static std::unordered_map<TextureAsset*, Texture*> resolved;
++        auto cached = resolved.find(ta);
++        if (cached != resolved.end())
++            return cached->second;
++
++        for (Asset* ass : g_AssetManager->m_ResourcesInstancesList)
++        {
++            if (!ass || ass == ta || !ass->m_ResourcePath)
++                continue;
++            if (strcasecmp(ass->m_ResourcePath, ta->m_ResourcePath) != 0)
++                continue;
++            TextureAsset* candidate = static_cast<TextureAsset*>(ass);
++            if (candidate->m_Texture_1)
++            {
++                resolved[ta] = candidate->m_Texture_1;
++                return candidate->m_Texture_1;
++            }
++        }
++        return nullptr;
++    }
++}
 +#endif
  
  EntityType* tModel;
  
-@@ -41,6 +45,103 @@ void Model::stub19()
+@@ -14,6 +69,22 @@ EntityType* tModel;
+ Model::Model() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE | NODE_MASK_FRAGMENT)
+ {
+     MESSAGE_CLASS_CREATED(Model);
++
++    // The decompiled constructor was empty; the native zeroes the per-model
++    // frame-buffer slots and initialises the texture-set/solo-pivot fields.
++    // Native @0x884C99 stores -1 over m_ActiveTextureSet/m_SoloPivot, and
++    // GetSoloPivot/SetSoloPivot are declared `short`. Without the signed -1,
++    // Model::Render's `m_SoloPivot >= 0` guard is always true for an unsigned
++    // field and every pivot is skipped.
++    for (unsigned int i = 0; i < 6; ++i)
++        m_FrameBuffer[i] = nullptr;
++
++    m_ActiveTextureSet = static_cast<uint16_t>(-1);
++    m_SoloPivot = -1;
++
++    m_ModelLighting = nullptr;
++    field_5C = 0;
++    m_AssocFolder = nullptr;
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+@@ -41,6 +112,111 @@ void Model::stub19()
  {
  }
  
@@ -3983,19 +4144,26 @@ index 06c839d..e2b9521 100644
 +            SkinnedMeshBuffer* first = geometry->front().m_Meshes.empty()
 +                ? nullptr : geometry->front().m_Meshes.front();
 +            Texture* firstTex = nullptr;
++            int ti = -99;
++            TextureAsset* ta = nullptr;
 +            if (!first || first->m_TextureSets.empty())
 +                ;
 +            else if (textures)
 +            {
-+                const int ti = first->m_TextureSets.front();
++                ti = first->m_TextureSets.front();
 +                if (ti >= 0 && static_cast<size_t>(ti) < textures->size())
-+                    firstTex = (*textures)[ti] ? (*textures)[ti]->m_Texture_1 : nullptr;
++                {
++                    ta = (*textures)[ti];
++                    firstTex = ResolveModelTexture(ta);
++                }
 +            }
-+            LogDump::LogA("MODEL '%s' pivots=%zu textures=%zu world=(%.1f %.1f %.1f) tex=%p gpu=%p\n",
++            LogDump::LogA("MODEL '%s' pivots=%zu textures=%zu world=(%.1f %.1f %.1f) ti=%d ta=%p path='%s' tex=%p gpu=%p\n",
 +                          name, geometry->size(), textures ? textures->size() : 0,
 +                          XMMatrixComp(nodeMatrix, 3, 0), XMMatrixComp(nodeMatrix, 3, 1),
 +                          XMMatrixComp(nodeMatrix, 3, 2),
-+                          (void*)firstTex, (void*)(firstTex ? firstTex->m_Texture : nullptr));
++                          ti, (void*)ta, ta && ta->m_ResourcePath ? ta->m_ResourcePath : "?",
++                          (void*)firstTex,
++                          (void*)(firstTex ? firstTex->m_Texture : nullptr));
 +        }
 +    }
 +#endif
@@ -4005,8 +4173,9 @@ index 06c839d..e2b9521 100644
 +        if (m_SoloPivot >= 0 && static_cast<uint32_t>(m_SoloPivot) != pivot)
 +            continue;
 +
-+        DirectX::XMMATRIX world =
-+            DirectX::XMMatrixMultiply((*geometry)[pivot].m_LocalMatrix, nodeMatrix);
++        DirectX::XMMATRIX local =
++            DirectX::XMLoadFloat4x4(&(*geometry)[pivot].m_LocalMatrix);
++        DirectX::XMMATRIX world = DirectX::XMMatrixMultiply(local, nodeMatrix);
 +        m_FrameBuffer[0]->SubmitSetModelMatrixCommand(world);
 +
 +        for (SkinnedMeshBuffer* skinned : (*geometry)[pivot].m_Meshes)
@@ -4023,7 +4192,7 @@ index 06c839d..e2b9521 100644
 +                const int setIndex = skinned->m_TextureSets[0];
 +                if (textures && setIndex >= 0 &&
 +                    static_cast<size_t>(setIndex) < textures->size())
-+                    texture = (*textures)[setIndex]->m_Texture_1;
++                    texture = ResolveModelTexture((*textures)[setIndex]);
 +            }
 +            m_FrameBuffer[0]->SubmitSetCurrentTextureCommand(texture, 0);
 +            m_FrameBuffer[0]->SubmitRenderMeshBufferCommand(meshBuffer, GetOpacity());
@@ -4038,7 +4207,7 @@ index 06c839d..e2b9521 100644
  void Model::SetStaticLightingEnabled(const bool enabled)
  {
      if (m_ModelFlags.m_FlagBits.StaticallyLit != enabled)
-@@ -59,7 +160,7 @@ void Model::Register()
+@@ -59,7 +235,7 @@ void Model::Register()
      tModel->SetCreator((CREATOR)Create);
  
      tModel->RegisterProperty(tTRUTH, "msep1", (EntityGetterFunction)&GetMsep1, (EntitySetterFunction)&SetMsep1, "control=drawline|name=Assets");
@@ -4047,7 +4216,7 @@ index 06c839d..e2b9521 100644
      tModel->RegisterProperty(tTRUTH, "msep2", (EntityGetterFunction)&GetMsep2, (EntitySetterFunction)&SetMsep2, "control=drawline|name=Rendering settings");
      tModel->RegisterProperty(tNUMBER, "opacity", (EntityGetterFunction)&GetOpacity, (EntitySetterFunction)&SetOpacity, "control=slider|min=0|max=1", 12);
      tModel->RegisterProperty(tTRUTH, "addblend", (EntityGetterFunction)&GetAddBlend, (EntitySetterFunction)&SetAddBlend, "control=truth|name=");
-@@ -129,7 +230,19 @@ const char* Model::GetModelRes() const
+@@ -129,7 +305,19 @@ const char* Model::GetModelRes() const
  
  void Model::SetModelRes(const char* const arg)
  {
@@ -4068,7 +4237,7 @@ index 06c839d..e2b9521 100644
      if (Scene::_A3D858 && this && m_ScriptEntity != nullptr)
      {
          EntityType* placeholderEntity = m_ScriptEntity;
-@@ -140,21 +253,28 @@ void Model::SetModelRes(const char* const arg)
+@@ -140,21 +328,28 @@ void Model::SetModelRes(const char* const arg)
                  break;
          }
  
@@ -4110,9 +4279,18 @@ index 06c839d..e2b9521 100644
  
      TryInstantiate();
 diff --git a/TOD1/Model.h b/TOD1/Model.h
-index 8e93f7f..c849632 100644
+index 8e93f7f..3ed48e7 100644
 --- a/TOD1/Model.h
 +++ b/TOD1/Model.h
+@@ -25,7 +25,7 @@ protected:
+     uint32_t            field_5C;
+     Folder_            *m_AssocFolder;
+     uint16_t            m_ActiveTextureSet;
+-    uint16_t            m_SoloPivot;
++    int16_t             m_SoloPivot;
+     uint8_t             field_68;
+     uint8_t             field_69;
+     uint8_t             ModelOpacity;
 @@ -97,6 +97,9 @@ public:
      virtual Vector4f*   GetBounds(Vector4f& outBounds); //  @884450
      virtual void        stub19();   //  @8CB190
@@ -4124,7 +4302,7 @@ index 8e93f7f..c849632 100644
      void* operator new (size_t size)
      {
 diff --git a/TOD1/ModelAsset.cpp b/TOD1/ModelAsset.cpp
-index 3aa51fe..fd5bd67 100644
+index 3aa51fe..670236c 100644
 --- a/TOD1/ModelAsset.cpp
 +++ b/TOD1/ModelAsset.cpp
 @@ -1,6 +1,93 @@
@@ -4243,7 +4421,7 @@ index 3aa51fe..fd5bd67 100644
  }
  
  Vector4f& ModelAsset::GetBoundingRadius(Vector4f& outBoundings) const
-@@ -133,6 +231,291 @@ AssetInstance* ModelAsset::GetInstancePtr() const
+@@ -133,6 +231,292 @@ AssetInstance* ModelAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -4406,10 +4584,11 @@ index 3aa51fe..fd5bd67 100644
 +
 +            const DirectX::XMFLOAT4 quaternion(orientation.x, orientation.y,
 +                                               orientation.z, orientation.w);
-+            target.m_LocalMatrix =
++            DirectX::XMMATRIX localMatrix =
 +                DirectX::XMMatrixRotationQuaternion(DirectX::XMLoadFloat4(&quaternion));
-+            target.m_LocalMatrix.r[3] =
++            localMatrix.r[3] =
 +                DirectX::XMVectorSet(position.x, position.y, position.z, 1.f);
++            DirectX::XMStoreFloat4x4(&target.m_LocalMatrix, localMatrix);
 +
 +            uint32_t skinnedCount = 0;
 +            if (window.Contains(pivot + 0x28, 4))
@@ -4535,7 +4714,7 @@ index 3aa51fe..fd5bd67 100644
  char ModelAsset::SetResourcePlaceholder()
  {
      Mesh mesh;
-@@ -174,4 +557,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
+@@ -174,4 +558,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
  ModelAsset::Mesh::~Mesh()
  {
      MESSAGE_CLASS_DESTROYED(Mesh);
@@ -4543,10 +4722,10 @@ index 3aa51fe..fd5bd67 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ModelAsset.h b/TOD1/ModelAsset.h
-index 79f8200..6f9960c 100644
+index 79f8200..7506436 100644
 --- a/TOD1/ModelAsset.h
 +++ b/TOD1/ModelAsset.h
-@@ -1,9 +1,18 @@
+@@ -1,9 +1,21 @@
  #pragma once
  #include "TextureAsset.h"
 -#include <directxmath\include\DirectXMath.h>
@@ -4558,7 +4737,10 @@ index 79f8200..6f9960c 100644
 +#ifdef PLATFORM_LINUX
 +struct ParsedPivot
 +{
-+    DirectX::XMMATRIX                 m_LocalMatrix;
++    // Stored as XMFLOAT4X4 (4-byte aligned): on 32-bit Linux malloc only
++    // guarantees 8-byte alignment, so a std::vector<ParsedPivot> cannot hold a
++    // 16-byte-aligned XMMATRIX safely (movaps faulted in XMMatrixMultiply).
++    DirectX::XMFLOAT4X4               m_LocalMatrix;
 +    std::vector<SkinnedMeshBuffer*>   m_Meshes;
 +};
 +#endif
@@ -4566,7 +4748,7 @@ index 79f8200..6f9960c 100644
  class ModelAsset : public Asset
  {
      friend class Model;
-@@ -62,6 +71,7 @@ private:
+@@ -62,6 +74,7 @@ private:
      int                 LoadTexture(const char* const texname); //  @8575B0
  public:
      virtual AssetInstance* GetInstancePtr() const override;
@@ -4574,7 +4756,7 @@ index 79f8200..6f9960c 100644
      virtual char        SetResourcePlaceholder() override;  //  @858380
  
      void                    _856E60();  //  @856E60
-@@ -78,8 +88,15 @@ public:
+@@ -78,8 +91,15 @@ public:
  
      static AssetInstance*   Instance;   //  @A3BE30
      static const int        DefaultSurfacePropFields = 0x2007C00;   //  @A11090
@@ -5739,7 +5921,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..57b5a93 100644
+index 97ad82f..f705e31 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -5785,7 +5967,7 @@ index 97ad82f..57b5a93 100644
  }
  
  void Scene::Render()
-@@ -280,11 +311,62 @@ void Scene::Render()
+@@ -280,11 +311,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -5811,6 +5993,17 @@ index 97ad82f..57b5a93 100644
 -    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        DirectX::XMMATRIX cameraMatrix;
 +        m_ActiveCamera->GetMatrix(cameraMatrix);
++
++#ifdef PLATFORM_LINUX
++        // The native Dx9 device applies the game camera matrix inside
++        // RenderMeshBuffer. The Linux bridge renders through per-layer OGL
++        // state, so hand the active camera's view/projection to the 3D layer
++        // that Model and MockupBox submit to (layer 2).
++        g_GfxInternal->SetBufferViewMatrixByIndex(cameraMatrix, 2);
++        g_GfxInternal->SetBufferProjectionMatrixParams(
++            m_ActiveCamera->m_Fov, 1.f,
++            m_ActiveCamera->m_NearClip, m_ActiveCamera->m_FarClip, 2);
++#endif
 +
 +#ifdef PLATFORM_LINUX
 +        if (std::getenv("TOD_CAM_DEBUG"))
@@ -5852,7 +6045,7 @@ index 97ad82f..57b5a93 100644
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +374,12 @@ void Scene::Render()
+@@ -292,10 +385,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -5867,7 +6060,7 @@ index 97ad82f..57b5a93 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +903,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +914,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -5961,7 +6154,7 @@ index 97ad82f..57b5a93 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -1101,7 +1267,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1278,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -5972,7 +6165,7 @@ index 97ad82f..57b5a93 100644
              }
          }
      }
-@@ -1172,20 +1340,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1351,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -6001,7 +6194,7 @@ index 97ad82f..57b5a93 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1406,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1417,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -6010,7 +6203,7 @@ index 97ad82f..57b5a93 100644
      }
  }
  
-@@ -1311,4 +1479,4 @@ void Scene::Register()
+@@ -1311,4 +1490,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
