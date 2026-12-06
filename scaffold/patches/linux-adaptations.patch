@@ -2792,10 +2792,10 @@ index a60b197..e1ab561 100644
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..60b1591 100644
+index a936785..0f5b3c6 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,798 @@
+@@ -1,3 +1,850 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -3491,6 +3491,58 @@ index a936785..60b1591 100644
 +        glEnable(GL_DEPTH_TEST);
 +}
 +
++void GfxInternal_OGL::RenderTexturedTriangle(void* textureObject,
++                                             const Vector3f& tl, const Vector3f& bl,
++                                             const Vector3f& br,
++                                             const Vector2f& uvtl, const Vector2f& uvbl,
++                                             const Vector2f& uvbr,
++                                             const ColorRGB& colorTop,
++                                             const ColorRGB& colorBL,
++                                             const ColorRGB& colorBR)
++{
++    if (!m_Context)
++        return;
++
++    auto* texture = static_cast<Texture_OGL*>(textureObject);
++    PixelSpaceOrtho ortho;
++    const bool depthWasEnabled = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
++    const bool textureWasEnabled = glIsEnabled(GL_TEXTURE_2D) == GL_TRUE;
++    const bool blendWasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
++    GLint blendSrc = GL_ONE, blendDst = GL_ZERO;
++    glGetIntegerv(GL_BLEND_SRC, &blendSrc);
++    glGetIntegerv(GL_BLEND_DST, &blendDst);
++    glDisable(GL_DEPTH_TEST);
++    glEnable(GL_BLEND);
++    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++
++    if (texture)
++    {
++        glEnable(GL_TEXTURE_2D);
++        texture->Bind(0);
++    }
++    else
++        glDisable(GL_TEXTURE_2D);
++
++    glBegin(GL_TRIANGLES);
++    glColor4f(colorTop.r, colorTop.g, colorTop.b, colorTop.a);
++    glTexCoord2f(uvtl.x, uvtl.y); glVertex2f(tl.x, tl.y);
++    glColor4f(colorBL.r, colorBL.g, colorBL.b, colorBL.a);
++    glTexCoord2f(uvbl.x, uvbl.y); glVertex2f(bl.x, bl.y);
++    glColor4f(colorBR.r, colorBR.g, colorBR.b, colorBR.a);
++    glTexCoord2f(uvbr.x, uvbr.y); glVertex2f(br.x, br.y);
++    glEnd();
++
++    glDisable(GL_TEXTURE_2D);
++    if (textureWasEnabled)
++        glEnable(GL_TEXTURE_2D);
++    if (blendWasEnabled)
++        glBlendFunc(static_cast<GLenum>(blendSrc), static_cast<GLenum>(blendDst));
++    else
++        glDisable(GL_BLEND);
++    if (depthWasEnabled)
++        glEnable(GL_DEPTH_TEST);
++}
++
 +void GfxInternal_OGL::RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
 +                                     const Vector3f& bottomRight, const ColorRGB& color)
 +{
@@ -3598,10 +3650,10 @@ index a936785..60b1591 100644
 +}
 +#endif
 diff --git a/TOD1/GfxInternal_OGL.h b/TOD1/GfxInternal_OGL.h
-index 5d010e9..df83523 100644
+index 5d010e9..9257a10 100644
 --- a/TOD1/GfxInternal_OGL.h
 +++ b/TOD1/GfxInternal_OGL.h
-@@ -1,31 +1,125 @@
+@@ -1,31 +1,131 @@
  #pragma once
 -#ifdef OPENGL
 -#include "MemoryManager.h"
@@ -3689,6 +3741,12 @@ index 5d010e9..df83523 100644
 +                              const ColorRGB& color);
 +    void RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
 +                        const Vector3f& bottomRight, const ColorRGB& color);
++    // Pixel-space textured triangle used by the CMD_RENDERSHADOW effect path.
++    void RenderTexturedTriangle(void* textureObject,
++                                const Vector3f& tl, const Vector3f& bl, const Vector3f& br,
++                                const Vector2f& uvtl, const Vector2f& uvbl, const Vector2f& uvbr,
++                                const ColorRGB& colorTop, const ColorRGB& colorBL,
++                                const ColorRGB& colorBR);
 +    void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);
 +
 +    // Camera matrices, source-derived from GfxInternal_Dx9. D3D9 stores
@@ -3882,7 +3940,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..984aa13 100644
+index dd6b912..310f7d9 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4032,7 +4090,7 @@ index dd6b912..984aa13 100644
      m_PropertiesBuiltinChecksum = GetGlobalPropertyListChecksum();
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
-@@ -863,6 +958,42 @@ bool KapowEngineClass::UpdateGame()
+@@ -863,6 +958,64 @@ bool KapowEngineClass::UpdateGame()
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
      bool notLoadingNow = false;
@@ -4071,11 +4129,33 @@ index dd6b912..984aa13 100644
 +        g_GfxInternal->Render(nullptr, true, 23, 28);
 +    }
 +#endif
++    // Diagnostic hook for the shadow effect commands. A dedicated framebuffer
++    // on layer 28 avoids interleaving effect state with the scene's model
++    // framebuffers.
++    if (std::getenv("TOD_SHADOW") && g_Font && g_Font->FontTexture)
++    {
++        static FrameBuffer* shadowFb = nullptr;
++        if (!shadowFb)
++            shadowFb = new FrameBuffer(50, 4, 2);
++        shadowFb->Reset();
++        shadowFb->SubmitBeginShadowCommand(g_Font->FontTexture);
++        shadowFb->SubmitRenderShadowCommand(
++            Vector4f(100.f, 100.f, 0.f, 0.f),
++            Vector4f(100.f, 300.f, 0.f, 0.f),
++            Vector4f(300.f, 300.f, 0.f, 0.f),
++            Vector2f(0.f, 0.f), Vector2f(0.f, 1.f), Vector2f(1.f, 1.f),
++            1.f, 0.5f, 0.25f);
++        shadowFb->SubmitEndShadowCommand();
++        shadowFb->_436BF0();
++        shadowFb->_436040(28, 0);
++        g_GfxInternal->SetClearFlagsForBufferIndex(1, 28);
++        g_GfxInternal->Render(nullptr, true, 28, 28);
++    }
 +#endif
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1018,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1040,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4091,7 +4171,7 @@ index dd6b912..984aa13 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -922,7 +1052,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1074,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4100,7 +4180,7 @@ index dd6b912..984aa13 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1553,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1575,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif

@@ -1560,3 +1560,32 @@ makes the pointer type available without pulling in `Camera.h`.
   `[41.4, 11.3, 9.0]` with `TOD_LIGHT=1`).
 - Limitation: `CMD_BEGINSHADOW`/`CMD_RENDERSHADOW`/`CMD_ENDSHADOW` and the
   environment-map/noise commands are still skipped; no shader pipeline exists.
+
+## 52. Shadow effect commands (M3 slice)
+
+- REA observation (unpacked reference EXE as in §49): `GfxInternal_Dx9::RenderShadow`
+  at `0x453F20` builds three textured vertices whose colours are white with a
+  float-derived alpha in the high byte, sets the shadow texture sampler and
+  draws six vertices via `DrawPrimitive`. Evidence IDs:
+  `ev_54dd009531f2393737d1870cd92b648cbb41aa11dd659d0fa1784584526fdb2e`
+  (`analyze_function`) and
+  `ev_ff87b0673a8905b404318747cfcaae6f0c7e69b4baf2a5fdf287be18c465a561`
+  (`procedure_pseudo_code`). Decompiler output is untrusted; the exact stream
+  source was not recovered.
+- Observed, local 32-bit build: implemented the Linux
+  `SubmitBeginShadowCommand`/`SubmitRenderShadowCommand`/`SubmitEndShadowCommand`
+  and made `ExecuteRenderList` consume them, adding
+  `GfxInternal_OGL::RenderTexturedTriangle` with per-vertex alpha and saved/restored
+  depth, texture and blend state. `TOD_SHADOW=1` drives the commands from a
+  dedicated layer-28 framebuffer cleared to black; an 800×600 capture at frame 6
+  is 0.30 % non-black and shows the baked font atlas drawn as an alpha-modulated
+  textured triangle. This proves the shadow command chain executes; it is not an
+  authored shadow map.
+- Build-derived diagnostic notes: interleaving the shadow commands into model
+  framebuffers corrupted subsequent texture state (white untextured geometry),
+  and a separate `Render()` pass without an explicit layer clear captured the
+  swapped back buffer rather than the scene. Both were corrected by restoring
+  GL state and clearing layer 28 in the diagnostic hook. No REA evidence was
+  produced for the Linux-only changes.
+- Limitation: environment-map coefficient/noise commands are still skipped and
+  no shader pipeline exists; `Sprite`/`TextBox` still have no `Render` override.

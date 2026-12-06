@@ -218,6 +218,11 @@ full engine.
       layer's registered `FrameBufferPtr` command lists are now executed too,
       so scene-level state commands take effect. Shadow commands and shader
       effects remain stubbed.
+- [x] Execute the shadow effect command chain: `SubmitBeginShadowCommand`/
+      `SubmitRenderShadowCommand`/`SubmitEndShadowCommand` feed
+      `GfxInternal_OGL::RenderTexturedTriangle` with per-vertex alpha;
+      `TOD_SHADOW=1` draws an alpha-modulated textured triangle (roadmap M3
+      effect slice, `PORT_NOTES.md` §52).
 - [ ] Implement shaders for the fixed-function effects used by the game;
       start with unlit textured meshes, then effects.
 - [ ] Add a visual smoke test: render one mesh from an unpacked asset and
@@ -325,7 +330,7 @@ level path works.
 | M0 | Tooling + mapping report | **Complete** | days |
 | M1 | CMake + platform-neutral subset builds | **In progress** with 117/118 candidates compiling | 1–2 weeks |
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
-| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad, renders authored `Model`/`MockupBox` scene geometry with resolved textures (62.79 % non-black scene capture), draws 2D fullscreen loading-screen textures (99.91 %), legible text glyphs (`TOD_TEXT`) and applies a fixed-function directional light (`TOD_LIGHT`); shadow/shader effects remain pending | months |
+| M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad, renders authored `Model`/`MockupBox` scene geometry with resolved textures (62.79 % non-black scene capture), draws 2D fullscreen loading-screen textures (99.91 %), legible text glyphs (`TOD_TEXT`), applies a fixed-function directional light (`TOD_LIGHT`) and executes shadow effect commands (`TOD_SHADOW`); shader effects remain pending | months |
 | M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed/effect/PCM emitters play through SDL with positional pan, attenuation, Doppler pitch shift, and low-pass occlusion filtering (world-geometry probe awaits `CollisionProbe::IsLineColliding_Impl` in M6) | months |
 | M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
 | M6 | Full game loop playable | Not started | years, team-scale |

@@ -690,6 +690,58 @@ void GfxInternal_OGL::RenderTexturedQuad2D(void* textureObject,
         glEnable(GL_DEPTH_TEST);
 }
 
+void GfxInternal_OGL::RenderTexturedTriangle(void* textureObject,
+                                             const Vector3f& tl, const Vector3f& bl,
+                                             const Vector3f& br,
+                                             const Vector2f& uvtl, const Vector2f& uvbl,
+                                             const Vector2f& uvbr,
+                                             const ColorRGB& colorTop,
+                                             const ColorRGB& colorBL,
+                                             const ColorRGB& colorBR)
+{
+    if (!m_Context)
+        return;
+
+    auto* texture = static_cast<Texture_OGL*>(textureObject);
+    PixelSpaceOrtho ortho;
+    const bool depthWasEnabled = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+    const bool textureWasEnabled = glIsEnabled(GL_TEXTURE_2D) == GL_TRUE;
+    const bool blendWasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
+    GLint blendSrc = GL_ONE, blendDst = GL_ZERO;
+    glGetIntegerv(GL_BLEND_SRC, &blendSrc);
+    glGetIntegerv(GL_BLEND_DST, &blendDst);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    if (texture)
+    {
+        glEnable(GL_TEXTURE_2D);
+        texture->Bind(0);
+    }
+    else
+        glDisable(GL_TEXTURE_2D);
+
+    glBegin(GL_TRIANGLES);
+    glColor4f(colorTop.r, colorTop.g, colorTop.b, colorTop.a);
+    glTexCoord2f(uvtl.x, uvtl.y); glVertex2f(tl.x, tl.y);
+    glColor4f(colorBL.r, colorBL.g, colorBL.b, colorBL.a);
+    glTexCoord2f(uvbl.x, uvbl.y); glVertex2f(bl.x, bl.y);
+    glColor4f(colorBR.r, colorBR.g, colorBR.b, colorBR.a);
+    glTexCoord2f(uvbr.x, uvbr.y); glVertex2f(br.x, br.y);
+    glEnd();
+
+    glDisable(GL_TEXTURE_2D);
+    if (textureWasEnabled)
+        glEnable(GL_TEXTURE_2D);
+    if (blendWasEnabled)
+        glBlendFunc(static_cast<GLenum>(blendSrc), static_cast<GLenum>(blendDst));
+    else
+        glDisable(GL_BLEND);
+    if (depthWasEnabled)
+        glEnable(GL_DEPTH_TEST);
+}
+
 void GfxInternal_OGL::RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
                                      const Vector3f& bottomRight, const ColorRGB& color)
 {

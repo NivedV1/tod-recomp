@@ -120,6 +120,41 @@ void FrameBuffer::SubmitEndTextCommand()
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENDTEXT);
 }
 
+void FrameBuffer::SubmitBeginShadowCommand(Texture* tex)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_BEGINSHADOW);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(tex));
+}
+
+void FrameBuffer::SubmitRenderShadowCommand(const Vector4f& pos1, const Vector4f& pos2,
+                                            const Vector4f& pos3, const Vector2f& uv1,
+                                            const Vector2f& uv2, const Vector2f& uv3,
+                                            const float rot1, const float rot2, const float rot3)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERSHADOW);
+    const Vector4f* positions[3] = { &pos1, &pos2, &pos3 };
+    for (const Vector4f* position : positions)
+    {
+        m_RenderBuffer[0].push_back(position->x);
+        m_RenderBuffer[0].push_back(position->y);
+        m_RenderBuffer[0].push_back(position->z);
+    }
+    const Vector2f* coords[3] = { &uv1, &uv2, &uv3 };
+    for (const Vector2f* coord : coords)
+    {
+        m_RenderBuffer[0].push_back(coord->x);
+        m_RenderBuffer[0].push_back(coord->y);
+    }
+    m_RenderBuffer[0].push_back(rot1);
+    m_RenderBuffer[0].push_back(rot2);
+    m_RenderBuffer[0].push_back(rot3);
+}
+
+void FrameBuffer::SubmitEndShadowCommand()
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENDSHADOW);
+}
+
 unsigned int FrameBuffer::SubmitSetModelMatrixCommand(const DirectX::XMMATRIX& mat)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETMODELMATRIX);

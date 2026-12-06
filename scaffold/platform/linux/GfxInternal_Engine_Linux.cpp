@@ -350,6 +350,7 @@ namespace
         RenderCursor cursor{list.m_ParamsArray, 0};
         const unsigned int end = list.m_CurrentParamIndex;
         const Texture* textTexture = nullptr;
+        const Texture* shadowTexture = nullptr;
         ColorRGB textColor{ 1.f, 1.f, 1.f, 1.f };
 
         while (cursor.index < end)
@@ -594,12 +595,35 @@ namespace
                 textTexture = nullptr;
                 break;
             case RenderList::CMD_BEGINSHADOW:
-                cursor.Skip(1);
+                shadowTexture = reinterpret_cast<const Texture*>(
+                    static_cast<intptr_t>(cursor.Int()));
+                g_GfxInternal_OGL->SetMipMapping(false);
                 break;
             case RenderList::CMD_RENDERSHADOW:
-                cursor.Skip(18);
+                {
+                    const Vector3f top = cursor.Vec3();
+                    const Vector3f bl = cursor.Vec3();
+                    const Vector3f br = cursor.Vec3();
+                    const Vector2f uvtl = cursor.Vec2();
+                    const Vector2f uvbl = cursor.Vec2();
+                    const Vector2f uvbr = cursor.Vec2();
+                    // Native @0x453F20 packs each float into the alpha byte of
+                    // a white vertex colour (D3DTA_DIFFUSE alpha).
+                    auto alpha = [](float value)
+                    {
+                        return std::max(0.f, std::min(1.f, value));
+                    };
+                    const ColorRGB cTop{ 1.f, 1.f, 1.f, alpha(cursor.Float()) };
+                    const ColorRGB cBL{ 1.f, 1.f, 1.f, alpha(cursor.Float()) };
+                    const ColorRGB cBR{ 1.f, 1.f, 1.f, alpha(cursor.Float()) };
+                    g_GfxInternal_OGL->RenderTexturedTriangle(
+                        shadowTexture ? shadowTexture->m_Texture : nullptr,
+                        top, bl, br, uvtl, uvbl, uvbr, cTop, cBL, cBR);
+                }
                 break;
             case RenderList::CMD_ENDSHADOW:
+                shadowTexture = nullptr;
+                g_GfxInternal_OGL->SetMipMapping(true);
                 break;
             case RenderList::CMD_CALL:
                 {
