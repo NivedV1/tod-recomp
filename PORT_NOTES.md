@@ -1431,12 +1431,171 @@ makes the pointer type available without pulling in `Camera.h`.
   camera; menu-specific hierarchy verification belongs with the Phase 4
   cutscene→menu transition.'
 
-## 49. Built-in property checksum: native input construction (partial)
+## 49. 2D fullscreen loading screen (roadmap Phase 3.1)
 
-- Artifact: `unpacked_no_dvd/TOD_full.exe`, 18,032,384 bytes, SHA-256
+- REA observation (unpacked reference EXE, sha256
+  `d0335df0…f58431fb6f4c3ffab1`): `LoadScreenInfo::Show` at `0x87C430` calls
+  `LoadTexture`, constructs `FrameBuffer(50, 4, 2)`, loops three times over
+  `Reset` → `SubmitRenderFullscreenTextureCommand` (native `@0x4320E0`) →
+  `_436040(23, 0)`, optionally builds a `CameraMatrix` from the active camera
+  and calls `Node::_88C310`, then calls `GfxInternal::Render(nullptr, true,
+  23, 28)` and finally destroys the framebuffer and texture. Evidence IDs:
+  `ev_9da80b76844ff1c4c85560212c2afa89385c8151a073ae869274220968594eef`
+  (`search_procedures`), `ev_4b9cd66457a177133dd9c0d3fe6e113c03e9af6cccf3ebc2347d9179088e5cda`
+  (`analyze_function`), `ev_b5b7d8c98adee146faeb513612926076a4f77749bbef81793a6b019399575a8e`
+  (`procedure_pseudo_code`), `ev_733ef63a8920165a1d32fe4f5f44115b40d5849fc820584c393611ff6c58b418`
+  (`procedure_callees`). `ev_c7f072100649b7d2505da1c8c037b6a3a5e9fad871adcabedc4615a27c97db0a`
+  records `binary_overview` for the target. Treat pseudocode as untrusted
+  decompiler output, not original source.
+- Derived from native disassembly (objdump, **not** REA): `RenderFullscreenTexture`
+  `@0x45D940` derives a 4:3 rectangle from the display resolution and calls
+  `RenderTexturedQuad2D_1`; `RenderTexturedQuad2D_2` `@0x45C610` supplies UVs
+  from `m_Resolution / m_SurfaceSize`. The Linux bridge now executes
+  `CMD_RENDERFULLSCREENTEXTURE` with that geometry/UV formula.
+- Observed, local 32-bit build: the Linux implementation of
+  `FrameBuffer::SubmitRenderFullscreenTextureCommand` and the corresponding
+  render command were added; `LoadScreenInfo::Show` now runs its native sequence
+  on Linux. `TOD_LOADSCREEN=<path>` in `KapowEngineClass::UpdateGame` is a
+  diagnostic trigger that calls `Enable` (the script compiler is still unported).
+  An 800×600 capture at Present frame 6 with
+  `TOD_LOADSCREEN=/data/textures/characters/angel.bmp`, `TOD_LOAD_BLOCKS=1`,
+  `TOD_NO_MOVIE=1` is **99.91 % non-black** and shows the authored texture drawn
+  as a fullscreen quad. This proves the 2D screen-space submission path, not a
+  real menu background: `default_loadscreen.bmp` is absent from `blocks.naz`,
+  and `Sprite::Render` has no implementation in the decompiled sources or in
+  the sibling `linux-port` tree, so menu sprites remain Phase 3 work.
+- Build-derived fixes while enabling the path: `String::Empty()` is inverted in
+  the decompiled source, so `LoadTexture` now checks `m_Length`/`m_Str` directly
+  for the default path; `g_GfxInternal->m_CheckerboardTextures[0]` is guarded
+  because the Linux renderer never populates that Dx9 array (gdb fault at
+  `LoadScreenInfo::LoadTexture` +332); a placeholder texture is re-resolved by
+  path against `m_ResourcesInstancesList`.
+- Known limitation: on-demand loading of a `.texture_pc` loadscreen entry
+  (`boomboom.texture_pc`) faults in `AssetInstance::SetResourcePathAndGetResourcesDir`
+  (gdb frame 0) — no binary claim made. No REA evidence was produced for the
+  Linux-only changes above.
+
+## 50. Baked font atlas and text framebuffer commands (roadmap Phase 3.2)
+
+- REA observation (same unpacked EXE as §49): `Font::CreateBakedFont` at
+  `0x41E6D0` reads `GlyphInfo` (`m_TotalGlyphs` 138, `field_4` 18, glyph array),
+  computes an atlas size from `SQRT(glyphCount)` and a power-of-two stride,
+  builds a 16-entry RGBA palette and writes one tile per glyph before calling
+  `FillGlyphMapInfo`. `Font::DrawText` at `0x41CE30` computes glyph positions
+  from `ScaleX`/`HorizontalSpacing`, submits a begin-text command, one
+  render-text command per glyph and an end-text command. Evidence IDs:
+  `ev_03e635573a7bdab2125b48029d48a1e847e9d1b6d8069c831b73d21af656ddf4`
+  and `ev_bd061b7d92470a0d3d39c150ccae3131f0280116e532a0d7d6ca6215d480fc67`
+  (`search_procedures`), `ev_d68d9ef41e646cc6bc1de61b682a3c7c2176ddbad526e3bf66612025610efcb1`
+  and `ev_87b383d46404973e582c6f1f3f7d1810b9ee7e20b97ea4ba8672115b0c0d51c5`
+  (`procedure_pseudo_code`). Pseudocode is untrusted decompiler output.
+- Derived: `blocks.naz` contains no font texture asset, so the native atlas is
+  synthesised from `GlyphInfo`/palette data. The Linux port bakes a legible
+  8×8 printable-ASCII atlas in `Font::CreateBakedFont` and uploads it through
+  `Texture_OGL`; this is a deliberate stand-in for the palette atlas, not a
+  byte-faithful reconstruction. `FillGlyphMapInfo` is now called so `GetGlyph`
+  no longer dereferences a null map.
+- Ported from the sibling `linux-port` tree (commit `2e00f16`, derived from
+  native `@0x41E200`/`@0x41D310`): `GetTextDimensions` and `GetTextDimensions_A`
+  now split at most ten lines and compute X from the widest line, Y from the
+  line height.
+- Observed, local 32-bit build: implemented the Linux
+  `SubmitBeginTextCommand`/`SubmitRenderTextCommand`/`SubmitRenderText2Command`/
+  `SubmitEndTextCommand` and made `ExecuteRenderList` consume them, drawing
+  textured quads with the current font texture and colour. `Font::DrawText`
+  submits one quad per glyph. `TOD_TEXT=<string>` in `KapowEngineClass::UpdateGame`
+  is a diagnostic hook (the script compiler is still unported). An 800×600
+  capture with `TOD_TEXT="TOD MENU 2026"`, `TOD_SCENE=...Overdose.scene`,
+  `TOD_LOAD_BLOCKS=1`, `TOD_NO_MOVIE=1`, frame 6 shows the legible string in the
+  top-left over the scene (62.95 % non-black; the 0.16-point increase over the
+  plain scene is the text). No REA evidence was produced for the Linux-only
+  changes above.
+- Limitation: the glyph atlas is ASCII-only; the authored 16-bit game charset
+  and palette colours are not mapped. `Sprite` and `TextBox` still have no
+  `Render` override, so menu labels are not yet driven by the authored scene.
+
+## 51. Fixed-function light rig (M3 slice)
+
+- REA observation (unpacked reference EXE as in §49): `GfxInternal_Dx9::ToggleLight`
+  at `0x45DBA0` special-cases `Light_Properties::m_Flags.LightType == 3` (point):
+  enabling/disabling adds or subtracts the packed light colour from the scene's
+  ambient term. Other light types find a slot in the device light array and
+  call `IDirect3DDevice9::SetLight` through vtable slot `0xcc`, building colour
+  from the packed D3DCOLOR and attenuation from range/brightness. Evidence IDs:
+  `ev_ce5f432e76cb8bc5a6b9e3103862c980b246e3317725f3ba52068365740f3eb4`
+  (`analyze_function`) and
+  `ev_a7858b5e1aa463a9f3f8b46ff45cc03c70f281e28e0f6d74936c0fc032c02fb1`
+  (`procedure_pseudo_code`). Pseudocode is untrusted decompiler output; the
+  switch table at the light-type dispatch was not recovered.
+- Derived from `TOD1/Light.cpp`: `Light_Properties::LightType` values are
+  0 = ambient, 2 = directional, 3 = point (`SetLightType` maps `eLightType`
+  AMBIENT/DIRECTIONAL/POINT this way); the constructor defaults to 1.
+- Observed, local 32-bit build: implemented
+  `FrameBuffer::SubmitEnableLightCommand`, consumed `CMD_ENABLELIGHT` in the
+  Linux render-list executor, and added `GfxInternal_OGL::ToggleLight`: ambient
+  and point lights fold into an ambient term, directional lights take GL light
+  slots 1–7 with position `(-direction, 0)`, and `EnableLighting(true)` enables
+  `GL_COLOR_MATERIAL` so vertex colours participate. An 800×600 capture with
+  `TOD_LIGHT=1`, `TOD_SCENE=...Overdose.scene`, `TOD_LOAD_BLOCKS=1`,
+  `TOD_NO_MOVIE=1`, frame 6 shows a red directional tint on the authored
+  terrain: average RGB changes from `[87.4, 75.2, 60.5]` (baseline) to
+  `[45.9, 12.6, 10.1]` (lit). `TOD_LIGHT` is a diagnostic hook in
+  `Model::Render`; no REA evidence was produced for the Linux-only changes.
+- Finding (source-derived, runtime-observed): `Scene::m_FrameBuffers[i]` are
+  registered with `SetBufferRenderBufferPointerByIndex` (`FrameBufferPtr`) but
+  `GfxInternal::ExecuteRenderBuffer` only walks each layer's `_f10` chain. Their
+  state commands — including `SubmitEnableLightingCommand(0)` in `Scene::Render`
+  — are therefore never executed; model framebuffers are. This is why the light
+  the light hook lives in `Model::Render` rather than `Scene::Render`.
+- Follow-up (resolved): REA of `GfxInternal::ExecuteRenderBuffer` at `0x421530`
+  shows the layer's registered framebuffer command lists (offsets `+0x18`,
+  `+0x2c`, `+0x40`) being executed around the `_f10` chain. Evidence IDs:
+  `ev_9c08589153dddf1eff2d57d2c08fbb61533fe24767d30e6f15f8819d7347af10`
+  (`analyze_function`),
+  `ev_b9cacd5b5247362c3a2f8ec0e928a0bee262bdb7189c9b3c28d746e75a05a2b7`
+  (`procedure_pseudo_code`). The Linux bridge now calls
+  `layer.FrameBufferPtr->CmdCall()` before walking `_f10`. Regressions after the
+  change: scene 62.79 % non-black, movie 100 %, loading screen 99.91 %,
+  text 62.95 %, directional-light tint retained (avg RGB
+  `[41.4, 11.3, 9.0]` with `TOD_LIGHT=1`).
+- Limitation: `CMD_BEGINSHADOW`/`CMD_RENDERSHADOW`/`CMD_ENDSHADOW` and the
+  environment-map/noise commands are still skipped; no shader pipeline exists.
+
+## 52. Shadow effect commands (M3 slice)
+
+- REA observation (unpacked reference EXE as in §49): `GfxInternal_Dx9::RenderShadow`
+  at `0x453F20` builds three textured vertices whose colours are white with a
+  float-derived alpha in the high byte, sets the shadow texture sampler and
+  draws six vertices via `DrawPrimitive`. Evidence IDs:
+  `ev_54dd009531f2393737d1870cd92b648cbb41aa11dd659d0fa1784584526fdb2e`
+  (`analyze_function`) and
+  `ev_ff87b0673a8905b404318747cfcaae6f0c7e69b4baf2a5fdf287be18c465a561`
+  (`procedure_pseudo_code`). Decompiler output is untrusted; the exact stream
+  source was not recovered.
+- Observed, local 32-bit build: implemented the Linux
+  `SubmitBeginShadowCommand`/`SubmitRenderShadowCommand`/`SubmitEndShadowCommand`
+  and made `ExecuteRenderList` consume them, adding
+  `GfxInternal_OGL::RenderTexturedTriangle` with per-vertex alpha and saved/restored
+  depth, texture and blend state. `TOD_SHADOW=1` drives the commands from a
+  dedicated layer-28 framebuffer cleared to black; an 800×600 capture at frame 6
+  is 0.30 % non-black and shows the baked font atlas drawn as an alpha-modulated
+  textured triangle. This proves the shadow command chain executes; it is not an
+  authored shadow map.
+- Build-derived diagnostic notes: interleaving the shadow commands into model
+  framebuffers corrupted subsequent texture state (white untextured geometry),
+  and a separate `Render()` pass without an explicit layer clear captured the
+  swapped back buffer rather than the scene. Both were corrected by restoring
+  GL state and clearing layer 28 in the diagnostic hook. No REA evidence was
+  produced for the Linux-only changes.
+- Limitation: environment-map coefficient/noise commands are still skipped and
+  no shader pipeline exists; `Sprite`/`TextBox` still have no `Render` override.
+
+## 53. Built-in property checksum: native input construction (partial)
+
+- Artifact: `unpacked_no_dvd/TOD.exe`, 18,032,384 bytes, SHA-256
   `d0335df01150f56d4cc01d390ebc618da2d5a6bb138129f58431fb6f4c3ffab1`
-  (copied from the SMB share; the 4 MiB `TOD.exe` in this tree is truncated and
-  has no bytes for `0x873440`). REA/Ghidra 12.2, 24,498 procedures.
+  (the same full image used in this workspace; addresses around `0x873440`
+  are readable locally). REA/Ghidra 12.2, 24,498 procedures.
 - Address chain: `@0x873440` (`GetGlobalPropertyListChecksum`) is a one-instruction
   thunk to `@0x873445`; `@0x40F9E3` is another thunk into the same body.
   Evidence: `ev_e7a60cd63d5a148f88a22c2800963638cfa126f0f77bc49102d13fc80a0cc202`,

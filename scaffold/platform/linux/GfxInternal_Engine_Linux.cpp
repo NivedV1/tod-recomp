@@ -4,6 +4,7 @@
 #include "GfxInternal.h"
 #include "GfxInternal_OGL.h"
 #include "Texture.h"
+#include "Light.h"
 #include "../../gfx/Texture_OGL.h"
 #include "Timer.h"
 
@@ -323,6 +324,13 @@ void GfxInternal::ExecuteRenderBuffer(int first, int last, int)
                                          layer.ProjectionMatrixParams.NearClip,
                                          layer.ProjectionMatrixParams.FarClip);
 
+        // Native @0x421530 executes the layer's registered FrameBufferPtr
+        // command lists (offsets +0x18/+0x2c/+0x40) around the _f10 chain.
+        // Scene::m_FrameBuffers are registered this way and carry the
+        // layer's state commands (z-bias, z-test, lighting, alpha).
+        if (layer.FrameBufferPtr)
+            layer.FrameBufferPtr->CmdCall();
+
         // GfxInternal::_41F8F0 links each new FrameBuffer in front of the
         // previous one (field_58), so render the newest buffer first.
         unsigned int chainGuard = 0;
@@ -341,6 +349,9 @@ namespace
 
         RenderCursor cursor{list.m_ParamsArray, 0};
         const unsigned int end = list.m_CurrentParamIndex;
+        const Texture* textTexture = nullptr;
+        const Texture* shadowTexture = nullptr;
+        ColorRGB textColor{ 1.f, 1.f, 1.f, 1.f };
 
         while (cursor.index < end)
         {
@@ -474,7 +485,38 @@ namespace
                 }
                 break;
             case RenderList::CMD_RENDERFULLSCREENTEXTURE:
-                cursor.Skip(1);
+                {
+                    // Native GfxInternal_Dx9::RenderFullscreenTexture @0x45D940
+                    // builds a 4:3 rectangle from the display resolution and
+                    // calls RenderTexturedQuad2D_1 with unit UVs.
+                    const Texture* texture =
+                        reinterpret_cast<const Texture*>(static_cast<intptr_t>(cursor.Int()));
+                    const ScreenResolution& res = g_GfxInternal_OGL->m_ViewportResolution;
+                    if (texture && texture->m_Texture && res.x && res.y)
+                    {
+                        const float scaleX = static_cast<float>(res.x) * 0.00125f;
+                        const float scaleY = g_GfxInternal->WideScreen
+                            ? static_cast<float>(res.y) * 0.0022222223f : scaleX;
+                        const Vector2f size(scaleX * 800.f, scaleY * 600.f);
+                        const Vector2f top((static_cast<float>(res.x) - size.x) * 0.5f,
+                                           (static_cast<float>(res.y) - size.y) * 0.5f);
+                        const Vector2f tl(top.x, top.y);
+                        const Vector2f bl(top.x, top.y + size.y);
+                        const Vector2f tr(top.x + size.x, top.y);
+                        const Vector2f br(top.x + size.x, top.y + size.y);
+
+                        // Native RenderTexturedQuad2D_2 @0x45C610 derives the
+                        // UV scale from m_Resolution / m_SurfaceSize.y.
+                        const float denom = texture->m_SurfaceSize.y
+                            ? static_cast<float>(texture->m_SurfaceSize.y) : 1.f;
+                        const Vector2f uv(static_cast<float>(texture->m_Resolution.x) / denom,
+                                          static_cast<float>(texture->m_Resolution.y) / denom);
+                        g_GfxInternal_OGL->RenderTexturedQuad2D(
+                            texture->m_Texture, tl, bl, tr, br,
+                            { 0.f, 0.f }, { 0.f, uv.y }, { uv.x, uv.y }, { uv.x, 0.f },
+                            { 1.f, 1.f, 1.f, 1.f });
+                    }
+                }
                 break;
             case RenderList::CMD_RENDERVERTEXBUFFER:
                 {
@@ -510,23 +552,78 @@ namespace
                 cursor.Skip(13);
                 break;
             case RenderList::CMD_BEGINTEXT:
-                cursor.Skip(6);
+                {
+                    cursor.Int(); // text length (unused by the OGL backend)
+                    textTexture = reinterpret_cast<const Texture*>(
+                        static_cast<intptr_t>(cursor.Int()));
+                    textColor.r = cursor.Float();
+                    textColor.g = cursor.Float();
+                    textColor.b = cursor.Float();
+                    textColor.a = cursor.Float();
+                }
                 break;
             case RenderList::CMD_RENDERTEXT:
-                cursor.Skip(9);
+                {
+                    const Vector2f tl = cursor.Vec2();
+                    const Vector2f bl = cursor.Vec2();
+                    const Vector2f tr = cursor.Vec2();
+                    const Vector2f br = cursor.Vec2();
+                    cursor.Int(); // per-vertex colour flag
+                    if (textTexture && textTexture->m_Texture)
+                        g_GfxInternal_OGL->RenderTexturedQuad2D(
+                            textTexture->m_Texture, tl, bl, tr, br,
+                            { 0.f, 0.f }, { 0.f, 1.f }, { 1.f, 0.f }, { 1.f, 1.f },
+                            textColor);
+                }
                 break;
             case RenderList::CMD_RENDERTEXT2:
-                cursor.Skip(17);
+                {
+                    Vector2f pos[4];
+                    Vector2f uv[4];
+                    for (Vector2f& point : pos)
+                        point = cursor.Vec2();
+                    for (Vector2f& coord : uv)
+                        coord = cursor.Vec2();
+                    cursor.Int(); // per-vertex colour flag
+                    if (textTexture && textTexture->m_Texture)
+                        g_GfxInternal_OGL->RenderTexturedQuad2D(
+                            textTexture->m_Texture, pos[0], pos[1], pos[2], pos[3],
+                            uv[0], uv[1], uv[2], uv[3], textColor);
+                }
                 break;
             case RenderList::CMD_ENDTEXT:
+                textTexture = nullptr;
                 break;
             case RenderList::CMD_BEGINSHADOW:
-                cursor.Skip(1);
+                shadowTexture = reinterpret_cast<const Texture*>(
+                    static_cast<intptr_t>(cursor.Int()));
+                g_GfxInternal_OGL->SetMipMapping(false);
                 break;
             case RenderList::CMD_RENDERSHADOW:
-                cursor.Skip(18);
+                {
+                    const Vector3f top = cursor.Vec3();
+                    const Vector3f bl = cursor.Vec3();
+                    const Vector3f br = cursor.Vec3();
+                    const Vector2f uvtl = cursor.Vec2();
+                    const Vector2f uvbl = cursor.Vec2();
+                    const Vector2f uvbr = cursor.Vec2();
+                    // Native @0x453F20 packs each float into the alpha byte of
+                    // a white vertex colour (D3DTA_DIFFUSE alpha).
+                    auto alpha = [](float value)
+                    {
+                        return std::max(0.f, std::min(1.f, value));
+                    };
+                    const ColorRGB cTop{ 1.f, 1.f, 1.f, alpha(cursor.Float()) };
+                    const ColorRGB cBL{ 1.f, 1.f, 1.f, alpha(cursor.Float()) };
+                    const ColorRGB cBR{ 1.f, 1.f, 1.f, alpha(cursor.Float()) };
+                    g_GfxInternal_OGL->RenderTexturedTriangle(
+                        shadowTexture ? shadowTexture->m_Texture : nullptr,
+                        top, bl, br, uvtl, uvbl, uvbr, cTop, cBL, cBR);
+                }
                 break;
             case RenderList::CMD_ENDSHADOW:
+                shadowTexture = nullptr;
+                g_GfxInternal_OGL->SetMipMapping(true);
                 break;
             case RenderList::CMD_CALL:
                 {
@@ -540,7 +637,12 @@ namespace
                 g_GfxInternal_OGL->EnableLighting(cursor.Bool());
                 break;
             case RenderList::CMD_ENABLELIGHT:
-                cursor.Skip(2);
+                {
+                    const Light_Properties* light = reinterpret_cast<const Light_Properties*>(
+                        static_cast<intptr_t>(cursor.Int()));
+                    const bool enabled = cursor.Bool();
+                    g_GfxInternal_OGL->ToggleLight(light, enabled);
+                }
                 break;
             case RenderList::CMD_ENABLEZWRITE:
                 g_GfxInternal_OGL->EnableZWrite(cursor.Bool());

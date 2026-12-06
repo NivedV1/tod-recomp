@@ -64,6 +64,97 @@ void FrameBuffer::_436BF0()
     m_Flags.m_FlagBits._4 = 1;
 }
 
+void FrameBuffer::SubmitRenderFullscreenTextureCommand(Texture* tex)
+{
+    // Native @0x4320E0 queues one pointer argument. The Linux executor
+    // (GfxInternal::ExecuteRenderBuffer) reads it back with cursor.Int().
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERFULLSCREENTEXTURE);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(tex));
+}
+
+void FrameBuffer::SubmitBeginTextCommand(const int textlen, const void* textprop, const Vector4f& textdimens)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_BEGINTEXT);
+    m_RenderBuffer[0].push_back(textlen);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(textprop));
+    m_RenderBuffer[0].push_back(textdimens.x);
+    m_RenderBuffer[0].push_back(textdimens.y);
+    m_RenderBuffer[0].push_back(textdimens.z);
+    m_RenderBuffer[0].push_back(textdimens.a);
+}
+
+void FrameBuffer::SubmitRenderTextCommand(const Vector2f& topleft, const Vector2f& bottomleft,
+                                          const Vector2f& topright, const Vector2f& bottomright,
+                                          const bool a5)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERTEXT);
+    m_RenderBuffer[0].push_back(topleft.x);
+    m_RenderBuffer[0].push_back(topleft.y);
+    m_RenderBuffer[0].push_back(bottomleft.x);
+    m_RenderBuffer[0].push_back(bottomleft.y);
+    m_RenderBuffer[0].push_back(topright.x);
+    m_RenderBuffer[0].push_back(topright.y);
+    m_RenderBuffer[0].push_back(bottomright.x);
+    m_RenderBuffer[0].push_back(bottomright.y);
+    m_RenderBuffer[0].push_back(a5 != false);
+}
+
+void FrameBuffer::SubmitRenderText2Command(const Vector2f& p1, const Vector2f& p2,
+                                           const Vector2f& p3, const Vector2f& p4,
+                                           const Vector2f& p5, const Vector2f& p6,
+                                           const Vector2f& p7, const Vector2f& p8,
+                                           const bool a9)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERTEXT2);
+    const Vector2f* pts[8] = { &p1, &p2, &p3, &p4, &p5, &p6, &p7, &p8 };
+    for (const Vector2f* point : pts)
+    {
+        m_RenderBuffer[0].push_back(point->x);
+        m_RenderBuffer[0].push_back(point->y);
+    }
+    m_RenderBuffer[0].push_back(a9 != false);
+}
+
+void FrameBuffer::SubmitEndTextCommand()
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENDTEXT);
+}
+
+void FrameBuffer::SubmitBeginShadowCommand(Texture* tex)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_BEGINSHADOW);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(tex));
+}
+
+void FrameBuffer::SubmitRenderShadowCommand(const Vector4f& pos1, const Vector4f& pos2,
+                                            const Vector4f& pos3, const Vector2f& uv1,
+                                            const Vector2f& uv2, const Vector2f& uv3,
+                                            const float rot1, const float rot2, const float rot3)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERSHADOW);
+    const Vector4f* positions[3] = { &pos1, &pos2, &pos3 };
+    for (const Vector4f* position : positions)
+    {
+        m_RenderBuffer[0].push_back(position->x);
+        m_RenderBuffer[0].push_back(position->y);
+        m_RenderBuffer[0].push_back(position->z);
+    }
+    const Vector2f* coords[3] = { &uv1, &uv2, &uv3 };
+    for (const Vector2f* coord : coords)
+    {
+        m_RenderBuffer[0].push_back(coord->x);
+        m_RenderBuffer[0].push_back(coord->y);
+    }
+    m_RenderBuffer[0].push_back(rot1);
+    m_RenderBuffer[0].push_back(rot2);
+    m_RenderBuffer[0].push_back(rot3);
+}
+
+void FrameBuffer::SubmitEndShadowCommand()
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENDSHADOW);
+}
+
 unsigned int FrameBuffer::SubmitSetModelMatrixCommand(const DirectX::XMMATRIX& mat)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_SETMODELMATRIX);
@@ -135,6 +226,14 @@ void FrameBuffer::SubmitEnableLightingCommand(const bool lighting)
     m_RenderBuffer[0].push_back(lighting != false);
 
     m_CommandsBits.EnableLighting = _A08704[12] == 1;
+}
+
+void FrameBuffer::SubmitEnableLightCommand(int* light, const bool enabled)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLELIGHT);
+    m_RenderBuffer[0].push_back(reinterpret_cast<intptr_t>(light));
+    m_RenderBuffer[0].push_back(enabled != false);
+    m_LightsList.push_back(light);
 }
 
 void FrameBuffer::SubmitEnableAlphaChannelCommand(const bool alphachannel)

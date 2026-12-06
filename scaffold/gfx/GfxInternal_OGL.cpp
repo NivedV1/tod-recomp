@@ -2,9 +2,12 @@
 
 #ifdef PLATFORM_LINUX
 #include <GL/gl.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
+#include <map>
 #include <vector>
 
 #include "Texture_OGL.h"
@@ -293,7 +296,108 @@ void GfxInternal_OGL::SetBlendMode(unsigned int mode)
 
 void GfxInternal_OGL::EnableLighting(bool enabled)
 {
-    if (enabled) glEnable(GL_LIGHTING); else glDisable(GL_LIGHTING);
+    if (enabled)
+    {
+        glEnable(GL_LIGHTING);
+        glColorMaterial(GL_FRONT_AND_BACK, GL_DIFFUSE);
+        glEnable(GL_COLOR_MATERIAL);
+    }
+    else
+    {
+        glDisable(GL_COLOR_MATERIAL);
+        glDisable(GL_LIGHTING);
+    }
+}
+
+namespace
+{
+    // Mirror of TOD1/Light.h's Light_Properties layout; the gfx target does
+    // not depend on the scene-graph headers.
+    struct LightPropertiesMirror
+    {
+        uint32_t m_Color;
+        float    m_Position[3];
+        float    m_Direction[3];
+        float    m_Range;
+        float    m_Brightness;
+        uint32_t m_Flags;
+    };
+    static_assert(sizeof(LightPropertiesMirror) == 40, "Light_Properties layout changed");
+}
+
+void GfxInternal_OGL::ToggleLight(const Light_Properties* light, bool enabled)
+{
+    if (!light || !m_Context)
+        return;
+
+    const auto* props = reinterpret_cast<const LightPropertiesMirror*>(light);
+    const unsigned int type = props->m_Flags & 0x1f;
+    const float brightness = props->m_Brightness > 0.f ? props->m_Brightness : 1.f;
+    const float color[4] = {
+        static_cast<float>((props->m_Color >> 16) & 0xFF) / 255.f * brightness,
+        static_cast<float>((props->m_Color >> 8) & 0xFF) / 255.f * brightness,
+        static_cast<float>(props->m_Color & 0xFF) / 255.f * brightness,
+        1.f
+    };
+
+    // Native @0x45DBA0 folds ambient (type 0) and point (type 3) lights into
+    // the scene's ambient term; directional (type 2) lights get device slots.
+    static float ambient[4] = { 0.f, 0.f, 0.f, 1.f };
+    if (type == 0 || type == 3)
+    {
+        const float sign = enabled ? 1.f : -1.f;
+        for (unsigned int i = 0; i < 3; ++i)
+        {
+            ambient[i] += sign * color[i];
+            ambient[i] = std::max(0.f, std::min(1.f, ambient[i]));
+        }
+        const float zero[4] = { 0.f, 0.f, 0.f, 1.f };
+        glLightfv(GL_LIGHT0, GL_AMBIENT, ambient);
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, zero);
+        glLightfv(GL_LIGHT0, GL_POSITION, zero);
+        glEnable(GL_LIGHT0);
+        return;
+    }
+
+    if (type != 2)
+        return;
+
+    static std::map<const Light_Properties*, unsigned int> slots;
+    unsigned int slot = 1;
+    auto found = slots.find(light);
+    if (enabled)
+    {
+        if (found == slots.end())
+        {
+            for (slot = 1; slot < 8; ++slot)
+            {
+                bool taken = false;
+                for (const auto& entry : slots)
+                    if (entry.second == slot) { taken = true; break; }
+                if (!taken)
+                    break;
+            }
+            if (slot >= 8)
+                return;
+            slots[light] = slot;
+        }
+        else
+            slot = found->second;
+
+        const GLenum glLight = static_cast<GLenum>(GL_LIGHT0 + slot);
+        const float position[4] = {
+            -props->m_Direction[0], -props->m_Direction[1], -props->m_Direction[2], 0.f
+        };
+        glLightfv(glLight, GL_AMBIENT, color);
+        glLightfv(glLight, GL_DIFFUSE, color);
+        glLightfv(glLight, GL_POSITION, position);
+        glEnable(glLight);
+    }
+    else if (found != slots.end())
+    {
+        glDisable(static_cast<GLenum>(GL_LIGHT0 + found->second));
+        slots.erase(found);
+    }
 }
 
 void GfxInternal_OGL::SetCullMode(unsigned int mode)
@@ -582,6 +686,58 @@ void GfxInternal_OGL::RenderTexturedQuad2D(void* textureObject,
 
     glDisable(GL_TEXTURE_2D);
 
+    if (depthWasEnabled)
+        glEnable(GL_DEPTH_TEST);
+}
+
+void GfxInternal_OGL::RenderTexturedTriangle(void* textureObject,
+                                             const Vector3f& tl, const Vector3f& bl,
+                                             const Vector3f& br,
+                                             const Vector2f& uvtl, const Vector2f& uvbl,
+                                             const Vector2f& uvbr,
+                                             const ColorRGB& colorTop,
+                                             const ColorRGB& colorBL,
+                                             const ColorRGB& colorBR)
+{
+    if (!m_Context)
+        return;
+
+    auto* texture = static_cast<Texture_OGL*>(textureObject);
+    PixelSpaceOrtho ortho;
+    const bool depthWasEnabled = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+    const bool textureWasEnabled = glIsEnabled(GL_TEXTURE_2D) == GL_TRUE;
+    const bool blendWasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
+    GLint blendSrc = GL_ONE, blendDst = GL_ZERO;
+    glGetIntegerv(GL_BLEND_SRC, &blendSrc);
+    glGetIntegerv(GL_BLEND_DST, &blendDst);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    if (texture)
+    {
+        glEnable(GL_TEXTURE_2D);
+        texture->Bind(0);
+    }
+    else
+        glDisable(GL_TEXTURE_2D);
+
+    glBegin(GL_TRIANGLES);
+    glColor4f(colorTop.r, colorTop.g, colorTop.b, colorTop.a);
+    glTexCoord2f(uvtl.x, uvtl.y); glVertex2f(tl.x, tl.y);
+    glColor4f(colorBL.r, colorBL.g, colorBL.b, colorBL.a);
+    glTexCoord2f(uvbl.x, uvbl.y); glVertex2f(bl.x, bl.y);
+    glColor4f(colorBR.r, colorBR.g, colorBR.b, colorBR.a);
+    glTexCoord2f(uvbr.x, uvbr.y); glVertex2f(br.x, br.y);
+    glEnd();
+
+    glDisable(GL_TEXTURE_2D);
+    if (textureWasEnabled)
+        glEnable(GL_TEXTURE_2D);
+    if (blendWasEnabled)
+        glBlendFunc(static_cast<GLenum>(blendSrc), static_cast<GLenum>(blendDst));
+    else
+        glDisable(GL_BLEND);
     if (depthWasEnabled)
         glEnable(GL_DEPTH_TEST);
 }

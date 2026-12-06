@@ -37,6 +37,7 @@ public:
     void EnableAlphaChannel(bool enabled);
     void SetBlendMode(unsigned int mode);
     void EnableLighting(bool enabled);
+    void ToggleLight(const struct Light_Properties* light, bool enabled);
     void SetCullMode(unsigned int mode);
     void SetRenderStateWireframe(bool enabled);
     void EndScene();
@@ -73,6 +74,12 @@ public:
                               const ColorRGB& color);
     void RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
                         const Vector3f& bottomRight, const ColorRGB& color);
+    // Pixel-space textured triangle used by the CMD_RENDERSHADOW effect path.
+    void RenderTexturedTriangle(void* textureObject,
+                                const Vector3f& tl, const Vector3f& bl, const Vector3f& br,
+                                const Vector2f& uvtl, const Vector2f& uvbl, const Vector2f& uvbr,
+                                const ColorRGB& colorTop, const ColorRGB& colorBL,
+                                const ColorRGB& colorBR);
     void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);
 
     // Camera matrices, source-derived from GfxInternal_Dx9. D3D9 stores
