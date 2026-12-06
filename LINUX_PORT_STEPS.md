@@ -214,8 +214,10 @@ full engine.
 - [x] Port the fixed-function light rig subset: `FrameBuffer::SubmitEnableLightCommand`
       and `CMD_ENABLELIGHT` feed `GfxInternal_OGL::ToggleLight` (ambient/point
       folded into an ambient term, directional lights into GL light slots);
-      `TOD_LIGHT=1` tints authored geometry red in a captured frame. Shadow
-      commands and shader effects remain stubbed.
+      `TOD_LIGHT=1` tints authored geometry red in a captured frame. The
+      layer's registered `FrameBufferPtr` command lists are now executed too,
+      so scene-level state commands take effect. Shadow commands and shader
+      effects remain stubbed.
 - [ ] Implement shaders for the fixed-function effects used by the game;
       start with unlit textured meshes, then effects.
 - [ ] Add a visual smoke test: render one mesh from an unpacked asset and

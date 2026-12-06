@@ -324,6 +324,13 @@ void GfxInternal::ExecuteRenderBuffer(int first, int last, int)
                                          layer.ProjectionMatrixParams.NearClip,
                                          layer.ProjectionMatrixParams.FarClip);
 
+        // Native @0x421530 executes the layer's registered FrameBufferPtr
+        // command lists (offsets +0x18/+0x2c/+0x40) around the _f10 chain.
+        // Scene::m_FrameBuffers are registered this way and carry the
+        // layer's state commands (z-bias, z-test, lighting, alpha).
+        if (layer.FrameBufferPtr)
+            layer.FrameBufferPtr->CmdCall();
+
         // GfxInternal::_41F8F0 links each new FrameBuffer in front of the
         // previous one (field_58), so render the newest buffer first.
         unsigned int chainGuard = 0;

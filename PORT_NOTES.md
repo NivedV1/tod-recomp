@@ -1546,7 +1546,17 @@ makes the pointer type available without pulling in `Camera.h`.
   `GfxInternal::ExecuteRenderBuffer` only walks each layer's `_f10` chain. Their
   state commands — including `SubmitEnableLightingCommand(0)` in `Scene::Render`
   — are therefore never executed; model framebuffers are. This is why the light
-  hook lives in `Model::Render` rather than `Scene::Render`. Executing
-  `FrameBufferPtr` remains open.
+  the light hook lives in `Model::Render` rather than `Scene::Render`.
+- Follow-up (resolved): REA of `GfxInternal::ExecuteRenderBuffer` at `0x421530`
+  shows the layer's registered framebuffer command lists (offsets `+0x18`,
+  `+0x2c`, `+0x40`) being executed around the `_f10` chain. Evidence IDs:
+  `ev_9c08589153dddf1eff2d57d2c08fbb61533fe24767d30e6f15f8819d7347af10`
+  (`analyze_function`),
+  `ev_b9cacd5b5247362c3a2f8ec0e928a0bee262bdb7189c9b3c28d746e75a05a2b7`
+  (`procedure_pseudo_code`). The Linux bridge now calls
+  `layer.FrameBufferPtr->CmdCall()` before walking `_f10`. Regressions after the
+  change: scene 62.79 % non-black, movie 100 %, loading screen 99.91 %,
+  text 62.95 %, directional-light tint retained (avg RGB
+  `[41.4, 11.3, 9.0]` with `TOD_LIGHT=1`).
 - Limitation: `CMD_BEGINSHADOW`/`CMD_RENDERSHADOW`/`CMD_ENDSHADOW` and the
   environment-map/noise commands are still skipped; no shader pipeline exists.
