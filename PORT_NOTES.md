@@ -1589,3 +1589,47 @@ makes the pointer type available without pulling in `Camera.h`.
   produced for the Linux-only changes.
 - Limitation: environment-map coefficient/noise commands are still skipped and
   no shader pipeline exists; `Sprite`/`TextBox` still have no `Render` override.
+
+## 53. Built-in property checksum: native input construction (partial)
+
+- Artifact: `unpacked_no_dvd/TOD.exe`, 18,032,384 bytes, SHA-256
+  `d0335df01150f56d4cc01d390ebc618da2d5a6bb138129f58431fb6f4c3ffab1`
+  (the same full image used in this workspace; addresses around `0x873440`
+  are readable locally). REA/Ghidra 12.2, 24,498 procedures.
+- Address chain: `@0x873440` (`GetGlobalPropertyListChecksum`) is a one-instruction
+  thunk to `@0x873445`; `@0x40F9E3` is another thunk into the same body.
+  Evidence: `ev_e7a60cd63d5a148f88a22c2800963638cfa126f0f77bc49102d13fc80a0cc202`,
+  `ev_572f813ac2619b7190f70cf032b59cb36812456d1851e0daefcff7bb6ba448ff`,
+  `ev_95f434f6800d9a5c0ab14bb1f588dee4f8f1f50c5951d6079adf65dc418bd096`,
+  `ev_421a2bba945ff7ab6c68ace4e21b718d049a2f7259cb4cba7b97e0ea8c410637`.
+- Observed: the native loop iterates `DAT_00A3CF24` global properties, calls the
+  virtual `GetNameAndType` (`@0x8731C0` -> `[0x12AF1C8]` -> `@0x1313F30` ->
+  `@0xCB86D0`, a VM dispatcher), and for each entry appends **a 4-byte
+  little-endian loop index** followed by exactly `strlen` bytes of the returned
+  `name:type` string (no NUL). The scratch buffer starts as a 0x19000-byte stack
+  array and grows in 64 KiB chunks; there is **no 10,000-character cap**.
+  `FUN_004657C0` (`ev_aeb4acfbedc5092eecf8d907c2fa0cc43305720173dd9da964c0f9d932e11310`)
+  CRCs `param_1..param_1+param_2` and then the four `HashSalt` bytes at
+  `DAT_009B6F88`.
+- The command checksum has the identical construction: `@0x871DD0` thunk ->
+  `@0x871DD5`, same 4-byte index prefix. Evidence
+  `ev_136335fba72258545939284dff968f6f265443d6b3c0247b62ea7a671ecd3da7`,
+  `ev_b825170116791644f00e18106125abc8417eb9715bbc099c895cebe49ce701b1`.
+- Derived: our source's `String checksum_str` + `Append` (which copies
+  `strlen+1` bytes) and its `m_Length >= 10000` break are both fidelity bugs.
+  Both checksum functions now build a byte buffer with the LE index prefix and
+  no cap, and pass it to `Utils::CalcCRC32`.
+- Still unreconciled: the 711 canonical built-in entries in
+  `kCanonicalBuiltinProperties` produce `0x077BFC27` under the native
+  construction, not the binary-observed `0xE99606BA` gate. Exhaustive checks
+  found no match for: plain concatenation with/without the 10,000 cap
+  (`0xB26FA6E3`, the earlier runtime value), separators, case/type spellings,
+  decimal/BE indices, salt counts 0–8, a single-character edit (substitution,
+  insertion or deletion), one deleted entry, one adjacent swap, or `.rdata`
+  name ordering. The authoritative built-in registration set is virtualised
+  (`@0xCB86D0`), so it was not recovered in this session. The CRC constant is
+  left unchanged; the property table remains the open item.
+- Build note: all 191 objects compile. Linking on this host needs local
+  workarounds for a broken 32-bit `libatomic.so` linker script and 64-bit
+  zlib/vorbis discovery; with those, all ten executables link and
+  `tod_native --engine` reaches `Game init complete!` (35.5 s, `TOD_NO_MOVIE=1`).
