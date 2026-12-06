@@ -1248,3 +1248,18 @@ makes the pointer type available without pulling in `Camera.h`.
 - Removing the final texel row caused the fixture loader to exit with
   status 3 and produce no frame. This verifies the synthetic file path.
   The compiled model reader and FrameBuffer material dispatcher remain open.
+
+## 45. FrameBuffer texture command on OpenGL
+
+- The Linux dispatcher uses the texture object and stage from
+  CMD_SETCURRENTTEXTURE. Stage zero binds a native OpenGL texture. A null
+  texture clears the binding. Each framebuffer starts with stage zero empty
+  and restores the caller's texture state after its three command lists.
+- The original checkerboard fixture now selects its texture by writing a
+  FrameBuffer command. The OpenGL draw observer confirmed that the
+  checkerboard drew with an active texture and the following white mesh
+  drew with binding zero and texturing disabled. Repeating with an explicit
+  null command produced a byte-identical 800×600 frame.
+- The engine intro still uploaded and displayed video frames. This slice
+  covers stage zero. Resolving materials from compiled model records and
+  secondary texture stages remain open.

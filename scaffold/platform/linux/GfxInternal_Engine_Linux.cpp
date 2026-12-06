@@ -1,10 +1,10 @@
 // Linux engine-facing GfxInternal bridge.
 // This preserves the decompiled class interface and forwards the supported
-// window/render-state operations to the SDL2/OpenGL backend. Frame-buffer
-// command execution and effects remain unimplemented.
+// window, render-state and framebuffer commands to the SDL2/OpenGL backend.
 #include "GfxInternal.h"
 #include "GfxInternal_OGL.h"
 #include "Texture.h"
+#include "../../gfx/Texture_OGL.h"
 #include "Timer.h"
 
 #include <algorithm>
@@ -354,6 +354,27 @@ namespace
                 g_GfxInternal_OGL->SetWorldMatrix(ReadModelMatrix(cursor));
                 break;
             case RenderList::CMD_SETCURRENTTEXTURE:
+                {
+                    const auto* texture = reinterpret_cast<const Texture*>(static_cast<intptr_t>(cursor.Int()));
+                    const unsigned int stage = cursor.UInt();
+                    // The indexed mesh path currently uses the first UV set.
+                    if (stage != 0)
+                        break;
+                    const auto* nativeTexture = texture
+                        ? static_cast<const Texture_OGL*>(texture->m_Texture) : nullptr;
+                    glActiveTexture(GL_TEXTURE0);
+                    if (nativeTexture && nativeTexture->Handle())
+                    {
+                        nativeTexture->Bind();
+                        glEnable(GL_TEXTURE_2D);
+                    }
+                    else
+                    {
+                        glBindTexture(GL_TEXTURE_2D, 0);
+                        glDisable(GL_TEXTURE_2D);
+                    }
+                }
+                break;
             case RenderList::CMD_SETTEXTURESCROLL:
                 cursor.Skip(2);
                 break;
@@ -609,9 +630,19 @@ void FrameBuffer::CmdCall()
 {
     m_Flags.m_FlagBits._5 = 0;
 
+    if (!HasRenderer())
+        return;
+
+    // A framebuffer starts without a material and keeps texture state across
+    // its three lists. Restore the caller's texture state at the boundary.
+    glPushAttrib(GL_TEXTURE_BIT);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDisable(GL_TEXTURE_2D);
     ExecuteRenderCommand(m_RenderBuffer[1]);
     ExecuteRenderCommand(m_RenderBuffer[0]);
     ExecuteRenderCommand(m_RenderBuffer[2]);
+    glPopAttrib();
 }
 
 void FrameBuffer::ExecuteRenderCommand(RenderList& buf) const
