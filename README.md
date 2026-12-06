@@ -5,6 +5,9 @@ Eidos / Deadline Games). This repository contains notes, analysis reports and
 build scaffolding only — **no game binaries, archives, extracted assets or
 DRM-circumvention material are stored here.**
 
+> **Pull requests are welcome!** Contributions, fixes and suggestions are
+> appreciated — see [Contributing](#contributing) below.
+
 <!-- PROGRESS:START -->
 ## Status dashboard
 
@@ -215,6 +218,14 @@ does not resolve the built-in property checksum either.
 
 Do not copy their code, `database.bin`, `naztozip.exe` or any other artifact into
 this repository; cite it as an external reference instead.
+
+## Contributing
+
+**Pull requests are welcome!** Please keep changes targeted, make sure the
+build and relevant smoke tests pass, and follow the workflow in
+[`AGENTS.md`](AGENTS.md). Do not include game binaries, `.naz`/`.main`
+archives, extracted assets, or DRM-circumvention material in a pull request —
+see the legal boundary below.
 
 ## Legal boundary
 
