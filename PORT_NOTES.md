@@ -2041,11 +2041,24 @@ makes the pointer type available without pulling in `Camera.h`.
   `SetSleepTime(-1.0f, false)` and the ready-state flag update. The entry body
   now reproduces `FUN_0048cd50`
   (`ev_5186c9863b88d81ddc40bf4e689dcddc9a34879878271bf554a99164df868bb3`).
-  Still open: `FUN_0048ce10` / `StoreMethodInformation`
-  (`ev_e4117d49021d5e9ea5ddfe5f04658c3683927f1a0cc0cfb1c0b8cd96c52b28b4`)
-  installs a saved `MethodStruct` that the port's `EnqueueScriptMethod` does
-  not drain correctly; enabling it produced a `RunRestAndReset` spin and a
-  SIGSEGV in `_48A1B0`. The two small EXE thunks
-  (`thunk_FUN_012f85d0`, `thunk_FUN_01319ab0`) are also unresolved. The
-  fixture therefore still supplies two idle frames so the thread remains
-  observable.
+- Observed in `FUN_0048eda0`
+  (`ev_df3c6f9c0ce9fb8890276c25f30abb98b9b645e44171644f69a77ff2f0c3589a6`)
+  and `FUN_00436e21`
+  (`ev_46c07501837bd8a38d97e9d0a9ee8423c09c3c3cb9fb81ad8b82c9132227873d`):
+  `RunRestAndReset` does loop on the saved `MethodStruct`, calling
+  `RunActiveThreadFunction` until `+0x3c` clears. Re-enabling
+  `FUN_0048ce10` / `StoreMethodInformation`
+  (`ev_e4117d49021d5e9ea5ddfe5f04658c3683927f1a0cc0cfb1c0b8cd96c52b28b4`,
+  wrapper for `FUN_0048cd70` `ev_bab57fedec04ba4ca74f8d1322fb6076f3bc9a2359b8c1f318da57ded91cf9f2`)
+  then exposed a second bug: `_48A1B0` read the empty cache slot at
+  `LatestScriptDataCacheIndex` instead of `index-1` when a previous thread had
+  just been detached, so the synthetic fixture dereferenced a null
+  `m_ScriptData`. Using `--LatestScriptDataCacheIndex` (matching
+  `ScriptThread::ResetCallStack`) fixes it. The fade run now exits **0** with
+  the real `StoreMethodInformation` call enabled; `scriptData` is nil because
+  the completed thread is detached and cached, and the synthetic fixture
+  successfully reuses that cache entry.
+- Still open: the two small EXE thunks (`thunk_FUN_012f85d0`,
+  `thunk_FUN_01319ab0`) are unresolved, and the fixture still supplies two idle
+  frames so the thread remains observable. `HUD_root`'s handlers and all other
+  method bodies remain stubs.

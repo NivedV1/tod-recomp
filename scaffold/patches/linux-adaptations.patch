@@ -7420,7 +7420,7 @@ index 97ad82f..323c437 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..817ef3b 100644
+index e2b4fec..48d166f 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,9 @@
@@ -8380,7 +8380,16 @@ index e2b4fec..817ef3b 100644
              return false;
      }
  
-@@ -1869,27 +2660,20 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2656,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+         //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
+         //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
+         //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
+-        auto scriptCacheRef = ScriptThread::ScriptDataCache[ScriptThread::LatestScriptDataCacheIndex--];
++        // LatestScriptDataCacheIndex is a count: valid entries occupy
++        // 0..index-1 (see ScriptThread::ResetCallStack). The old post-decrement
++        // here read the empty slot at 'index' and dereferenced a null
++        // m_ScriptData whenever a previous thread had just been cached.
++        auto scriptCacheRef = ScriptThread::ScriptDataCache[--ScriptThread::LatestScriptDataCacheIndex];
  
          scriptCacheRef.m_ScriptData->m_ScriptThread->SetScriptNode(a2);
          defragAllocatorPtr = scriptCacheRef.m_Defragmentator;
@@ -8418,7 +8427,7 @@ index e2b4fec..817ef3b 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2804,106 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2020,65 +2808,106 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -8558,7 +8567,7 @@ index e2b4fec..817ef3b 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3033,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3037,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -8575,7 +8584,7 @@ index e2b4fec..817ef3b 100644
      }
      else
      {
-@@ -2266,7 +3096,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3100,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -8584,7 +8593,7 @@ index e2b4fec..817ef3b 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2477,4 +3307,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3311,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -11602,7 +11611,7 @@ index d3053f3..9f579a8 100644
  }
  
 diff --git a/TOD1/scripts/HUD_fade.h b/TOD1/scripts/HUD_fade.h
-index c08030e..8d19101 100644
+index c08030e..1e5004c 100644
 --- a/TOD1/scripts/HUD_fade.h
 +++ b/TOD1/scripts/HUD_fade.h
 @@ -1,16 +1,161 @@
@@ -11709,12 +11718,12 @@ index c08030e..8d19101 100644
 +    static void Method_13A(ScriptThread* t, void*)
 +    {
 +        Trace("[HUD_fade] method 0x13a\n");
-+        // FUN_006a5f10 (ev_fb33a4be…) calls FUN_0048ce10 (StoreMethodInformation)
-+        // and FUN_0048cd50 (DecreaseStateMessageCount). The former installs a
-+        // saved MethodStruct that the port's EnqueueScriptMethod does not yet
-+        // manage correctly after the call stack drains, so it remains a TODO;
-+        // enabling it causes a spurious RunRestAndReset loop. The thunk
-+        // FUN_0048cd50's effect is reproduced by DecreaseStateMessageCount.
++        // FUN_006a5f10 (ev_fb33a4be…) calls FUN_0048ce10 (StoreMethodInformation,
++        // wrapper ev_e4117d49…) and FUN_0048cd50 (DecreaseStateMessageCount,
++        // ev_5186c986…). The EXE's DAT_00a3b75c / DAT_00a3bc4c arguments are
++        // the current node and its Scriptbaked. thunk_FUN_01319ab0 is skipped.
++        t->StoreMethodInformation(&ThreadMain, 0, &ThreadFadeIn,
++                                  ScriptThread::CurrentScriptNode, nullptr);
 +        t->DecreaseStateMessageCount();
 +
 +        // Keep two observable frames for the env-gated fixture; the real body

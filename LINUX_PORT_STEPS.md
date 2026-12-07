@@ -426,5 +426,6 @@ looked up by command name at the dispatch site; translating name-based global
 triggers into those ids remains open (sections 60–61 of `PORT_NOTES.md`). The
 env-gated `TOD_SCRIPT_FADE=1` / `TOD_SCRIPT_ROOT=1` fixtures exercise both
 classes. `ScriptThread`'s fields are now laid out at the EXE's offsets and
-`HUD_fade`'s three thread handlers are ported; the saved-`MethodStruct` path
-(`FUN_0048ce10`) and the other method bodies are still open (section 62).
+`HUD_fade`'s three thread handlers and its saved-`MethodStruct` registration
+(`FUN_0048ce10`) are ported, and a cache-index bug in `_48A1B0` is fixed; two
+EXE thunks and the other method bodies remain open (section 62).
