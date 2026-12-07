@@ -2008,3 +2008,44 @@ makes the pointer type available without pulling in `Camera.h`.
   `script-root scriptData=… thread=…` and the original fixture still reporting
   `entry=1 body=1`, `ticks=2`. The sibling `linux-port` tree has the same
   unfixed code, so this is a targeted fix in our tree only.
+
+## 62. ScriptThread layout corrected; HUD_fade handlers ported
+
+- Observed `ScriptThread` layout in the shipped EXE:
+  - constructor `FUN_0048ec70`
+    (`ev_74af36a108c591e99afccc17df7e2a4693662774efeef72f4546b473fc101ebd`):
+    vtable `+0x00`, stack allocator `+0x04`, stack vector `+0x08`,
+    unknown word `+0x14`, callstack allocator `+0x18`, callstack vector
+    `+0x1c`, unknown word `+0x28`.
+  - `FUN_0048e700` (`ev_fd094437e73357b740da58a45605a1ab37708cfd4156360b0539f0ce9c0424f2`)
+    and `FUN_0048e470`
+    (`ev_19e0b969d604dc41b0da3b7b18a8e7f2b6eff5397ff4eec22a76d985ffbc8e92`):
+    callstack count `+0x20`, stack size/flags `+0x34`, saved `MethodStruct`
+    `+0x3c`, current stack element `+0x40`; state within the current element
+    is `+8`.
+  - `FUN_006a5e90`/`FUN_006a5cf0`/`FUN_006a5d40` additionally use wait frame
+    `+0x2c`, sleep until `+0x30` and flag bit `0x1000000` in `+0x34`.
+  The port's `ScriptThread` had the callstack vector at `+0x18` and the flags
+  split into a separate byte at `+0x2f`; it is now laid out at the binary's
+  offsets (size 0x44). Three small public accessors expose the fields the
+  script handlers need.
+- Derived fixes: `ScriptThread::AdjustStackSize` now zeroes the vector's
+  32-bit slots as `FUN_0048e6a0`
+  (`ev_ae756395c7583adb7e3b4f2f5802a108038d8495e7e127ca768e78ebec2d7ea0`)
+  does, instead of dereferencing the (usually null) `m_Contents` pointer.
+  `EnqueueScriptMethod` returns -1 when the call stack is empty instead of
+  dereferencing a null current element.
+- Ported `HUD_fade`'s three thread handlers from
+  `ev_b4aa7116…`, `ev_feea2d11…` and `ev_b012861b…`, including the state
+  machine, saved-callstack branch, `AdjustStackSize(1)`,
+  `SetSleepTime(-1.0f, false)` and the ready-state flag update. The entry body
+  now reproduces `FUN_0048cd50`
+  (`ev_5186c9863b88d81ddc40bf4e689dcddc9a34879878271bf554a99164df868bb3`).
+  Still open: `FUN_0048ce10` / `StoreMethodInformation`
+  (`ev_e4117d49021d5e9ea5ddfe5f04658c3683927f1a0cc0cfb1c0b8cd96c52b28b4`)
+  installs a saved `MethodStruct` that the port's `EnqueueScriptMethod` does
+  not drain correctly; enabling it produced a `RunRestAndReset` spin and a
+  SIGSEGV in `_48A1B0`. The two small EXE thunks
+  (`thunk_FUN_012f85d0`, `thunk_FUN_01319ab0`) are also unresolved. The
+  fixture therefore still supplies two idle frames so the thread remains
+  observable.

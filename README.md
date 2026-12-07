@@ -23,7 +23,7 @@ Markers show milestone credit on a 20-cell scale. 🟩 done · 🟦 in progress 
 | Audio / input | Game-facing streams, file-backed effects and embedded PCM play through SDL with independent voices, pitch and positional stereo. Occlusion and Doppler remain open. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the archived intro with its authored music slot. Standalone --intro also plays its soundtrack. | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | 711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Game logic / TODOs | ~780 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Game logic / TODOs | ~781 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 
 Module grid (same legend):
@@ -111,9 +111,10 @@ Highlights:
   `_48A1B0` when the node has none, matching the binary; a synthetic fixture
   creates, dispatches and ticks a thread and shuts down cleanly. The first
   compiled classes `HUD_fade` and `HUD_root` carry binary-derived ctor flags,
-  members, `field_60` and method ids, but their bodies remain stubs; the other
-  `scripts/*.h` classes are still empty. Script ids come from scene data; the
-  command-table translation remains open (`PORT_NOTES.md` §§58–61).
+  members, `field_60` and method ids. `ScriptThread`'s field layout now matches
+  the EXE, and `HUD_fade`'s three thread handlers are ported; its entry body and
+  the other class bodies remain partial stubs. Script ids come from scene data;
+  the command-table translation remains open (`PORT_NOTES.md` §§58–62).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.

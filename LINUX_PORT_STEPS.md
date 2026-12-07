@@ -425,4 +425,6 @@ HUD behaviour is not expected yet. Script ids are taken from scene data, not
 looked up by command name at the dispatch site; translating name-based global
 triggers into those ids remains open (sections 60–61 of `PORT_NOTES.md`). The
 env-gated `TOD_SCRIPT_FADE=1` / `TOD_SCRIPT_ROOT=1` fixtures exercise both
-classes.
+classes. `ScriptThread`'s fields are now laid out at the EXE's offsets and
+`HUD_fade`'s three thread handlers are ported; the saved-`MethodStruct` path
+(`FUN_0048ce10`) and the other method bodies are still open (section 62).

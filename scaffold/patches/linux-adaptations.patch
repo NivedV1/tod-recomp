@@ -8621,10 +8621,28 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..0e550dd 100644
+index 3deffde..fc8ac8e 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
-@@ -334,17 +334,34 @@ void ScriptThread::ResetCallStack()
+@@ -2,6 +2,8 @@
+ #include "Node.h"
+ #include "Scene.h"
+ 
++#include <cstring>
++
+ int ScriptThread::CurrentThread;
+ ScriptThread* ScriptThread::Threads[100];
+ bool ScriptThread::WarnDelayedException;
+@@ -270,6 +272,8 @@ int ScriptThread::EnqueueScriptMethod()
+         return 0;
+ 
+     m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
++    if (!m_CurrentStackElement)
++        return -1;
+ 
+     if (!m_CallStackRef->field_4 && m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
+         m_CallStackRef->field_4 = 1;
+@@ -334,17 +338,34 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -8663,7 +8681,21 @@ index 3deffde..0e550dd 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -493,21 +510,37 @@ void ScriptThread::RunRestAndReset()
+@@ -379,7 +400,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+     m_Stack.resize(stacksize);
+ 
+     if (size > 0)
+-        memset(m_Stack[stacksize - size].m_Contents, NULL, size * 4);   //  NOTE: not sure about this.
++    {
++        // FUN_0048e6a0 (ev_ae756395…) zeroes 'size' 32-bit stack slots from
++        // the vector's int storage, not the m_Contents pointer of a
++        // StackElement. The old code dereferenced m_Contents (usually null).
++        std::memset(&m_Stack[stacksize - size].field_0, 0, size * 4);
++    }
+ }
+ 
+ void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
+@@ -493,21 +519,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -8707,7 +8739,7 @@ index 3deffde..0e550dd 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -575,4 +608,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +617,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -8725,10 +8757,104 @@ index 3deffde..0e550dd 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..47e0efc 100644
+index eb29e05..f7edf6f 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
-@@ -117,6 +117,9 @@ public:
+@@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
+     };
+ 
+ protected:
+-    Defragmentator             *m_StackListAllocator;    //  NOTE: allocator for vector below. Same goes for callstack.
++    // Binary-accurate layout from FUN_0048ec70 / FUN_0048e700 /
++    // FUN_0048e470 (REA ev_74af36a1…, ev_fd094437…, ev_19e0b969…):
++    //   +0x04 stack allocator, +0x08 stack vector,
++    //   +0x14 unknown word, +0x18 callstack allocator,
++    //   +0x1c callstack vector, +0x28 unknown word,
++    //   +0x2c wait frame, +0x30 sleep until,
++    //   +0x34 stack size/state/flags, +0x38 script node,
++    //   +0x3c saved callstack, +0x40 current stack element.
++    Defragmentator             *m_StackListAllocator;
+     std::vector<StackElement>   m_Stack;
+-
++    uint32_t                    field_14;
+     Defragmentator             *m_CallStackListAllocator;
+     std::vector<CallStackElement>m_CallStack;
+-
+-    int                         m_SleepUntil;
++    uint32_t                    field_28;
+     int                         m_WaitForFrame;
+-#ifdef INCLUDE_FIXES
+-    //  NOTE: this way it looks better & clear, but original code access these from 'threadflags' member.
+-    unsigned short              m_StackSize;
+-    unsigned char               m_StateMessageCount;
+-    union
+-    {
+-        struct
+-        {
+-            unsigned char       Sleeping : 1;
+-            unsigned char       SleepRealTime : 1;
+-            unsigned char       Suspended : 1;
+-            unsigned char       MarkedForSuspend : 1;
+-            unsigned char       SceneTimeSynced : 1;
+-            unsigned char       HasScriptNode : 1;
+-            unsigned char       Priority : 2;
+-        };
+-    }                           m_ThreadFlags;
+-#else
++    int                         m_SleepUntil;
+     union
+     {
+         struct
+         {
+             unsigned short      StackSize;
+             unsigned char       StateMessageCount : 8;
+-            unsigned char       Sleeping : 1;   //  24
+-            unsigned char       SleepRealTime : 1;  //  25
+-            unsigned char       Suspended : 1;  //  26
+-            unsigned char       MarkedForSuspend : 1;   //  27
+-            unsigned char       SceneTimeSynced : 1;    //  28
+-            unsigned char       HasScriptNode : 1;  //  29
+-            unsigned char       Priority : 2;   //  30
++            unsigned char       Sleeping : 1;   //  bit 24
++            unsigned char       SleepRealTime : 1;  //  bit 25
++            unsigned char       Suspended : 1;  //  bit 26
++            unsigned char       MarkedForSuspend : 1;   //  bit 27
++            unsigned char       SceneTimeSynced : 1;    //  bit 28
++            unsigned char       HasScriptNode : 1;  //  bit 29
++            unsigned char       Priority : 2;   //  bits 30..31
+         };
+     }                           m_ThreadFlags;
+-#endif
+     Node                       *m_ScriptNode;
+     MethodStruct               *m_CallStackRef;
+     CallStackElement           *m_CurrentStackElement;
+ 
++#ifdef INCLUDE_FIXES
++    // Keep the clearer names used by the port while storing them at the
++    // binary's offsets (inside m_ThreadFlags).
++    #define m_StackSize m_ThreadFlags.StackSize
++    #define m_StateMessageCount m_ThreadFlags.StateMessageCount
++#endif
++
+ public:
+     virtual                     ~ScriptThread(); // @48ED10
+     virtual int                 CopyTo(void*) override;   //  @48F220
+@@ -113,10 +109,24 @@ public:
+     ScriptThread(Node* node); // @48EC70
+ 
+     void                        PopFromCallstack();  //  @48E470
++
++    // Small binary-faithful accessors used by reconstructed script handlers.
++    int                         CurrentStackState() const { return m_CurrentStackElement ? m_CurrentStackElement->m_Current : -1; }
++    void                        SetCurrentStackState(int state) { if (m_CurrentStackElement) m_CurrentStackElement->m_Current = state; }
++    bool                        HasSavedCallStack() const { return m_CallStackRef != nullptr; }
++    void                        MarkSleepingNoFrameWait()
++    {
++        m_ThreadFlags.Sleeping = 1;
++        m_ThreadFlags.SleepRealTime = 0;
++        m_WaitForFrame = -1;
++    }
+     const int                   RestoreFromBuffer(int* buffer); //  @48E9E0
      void                        StoreMethodInformation(void (*a1)(ScriptThread*), int a2, void (*a3)(ScriptThread*), Node* a4, Scriptbaked* a5);   //  @48CD70
      void                        Reset();    //  @48E930
      void                        RunActiveThreadFunction();  //  @48E390
@@ -11476,10 +11602,10 @@ index d3053f3..9f579a8 100644
  }
  
 diff --git a/TOD1/scripts/HUD_fade.h b/TOD1/scripts/HUD_fade.h
-index c08030e..5bfeb1e 100644
+index c08030e..8d19101 100644
 --- a/TOD1/scripts/HUD_fade.h
 +++ b/TOD1/scripts/HUD_fade.h
-@@ -1,16 +1,102 @@
+@@ -1,16 +1,161 @@
 +// HUD_fade script class.
 +//
 +// Included from ScriptDatabase.cpp, which already includes the engine headers
@@ -11506,16 +11632,65 @@ index c08030e..5bfeb1e 100644
 +            LogDump::LogA((char*)label);
 +    }
 +
-+    // Thread handlers (@6a5e90, @6a5cf0, @6a5d40). The EXE versions inspect
-+    // thread state at +0x34/+0x3c/+0x40 and request a state change; the port
-+    // cannot yet reproduce that state machine (ScriptThread's allocator-backed
-+    // layout is approximate). Like the synthetic fixture's entry handler,
-+    // they pop the frame so RunActiveThreadFunction terminates instead of
-+    // re-running the same handler forever.
++    // Thread handlers ported from the shipped EXE:
++    //   FUN_006a5e90 ev_b4aa7116… (main), FUN_006a5cf0 ev_feea2d11… (fade in),
++    //   FUN_006a5d40 ev_b012861b… (other). The EXE reads the current call
++    //   state at ScriptThread+0x40->+8, the saved callstack at +0x3c, and sets
++    //   the sleeping flag at +0x34; the port exposes those as
++    //   CurrentStackState / HasSavedCallStack / MarkSleepingNoFrameWait.
 +    static void PopFrame(ScriptThread* thread) { thread->PopFromCallstack(); }
-+    static void ThreadMain(ScriptThread* t)   { Trace("[HUD_fade] thread main\n");   PopFrame(t); }
-+    static void ThreadFadeIn(ScriptThread* t) { Trace("[HUD_fade] thread fade in\n"); PopFrame(t); }
-+    static void ThreadOther(ScriptThread* t)  { Trace("[HUD_fade] thread other\n");  PopFrame(t); }
++
++    static bool TrySavedCallStack(ScriptThread* t)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(2);
++        if (result == -1) { PopFrame(t); return true; }
++        return result == 1; // handled: do not advance to the ready state
++    }
++
++    static void ThreadMain(ScriptThread* t)
++    {
++        Trace("[HUD_fade] thread main\n");
++        const int state = t->CurrentStackState();
++        if (state == 0)
++            t->AdjustStackSize(1);
++        else if (state != 1 && state != 2) { PopFrame(t); return; }
++        else if (TrySavedCallStack(t))
++            return;
++
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    static void ThreadFadeIn(ScriptThread* t)
++    {
++        Trace("[HUD_fade] thread fade in\n");
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            t->SetCurrentStackState(1);
++            t->SetSleepTime(-1.0f, false); // DAT_bf800000 == -1.0f
++            return;
++        }
++        if (TrySavedCallStack(t))
++            return;
++        PopFrame(t);
++    }
++
++    static void ThreadOther(ScriptThread* t)
++    {
++        Trace("[HUD_fade] thread other\n");
++        const int state = t->CurrentStackState();
++        if (state != 0)
++        {
++            if (state != 1 && state != 2) { PopFrame(t); return; }
++            if (TrySavedCallStack(t))
++                return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
 +
 +    // The real entry body queues follow-up frames (FUN_0048ce10, evidence
 +    // ev_fb33a4be...). Until it is ported, keep two idle frames so the thread
@@ -11534,6 +11709,16 @@ index c08030e..5bfeb1e 100644
 +    static void Method_13A(ScriptThread* t, void*)
 +    {
 +        Trace("[HUD_fade] method 0x13a\n");
++        // FUN_006a5f10 (ev_fb33a4be…) calls FUN_0048ce10 (StoreMethodInformation)
++        // and FUN_0048cd50 (DecreaseStateMessageCount). The former installs a
++        // saved MethodStruct that the port's EnqueueScriptMethod does not yet
++        // manage correctly after the call stack drains, so it remains a TODO;
++        // enabling it causes a spurious RunRestAndReset loop. The thunk
++        // FUN_0048cd50's effect is reproduced by DecreaseStateMessageCount.
++        t->DecreaseStateMessageCount();
++
++        // Keep two observable frames for the env-gated fixture; the real body
++        // queues follow-up work through the script compiler instead.
 +        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
 +        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
 +    }
