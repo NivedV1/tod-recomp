@@ -1959,25 +1959,34 @@ makes the pointer type available without pulling in `Camera.h`.
 
 ## 61. Script ids are data-driven; HUD_root reconstructed
 
-- Local disassembly of the shipped EXE (the REA MCP session was wedged by an
-  earlier GDB experiment, so these addresses are **objdump** evidence, not
-  `ev_…` IDs; re-run REA after the client is restarted):
+- Static analysis of the shipped EXE. An earlier GDB experiment wedged the REA
+  session, so the first pass used local `objdump`; after raising
+  `ghidra.startup_timeout_ms` to 900000 and reopening the target, REA confirmed
+  the same addresses and supplied the evidence IDs below.
   - `0x902c70` loads `ebp = movsx WORD PTR [ecx+edx*2]` from a 16-bit array
     and passes it as `scriptId` to `FUN_0048a7e0`. Nearby callers at
     `0x902d73` and `0x902eb1` likewise pass an integer from a register/field.
     Those ids come from loaded script/node data, **not** from
-    `GetCommandByName` at the call site.
+    `GetCommandByName` at the call site. The five incoming xrefs to
+    `FUN_0048a7e0` are
+    `ev_c88ae89b0147b5801ec632c94d053344a1e04d61baff668b27f9fb332db88430`.
   - `0x874d14` calls `GetCommandByName("prepare_block_unload(entity)")` and
     passes the returned id to `FUN_00892f10` (`TriggerScriptForAllChildren`);
+    the caller is confirmed by
+    `ev_0505d4f2111b24f93d4a0675c299499a7868f482944a026c74ee69071fb134bd`.
     `0x89717d` calls `GetCommandByName("rewind_or_retry_finished(integer)")`
-    and caches that id at `ds:0xa1209c`, later passed to the same helper.
+    and caches that id at `ds:0xa1209c`, later passed to the same helper. The
+    four incoming xrefs to `FUN_00892f10` are
+    `ev_7c27588b304f6bd52554f63553e6a8567a4fb73b27037016ffd0dd35ff451b3c`.
     The engine therefore uses runtime command ids for global triggers, but
     script-class method tables are indexed by ids embedded in scene data.
   - Inference (medium confidence): the numeric method ids are the compiler's
     ids and are correct verbatim for matching scene data. The command-table
     offset matters only when translating a name-based global trigger into a
     script-method id, which reframes the §60 blocker.
-- `HUD_root` constructor at `0x6fb4d0` (objdump): base ctor flags `(0,1)`,
+- `HUD_root` constructor at `0x6fb4d0` (REA
+  `ev_e31ff23bf9fc1d34c3a4dc40290f39761c7d57ae7fa8d530cb8ede16e25dd0cf`):
+  base ctor flags `(0,1)`,
   `field_60 = 0x6fae20`, 19 members (the list already present in the sibling
   `linux-port` tree) and ten methods
   (`0x13a, 0x161, 0x1e7, 0x280, 0x280, 0x284, 0x440, 0x480, 0x483, 0x483`)
@@ -1985,7 +1994,11 @@ makes the pointer type available without pulling in `Camera.h`.
   duplicate ids. That is why `_48A1B0` selects the entry whose handler matches
   `field_60`. The port now carries the exact table with stub bodies;
   `CalculateSize` groups duplicate ids and stores the group length.
-- Derived fix required by the new members: `Scriptbaked::AddPropertyByReference`
+- Observed in `FUN_00489d40` (`ev_c92689d74e90632a9bf8250ae161139532ba291ebfea6faa52e28b6d90eeed94`):
+  the shipped function takes the map's value (`uVar2 = *puVar6`) and indexes
+  `m_PropertiesList` with it, confirming that the port must pass the mapped
+  local index. Derived fix required by the new members:
+  `Scriptbaked::AddPropertyByReference`
   looked up the global property id in `m_PropertiesValues` but passed that id,
   not the mapped local index, to `AddProperty`, and dereferenced `find()`'s
   result without checking `end()`. With HUD_root's 19 members a fragment
