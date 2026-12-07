@@ -3890,3 +3890,20 @@ makes the pointer type available without pulling in `Camera.h`.
 - Result ownership: the accumulator String is duplicated to the heap by
   0x488290(..., allocator 0).
 - A C++ sketch is in the analysis; implementation belongs to Batch 4.3.
+
+## 143. FormatScriptValue implemented; 4.3 blocked on Clone (M6, 2026-12-07)
+
+- Added `FormatScriptValue` (the 0x485E20 formatter) at file scope in
+  ScriptDatabase.cpp so the function-scope script headers can call it: literal
+  copy, `%%` quirk, width/precision packing, (DataType*, value) pairs with the
+  observed value sizes, `%x` accumulator assignment, and a heap result owned by
+  the caller.
+- It is unused until the six language-entry blocks are ported, hence a
+  -Wunused-function warning (not an error).
+- 4.3 (consolidate FUN_00723E70, wire State_727210) is blocked: the language
+  entries call `StringType::Clone` (real body is a SecuROM VM thunk at
+  0x1312880; the port's body is a decompiler artifact) and
+  `list(s_language)->PerformOperation(9)` relies on `StructType::Clone`, which
+  is not overridden (shallow copy / double-free risk, §141). Guessing either
+  would be unsafe; they need VM deobfuscation or a documented behavioural
+  reconstruction.
