@@ -3992,3 +3992,32 @@ makes the pointer type available without pulling in `Camera.h`.
 - Unknown/left: CMD_DRAWVIGNETTE is still unhandled (native geometry not
   reconstructed); visual output and triangle-fan winding are not exercised;
   the alpha blend equation is not separately saved.
+
+## 149. Save/rewind journal map (M6, 2026-12-08)
+
+- `m_SavedPlayMode` (SceneSaveLoad+0x30) is transient during a save/rewind
+  flush: 4 (mode 4, in-memory undo) or 3 (rewind, when arg2 != 0), then back to
+  2 (paused) on completion/failure; reset to 0 on scene reset. No write was
+  found in LoadSavePointData.
+- Per-mode `GetEntityDataBuffer`: mode 2 -> field_0 for block 1 only; mode 3 ->
+  end of m_RewindDataBuffer; mode 4 -> inside m_SaveInfo_1 transaction buffer.
+  `SaveEntityToDataBuffer` stages into the rewind buffer and, once >= 8 KiB
+  (0x12AF038 = 0x2000), deflates it to the savepoint.
+- Concrete port deviations found:
+  1. SceneSaveLoad ctor stores the 0x96000 TransactionBuffer in m_SaveInfo_1
+     (+0x48); the binary stores it in m_SaveInfo (+0x04).
+  2. Node journal callers pass the 15-bit m_Id.Id; the binary passes the full
+     id word shifted right 8.
+  3. `_86AA10` header/value/end-pointer math and `StorePropertyData` header
+     differ (§132 and here).
+  4. EntityId::BlockId is modelled at bits 23-25, but serialization reads it
+     from bits 28-30 (`(m_Id>>16)&0x7000`).
+  5. CompressAndWriteSaveData, LoadSaveInformation and UncompressSaveDataBuffer
+     are declared but not defined; LoadSavePointData/ResetGame/_874940 are
+     stubs.
+- Tier-1 plan: reconcile the id/header packing, fix the ctor, implement
+  GetEntityDataBuffer/SaveEntityToDataBuffer faithfully, then the save/load
+  file path and the replay consumer (RestoreFromBuffer). First milestone: an
+  in-memory mode-4 save -> load of one scripted node's thread snapshot.
+- VM-protected and unknown: GetEntityDataBuffer (0x873BA0), _874940,
+  SaveScriptThreadData, and parts of the replay chain.
