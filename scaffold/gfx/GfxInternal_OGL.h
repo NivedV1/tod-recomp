@@ -89,6 +89,18 @@ public:
                                 const Vector2f& uvtl, const Vector2f& uvbl, const Vector2f& uvbr,
                                 const ColorRGB& colorTop, const ColorRGB& colorBL,
                                 const ColorRGB& colorBR);
+    // 3D variant (CMD_RENDERTEXTUREDTRIANGLE): current modelview/projection,
+    // stage-0 texture, per-vertex colour and UV, GL_TRIANGLE_FAN.
+    void RenderTexturedTriangle3D(void* textureObject,
+                                  const Vector3f& top, const Vector3f& bottomLeft,
+                                  const Vector3f& bottomRight,
+                                  const Vector2f& uvTop, const Vector2f& uvBL,
+                                  const Vector2f& uvBR,
+                                  const ColorRGB& colorTop, const ColorRGB& colorBL,
+                                  const ColorRGB& colorBR);
+    // Fullscreen post-process overlays (CMD_DRAWBRIGHTNESS / CMD_DRAWSATURATION).
+    void DrawBrightness(float brightness);
+    void DrawSaturation(float saturation);
     void RenderLine(const Vector3f& start, const Vector3f& end, const ColorRGB& color);
 
     // Camera matrices, source-derived from GfxInternal_Dx9. D3D9 stores

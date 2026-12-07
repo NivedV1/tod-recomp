@@ -258,6 +258,18 @@ void FrameBuffer::SubmitDrawNoiseCommand(Texture* tex, const float intensity, co
     m_RenderBuffer[0].push_back(blendmode);
 }
 
+void FrameBuffer::SubmitDrawSaturationCommand(const float saturation)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_DRAWSATURATION);
+    m_RenderBuffer[0].push_back(saturation);
+}
+
+void FrameBuffer::SubmitDrawBrightnessCommand(const float brightness)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_DRAWBRIGHTNESS);
+    m_RenderBuffer[0].push_back(brightness);
+}
+
 void FrameBuffer::SubmitEnableAlphaChannelCommand(const bool alphachannel)
 {
     m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEALPHACHANNEL);

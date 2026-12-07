@@ -832,6 +832,152 @@ void GfxInternal_OGL::RenderTexturedTriangle(void* textureObject,
         glEnable(GL_DEPTH_TEST);
 }
 
+void GfxInternal_OGL::RenderTexturedTriangle3D(void* textureObject,
+                                               const Vector3f& top, const Vector3f& bottomLeft,
+                                               const Vector3f& bottomRight,
+                                               const Vector2f& uvTop, const Vector2f& uvBL,
+                                               const Vector2f& uvBR,
+                                               const ColorRGB& colorTop, const ColorRGB& colorBL,
+                                               const ColorRGB& colorBR)
+{
+    if (!m_Context)
+        return;
+
+    auto* texture = static_cast<Texture_OGL*>(textureObject);
+
+    GLint previousActiveTexture = GL_TEXTURE0;
+    GLint previousTexture = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    const bool textureWasEnabled = glIsEnabled(GL_TEXTURE_2D) == GL_TRUE;
+
+    if (texture)
+    {
+        glEnable(GL_TEXTURE_2D);
+        texture->Bind(0);
+    }
+    else
+        glDisable(GL_TEXTURE_2D);
+
+    // The D3D9 reference draws this with D3DPT_TRIANGLEFAN, top vertex first.
+    glBegin(GL_TRIANGLE_FAN);
+    glColor4f(colorTop.r, colorTop.g, colorTop.b, colorTop.a);
+    glTexCoord2f(uvTop.x, uvTop.y); glVertex3f(top.x, top.y, top.z);
+    glColor4f(colorBL.r, colorBL.g, colorBL.b, colorBL.a);
+    glTexCoord2f(uvBL.x, uvBL.y); glVertex3f(bottomLeft.x, bottomLeft.y, bottomLeft.z);
+    glColor4f(colorBR.r, colorBR.g, colorBR.b, colorBR.a);
+    glTexCoord2f(uvBR.x, uvBR.y); glVertex3f(bottomRight.x, bottomRight.y, bottomRight.z);
+    glEnd();
+
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    if (textureWasEnabled)
+        glEnable(GL_TEXTURE_2D);
+    else
+        glDisable(GL_TEXTURE_2D);
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+void GfxInternal_OGL::DrawBrightness(float brightness)
+{
+    if (!m_Context || brightness == 1.0f)
+        return;
+
+    // Save the live pipeline state; the overlay must leave it untouched.
+    GLint blendEquation = GL_FUNC_ADD;
+    GLint blendSrc = GL_ONE, blendDst = GL_ZERO;
+    glGetIntegerv(GL_BLEND_EQUATION, &blendEquation);
+    glGetIntegerv(GL_BLEND_SRC, &blendSrc);
+    glGetIntegerv(GL_BLEND_DST, &blendDst);
+    const bool blendWasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
+    const bool depthWasEnabled = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+    const bool lightingWasEnabled = glIsEnabled(GL_LIGHTING) == GL_TRUE;
+    const bool textureWasEnabled = glIsEnabled(GL_TEXTURE_2D) == GL_TRUE;
+
+    glDisable(GL_LIGHTING);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+
+    const float width = static_cast<float>(m_ViewportResolution.x);
+    const float height = static_cast<float>(m_ViewportResolution.y);
+    if (brightness < 1.0f)
+    {
+        glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+        const float value = 1.0f - brightness;
+        const ColorRGB color(value, value, value, 1.0f);
+        RenderTriangle2D(Vector2f(0.0f, 0.0f), Vector2f(0.0f, height), Vector2f(width, height), color);
+        RenderTriangle2D(Vector2f(0.0f, 0.0f), Vector2f(width, height), Vector2f(width, 0.0f), color);
+    }
+    else
+    {
+        glBlendEquation(GL_FUNC_ADD);
+        const float value = brightness - 1.0f;
+        const ColorRGB color(value, value, value, 1.0f);
+        RenderTriangle2D(Vector2f(0.0f, 0.0f), Vector2f(0.0f, height), Vector2f(width, height), color);
+        RenderTriangle2D(Vector2f(0.0f, 0.0f), Vector2f(width, height), Vector2f(width, 0.0f), color);
+    }
+
+    glBlendEquation(static_cast<GLenum>(blendEquation));
+    glBlendFunc(static_cast<GLenum>(blendSrc), static_cast<GLenum>(blendDst));
+    if (!blendWasEnabled)
+        glDisable(GL_BLEND);
+    if (depthWasEnabled)
+        glEnable(GL_DEPTH_TEST);
+    if (lightingWasEnabled)
+        glEnable(GL_LIGHTING);
+    if (textureWasEnabled)
+        glEnable(GL_TEXTURE_2D);
+}
+
+void GfxInternal_OGL::DrawSaturation(float saturation)
+{
+    // Native @0x45AC00 guards with `sat != 1 && (sat > 1 || m_BlendOP)`.
+    // OpenGL always provides the blend equation, so only 1.0 skips here.
+    if (!m_Context || saturation == 1.0f)
+        return;
+
+    GLint blendEquation = GL_FUNC_ADD;
+    GLint blendSrc = GL_ONE, blendDst = GL_ZERO;
+    glGetIntegerv(GL_BLEND_EQUATION, &blendEquation);
+    glGetIntegerv(GL_BLEND_SRC, &blendSrc);
+    glGetIntegerv(GL_BLEND_DST, &blendDst);
+    const bool blendWasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
+    const bool depthWasEnabled = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+    const bool lightingWasEnabled = glIsEnabled(GL_LIGHTING) == GL_TRUE;
+    const bool textureWasEnabled = glIsEnabled(GL_TEXTURE_2D) == GL_TRUE;
+
+    glDisable(GL_LIGHTING);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_DST_COLOR, GL_ONE);
+
+    const float width = static_cast<float>(m_ViewportResolution.x);
+    const float height = static_cast<float>(m_ViewportResolution.y);
+    const float value = 1.0f - saturation;
+    const ColorRGB color(value, value, value, 1.0f);
+
+    if (saturation <= 1.0f)
+        glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+    else
+        glBlendEquation(GL_FUNC_ADD);
+    RenderTriangle2D(Vector2f(0.0f, 0.0f), Vector2f(0.0f, height), Vector2f(width, height), color);
+    RenderTriangle2D(Vector2f(0.0f, 0.0f), Vector2f(width, height), Vector2f(width, 0.0f), color);
+
+    glBlendEquation(static_cast<GLenum>(blendEquation));
+    glBlendFunc(static_cast<GLenum>(blendSrc), static_cast<GLenum>(blendDst));
+    if (!blendWasEnabled)
+        glDisable(GL_BLEND);
+    if (depthWasEnabled)
+        glEnable(GL_DEPTH_TEST);
+    if (lightingWasEnabled)
+        glEnable(GL_LIGHTING);
+    if (textureWasEnabled)
+        glEnable(GL_TEXTURE_2D);
+}
+
 void GfxInternal_OGL::RenderTriangle(const Vector3f& top, const Vector3f& bottomLeft,
                                      const Vector3f& bottomRight, const ColorRGB& color)
 {

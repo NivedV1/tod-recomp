@@ -3974,3 +3974,21 @@ makes the pointer type available without pulling in `Camera.h`.
      Xbox_FreeBlocks/0x23/0x98.
 - All other slices PASS: parameter indices, method ids, script pairs, floats
   and globals re-derived clean.
+
+## 148. Post-process overlays implemented (M3, 2026-12-08)
+
+- `RenderTexturedTriangle3D` (CMD_RENDERTEXTUREDTRIANGLE): 3D variant using the
+  current modelview/projection, stage-0 texture, GL_TRIANGLE_FAN, per-vertex
+  colour/UV, restoring the previous binding and enables. The bridge case reads
+  the 28-int layout in push order. No submitter exists in the tree.
+- `DrawBrightness`/`DrawSaturation` (CMD_DRAWBRIGHTNESS/SATURATION): save and
+  restore the actual GL blend equation/factors and blend/depth/lighting/texture
+  enables, draw two full-viewport triangles, ONE/ONE (brightness) or
+  DST_COLOR/ONE (saturation) with REVSUBTRACT/ADD per value. Bridge cases and
+  the missing FrameBuffer_Linux submit functions added.
+- Validated: build passes; gfx_smoke with TOD_BRIGHTNESS/TOD_SATURATION runs
+  both branches and logs the restored blend state
+  (`blend disabled, GL_FUNC_ADD, ONE/ZERO`); tod_smoke runs.
+- Unknown/left: CMD_DRAWVIGNETTE is still unhandled (native geometry not
+  reconstructed); visual output and triangle-fan winding are not exercised;
+  the alpha blend equation is not separately saved.

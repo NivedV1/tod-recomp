@@ -5,7 +5,9 @@
 #include "Texture_OGL.h"
 
 #include <GL/gl.h>
+#include <GL/glext.h>
 #include <cstdio>
+#include <cstdlib>
 
 int main()
 {
@@ -19,6 +21,14 @@ int main()
         std::fprintf(stderr, "Failed to create OpenGL context: %s\n", SDL_GetError());
         return 1;
     }
+
+    // Cheap env-gated post-process check: TOD_BRIGHTNESS / TOD_SATURATION draw
+    // the overlay once per frame and the first frame logs the restored state.
+    const char* brightnessEnv = std::getenv("TOD_BRIGHTNESS");
+    const char* saturationEnv = std::getenv("TOD_SATURATION");
+    const float brightness = brightnessEnv ? std::strtof(brightnessEnv, nullptr) : 1.0f;
+    const float saturation = saturationEnv ? std::strtof(saturationEnv, nullptr) : 1.0f;
+    bool overlayLogged = false;
 
     // 4x2 checkerboard uploaded as an OpenGL texture.
     static const unsigned char checker[32] = {
@@ -90,6 +100,25 @@ int main()
                              Vector2f(0.2f, 0.3f), lineColor);
         gfx.RenderQuad(Vector3f(-0.1f, -0.2f, 0.0f), Vector3f(-0.1f, -0.3f, 0.0f),
                        Vector3f(0.1f, -0.2f, 0.0f), Vector3f(0.1f, -0.3f, 0.0f), lineColor);
+
+        if (brightness != 1.0f)
+            gfx.DrawBrightness(brightness);
+        if (saturation != 1.0f)
+            gfx.DrawSaturation(saturation);
+
+        if (!overlayLogged && (brightness != 1.0f || saturation != 1.0f))
+        {
+            GLint equation = 0, src = 0, dst = 0;
+            glGetIntegerv(GL_BLEND_EQUATION, &equation);
+            glGetIntegerv(GL_BLEND_SRC, &src);
+            glGetIntegerv(GL_BLEND_DST, &dst);
+            std::fprintf(stderr,
+                         "[gfx_smoke] overlay brightness=%.2f saturation=%.2f; "
+                         "restored blend=%d equation=%d src=%d dst=%d\n",
+                         brightness, saturation, glIsEnabled(GL_BLEND) ? 1 : 0,
+                         equation, src, dst);
+            overlayLogged = true;
+        }
 
         gfx.Present();
         t += 0.05f;

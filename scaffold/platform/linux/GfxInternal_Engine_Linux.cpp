@@ -698,6 +698,25 @@ namespace
                                                       ColorRGB(1.0f, 1.0f, 1.0f, 1.0f));
                 }
                 break;
+            case RenderList::CMD_RENDERTEXTUREDTRIANGLE:
+                {
+                    const Texture* texture =
+                        reinterpret_cast<const Texture*>(static_cast<intptr_t>(cursor.Int()));
+                    const Vector3f top = cursor.Vec3();
+                    const Vector3f bottomLeft = cursor.Vec3();
+                    const Vector3f bottomRight = cursor.Vec3();
+                    const Vector2f uvTop = cursor.Vec2();
+                    const Vector2f uvBL = cursor.Vec2();
+                    const Vector2f uvBR = cursor.Vec2();
+                    const ColorRGB colorTop = cursor.Color();
+                    const ColorRGB colorBL = cursor.Color();
+                    const ColorRGB colorBR = cursor.Color();
+                    g_GfxInternal_OGL->RenderTexturedTriangle3D(
+                        texture ? texture->m_Texture : nullptr,
+                        top, bottomLeft, bottomRight, uvTop, uvBL, uvBR,
+                        colorTop, colorBL, colorBR);
+                }
+                break;
             case RenderList::CMD_RENDERQUAD:
                 {
                     const Vector3f topLeft = cursor.Vec3();
@@ -816,6 +835,18 @@ namespace
                     g_GfxInternal_OGL->SetMipMapping(true);
                 }
                 break;
+            case RenderList::CMD_DRAWBRIGHTNESS:
+                g_GfxInternal_OGL->SetMipMapping(false);
+                g_GfxInternal_OGL->DrawBrightness(cursor.Float());
+                g_GfxInternal_OGL->SetMipMapping(true);
+                break;
+            case RenderList::CMD_DRAWSATURATION:
+                g_GfxInternal_OGL->SetMipMapping(false);
+                g_GfxInternal_OGL->DrawSaturation(cursor.Float());
+                g_GfxInternal_OGL->SetMipMapping(true);
+                break;
+            // TODO: CMD_DRAWVIGNETTE is not implemented; its native geometry
+            // (PORT_NOTES section 131) is not reconstructed.
             case RenderList::CMD_RENDERVERTEXBUFFER:
                 {
                     const VertexBuffer* vertexBuffer =

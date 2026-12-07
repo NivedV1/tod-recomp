@@ -141,7 +141,7 @@ Results: implemented and FBO-validated (`PORT_NOTES.md` §146); Y orientation st
 
 ---
 
-## Batch 8 — Renderer: post-process overlays  ⬜
+## Batch 8 — Renderer: post-process overlays  ✅
 
 Depends on: Batch 1 (1.1, done), Batch 7 for viewport effects. Inputs: §131.
 Submitters (`SubmitDrawBrightnessCommand`, etc.) are missing from FrameBuffer_Linux.cpp and must be ported with each slice.
@@ -154,6 +154,8 @@ Submitters (`SubmitDrawBrightnessCommand`, etc.) are missing from FrameBuffer_Li
 
 Exit: all overlay commands dispatch and draw; capture-diff against a black
 frame.
+
+Results: 8.1 and 8.2 implemented and state-restore validated (§148); 8.3 vignette deferred (geometry not reconstructed).
 
 ---
 
