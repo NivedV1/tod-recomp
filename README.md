@@ -23,7 +23,7 @@ Markers show milestone credit on a 20-cell scale. 🟩 done · 🟦 in progress 
 | Audio / input | Game-facing streams, file-backed effects and embedded PCM play through SDL with independent voices, pitch and positional stereo. Occlusion and Doppler remain open. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the archived intro with its authored music slot. Standalone --intro also plays its soundtrack. | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | 711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Game logic / TODOs | ~778 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Game logic / TODOs | ~779 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 
 Module grid (same legend):
@@ -118,7 +118,9 @@ Highlights:
   states 0..0xe, including its `"%s_Sound"` lookup, validated rank-based
   `TriggerScript` calls and cache-node command publication); the remaining
   method bodies and two EXE thunks are still stubs. Script ids come from scene data;
-  the command-table translation remains open (`PORT_NOTES.md` §§58–67).
+  the command-table translation remains open; the real `SCIIntro` node is
+  `Introcutscene_ctrl(MoviePlayer)`, but its authored rank 73/74 script calls
+  miss by one table slot (`PORT_NOTES.md` §§58–68).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.

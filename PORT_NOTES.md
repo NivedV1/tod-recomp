@@ -2260,3 +2260,50 @@ makes the pointer type available without pulling in `Camera.h`.
     it; the shipped 0xc tail dereferences it unguarded, the port guards it.
   - No movie is started by this path in the fixture: the `playwithstopevent*`
     dispatch is a no-op there for the reason above.
+
+## 68. Real `Introcutscene_ctrl` node, rank mismatch and command-checksum oracle (M6, 2026-12-07)
+
+- The `TOD_SCRIPT_CUTSCENE` fixture now scans `g_AssetManager->m_NodesList`
+  instead of `Scene::FindNode` (which only checks `m_FirstChild` and has a
+  stubbed recursive helper). On the real `SCIIntro` node the declared script
+  type is **`Introcutscene_ctrl(MoviePlayer)`**, parent `MoviePlayer`; the
+  synthetic `Introcutscene_ctrl(Node)` fallback is retained when no such node
+  loads. The full machine reaches state 5 sleep, `cutscene_finished=1113`,
+  state 9 and the 0xb–0xe tail and exits 0 in both cases. No movie starts.
+- REA re-check of the flat script array: `FUN_0086FC50`
+  (`ev_924345c3…`) walks the registration map/tree in key order and copies ids
+  into `ids[eax*2]`; `FUN_0086A2B0` (`ev_68fc8918…`, disassembly 0x86a2b0)
+  bounds-checks the first stack argument against `count(+0x2c)` and compares
+  the second argument against that id. The rank interpretation is therefore
+  **observed**, but the port's ranks disagree with two authored call sites:
+  - `SCIIntro`: rank 73 resolves to 242, rank 74 to 243, while the machine
+    passes expected ids 241 and 242 (`count=76`);
+  - `SoundSlot` slot 77 resolves to 223 `allocate_stream`, expected 222
+    `unload_resource`.
+  `Scene`'s rank 69 -> `setwindpause(74)` matches. The rank offset is between
+  the Scene and MoviePlayer/SoundSlot tables, not a global indexing error.
+- Counts checked against the binary to localise it: `Node::Register`'s
+  Ghidra pseudo (`0x88fcd0`, `ev_25899656ac56c5215a40fe52f55a29f687994db28eb95ebbc13c4d5b863c748c`)
+  has 63 `RegisterScript` calls (57 direct + 6 editor-control wrappers),
+  identical to the port; `Entity::Register` (disassembly 0x86bc70–0x86be94)
+  has 5, also identical; `MoviePlayer::Register` (`ev_530a2593…`) has 8,
+  `SoundSlot::Register` (disassembly 0x89ea00–0x89f100) has 14 — both match.
+  Therefore the base table (68) and the own-script counts are not the source
+  of the discrepancy; the derived type's inherited/flat membership still is.
+  Unknown which entry the EXE includes and the port omits; no fix is claimed.
+- The shipped `.main` carries an authored command-list CRC `0xE5AE7722`;
+  the port computes `0x63639938` (properties: `0x65C37710` vs `0xFCF3D02A`).
+  `TOD_DUMP_CMDCRC=1` prints the 294 registration-order strings fed to the
+  CRC (verified: reimplementing `Utils::CalcCRC32` over them reproduces
+  `0x63639938` exactly). Offline brute force found no single removal, move,
+  insertion of `play_pressed` or adjacent swap that yields `0xE5AE7722`, so
+  the difference is not one command-list edit. Evidence: engine log
+  `/mnt/usb_hdd/tmp_1/cmdcrc.log` (local only).
+- The unresolved `.securom` thunks are encoded call stubs, not SecuROM VM
+  code: e.g. `thunk_FUN_012f85d0` is `push ret; push arg; push encoded_target;
+  pushf; sub [esp+4],delta; popf; ret`, decoding to a call of `0xcc86d0` with
+  argument `0x405173`; `thunk_FUN_013151c0` calls the same function with
+  `0x401127`. They can be read with objdump; no runtime Windows loader or
+  DRM-bypass tool is needed or used.
+- Status: real node confirmed; rank mismatch and movie start remain **open**.
+  No binary claim is made about the identity of the missing table entry.

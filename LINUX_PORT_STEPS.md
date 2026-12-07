@@ -442,7 +442,10 @@ states 0..0xe including the two sleep points. `TriggerScript`'s first argument
 is the sorted-table rank (validated against the stored id), matching `Scene`
 and `MoviePlayer` call sites. Two shared script-thread fixes were required:
 `SetSleepTime` now sets the `Sleeping` bit and `PopFromCallstack` restores the
-last valid frame. Remaining: the real intro node's declared type (and therefore
-whether `playwithstopevent_allocated` actually fires), the `SoundSlot` rank
-mismatch for the `_Sound` path, and `Call_trigger` (section 67 of
-`PORT_NOTES.md`).
+last valid frame. The real `SCIIntro` node is confirmed as
+`Introcutscene_ctrl(MoviePlayer)` with parent `MoviePlayer` (section 68), but
+its rank 73/74 `TriggerScript` calls still miss by one table slot, and the
+`SoundSlot` slot 77 call misses too, so no movie starts from the authored path.
+Remaining: that inherited-table membership difference, `Call_trigger`, the
+script compiler/`ScriptThread` scheduler integration and the other ~400 script
+classes (sections 67–68 of `PORT_NOTES.md`).
