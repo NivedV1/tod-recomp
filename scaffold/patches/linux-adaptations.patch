@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..b560777 100644
+index 4993749..57d2019 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,538 @@
+@@ -1,16 +1,579 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13643,6 +13643,47 @@ index 4993749..b560777 100644
 +        }
 +
 +        ctrlboneType->_87AE10(&buffer);
++    }
++
++    // FUN_00723E70 (called by State_727210) is the 777-line menu construction.
++    // Slice 1 ports its prologue only, 0x723E70-0x723F1A:
++    //   langBuf = s_language[0xA3BB80]->_87AE70();
++    //   GetSystemLanguage(&lang);
++    //   _86B4B0(0xf); params[0x12] = lang;
++    //   _86B4B0(7);   params[0xa]  = -1;
++    //   findArgs = {0, "InputCtrl"};
++    //   CurrentScriptNode->GetScene()->FindNode_Impl(findArgs);
++    //   _86B4B0(0x27); params[0x2a] = findArgs[0];
++    // The following blocks (language textboxes, sprites and the 12 remaining
++    // ctrlbone setups) are NOT ported yet. The s_language buffer is allocated
++    // and released inside the slice; in the full function it lives until the
++    // epilogue, so this boundary is a documented deviation.
++    static Node* MenuBuilder_Init(ScriptThread* t)
++    {
++        Node* const currentNode = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = currentNode->m_Parameters;
++
++        StructType* const languageType = (StructType*)GlobalScriptsArray[247]; // s_language
++        int languageBuffer = 0;
++        languageType->_87AE70(&languageBuffer);
++
++        int systemLanguage = 0;
++        tBuiltin->GetSystemLanguage(&systemLanguage);
++
++        currentNode->_86B4B0(0xf);
++        params[0x48 / 4] = (uint32_t)systemLanguage;
++        currentNode->_86B4B0(7);
++        params[0x28 / 4] = 0xffffffff;
++
++        Node* const scene = (Node*)currentNode->GetScene();
++        int findArgs[2] = { 0, (int)"InputCtrl" };
++        scene->FindNode_Impl(findArgs);
++
++        currentNode->_86B4B0(0x27);
++        params[0xa8 / 4] = (uint32_t)(uintptr_t)findArgs[0];
++
++        languageType->_87AE10(&languageBuffer);
++        return (Node*)findArgs[0];
 +    }
 +
 +    // FUN_00723BB0 (ev_517c5465f79a14c68d978c5e0bae12dae52e906f0bc0a8b508798d72a2235c39),

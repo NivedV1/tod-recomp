@@ -3205,3 +3205,35 @@ makes the pointer type available without pulling in `Camera.h`.
     effect yet. It must be implemented before the menu path can progress.
   - The helper is compiled but not yet called: `FUN_00723E70` is still
     unported (§97-99).
+
+## 104. FUN_00723E70 slice 1: prologue ported (M6, 2026-12-07)
+
+- REA resolved the function to its VMA: `procedure_address("FUN_00723e70")` ->
+  `0x723e70` (`ev_8ab101619000d4972d82db39c3bfad32ee051f809712ef3cc0cc8774a00a737b`,
+  summary `ev_a51b7cc9986795c14f638ff8b5d4958eba9f136fbab9c60f9dfd75f8dd559936`).
+  `procedure_pseudo_code` returned 47,480 UTF-16 code units / 1,861 lines
+  (`ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`).
+  The pseudocode is Ghidra decompiler output, not original source, and carries
+  `unaff_` registers around the SecuROM thunks; it is a guide, not a
+  text-equivalent reference.
+- Callees identified through `source_binary_map.jsonl` (address -> declaration):
+  `0x88C570` = `Node::GetScene`, `0x4855D0` = `BuiltinType::GetSystemLanguage`,
+  `0x5145F0` = `StringType::Clone`, `0x86A2B0` = `Node::TriggerScript`,
+  `0x8F3AA0` = `Sprite::SetSpriteSize`, `0x5422D0` = `Sprite::GetSpriteSize`,
+  `0x8FD8F0` = `TextBox::SetText`, `0x88C7B0` = `Node::GetScreenSize`.
+  Together with `0x86B4B0` (`Node::_86B4B0`), `0x88EB60`
+  (`Node::FindNode_Impl`), `0x722810` (now `SetupCtrlbone`) and `0x87AE70` /
+  `0x87AE10` (`s_language` struct helpers), every callee of the function now
+  has a ported or identified form.
+- Slice 1 ports the prologue `0x723E70-0x723F1A` as
+  `IntroMain::MenuBuilder_Init`:
+  allocate the `s_language[0xA3BB80]` buffer, `GetSystemLanguage`,
+  `_86B4B0(0xf); params[0x12] = language; _86B4B0(7); params[0xa] = -1;`,
+  `GetScene()->FindNode_Impl({0, "InputCtrl"})`,
+  `_86B4B0(0x27); params[0x2a] = found;` and return `found`.
+  Note the port stores `params` by dword index: the binary writes byte offsets
+  `+0x48/+0x28/+0xa8`, i.e. indices `0x12/0xa/0x2a`.
+- Deviations / unknowns: the slice releases the `s_language` buffer at its own
+  end (the full function keeps it until the epilogue); the following
+  language-textbox branches, sprite sizing and the other 12 ctrlbone setups
+  are not ported. `State_727210` is deliberately not wired to this slice yet.
