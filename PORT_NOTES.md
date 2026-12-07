@@ -3331,3 +3331,12 @@ makes the pointer type available without pulling in `Camera.h`.
 - Names read from .rdata: `0x9C6014` = "MemoryCardNode", `0x9C6008` =
   "StringDB". `GlobalScriptsArray[65]` = `list(entity)`.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 111. FUN_00723E70 slice 8: LoadScreen loop ported (M6, 2026-12-07)
+
+- Slice 8 ports `0x725429-0x7254BD` as `MenuBuilder_LoadScreenLoop`:
+  `_86B4B0(0x10)`, `list(entity)->PerformOperation(3, {params[0x13]})`,
+  find `LoadScreen`, gate, then for every child `_86B4B0(0x10)` and
+  `list(entity)->PerformOperation(9, {child, params[0x13]})`.
+- `0x9C6024` = "LoadScreen"; `GlobalScriptsArray[65]` = `list(entity)`.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
