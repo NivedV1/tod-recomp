@@ -7608,7 +7608,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..323c437 100644
+index 97ad82f..e240ca4 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -7627,7 +7627,7 @@ index 97ad82f..323c437 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -244,6 +246,47 @@ void Scene::Destroy()
+@@ -244,6 +246,93 @@ void Scene::Destroy()
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::Update()
  {
@@ -7654,16 +7654,62 @@ index 97ad82f..323c437 100644
 +    if (SceneInstance)
 +        NodeTick::Run(SceneInstance->m_FirstChild, 0);
 +
-+    // Tick active ScriptThreads registered in NodesWithUpdateOrBlockingScripts
-+    // (Phase 4.1: Scene::Update @0x897450 script scheduler slice).
-+    for (size_t i = 0; i < Node::NodesWithUpdateOrBlockingScripts.size(); ++i)
++    // PORT-SIDE FIX (not recovered from the EXE): the binary's per-frame
++    // script driver lives in SecuROM-obfuscated code and is not
++    // reconstructed (PORT_NOTES sections 88-94). This ticks every script
++    // thread attached to a scene node exactly once per frame - both the ones
++    // registered in NodesWithUpdateOrBlockingScripts and any others found in
++    // the tree - skipping threads that are already running. Disable with
++    // TOD_NO_SCRIPT_TICK=1. Replace with the faithful driver once recovered.
++    if (std::getenv("TOD_NO_SCRIPT_TICK") == nullptr)
 +    {
-+        Node* scriptNode = Node::NodesWithUpdateOrBlockingScripts[i].m_Node;
-+        if (!scriptNode || !scriptNode->m_ScriptData || !scriptNode->m_ScriptData->m_ScriptThread)
-+            continue;
++        std::vector<ScriptThread*> threads;
++        struct Collect
++        {
++            static void Run(Node* node, std::vector<ScriptThread*>& out, int depth)
++            {
++                if (depth > 64)
++                    return;
++                for (; node; node = node->m_NextSibling)
++                {
++                    if (node->m_ScriptData && node->m_ScriptData->m_ScriptThread)
++                    {
++                        ScriptThread* const thread = node->m_ScriptData->m_ScriptThread;
++                        bool known = false;
++                        for (ScriptThread* existing : out)
++                            if (existing == thread) { known = true; break; }
++                        if (!known)
++                            out.push_back(thread);
++                    }
++                    Collect::Run(node->m_FirstChild, out, depth + 1);
++                }
++            }
++        };
++        if (SceneInstance)
++            Collect::Run(SceneInstance->m_FirstChild, threads, 0);
++        for (size_t i = 0; i < Node::NodesWithUpdateOrBlockingScripts.size(); ++i)
++        {
++            Node* scriptNode = Node::NodesWithUpdateOrBlockingScripts[i].m_Node;
++            if (!scriptNode || !scriptNode->m_ScriptData || !scriptNode->m_ScriptData->m_ScriptThread)
++                continue;
++            ScriptThread* const thread = scriptNode->m_ScriptData->m_ScriptThread;
++            bool known = false;
++            for (ScriptThread* existing : threads)
++                if (existing == thread) { known = true; break; }
++            if (!known)
++                threads.push_back(thread);
++        }
 +
-+        ScriptThread* thread = scriptNode->m_ScriptData->m_ScriptThread;
-+        thread->Tick();
++        size_t ticked = 0;
++        for (ScriptThread* thread : threads)
++        {
++            if (ticked >= 512)
++                break;
++            if (ScriptThread::IsThreadExists(thread))
++                continue;
++            thread->Tick();
++            ++ticked;
++        }
 +    }
 +
 +    // The .main fragment loader does not link the scene tree yet, so the
@@ -7675,7 +7721,7 @@ index 97ad82f..323c437 100644
  }
  
  void Scene::Render()
-@@ -280,11 +323,73 @@ void Scene::Render()
+@@ -280,11 +369,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -7696,9 +7742,7 @@ index 97ad82f..323c437 100644
 +
 +        m_ActiveCamera->UpdateCameraMatrix();
 +        Camera::StoreActiveCameraPosition();
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        DirectX::XMMATRIX cameraMatrix;
 +        m_ActiveCamera->GetMatrix(cameraMatrix);
 +
@@ -7746,14 +7790,16 @@ index 97ad82f..323c437 100644
 +                }
 +            }
 +        };
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        NodeRenderPass::Run(m_FirstChild);
 +    }
 +#endif
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +397,12 @@ void Scene::Render()
+@@ -292,10 +443,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -7768,7 +7814,7 @@ index 97ad82f..323c437 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +926,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +972,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -7862,7 +7908,7 @@ index 97ad82f..323c437 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -1101,7 +1290,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1336,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -7873,7 +7919,7 @@ index 97ad82f..323c437 100644
              }
          }
      }
-@@ -1172,20 +1363,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1409,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -7902,7 +7948,7 @@ index 97ad82f..323c437 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1429,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1475,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -7911,7 +7957,7 @@ index 97ad82f..323c437 100644
      }
  }
  
-@@ -1311,4 +1502,4 @@ void Scene::Register()
+@@ -1311,4 +1548,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();

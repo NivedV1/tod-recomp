@@ -2981,3 +2981,23 @@ makes the pointer type available without pulling in `Camera.h`.
   294-entry list never yields the asset's `0xE5AE7722` (exhaustive,
   1m22s). So the EXE list is not the port list minus up to three entries;
   it differs in content or order as well.
+
+## 95. PORT-SIDE FIX: per-frame script tick in Scene::Update (M6, 2026-12-07)
+
+- This is a port-side design decision, not an EXE observation. The binary's
+  per-frame script driver lives in SecuROM-obfuscated code and is not
+  reconstructed (sections 88-94).
+- `Scene::Update` already had a partial scheduler loop over
+  `NodesWithUpdateOrBlockingScripts`. It is now explicitly marked
+  `PORT-SIDE FIX` and completed:
+  - collects every `ScriptThread` attached to a scene node (recursive walk,
+    depth-limited) plus the registered list entries, de-duplicated;
+  - skips threads that are already running (`ScriptThread::IsThreadExists`);
+  - ticks at most 512 threads per frame;
+  - can be disabled with `TOD_NO_SCRIPT_TICK=1` (used by fixtures that tick
+    manually).
+- Verified: full cutscene run reaches `Game init complete` and exits 0 with
+  no hang. Only `Introcutscene_ctrl` currently owns a thread in the scene, so
+  no other intro class is driven yet: the scheduler is ready, but the intro
+  flow still does not start (section 93).
+- Replace this loop with the faithful driver when it is recovered.
