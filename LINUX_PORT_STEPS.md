@@ -454,4 +454,7 @@ script compiler/`ScriptThread` scheduler integration and the other ~400 script
 classes (sections 67–70 of `PORT_NOTES.md`). `Node::FindNode` is now ported, so
 the real `SCIIntro_Sound` node is found and the cutscene's state 2 reaches
 `SoundSlot::AllocateStream(node, stereo=1)`; state 7's `play` call also
-dispatches.
+dispatches. `IntroInputCtrl`'s control state machine (`FUN_00723280`) is now
+ported and its one-frame wait verified against the `TOD_SCRIPT_INPUT` fixture
+(section 71); the sleep/frame-wait fields were corrected to the binary's
+semantics in the same change.

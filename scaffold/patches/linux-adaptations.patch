@@ -1568,6 +1568,25 @@ index 9b1fa3a..c7c9fd7 100644
  #include "EntityType.h"
  #include "BuiltinType.h"
  #include "NumberType.h"
+diff --git a/TOD1/ControlSetup.h b/TOD1/ControlSetup.h
+index 4a3beb7..cad7d45 100644
+--- a/TOD1/ControlSetup.h
++++ b/TOD1/ControlSetup.h
+@@ -84,6 +84,14 @@ private:
+     static void             SetWaitForControllerText_Impl(TextSlot* textslot, const int textindex);  //  @9252F0
+ 
+ public:
++    // Public query used by reconstructed script state machines (e.g.
++    // IntroInputCtrl's FUN_00723280, which calls IsControlPressed_Impl
++    // directly in the native code).
++    bool                    IsControlPressedForScript(const float control) const
++    {
++        return IsControlPressed_Impl(control);
++    }
++
+     static ControlSetup*    CurrentController; // @A3E16C
+     static bool             WaitForController; // @A3E168
+     static short*           WaitForControllerText; // @A3E164
 diff --git a/TOD1/DataType.cpp b/TOD1/DataType.cpp
 index dc696e6..872083f 100644
 --- a/TOD1/DataType.cpp
@@ -4148,7 +4167,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..8f15418 100644
+index dd6b912..f45c785 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4163,7 +4182,7 @@ index dd6b912..8f15418 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,253 @@
+@@ -77,12 +83,272 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4300,7 +4319,19 @@ index dd6b912..8f15418 100644
 +                             static_cast<void*>(inputNode->m_ScriptData),
 +                             static_cast<void*>(inputThread));
 +                if (inputThread)
++                {
 +                    inputThread->RunRestAndReset();
++
++                    // The engine frame loop is not driven here, so advance the
++                    // frame counters by hand: the controller waits one frame
++                    // after polling and only re-enters once the frame moves.
++                    for (int frame = 0; frame < 4; ++frame)
++                    {
++                        ++Scene::NewFrameNumber;
++                        ++Scene::TotalFrames;
++                        inputThread->Tick();
++                    }
++                }
 +                delete inputNode->m_NodePosition;
 +                inputNode->m_NodePosition = nullptr;
 +                delete inputNode;
@@ -4354,6 +4385,13 @@ index dd6b912..8f15418 100644
 +                             cutNode->m_ScriptEntity ? cutNode->m_ScriptEntity->TypeName.m_Str : "(none)",
 +                             (cutNode->m_ScriptEntity && cutNode->m_ScriptEntity->Parent)
 +                                 ? cutNode->m_ScriptEntity->Parent->TypeName.m_Str : "(none)");
++                if (std::getenv("TOD_SCRIPT_TRACE"))
++                {
++                    std::fprintf(stderr, "[script-cutscene] params:");
++                    for (int i = 0; i < 16; ++i)
++                        std::fprintf(stderr, " %u", cutNode->m_Parameters ? cutNode->m_Parameters[i] : 0);
++                    std::fprintf(stderr, "\n");
++                }
 +                cutNode->TriggerGlobalScript(0x282, nullptr);
 +                ScriptThread* const cutThread =
 +                    cutNode->m_ScriptData ? cutNode->m_ScriptData->m_ScriptThread : nullptr;
@@ -4419,7 +4457,7 @@ index dd6b912..8f15418 100644
  
  namespace Script
  {
-@@ -563,6 +810,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +829,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4440,7 +4478,7 @@ index dd6b912..8f15418 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +893,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +912,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4455,7 +4493,7 @@ index dd6b912..8f15418 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +934,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +953,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4579,7 +4617,7 @@ index dd6b912..8f15418 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +1059,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +1078,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4593,7 +4631,7 @@ index dd6b912..8f15418 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1132,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1151,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4639,7 +4677,7 @@ index dd6b912..8f15418 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1214,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1233,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4651,7 +4689,7 @@ index dd6b912..8f15418 100644
      return true;
  }
  
-@@ -862,7 +1298,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1317,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4757,7 +4795,7 @@ index dd6b912..8f15418 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1421,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1440,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4773,7 +4811,7 @@ index dd6b912..8f15418 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1446,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1465,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4781,7 +4819,7 @@ index dd6b912..8f15418 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1454,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1473,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4790,7 +4828,7 @@ index dd6b912..8f15418 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1955,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1974,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -7831,7 +7869,7 @@ index 97ad82f..323c437 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..00e831b 100644
+index e2b4fec..0d3736b 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,9 @@
@@ -7844,7 +7882,17 @@ index e2b4fec..00e831b 100644
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -34,21 +39,37 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -9,6 +14,9 @@
+ #include "Entity.h"
+ #include "Scene.h"
+ #include "ScriptThread.h"
++// Must be at file scope: the script headers below are expanded inside
++// LoadScripts(), where including a class definition would create a local class.
++#include "ControlSetup.h"
+ 
+ //  NOTE: actual source path "/data_baked/tnt/production/_c++_/scriptresource.cpp".
+ std::vector<GlobalProperty>  GlobalPropertiesList;
+@@ -34,21 +42,37 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -7894,7 +7942,7 @@ index e2b4fec..00e831b 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +79,37 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +82,37 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -7942,7 +7990,7 @@ index e2b4fec..00e831b 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +124,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +127,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -8695,7 +8743,7 @@ index e2b4fec..00e831b 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -740,7 +1520,7 @@ void LoadScripts()
+@@ -740,7 +1523,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -8704,7 +8752,7 @@ index e2b4fec..00e831b 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1540,7 @@ void LoadScripts()
+@@ -760,7 +1543,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -8713,7 +8761,7 @@ index e2b4fec..00e831b 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2369,28 @@ void LoadScripts()
+@@ -1589,13 +2372,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -8747,7 +8795,7 @@ index e2b4fec..00e831b 100644
          outStr = buf;
          return;
      }
-@@ -1809,19 +2604,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2607,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -8777,7 +8825,7 @@ index e2b4fec..00e831b 100644
      }
  }
  
-@@ -1834,6 +2627,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2630,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -8787,7 +8835,7 @@ index e2b4fec..00e831b 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2643,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2646,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -8796,7 +8844,7 @@ index e2b4fec..00e831b 100644
              return false;
      }
  
-@@ -1865,31 +2661,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2664,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -8843,7 +8891,7 @@ index e2b4fec..00e831b 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2813,106 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2020,65 +2816,106 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -8983,7 +9031,7 @@ index e2b4fec..00e831b 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3042,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3045,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -9000,7 +9048,7 @@ index e2b4fec..00e831b 100644
      }
      else
      {
-@@ -2266,7 +3105,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3108,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -9009,7 +9057,7 @@ index e2b4fec..00e831b 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2477,4 +3316,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3319,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -9046,7 +9094,7 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..ecbdae6 100644
+index 3deffde..f02ab95 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,6 +2,8 @@
@@ -9070,7 +9118,80 @@ index 3deffde..ecbdae6 100644
      }
      else
      {
-@@ -255,7 +260,13 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -123,8 +128,8 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+         }
+     }
+ 
+-    m_SleepUntil = buffDup[0];
+-    m_WaitForFrame = buffDup[1];
++    m_FrameWaitUntil = buffDup[0];
++    m_SleepDeadlineMs = buffDup[1];
+ 
+     m_ThreadFlags.Sleeping = buffDup[2];
+     m_ThreadFlags.SleepRealTime = buffDup[3];
+@@ -185,8 +190,8 @@ void ScriptThread::Reset()
+     m_ThreadFlags.Priority = true;
+ 
+     m_CurrentStackElement = nullptr;
+-    m_WaitForFrame = -1;
+-    m_SleepUntil = 0;
++    m_SleepDeadlineMs = -1;
++    m_FrameWaitUntil = 0;
+ 
+     if (m_ScriptNode)
+         m_ThreadFlags.HasScriptNode = true;
+@@ -208,18 +213,21 @@ void ScriptThread::RunActiveThreadFunction()
+             else
+                 nextWakeTimeMs = Scene::GameTimeMs;
+ 
+-        if (m_SleepUntil <= nextWakeTimeMs)
++        // Native FUN_0048E390 (disassembly 0x48e3a8-0x48e3ed) compares the
++        // sleep deadline at +0x2c (written by SetSleepTime) against the
++        // current scene time while the Sleeping bit is set.
++        if (m_SleepDeadlineMs <= nextWakeTimeMs)
+         {
+             m_CurrentStackElement = &m_CallStack[m_CallStack.size() - 1];
+             m_ScriptNode->StoreScriptData();
+-            m_WaitForFrame = -1;
++            m_FrameWaitUntil = -1;
+             m_ThreadFlags.Sleeping = false;
+             Threads[CurrentThread++] = this;
+             m_CurrentStackElement->m_FuncPtr(this);
+ 
+             while (m_CallStack.size())
+             {
+-                if (m_ThreadFlags.Sleeping || m_WaitForFrame != -1)
++                if (m_ThreadFlags.Sleeping || m_FrameWaitUntil != -1)
+                     break;
+ 
+                 m_CurrentStackElement->m_FuncPtr(this);
+@@ -230,19 +238,21 @@ void ScriptThread::RunActiveThreadFunction()
+     }
+     else
+     {
+-        int nextWakeFrame = m_ThreadFlags.SceneTimeSynced ? Scene::TotalFrames : Scene::NewFrameNumber;
+-        if (m_WaitForFrame == -1 || nextWakeFrame)
++        // Native FUN_0048E390 waits while +0x30 (m_FrameWaitUntil) is greater
++        // than the current frame counter; -1 means no frame wait.
++        const int nextWakeFrame = m_ThreadFlags.SceneTimeSynced ? Scene::TotalFrames : Scene::NewFrameNumber;
++        if (m_FrameWaitUntil == -1 || m_FrameWaitUntil <= nextWakeFrame)
+         {
+             m_CurrentStackElement = &m_CallStack[m_CallStack.size() - 1];
+             m_ScriptNode->StoreScriptData();
+-            m_WaitForFrame = -1;
++            m_FrameWaitUntil = -1;
+             m_ThreadFlags.Sleeping = false;
+             Threads[CurrentThread++] = this;
+             m_CurrentStackElement->m_FuncPtr(this);
+ 
+             while (m_CallStack.size())
+             {
+-                if (m_ThreadFlags.Sleeping || m_WaitForFrame != -1)
++                if (m_ThreadFlags.Sleeping || m_FrameWaitUntil != -1)
+                     break;
+ 
+                 m_CurrentStackElement->m_FuncPtr(this);
+@@ -255,13 +265,28 @@ void ScriptThread::RunActiveThreadFunction()
  
  void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
  {
@@ -9083,8 +9204,25 @@ index 3deffde..ecbdae6 100644
 +    m_ThreadFlags.Sleeping = 1;
      const int sceneTime = sleepRealTime ? Scene::RealTimeMs : GetSceneTime();
  
++    // Native 0x48f353 stores the deadline at +0x2c (m_SleepDeadlineMs); the
++    // +0x30 field is the separate frame wait used by state machines.
      if ((sleepfor * 1000.0f) >= 0.f)
-@@ -270,6 +281,8 @@ int ScriptThread::EnqueueScriptMethod()
+-        m_SleepUntil = sceneTime - (int)(sleepfor * -1000.0f);
++        m_SleepDeadlineMs = sceneTime - (int)(sleepfor * -1000.0f);
+     else
+-        m_SleepUntil = -1;
++        m_SleepDeadlineMs = -1;
++}
++
++void ScriptThread::WaitOneFrame()
++{
++    // Native 0x72339a-0x7233bb: test bit 28 (SceneTimeSynced) and store
++    // frame + 1 in +0x30 so the next scheduler pass sleeps one frame.
++    m_FrameWaitUntil = (m_ThreadFlags.SceneTimeSynced ? Scene::TotalFrames : Scene::NewFrameNumber) + 1;
+ }
+ 
+ int ScriptThread::EnqueueScriptMethod()
+@@ -270,6 +295,8 @@ int ScriptThread::EnqueueScriptMethod()
          return 0;
  
      m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
@@ -9093,7 +9231,25 @@ index 3deffde..ecbdae6 100644
  
      if (!m_CallStackRef->field_4 && m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
          m_CallStackRef->field_4 = 1;
-@@ -334,17 +347,34 @@ void ScriptThread::ResetCallStack()
+@@ -279,7 +306,7 @@ int ScriptThread::EnqueueScriptMethod()
+         if (m_CallStackRef->field_8)
+         {
+             PushToCallStack(m_CallStackRef->field_8, 0, m_CallStackRef->field_C, m_CallStackRef->field_10);
+-            m_WaitForFrame = -1;
++            m_SleepDeadlineMs = -1;
+             m_ThreadFlags.Sleeping = false;
+ 
+             if (CallStackIndex == 4)
+@@ -307,7 +334,7 @@ int ScriptThread::EnqueueScriptMethod()
+             m_CallStackRef->field_4 = 1;
+ 
+         m_ThreadFlags.Sleeping = false;
+-        m_WaitForFrame = -1;
++        m_SleepDeadlineMs = -1;
+         return -1;
+     }
+ }
+@@ -334,17 +361,34 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -9132,7 +9288,7 @@ index 3deffde..ecbdae6 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +409,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +423,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -9146,7 +9302,27 @@ index 3deffde..ecbdae6 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -493,21 +528,37 @@ void ScriptThread::RunRestAndReset()
+@@ -447,8 +496,8 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+         }
+     }
+ 
+-    *outInformation++ = m_SleepUntil;
+-    *outInformation++ = m_WaitForFrame;
++    *outInformation++ = m_FrameWaitUntil;
++    *outInformation++ = m_SleepDeadlineMs;
+     *outInformation++ = m_ThreadFlags.SleepRealTime;
+     *outInformation++ = m_ThreadFlags.Sleeping;
+     *outInformation++ = m_ThreadFlags.Priority;
+@@ -483,7 +532,7 @@ void ScriptThread::RunRestAndReset()
+     while (m_CallStackRef)
+     {
+         m_ThreadFlags.Sleeping = false;
+-        m_WaitForFrame = -1;
++        m_SleepDeadlineMs = -1;
+         RunActiveThreadFunction();
+     }
+ 
+@@ -493,21 +542,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -9190,7 +9366,7 @@ index 3deffde..ecbdae6 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -575,4 +626,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +640,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -9208,7 +9384,7 @@ index 3deffde..ecbdae6 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..18bae80 100644
+index eb29e05..e0f98cb 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -9232,8 +9408,7 @@ index eb29e05..18bae80 100644
      std::vector<CallStackElement>m_CallStack;
 -
 -    int                         m_SleepUntil;
-+    uint32_t                    field_28;
-     int                         m_WaitForFrame;
+-    int                         m_WaitForFrame;
 -#ifdef INCLUDE_FIXES
 -    //  NOTE: this way it looks better & clear, but original code access these from 'threadflags' member.
 -    unsigned short              m_StackSize;
@@ -9252,7 +9427,9 @@ index eb29e05..18bae80 100644
 -        };
 -    }                           m_ThreadFlags;
 -#else
-+    int                         m_SleepUntil;
++    uint32_t                    field_28;
++    int                         m_SleepDeadlineMs;
++    int                         m_FrameWaitUntil;
      union
      {
          struct
@@ -9290,7 +9467,7 @@ index eb29e05..18bae80 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,51 @@ public:
+@@ -113,10 +109,60 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -9311,6 +9488,11 @@ index eb29e05..18bae80 100644
 +        return *reinterpret_cast<int*>(&m_Stack[offset].field_0);
 +    }
 +    bool                        HasSavedCallStack() const { return m_CallStackRef != nullptr; }
++    // Diagnostics only.
++    int                         CallStackDepth() const { return (int)m_CallStack.size(); }
++    int                         SavedCallStackField4() const { return m_CallStackRef ? m_CallStackRef->field_4 : -99; }
++    int                         FrameWaitValue() const { return m_FrameWaitUntil; }
++    bool                        SavedCallStackHasTarget() const { return m_CallStackRef && m_CallStackRef->field_8 != nullptr; }
 +    // Node stored in the active callstack frame (native [thread+0x40]->[0]).
 +    // Reconstructed state machines use it as 'this' for TriggerScript.
 +    Node*                       CurrentCallStackNode() const { return m_CurrentStackElement ? m_CurrentStackElement->m_NodePtr : nullptr; }
@@ -9325,8 +9507,12 @@ index eb29e05..18bae80 100644
 +    {
 +        m_ThreadFlags.Sleeping = 1;
 +        m_ThreadFlags.SleepRealTime = 0;
-+        m_WaitForFrame = -1;
++        m_SleepDeadlineMs = -1;
 +    }
++    // Native state machines (e.g. FUN_00723280) write +0x30 directly:
++    //   [+0x30] = (SceneTimeSynced ? TotalFrames : NewFrameNumber) + 1;
++    // The port's RunActiveThreadFunction honours the same field.
++    void                        WaitOneFrame();
 +    void                        DropStackSlots(unsigned int slots)
 +    {
 +        m_StackSize -= slots; // FUN_006fae20 decrements the word at +0x34 by 2
@@ -12474,10 +12660,10 @@ index 9a42fb3..d067745 100644
 \ No newline at end of file
 +HUD_root::Create();
 diff --git a/TOD1/scripts/IntroInputCtrl.h b/TOD1/scripts/IntroInputCtrl.h
-index 03b8295..e4ee9be 100644
+index 03b8295..d9f0140 100644
 --- a/TOD1/scripts/IntroInputCtrl.h
 +++ b/TOD1/scripts/IntroInputCtrl.h
-@@ -1,16 +1,106 @@
+@@ -1,16 +1,206 @@
 +// IntroInputCtrl script class.
 +//
 +// Constructor FUN_00723500 (REA ev_cb42b83010b85903c75e1ea06dd3da8e1b70053360847da14c149ce8187d280b):
@@ -12523,16 +12709,116 @@ index 03b8295..e4ee9be 100644
 +        t->MarkSleepingNoFrameWait();
 +    }
 +
-+    // FUN_00723280 (ev_e4220099ccb75455ede74f49f5ad5602aacd61d5fd5f2ba161d757be3af91536)
-+    // is a large control-state switch; only its existence is preserved here.
++    // FUN_00723280 (ev_e4220099ccb75455ede74f49f5ad5602aacd61d5fd5f2ba161d757be3af91536):
++    // polls the control ids in parameters 4..6 through the ControlSetup in
++    // parameter 1, triggers 0x452/0x451/0x453 on the IntroCommon receiver
++    // stored in IntroCommonScriptNode's parameter 8, and advances a small
++    // state machine (+0x40 element state) that ends with a one-frame wait.
 +    static void SecondBody(ScriptThread* t, void*)
 +    {
-+        Trace("[IntroInputCtrl] second body 0x723280\n");
-+        // The real state machine advances through several states; until it is
-+        // ported, drain the frame so RunActiveThreadFunction cannot spin on
-+        // the same handler.
-+        t->PopFromCallstack();
-+        t->AdjustAndPopStack();
++        if (std::getenv("TOD_SCRIPT_TRACE"))
++        {
++            static int traceCount = 0;
++            if (traceCount < 200)
++            {
++                ++traceCount;
++                std::fprintf(stderr,
++                             "[IntroInputCtrl] state=%d depth=%d savedField4=%d savedTarget=%d frameWait=%d total=%d new=%d\n",
++                             t->CurrentStackState(), t->CallStackDepth(),
++                             t->SavedCallStackField4(), t->SavedCallStackHasTarget() ? 1 : 0,
++                             t->FrameWaitValue(), Scene::TotalFrames, Scene::NewFrameNumber);
++            }
++        }
++
++        Node* const currentNode = t->CurrentCallStackNode();
++        if (!currentNode || !currentNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++
++        uint32_t* const params = currentNode->m_Parameters;
++        ControlSetup* const controls = (ControlSetup*)(uintptr_t)params[1];
++        Node* const receiver = (IntroCommonScriptNode && IntroCommonScriptNode->m_Parameters)
++            ? (Node*)(uintptr_t)IntroCommonScriptNode->m_Parameters[8] : nullptr;
++
++        // Shared tail (native labels L1/L2/L3): true means the native function
++        // returns at this point.
++        auto handleTail = [&](const int stackState) -> bool
++        {
++            if (!t->HasSavedCallStack())
++                return false;
++            const int result = t->PopFromStackAndSetCurrent(stackState);
++            if (result == -1)
++            {
++                t->PopFromCallstack();
++                return true;
++            }
++            return result == 1;
++        };
++
++        auto checkAndTail = [&](const int controlParam, const int scriptId, const int stackState) -> bool
++        {
++            if (!controls || !controls->IsControlPressedForScript((float)params[controlParam]))
++                return false;
++            if (receiver)
++                receiver->TriggerGlobalScript(scriptId, nullptr);
++            return handleTail(stackState);
++        };
++
++        int enterTail = 0;
++        switch (t->CurrentStackState())
++        {
++        case 0:
++            break;
++        case 1:
++            enterTail = 1;
++            break;
++        case 2:
++            enterTail = 2;
++            break;
++        case 3:
++            enterTail = 3;
++            break;
++        case 4:
++        case 5:
++            if (handleTail(5))
++                return;
++            break;
++        default:
++            t->PopFromCallstack();
++            return;
++        }
++
++        if (enterTail <= 1)
++        {
++            if (enterTail == 1)
++            {
++                if (handleTail(1)) return;
++            }
++            else if (checkAndTail(4, 0x452, 1)) return;
++        }
++
++        if (enterTail <= 2)
++        {
++            if (enterTail == 2)
++            {
++                if (handleTail(2)) return;
++            }
++            else if (checkAndTail(5, 0x451, 2)) return;
++        }
++
++        if (enterTail <= 3)
++        {
++            if (enterTail == 3)
++            {
++                if (handleTail(3)) return;
++            }
++            else if (checkAndTail(6, 0x453, 3)) return;
++        }
++
++        t->SetCurrentStackState(4);
++        t->WaitOneFrame();
 +    }
 +
 +    static void IdleTick(ScriptThread* t)

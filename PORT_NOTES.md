@@ -2378,3 +2378,49 @@ makes the pointer type available without pulling in `Camera.h`.
 - Diagnostics added (all env-gated): `TOD_SOUND_NODES` (node census),
   `TOD_DUMP_CMDCRC` (command checksum input), `[movie]` and `[sound]` call
   traces under `TOD_SCRIPT_TRACE`.
+
+## 71. IntroInputCtrl control state machine and sleep/wait field semantics (M6, 2026-12-07)
+
+- Ported `FUN_00723280`
+  (`ev_e4220099ccb75455ede74f49f5ad5602aacd61d5fd5f2ba161d757be3af91536`) as
+  `IntroInputCtrl::SecondBody` from its disassembly (0x723280-0x7233c0):
+  - `edi = currentNode->m_Parameters`; it polls `ControlSetup` at `params[1]`
+    with control ids `params[4]`, `params[5]`, `params[6]`
+    (`ControlSetup::IsControlPressed_Impl`, @925370).
+  - On a press it triggers `0x452` / `0x451` / `0x453` on the receiver stored at
+    `IntroCommonScriptNode->m_Parameters[8]` (`Node::TriggerGlobalScript`).
+  - Shared tails call `PopFromStackAndSetCurrent(1/2/3)`; `-1` pops the frame
+    and returns, `1` returns, `0` falls through to the next control. States
+    1/2/3 enter at the corresponding tail; states 4/5 first run the tail with
+    index 5; any other state pops.
+  - Ends with `m_FrameWaitUntil = (SceneTimeSynced ? TotalFrames : NewFrameNumber) + 1`.
+- Sleep/wait fields corrected against disassembly (`FUN_0048F2E0` @0x48f2e0 and
+  `FUN_0048E390` @0x48e390-0x48e464):
+  - `+0x2c` is the **sleep deadline** written by `SetSleepTime` together with
+    the `Sleeping`/`SleepRealTime` bits; while `Sleeping` it is compared with
+    `RealTimeMs` / `NextUpdateTime` / `GameTimeMs`.
+  - `+0x30` is the **frame wait** written by state machines; when not sleeping
+    it is compared with `TotalFrames` (scene-time synced) or `NewFrameNumber`,
+    and `-1` means no wait.
+  - The post-call loop continues while the call stack is non-empty and `+0x30`
+    is still `-1` (plus the suspend check).
+  The port's fields were therefore renamed `m_WaitForFrame` →
+  `m_SleepDeadlineMs` and `m_SleepUntil` → `m_FrameWaitUntil`, `SetSleepTime`
+  now writes `m_SleepDeadlineMs` (it previously wrote the `+0x30` field), and a
+  `WaitOneFrame()` helper stores the `+0x30` frame wait. This also fixed a loop
+  that re-entered a handler forever because the post-call break tested the
+  wrong field (observed before the fix: 45M `SecondBody` entries in one run).
+- `ControlSetup::IsControlPressed_Impl` is private, so a documented public
+  wrapper `IsControlPressedForScript(float)` was added. `ControlSetup.h` must
+  be included at the top of `ScriptDatabase.cpp`: the script headers are
+  expanded inside `LoadScripts()`, and including a class definition there
+  creates a function-local class (the first attempt produced an undefined
+  reference to `LoadScripts()::ControlSetup::IsControlPressed_Impl`).
+- Verification (`TOD_SCRIPT_INPUT=1` fixture, real scene load): the controller
+  enters state 0, sets state 4 and waits one frame; advancing
+  `Scene::NewFrameNumber`/`TotalFrames` re-enters it exactly once per frame
+  (4 re-entries for 4 frames) with no spin. The cutscene test is unchanged
+  (states 0, 5, 9, movie start, exit 0).
+- Limitations: the fixture has no `ControlSetup` instance or input, so the
+  press/trigger paths are compiled but not exercised; `Method_13A`'s control-id
+  binding helpers (`FUN_0088c570`/`FUN_009250e0`) are still unported.

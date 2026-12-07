@@ -122,7 +122,9 @@ Highlights:
   `Introcutscene_ctrl(MoviePlayer)` and an authored-call compatibility fallback
   now starts the native Bink movie from its state machine; `Node::FindNode` is
   ported so the real `SCIIntro_Sound` node is found and the sound branch calls
-  `SoundSlot::AllocateStream` (`PORT_NOTES.md` §§58–70).
+  `SoundSlot::AllocateStream`; `IntroInputCtrl`'s control state machine is
+  ported with binary-correct sleep/frame-wait semantics (`PORT_NOTES.md`
+  §§58–71).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.
