@@ -2688,3 +2688,26 @@ makes the pointer type available without pulling in `Camera.h`.
 - `DAT_00a3B8E0` remains unidentified and is passed as null.
 - Verified: build passes (191 objects) and the full cutscene runner reaches
   `Game init complete` and exits 0.
+
+## 81. FUN_00721F60 (IntroCommon parameter init): decoded so far (M6, 2026-12-07)
+
+- Disassembly 0x721f60-0x7221c0 (filled in against the Ghidra view
+  `ev_5e40a869af0d0baf675dcec761f563cb3ff1604f6f462c4754001aa03bf7c2cb`):
+  - `scene = CurrentScriptNode->GetScene()` (`FUN_0088C570`);
+  - `FUN_0070EE70(scene, 1.0f)` (the earlier pseudo folded this with
+    `FUN_0076A3C5`/`FUN_0070EE75`; the call site at 0x721f76 is `0x70EE70`);
+  - `scene->GetScreenSize(Vector3f&)` (`FUN_0088C7B0`, already ported as
+    `Node::GetScreenSize`);
+  - if the thread has no saved `MethodStruct`, it writes intro-common parameters
+    through `_86B4B0(0..7)`: `params[1] = screen height`, `params[2] = 0`,
+    `params[3] = screen width * 0.5`, `params[4] = screen height * 0.5`,
+    `params[5] = 0x3D4CCCCD` (0.05f), `params[6]`/`params[7]` are int-truncated
+    products of `params[5]` with half of `params[1]`/`params[3]`;
+  - `params[8] = scene->FindNode("MainCtrl")` (`FUN_0088EB60`).
+- Correction: the Ghidra pseudo showed `params[8] = 5`; the disassembly at
+  0x7221b8 is `mov [ecx+0x20], edx` with `edx` = the `FindNode` result. So
+  `IntroCommon`'s `params[8]` is a node pointer, consistent with
+  `FUN_00723280` passing it as `this` to `Node::TriggerGlobalScript`
+  (0x86A340 reads its receiver from `ecx`).
+- Not ported: exact stack-slot bookkeeping for `params[2]` and the remainder of
+  the float expressions. `FUN_00721F60` stays a stub in `init_IntroCommon.h`.
