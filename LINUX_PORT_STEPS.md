@@ -444,8 +444,11 @@ and `MoviePlayer` call sites. Two shared script-thread fixes were required:
 `SetSleepTime` now sets the `Sleeping` bit and `PopFromCallstack` restores the
 last valid frame. The real `SCIIntro` node is confirmed as
 `Introcutscene_ctrl(MoviePlayer)` with parent `MoviePlayer` (section 68), but
-its rank 73/74 `TriggerScript` calls still miss by one table slot, and the
-`SoundSlot` slot 77 call misses too, so no movie starts from the authored path.
-Remaining: that inherited-table membership difference, `Call_trigger`, the
-script compiler/`ScriptThread` scheduler integration and the other ~400 script
-classes (sections 67–68 of `PORT_NOTES.md`).
+its rank 73/74 `TriggerScript` calls originally missed by one table slot. A
+documented port compatibility fallback in `Node::TriggerScript` (section 69)
+now resolves the authored id at `rank-1`; the full runner shows the real
+`SCIIntro` starting the native movie through
+`MoviePlayer::PlayWithStopEventAllocated(1112)`. Remaining: the exact EXE
+built-in table (command/property checksums still differ), `_Sound` path,
+`Call_trigger`, script compiler/`ScriptThread` scheduler integration and the
+other ~400 script classes (sections 67–69 of `PORT_NOTES.md`).

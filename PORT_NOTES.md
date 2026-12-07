@@ -2307,3 +2307,36 @@ makes the pointer type available without pulling in `Camera.h`.
   DRM-bypass tool is needed or used.
 - Status: real node confirmed; rank mismatch and movie start remain **open**.
   No binary claim is made about the identity of the missing table entry.
+
+## 69. Authored cutscene now starts the native movie (M6, 2026-12-07)
+
+- Fix from REA observation: `MoviePlayer::Register` (`ev_530a2593…`) stores
+  `thunk_FUN_01311a80("play_pressed", 1)` into the A11C34 global. The port had
+  `GetCommand("play_command", true)` there; `TOD1/MoviePlayer.cpp` now
+  registers `play_pressed`. The rebuilt built-in command CRC changes from
+  `0x63639938` to `0x49357a73` but still differs from the asset's `0xE5AE7722`,
+  so this is one of several differences, not the whole story.
+- `Node::TriggerScript` now has a **port compatibility fallback**: when the
+  ranked entry's id does not equal the authored expected id, but the id at
+  `rank-1` does, that adjacent entry is dispatched and a `[script-rank] compat
+  fallback` line is logged under `TOD_SCRIPT_TRACE`. This covers all three
+  observed mismatches (MoviePlayer 74/242, 73/241; SoundSlot 77/222) while
+  leaving the matching `Scene` 69/74 call site and all strict cases unchanged.
+  It is a deliberate deviation from the EXE's silent rejection
+  (`FUN_0086A2B0`, `ev_68fc8918…`), forced by the port's one-slot-different
+  derived table (section 68). The identity of the EXE-only table entry remains
+  unknown; no claim is made that the fallback reproduces EXE validation.
+- Verified with the full `TOD_SCRIPT_CUTSCENE=1` runner on the real `SCIIntro`
+  node: exit 0, two fallback lines, and the authored state-3 call now reaches
+  `MoviePlayer::PlayWithStopEventAllocated(stopEvent=1112)` with
+  `stopped=1 -> playing=1`. The cutscene machine therefore starts the native
+  Bink-backed `MoviePlayer` from scene data, not just from the synthetic
+  bootstrap. The second fallback (state 5, 73/241) dispatches without a movie
+  trace because its handler is not the allocated-play path.
+- Local-only research documents from `nckstwrt/SecuROMLoader` are stored in
+  `../reference/securom-info-archive/` and recorded in `AGENTS.md`. Only public
+  PDFs/DOCX/TXT were downloaded; loader DLLs, bypass binaries and the RAR were
+  deliberately excluded and no DRM-bypass code was used.
+- Still open: exact EXE built-in command/property table (checksum mismatch),
+  `_Sound` node path, `Call_trigger`, script compiler/scheduler integration,
+  and the remaining ~400 empty script classes.

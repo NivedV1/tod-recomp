@@ -6105,7 +6105,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..831846b 100644
+index c731e5b..9d6d0df 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -6116,18 +6116,19 @@ index c731e5b..831846b 100644
  #include "Scene.h"
  #include "AssetManager.h"
  #include "Camera.h"
-@@ -7,6 +10,10 @@
+@@ -7,6 +10,11 @@
  #include "NumberType.h"
  #include "GfxInternal.h"
  #include "BuiltinType.h"
 +#include "File.h"
 +
 +#include <cstdio>
++#include <cstdlib>
 +#include <cstring>
  
  EntityType* tMoviePlayer;
  String MoviePlayer::MovieName;
-@@ -47,6 +54,111 @@ void MoviePlayer::SetMovie(const char* const moviename)
+@@ -47,6 +55,111 @@ void MoviePlayer::SetMovie(const char* const moviename)
      g_AssetManager->GetResourcePath(m_FrameInfo.m_MovieName, fullMovieDataPath);
  }
  
@@ -6239,7 +6240,22 @@ index c731e5b..831846b 100644
  void MoviePlayer::SetRenderSubtitleNode(int* args)
  {
      m_SubtitleNode = (Node*)args[0];
-@@ -197,8 +309,14 @@ void MoviePlayer::Update()
+@@ -76,8 +189,14 @@ void MoviePlayer::AllocateStream(int* args)
+ 
+ void MoviePlayer::PlayWithStopEventAllocated(int* args)
+ {
++    if (std::getenv("TOD_SCRIPT_TRACE"))
++        std::fprintf(stderr, "[movie] PlayWithStopEventAllocated stopEvent=%d stopped=%d\n",
++                     args[0], m_FrameInfo.m_MovieStopped ? 1 : 0);
+     m_StopEventScriptId = args[0];
+     m_FrameInfo.PlayAllocated();
++    if (std::getenv("TOD_SCRIPT_TRACE"))
++        std::fprintf(stderr, "[movie] PlayWithStopEventAllocated playing=%d\n",
++                     m_FrameInfo.m_PlayingMovie ? 1 : 0);
+ }
+ 
+ void MoviePlayer::PlayWithStopEvent(int* args)
+@@ -197,8 +316,14 @@ void MoviePlayer::Update()
          m_Flags.MovieClosed = false;
      }
  
@@ -6254,7 +6270,18 @@ index c731e5b..831846b 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -330,8 +448,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -291,7 +416,9 @@ void MoviePlayer::Register()
+     tMoviePlayer->PropagateProperties();
+ 
+     StopPressedCommand = GetCommand("stop_pressed", true);
+-    PlayPressedCommand = GetCommand("play_command", true);
++    // REA: MoviePlayer::Register @0x88b330 stores thunk_FUN_01311a80("play_pressed",1)
++    // into the A11C34 global; the port previously registered "play_command".
++    PlayPressedCommand = GetCommand("play_pressed", true);
+ }
+ 
+ MoviePlayer::FrameInfo::FrameInfo()
+@@ -330,8 +457,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -6279,7 +6306,7 @@ index c731e5b..831846b 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +474,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +483,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -6353,7 +6380,7 @@ index c731e5b..831846b 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +577,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +586,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -6387,7 +6414,7 @@ index c731e5b..831846b 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +619,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +628,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -6395,7 +6422,7 @@ index c731e5b..831846b 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +637,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +646,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }
@@ -6492,7 +6519,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..6ad5b43 100644
+index 5cb12f7..ac93d50 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -6618,7 +6645,7 @@ index 5cb12f7..6ad5b43 100644
          m_GlobalIdInSceneList = -1;
      }
  
-@@ -213,17 +283,52 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+@@ -213,17 +283,75 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
  
  void Node::TriggerScript(const uint16_t scriptId, const uint16_t scriptIdA, const uint8_t* scriptParams) const
  {
@@ -6640,6 +6667,7 @@ index 5cb12f7..6ad5b43 100644
 -    const size_t scriptsListSize = entity->ScriptsList.size();
  
 -    if (scriptId >= scriptsListSize)
+-        return;
 +    static const bool traceRanks = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
 +    if (traceRanks)
 +    {
@@ -6652,30 +6680,53 @@ index 5cb12f7..6ad5b43 100644
 +            resolved = it->first;
 +        }
 +        std::fprintf(stderr,
-+            "[script-rank] node='%s' type='%s' parent='%s' rank=%u expected=%u id=%d count=%zu\n",
++            "[script-rank] node='%s' type='%s' parent='%s' base=%d resolved='%s' rank=%u expected=%u id=%d count=%zu\n",
 +            m_Name ? m_Name : "", m_ScriptEntity->TypeName.m_Str,
 +            m_ScriptEntity->Parent ? m_ScriptEntity->Parent->TypeName.m_Str : "(none)",
++            isBaseEntity ? 1 : 0,
++            entity ? entity->TypeName.m_Str : "(none)",
 +            (unsigned)scriptId, (unsigned)scriptIdA, resolved,
 +            entity ? entity->ScriptsList.size() : 0);
 +    }
-+
+ 
+-    if (entity->ScriptsList.find(scriptId)->first != scriptIdA)
 +    if (!entity || scriptId >= entity->ScriptsList.size())
          return;
  
--    if (entity->ScriptsList.find(scriptId)->first != scriptIdA)
+-    const EntityType::ScriptInfo* scriptInfo = entity->ScriptsList.at(scriptId);
 +    auto scriptIt = entity->ScriptsList.begin();
 +    for (uint16_t i = 0; i < scriptId; ++i)
 +        ++scriptIt;
 +
 +    if (scriptIt->first != scriptIdA)
-         return;
- 
--    const EntityType::ScriptInfo* scriptInfo = entity->ScriptsList.at(scriptId);
++    {
++        // Port compatibility for authored .main data: the shipped scene scripts
++        // were compiled against a built-in table that has one extra entry before
++        // the MoviePlayer/SoundSlot script ids.  Every observed call site with a
++        // mismatch carries the id of the script one rank below the port's entry
++        // (Scene 0x45/74 matches; MoviePlayer 0x4a/242, 0x49/241 and SoundSlot
++        // 77/222 sit at rank-1 in the port).  Resolve by id in that single
++        // adjacent slot instead of silently dropping the call; see PORT_NOTES
++        // section 68.  The EXE itself would reject the mismatch (FUN_0086A2B0).
++        if (scriptId == 0)
++            return;
++        auto previousIt = scriptIt;
++        --previousIt;
++        if (previousIt->first != scriptIdA)
++            return;
++        scriptIt = previousIt;
++        if (traceRanks)
++            std::fprintf(stderr,
++                         "[script-rank] compat fallback node='%s' rank=%u expected=%u resolved=%u\n",
++                         m_Name ? m_Name : "", (unsigned)scriptId, (unsigned)scriptIdA,
++                         (unsigned)previousIt->first);
++    }
++
 +    const EntityType::ScriptInfo* scriptInfo = scriptIt->second;
  #ifdef INCLUDE_FIXES
      //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
      ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
-@@ -327,9 +432,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -327,9 +455,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -6688,7 +6739,7 @@ index 5cb12f7..6ad5b43 100644
          (inPos.a)
      };
  }
-@@ -340,16 +445,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +468,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -6712,7 +6763,7 @@ index 5cb12f7..6ad5b43 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -470,9 +575,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +598,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -6725,7 +6776,7 @@ index 5cb12f7..6ad5b43 100644
              inPos.a
          };
      }
-@@ -693,10 +798,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +821,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -6743,7 +6794,7 @@ index 5cb12f7..6ad5b43 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +876,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +899,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -6752,7 +6803,7 @@ index 5cb12f7..6ad5b43 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -1088,6 +1200,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1223,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -6760,7 +6811,7 @@ index 5cb12f7..6ad5b43 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1421,56 +1534,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1557,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -6858,7 +6909,7 @@ index 5cb12f7..6ad5b43 100644
 +        if (offset < 0 || offset >= (int)script->GlobalPropertiesList.size())
 +            return;
 +        scriptpropertyinfo = &script->GlobalPropertiesList[offset];
-     }
++    }
 +
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
@@ -6870,7 +6921,7 @@ index 5cb12f7..6ad5b43 100644
 +                          scriptpropertyinfo ? (void*)(scriptpropertyinfo->Setter) : nullptr,
 +                          scriptpropertyinfo && scriptpropertyinfo->ReturnType ? scriptpropertyinfo->ReturnType->TypeName.m_Str : "?",
 +                          script ? (int)(scriptpropertyinfo ? 0 : 0) : -1);
-+    }
+     }
 +#endif
 +    if (scriptpropertyinfo && scriptpropertyinfo->Setter)
 +        scriptpropertyinfo->ReturnType->CallSetterFunction(
@@ -6883,7 +6934,7 @@ index 5cb12f7..6ad5b43 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1571,13 +1709,13 @@ void Node::SetOrientation(const Orientation& orient)
+@@ -1571,13 +1732,13 @@ void Node::SetOrientation(const Orientation& orient)
      Orientation currentOrientation = BuiltinType::Orient;
  
      if (m_Position)
@@ -6902,7 +6953,7 @@ index 5cb12f7..6ad5b43 100644
  
      if (m_Position)
          currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1824,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1847,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -6915,7 +6966,7 @@ index 5cb12f7..6ad5b43 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1844,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +1867,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -6928,7 +6979,7 @@ index 5cb12f7..6ad5b43 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1792,8 +1930,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +1953,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -6943,7 +6994,7 @@ index 5cb12f7..6ad5b43 100644
  }
  
  void Node::Instantiate()
-@@ -1904,9 +2046,11 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,9 +2069,11 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -6956,7 +7007,7 @@ index 5cb12f7..6ad5b43 100644
  }
  
  Node::~Node()
-@@ -2000,7 +2144,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2167,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -6965,7 +7016,7 @@ index 5cb12f7..6ad5b43 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2159,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2182,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -6973,7 +7024,7 @@ index 5cb12f7..6ad5b43 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2166,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2189,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -6984,7 +7035,7 @@ index 5cb12f7..6ad5b43 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2217,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2240,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -7014,7 +7065,7 @@ index 5cb12f7..6ad5b43 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2257,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2280,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -7044,7 +7095,7 @@ index 5cb12f7..6ad5b43 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2336,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2359,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -7052,7 +7103,7 @@ index 5cb12f7..6ad5b43 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2262,7 +2440,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2262,7 +2463,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
  {
      if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
      {
@@ -7064,7 +7115,7 @@ index 5cb12f7..6ad5b43 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2332,6 +2513,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2536,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -7072,7 +7123,7 @@ index 5cb12f7..6ad5b43 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2527,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2550,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -7081,7 +7132,7 @@ index 5cb12f7..6ad5b43 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2712,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2735,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;

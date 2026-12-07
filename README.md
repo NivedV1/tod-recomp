@@ -119,8 +119,9 @@ Highlights:
   `TriggerScript` calls and cache-node command publication); the remaining
   method bodies and two EXE thunks are still stubs. Script ids come from scene data;
   the command-table translation remains open; the real `SCIIntro` node is
-  `Introcutscene_ctrl(MoviePlayer)`, but its authored rank 73/74 script calls
-  miss by one table slot (`PORT_NOTES.md` §§58–68).
+  `Introcutscene_ctrl(MoviePlayer)` and an authored-call compatibility fallback
+  now starts the native Bink movie from its state machine
+  (`PORT_NOTES.md` §§58–69).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.
