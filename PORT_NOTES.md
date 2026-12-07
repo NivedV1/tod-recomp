@@ -3671,3 +3671,21 @@ makes the pointer type available without pulling in `Camera.h`.
   kept in sync.
 - Causal note: the blank menu is a script-driving problem, not missing render
   commands; these slices improve fidelity once the menu is populated.
+
+## 132. _86B4B0 save/rewind map (M6, 2026-12-07)
+
+- `_86B4B0` is a pre-write notification: it journals the old property value
+  and marks the 2-bit "already recorded" slot. It never changes the value.
+- Fixed the gate: the binary tests `Node+0x28 & (0x20000000 | 0x20)` = bit 29
+  (`_29`) and `Volatile`, matching `_86B560`/`StoreScriptData`; the port tested
+  `HasFragment`, which the constructor sets unconditionally, so `_86B4B0` was
+  effectively a no-op.
+- In the port both journals are inactive (`Scene::RewindBuffer2DataPtr` is
+  only ever null and `SceneSaveLoad::m_SavedPlayMode` never leaves 0), so the
+  function now correctly reduces to bit-marking. A no-op would not be safe:
+  `SaveScriptPropertyData`, `_86B560` and `AddProperty` consume the bits.
+- Open discrepancies in `_86AA10` (save journal, inactive today): the binary
+  writes the value at base+4 (port: base+8), computes the end pointer as
+  base+4+4*n (port: &buffptr[4*n]) and derives the block from `Id` bits 28-30
+  (port: `m_Id.BlockId - 1`, always 0). Left for the save/rewind batch rather
+  than guessed.
