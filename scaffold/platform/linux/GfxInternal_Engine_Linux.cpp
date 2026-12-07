@@ -1105,6 +1105,26 @@ namespace
             case RenderList::CMD_ENABLEALPHATEST:
                 g_GfxInternal_OGL->EnableAlphaTest(cursor.Bool());
                 break;
+            // Particle commands: consume exactly the parameters the submit
+            // helpers push so a particle list cannot abort the rest of the
+            // frame. No OGL particle rendering exists yet (PORT_NOTES §154).
+            case RenderList::CMD_SETAXISALIGN:
+            case RenderList::CMD_SETPARTICLE:
+            case RenderList::CMD_ENDPARTICLESYSTEM:
+            case RenderList::CMD_SETPARTICLESIZE:
+            case RenderList::CMD_SETPARTICLEALIGN:
+            case RenderList::CMD_SETPARTICLECOLOR:
+            case RenderList::CMD_SETPARTICLEOPACITY:
+                cursor.Skip(1);
+                break;
+            case RenderList::CMD_BEGINPARTICLESYSTEM:
+                break;
+            case RenderList::CMD_SETPARTICLEORIENT:
+                cursor.Skip(4);
+                break;
+            case RenderList::CMD_RENDERPARTICLE:
+                cursor.Skip(3);
+                break;
             default:
                 std::fprintf(stderr,
                              "[GfxInternal] unsupported render command %u at index %u; stopping list\n",

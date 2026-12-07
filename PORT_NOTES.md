@@ -4144,3 +4144,13 @@ makes the pointer type available without pulling in `Camera.h`.
   checksum-docs commit. Annotation: actions/checkout@v4 Node 20 deprecation.
 - Smoke: timer/audio/gamepad PASS; tod_smoke TIMEOUT (interactive by design);
   pcm/stream/video/movie SKIP (require media arguments).
+
+## 156. Particle commands no longer abort the render list (M3, 2026-12-08)
+
+- Added bridge cases for CMD_SETAXISALIGN, CMD_SETPARTICLE,
+  CMD_BEGIN/ENDPARTICLESYSTEM, CMD_SETPARTICLESIZE/ORIENT/ALIGN/COLOR/OPACITY
+  and CMD_RENDERPARTICLE, consuming exactly the pushed parameter counts
+  (1/1/0/1/1/4/1/1/1/3). They are no-ops until OGL particle rendering exists,
+  but a particle list now continues instead of hitting the default abort
+  (Batch 11's highest-risk finding, §154).
+- Build passes (191 objects); tod_smoke unchanged.
