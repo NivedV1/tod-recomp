@@ -2931,3 +2931,23 @@ makes the pointer type available without pulling in `Camera.h`.
   the methods the engine actually triggers on the intro nodes), not to build a
   script-data reader. This does not change the fact that almost all bodies are
   still stubs.
+
+## 93. No native script body is dispatched through the thread path (M6, 2026-12-07)
+
+- Added a bounded `TOD_SCRIPT_BODY` trace at the `m_MethodPtr(thread, args)`
+  call in `Scriptbaked::_48A1B0` (node, type, method id, method and state
+  pointers).
+- Observed in a full engine run (scene load, `Scene::Start`, fixtures):
+  **zero** `[body]` lines. `_48A1B0` never dispatches a native method body for
+  any triggered id.
+- What does execute is the fallback inside `Node::TriggerGlobalScript`:
+  when `_48A7E0` returns false it looks the id up directly in the entity
+  type's `ScriptsList` (e.g. `ControlSetup::Start` for the `start` command,
+  logged as `[controls] Start ...`). For most intro nodes nothing is found.
+- Consequence: the reconstructed script-thread machinery (`_48A7E0`,
+  `_48A1B0`, `EnqueueScriptMethod`) does not successfully run scripts in the
+  port, so no intro/menu flow can progress regardless of how many native
+  bodies are ported. The next debugging target is `_48A1B0`'s method search
+  (`m_ThreadHandler == frame.m_FuncPtr`) versus the thread created for a
+  `TriggerGlobalScript` with no existing thread, compared with the binary's
+  `FUN_0048A1B0` (`ev_2d2b22be…`).
