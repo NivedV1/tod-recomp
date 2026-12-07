@@ -436,4 +436,5 @@ A real-scene census found 106 scripted nodes using 11 intro scripts (not
 `HUD_root`), and `IntroInputCtrl` is now reconstructed from its constructor and
 handler (section 65). `Introcutscene_ctrl`, present on four real nodes, is now
 reconstructed with its nine members and six method ids; its cutscene state
-machine remains a stub (section 66).
+machine is ported as a bounded slice: it resolves `video_allocate_finished`
+and `cutscene_finished`, but the movie/sound helper calls remain stubs (section 66).

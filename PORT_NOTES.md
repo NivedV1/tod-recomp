@@ -2155,5 +2155,16 @@ makes the pointer type available without pulling in `Camera.h`.
   thunks are stubbed.
 - Verification: `TOD_SCRIPT_CUTSCENE=1` skip-intro run exits **0**, logs
   `method 0x282` and a thread, and the synthetic fixture still reports
-  `entry=1 body=1`, `ticks=2`. This class now exists on four real scene nodes,
-  but its cutscene logic is not yet ported.
+  `entry=1 body=1`, `ticks=2`. This class now exists on four real scene nodes.
+- Bounded slice of `FUN_00722970`: `LAB_00722ff0` installs
+  `(FUN_00722900, FUN_00722970)` through `FUN_0048ce10` and calls
+  `FUN_0048cd50`; the port's method `0x282` now does the same. The state
+  machine reproduces states 0 → 3 → 4 and resolves both authored command
+  names by `GetCommandByName`: `video_allocate_finished=1112` and
+  `cutscene_finished=1113`. The EXE's sound/movie helpers
+  (`FUN_0086b4b0`, `FUN_0086a2b0`, `FUN_0088c570`, `FUN_0088eb60`,
+  `FUN_004014b0`, `FUN_00485e20`, `FUN_00cb86d0`) are not ported, so states 5
+  onward are truncated: state 4 resolves the second command and drains the
+  frame instead of oscillating. A first attempt did oscillate and hit the
+  engine timeout; the bounded version exits **0**. No movie is played by this
+  slice — it only demonstrates real command resolution.

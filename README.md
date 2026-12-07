@@ -113,9 +113,9 @@ Highlights:
   compiled classes `HUD_fade` and `HUD_root` carry binary-derived ctor flags,
   members, `field_60` and method ids. `ScriptThread`'s field layout now matches
   the EXE, and `HUD_fade`/`HUD_root`/`IntroInputCtrl`/`Introcutscene_ctrl` carry
-  real thread handlers and entry registration paths (`HUD_root` 0x480 is also a
-  real method body); the remaining method bodies and two EXE thunks are still
-  stubs. Script ids come from scene data;
+  real thread handlers and entry registration paths (`HUD_root` 0x480 is a real
+  method body; `Introcutscene_ctrl` resolves both cutscene command names); the
+  remaining method bodies and two EXE thunks are still stubs. Script ids come from scene data;
   the command-table translation remains open (`PORT_NOTES.md` §§58–62).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support

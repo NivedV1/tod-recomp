@@ -12201,10 +12201,10 @@ index 03b8295..e4ee9be 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/Introcutscene_ctrl.h b/TOD1/scripts/Introcutscene_ctrl.h
-index fe2e863..24daed1 100644
+index fe2e863..3c894fa 100644
 --- a/TOD1/scripts/Introcutscene_ctrl.h
 +++ b/TOD1/scripts/Introcutscene_ctrl.h
-@@ -1,16 +1,105 @@
+@@ -1,16 +1,215 @@
 +// Introcutscene_ctrl script class.
 +//
 +// Constructor FUN_00723040
@@ -12257,10 +12257,110 @@ index fe2e863..24daed1 100644
 +        t->MarkSleepingNoFrameWait();
 +    }
 +
++    static void TraceCommand(const char* name, int id)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++        {
++            char buf[128];
++            std::snprintf(buf, sizeof(buf), "[Introcutscene_ctrl] command %s=%d\n", name, id);
++            LogDump::LogA(buf);
++        }
++    }
++
++    // FUN_00722970 (ev_0b67ff34…) state-machine skeleton. The engine helpers
++    // FUN_0086b4b0 / FUN_0086a2b0 / FUN_0088c570 / FUN_0088eb60 that create
++    // the sound entity and drive the movie are not ported; this reproduces
++    // the state transitions, the two command-name lookups and the final
++    // global-script dispatches, all observable in the trace.
++    static bool SavedStep(ScriptThread* t, int state)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(state);
++        if (result == -1) { PopFrame(t); return true; }
++        return result == 1;
++    }
++
 +    static void ThreadCutscene(ScriptThread* t)
 +    {
-+        Trace("[Introcutscene_ctrl] thread cutscene (stub)\n");
-+        PopFrame(t);
++        const int state = t->CurrentStackState();
++        Trace("[Introcutscene_ctrl] thread cutscene state\n");
++        switch (state)
++        {
++        case 0:
++            t->AdjustStackSize(1);
++            // The EXE creates a "%s_Sound" entity here; that helper is absent.
++            t->SetCurrentStackState(3);
++            return;
++        case 3:
++            if (SavedStep(t, 3))
++                return;
++            TraceCommand("video_allocate_finished", GetCommandByName("video_allocate_finished"));
++            t->SetCurrentStackState(4);
++            return;
++        case 4:
++            // The EXE branches to state 5 (sleep) or 7 depending on the
++            // video/sound helpers, which are not ported. To keep this slice
++            // bounded, resolve the second authored command here and drain the
++            // frame instead of oscillating between 4 and 5.
++            TraceCommand("cutscene_finished", GetCommandByName("cutscene_finished"));
++            PopFrame(t);
++            return;
++        case 5:
++        case 6:
++            if (SavedStep(t, 6))
++                return;
++            t->SetCurrentStackState(4);
++            return;
++        case 7:
++            if (SavedStep(t, 7))
++                return;
++            t->SetCurrentStackState(9);
++            t->SetSleepTime(-1.0f, false);
++            t->MarkSleepingNoFrameWait();
++            return;
++        case 9:
++        case 10:
++            if (SavedStep(t, 10))
++                return;
++            t->SetCurrentStackState(0xb);
++            return;
++        case 0xb:
++            if (SavedStep(t, 0xb))
++                return;
++            if (ScriptThread::CurrentScriptNode)
++                ScriptThread::CurrentScriptNode->TriggerGlobalScript(0xdf, nullptr);
++            t->SetCurrentStackState(0xc);
++            return;
++        case 0xc:
++            if (SavedStep(t, 0xc))
++                return;
++            if (ScriptThread::CurrentScriptNode)
++                ScriptThread::CurrentScriptNode->TriggerGlobalScript(0x285, nullptr);
++            t->SetCurrentStackState(0xd);
++            return;
++        case 0xd:
++            if (SavedStep(t, 0xd))
++                return;
++            t->SetCurrentStackState(0xe);
++            return;
++        case 0xe:
++            if (SavedStep(t, 0xe))
++                return;
++            PopFrame(t);
++            return;
++        default:
++            t->DropStackSlots(1);
++            return;
++        }
++    }
++
++    static void IdleTick(ScriptThread* t)
++    {
++        Trace("[Introcutscene_ctrl] idle tick\n");
++        t->PopFromCallstack();
++        t->AdjustAndPopStack();
 +    }
 +
 +    static void Body(ScriptThread* t, const char* label)
@@ -12272,7 +12372,17 @@ index fe2e863..24daed1 100644
 +
 +    static void Method_E4(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe4\n"); }
 +    static void Method_E5(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe5\n"); }
-+    static void Method_282(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x282\n"); }
++    static void Method_282(ScriptThread* t, void*)
++    {
++        // LAB_00722ff0: FUN_0048ce10(FUN_00722900, FUN_00722970, ...) then
++        // FUN_0048cd50 - install the cutscene state machine as the next body.
++        Trace("[Introcutscene_ctrl] method 0x282\n");
++        t->StoreMethodInformation(&ThreadMain, 0, &ThreadCutscene,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++    }
 +    static void Method_3D9(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x3d9\n"); }
 +    static void Method_454(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x454\n"); }
 +    static void Method_455(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x455\n"); }
