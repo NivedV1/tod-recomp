@@ -12494,7 +12494,7 @@ index d3053f3..9f579a8 100644
  }
  
 diff --git a/TOD1/scripts/Demo_Node.h b/TOD1/scripts/Demo_Node.h
-index e581efb..9274423 100644
+index e581efb..4775d78 100644
 --- a/TOD1/scripts/Demo_Node.h
 +++ b/TOD1/scripts/Demo_Node.h
 @@ -1,16 +1,108 @@
@@ -12550,7 +12550,7 @@ index e581efb..9274423 100644
 -		
 -		return inst;
 -	};
-+    Demo_Node() : Scriptbaked("Demo_Node", "Node", true, false)
++    Demo_Node() : Scriptbaked("Demo_Node", "Node", false, true)
 +    {
 +        field_60 = &ThreadMain;
 +

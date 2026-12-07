@@ -2844,3 +2844,27 @@ makes the pointer type available without pulling in `Camera.h`.
   tick" gap listed for M6 in `AGENTS.md`.
 - No behaviour change: the trace is env-gated, and the full cutscene runner
   still reaches `Game init complete` and exits 0.
+
+## 89. Demo_Node flags corrected; compiled-script loader located (M6, 2026-12-07)
+
+- Correction to section 86: the `Scriptbaked` arguments are pushed
+  right-to-left, so `push 1; push 0` at 0x6687B2 means `a4 = 1, a3 = 0`, i.e.
+  `Scriptbaked("Demo_Node", "Node", false, true)`, not `(true, false)`. Fixed
+  in `Demo_Node.h`; the full cutscene runner still reaches
+  `Game init complete` and exits 0.
+- Compiled-script loader investigation:
+  - `Scriptbaked::GetGlobalScriptByName` (`0x48C590`, thunk to
+    `thunk_FUN_01319030`) is called from only two places in `.text`:
+    `0x863296` and `0x86B3B5`.
+  - The surrounding loader handles script property type names (`"dict"`,
+    `"list"`, `"struct %s *"`, `"Entity *"` at `0x9CB7EC`/`0x9CB7F0`),
+    formats full names as `"%s(%s)"` (`0x9BD7E8`) and reports errors such as
+    `"in script property '%s'"`. It also calls `0x489C90`/`0x489BE0` when
+    attaching loaded script data to a node.
+- Consequence: the port has no loader for the compiled script data. Until
+  this loader (and the native handler resolution it performs) is ported,
+  `m_MethodsList` stays limited to the methods registered by native
+  constructors and the intro script flow cannot run (section 88).
+- Next concrete step: decode the script data format read at `0x86B3xx`
+  (entry header, method table, handler references) against
+  `overdoseintro_uk.main` and port the reader incrementally.
