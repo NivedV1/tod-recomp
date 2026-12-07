@@ -3622,3 +3622,25 @@ makes the pointer type available without pulling in `Camera.h`.
   in the port.
 - Intro path unaffected: all eleven intro scripts use `Node` in the binary.
 - The 67 mismatches are a Batch 14 fix (subagent_batch.md).
+
+## 130. Re-registration decision memo (M6, 2026-12-07)
+
+- `Scriptbaked::CalculateSize` is NOT idempotent: it overwrites
+  `m_PropertiesBlocksTotal` but accumulates `m_ScriptSize`
+  (`m_ScriptSize += m_PropertiesBlocksTotal`, then adds each property size) and
+  calls `AssignScriptToEntity`, which creates a duplicate `EntityType` every
+  time. Confirmed statically at `0x48AA60` (reads/writes `[esi+0x20]`).
+- Consequences: (a) one-shot statics + cleared `ScriptsList` leaves the list
+  empty on the second `LoadScripts`; (b) keeping `ScriptsList` alive is a
+  use-after-free of `Property::m_Info` after `ClearGlobalProperties`; (c) re-running
+  `Create()` (remove `static`) is the only option matching the binary, which
+  allocates a fresh `Scriptbaked` per call (`0x7A8010`) and frees every entry in
+  `ClearGlobalScriptList` (`0x48CAA0`).
+- Recommended fix (Batch 14), all in one change: remove `static` from the 399
+  `Create()` bodies; make `DataType::ClearScriptLists` keep the first 8
+  fundamental types (`TypesList` truncation, matching `0x863320`) instead of
+  clearing; decide `Scriptbaked` ownership before deleting entries. A
+  `scripts_reinit_smoke` test (init -> clear -> init, comparing list sizes,
+  per-name `m_ScriptSize` and `GlobalScriptsArray` bindings) is specified in the
+  memo.
+- Not applied yet: off the intro path and needs the test first.

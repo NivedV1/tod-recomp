@@ -38,7 +38,7 @@ Depends on: nothing.
 | 1.1 | Post-process overlays + framebuffer targets: map `CMD_RENDERTEXTUREDTRIANGLE`, `CMD_DRAWBRIGHTNESS/SATURATION/VIGNETTE`, `CMD_SETRENDERTARGET`; plan FBO support | explore | 🔄 |
 | 1.2 | Mesh vertex-layout audit: FVF layouts vs `BindMeshArrays` | explore | ✅ (`PORT_NOTES.md` §128) |
 | 1.3 | Script parent-type audit: `push <base>` for all 399 registrations vs the port's `"Node"` | explore | ✅ (`PORT_NOTES.md` §129: 67 mismatches, intro path unaffected) |
-| 1.4 | Re-registration decision memo: `CalculateSize` idempotency and the three options | explore | 🔄 |
+| 1.4 | Re-registration decision memo: `CalculateSize` idempotency and the three options | explore | ✅ (`PORT_NOTES.md` §130: option c) |
 
 Exit: 1.1, 1.3, 1.4 reports integrated; no code committed without binary
 evidence.
@@ -218,7 +218,7 @@ Exit: checksums match or the residual differences are enumerated.
 
 ## Batch 14 — Script registration fixes  ⬜
 
-Inputs: §129 (67 parent-type mismatches), §125/§127 (re-registration and name spelling).
+Inputs: §129 (67 parent-type mismatches), §130 (re-registration: remove `static` from 399 `Create()` bodies, preserve the 8 fundamental types in `ClearScriptLists`, add `scripts_reinit_smoke`), §125/§127 (name spelling).
 
 Depends on: Batch 1 (1.3, 1.4).
 
