@@ -4148,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..7d0bbdf 100644
+index dd6b912..4b6bc6e 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4163,7 +4163,7 @@ index dd6b912..7d0bbdf 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,131 @@
+@@ -77,12 +83,155 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4242,7 +4242,7 @@ index dd6b912..7d0bbdf 100644
 +            else
 +            {
 +                Node* const fadeNode = new Node(NODE_MASK_EMPTY);
-+                fadeNode->m_ScriptEntity = fadeType;
++                fadeNode->SetScript(fadeType);
 +                fadeNode->TriggerGlobalScript(0x13a, nullptr);
 +                ScriptThread* const fadeThread =
 +                    fadeNode->m_ScriptData ? fadeNode->m_ScriptData->m_ScriptThread : nullptr;
@@ -4251,10 +4251,34 @@ index dd6b912..7d0bbdf 100644
 +                             static_cast<void*>(fadeThread));
 +                if (fadeThread)
 +                    fadeThread->RunRestAndReset();
-+                fadeNode->m_ScriptEntity = nullptr;
 +                delete fadeNode->m_NodePosition;
 +                fadeNode->m_NodePosition = nullptr;
 +                delete fadeNode;
++            }
++        }
++
++        // Same exercise for HUD_root, whose 19 members and ten methods come
++        // from 0x6fb4d0 in the shipped EXE.
++        if (std::getenv("TOD_SCRIPT_ROOT"))
++        {
++            EntityType* const rootType = DataType::GetScriptEntityByName("HUD_root(Node)");
++            if (!rootType || !rootType->Script)
++                std::fprintf(stderr, "[script-root] script entity missing\n");
++            else
++            {
++                Node* const rootNode = new Node(NODE_MASK_EMPTY);
++                rootNode->SetScript(rootType);
++                rootNode->TriggerGlobalScript(0x13a, nullptr);
++                ScriptThread* const rootThread =
++                    rootNode->m_ScriptData ? rootNode->m_ScriptData->m_ScriptThread : nullptr;
++                std::fprintf(stderr, "[script-root] scriptData=%p thread=%p\n",
++                             static_cast<void*>(rootNode->m_ScriptData),
++                             static_cast<void*>(rootThread));
++                if (rootThread)
++                    rootThread->RunRestAndReset();
++                delete rootNode->m_NodePosition;
++                rootNode->m_NodePosition = nullptr;
++                delete rootNode;
 +            }
 +        }
 +
@@ -4297,7 +4321,7 @@ index dd6b912..7d0bbdf 100644
  
  namespace Script
  {
-@@ -563,6 +688,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +712,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4318,7 +4342,7 @@ index dd6b912..7d0bbdf 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +771,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +795,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4333,7 +4357,7 @@ index dd6b912..7d0bbdf 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +812,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +836,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4383,7 +4407,7 @@ index dd6b912..7d0bbdf 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +863,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +887,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4397,7 +4421,7 @@ index dd6b912..7d0bbdf 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +936,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +960,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4443,7 +4467,7 @@ index dd6b912..7d0bbdf 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1018,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1042,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4455,7 +4479,7 @@ index dd6b912..7d0bbdf 100644
      return true;
  }
  
-@@ -862,7 +1102,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1126,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4561,7 +4585,7 @@ index dd6b912..7d0bbdf 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1225,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1249,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4577,7 +4601,7 @@ index dd6b912..7d0bbdf 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1250,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1274,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4585,7 +4609,7 @@ index dd6b912..7d0bbdf 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1258,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1282,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4594,7 +4618,7 @@ index dd6b912..7d0bbdf 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1759,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1783,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -7396,7 +7420,7 @@ index 97ad82f..323c437 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..b09a6af 100644
+index e2b4fec..817ef3b 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,9 @@
@@ -8534,7 +8558,24 @@ index e2b4fec..b09a6af 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2266,7 +3091,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2208,9 +3033,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+ void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
+ {
+     std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
+-    if (propval->first)
++    if (propval != m_PropertiesValues.end())
+     {
+-        AddProperty(callerNode, propertyInd, (const int*)data);
++        // m_PropertiesValues maps the global property id to the local index
++        // in m_PropertiesList. AddProperty indexes that vector, so pass the
++        // mapped index, not the global id; otherwise a script with members
++        // whose ids exceed the list length (HUD_root) indexes out of bounds
++        // when a fragment applies one of its authored properties.
++        AddProperty(callerNode, propval->second, (const int*)data);
+     }
+     else
+     {
+@@ -2266,7 +3096,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -8543,7 +8584,7 @@ index e2b4fec..b09a6af 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2477,4 +3302,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3307,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -11553,6 +11594,134 @@ index c08030e..5bfeb1e 100644
 -HUD_fade::Create();
 \ No newline at end of file
 +HUD_fade::Create();
+diff --git a/TOD1/scripts/HUD_root.h b/TOD1/scripts/HUD_root.h
+index 9a42fb3..b2d9a6a 100644
+--- a/TOD1/scripts/HUD_root.h
++++ b/TOD1/scripts/HUD_root.h
+@@ -1,16 +1,111 @@
++// HUD_root script class.
++//
++// Constructor data read from the shipped EXE at 0x6fb4d0 (local objdump
++// disassembly; REA session unavailable at the time of this edit):
++//   Scriptbaked("HUD_root", "Node", /*IsCompiled=*/0, /*_1=*/1)
++//   field_60 = 0x6fae20
++//   19 members, 10 methods, 4 AddLocal calls.
++//
++// The 19 member ids match the sibling linux-port tree, which carried them as
++// AddMember calls; the ctor flags and method table are new here. The method
++// records are (id, threadHandler, body):
++//   0x13a (6fae20, 6faed0), 0x161 (6fae20, 6faef0), 0x1e7 (6fae20, 6faec0),
++//   0x280 (6fa1e0, 6fa230), 0x280 (6fa290, 6faa90),
++//   0x284 (6fa1e0, 6fa670), 0x440 (6fae20, 6fafe0),
++//   0x480 (6fae20, 6faea0), 0x483 (6fa1e0, 6fa260),
++//   0x483 (6fa290, 6fa2e0).
++// Duplicate ids are expected: _48A1B0 uses field_60 to pick the entry whose
++// thread handler matches the class's designated handler.
++//
++// The native method bodies are not ported. Stubs keep the thread tickable and
++// preserve the exact ids/grouping, but do not implement HUD behaviour.
+ class HUD_root : public Scriptbaked
+ {
++    static void Trace(const char* label)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++            LogDump::LogA((char*)label);
++    }
++
++    static void PopFrame(ScriptThread* thread) { thread->PopFromCallstack(); }
++
++    // Three distinct thread handlers from the constructor.
++    static void ThreadMain(ScriptThread* t)  { Trace("[HUD_root] thread main\n");  PopFrame(t); }
++    static void ThreadAlt1(ScriptThread* t)  { Trace("[HUD_root] thread alt1\n");  PopFrame(t); }
++    static void ThreadAlt2(ScriptThread* t)  { Trace("[HUD_root] thread alt2\n");  PopFrame(t); }
++
++    static void IdleTick(ScriptThread* thread)
++    {
++        Trace("[HUD_root] idle tick\n");
++        thread->PopFromCallstack();
++        thread->AdjustAndPopStack();
++    }
++
++    static void StartBody(ScriptThread* t, const char* label)
++    {
++        Trace(label);
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++    }
++
++    static void Method_13A(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x13a (6faed0)\n"); }
++    static void Method_161(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x161 (6faef0)\n"); }
++    static void Method_1E7(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x1e7 (6faec0)\n"); }
++    static void Method_280_A(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x280/a (6fa230)\n"); }
++    static void Method_280_B(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x280/b (6faa90)\n"); }
++    static void Method_284(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x284 (6fa670)\n"); }
++    static void Method_440(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x440 (6fafe0)\n"); }
++    static void Method_480(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x480 (6faea0)\n"); }
++    static void Method_483_A(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x483/a (6fa260)\n"); }
++    static void Method_483_B(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x483/b (6fa2e0)\n"); }
++
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("HUD_root", "Node", false, false);
+-		
+-		//	TODO: add members and methods to HUD_root.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    HUD_root() : Scriptbaked("HUD_root", "Node", false, true)
++    {
++        field_60 = &ThreadMain;
++
++        AddMember(0xcb9, 0, 0);
++        AddMember(0x8ad, 0, 0);
++        AddMember(0x878, 0, 0);
++        AddMember(0x895, 0, 0);
++        AddMember(0x948, 0, 0);
++        AddMember(0xdca, 0, 0);
++        AddMember(0x916, 0, 0);
++        AddMember(0x7af, 0, 0);
++        AddMember(0xcb4, 0, 0);
++        AddMember(0x7d0, 0, 0);
++        AddMember(0x7d4, 0, 0);
++        AddMember(0x86d, 0, 0);
++        AddMember(0xec1, 0, 0);
++        AddMember(0x7a7, 0, 0);
++        AddMember(0xb40, 0, 0);
++        AddMember(0x8c6, 0, 0);
++        AddMember(0x7d3, 0, 0);
++        AddMember(0xec2, 0, 0);
++        AddMember(0x7d6, 0, 0);
++
++        AddMethod(0x13a, &ThreadMain,  &Method_13A);
++        AddMethod(0x161, &ThreadMain,  &Method_161);
++        AddMethod(0x1e7, &ThreadMain,  &Method_1E7);
++        AddMethod(0x280, &ThreadAlt1,  &Method_280_A);
++        AddMethod(0x280, &ThreadAlt2,  &Method_280_B);
++        AddMethod(0x284, &ThreadAlt1,  &Method_284);
++        AddMethod(0x440, &ThreadMain,  &Method_440);
++        AddMethod(0x480, &ThreadMain,  &Method_480);
++        AddMethod(0x483, &ThreadAlt1,  &Method_483_A);
++        AddMethod(0x483, &ThreadAlt2,  &Method_483_B);
++
++        // Four AddLocal calls in the shipped ctor use DAT_00a3cec4 and
++        // 0 as local types. Their DataType counterparts are not identified.
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static HUD_root* inst = new HUD_root();
++        return inst;
++    }
+ };
+ 
+-HUD_root::Create();
+\ No newline at end of file
++HUD_root::Create();
 diff --git a/TOD1/stdafx.h b/TOD1/stdafx.h
 index c0b9dd7..ae3c891 100644
 --- a/TOD1/stdafx.h

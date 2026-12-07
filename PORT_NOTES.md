@@ -1956,3 +1956,42 @@ makes the pointer type available without pulling in `Camera.h`.
   still logged `entry=1 body=1` and `ticks=2`; `Game init complete!` was
   reached. This shows the reconstructed class is registered and creates a
   tickable thread; it does **not** show any fade behaviour (bodies are stubs).
+
+## 61. Script ids are data-driven; HUD_root reconstructed
+
+- Local disassembly of the shipped EXE (the REA MCP session was wedged by an
+  earlier GDB experiment, so these addresses are **objdump** evidence, not
+  `ev_…` IDs; re-run REA after the client is restarted):
+  - `0x902c70` loads `ebp = movsx WORD PTR [ecx+edx*2]` from a 16-bit array
+    and passes it as `scriptId` to `FUN_0048a7e0`. Nearby callers at
+    `0x902d73` and `0x902eb1` likewise pass an integer from a register/field.
+    Those ids come from loaded script/node data, **not** from
+    `GetCommandByName` at the call site.
+  - `0x874d14` calls `GetCommandByName("prepare_block_unload(entity)")` and
+    passes the returned id to `FUN_00892f10` (`TriggerScriptForAllChildren`);
+    `0x89717d` calls `GetCommandByName("rewind_or_retry_finished(integer)")`
+    and caches that id at `ds:0xa1209c`, later passed to the same helper.
+    The engine therefore uses runtime command ids for global triggers, but
+    script-class method tables are indexed by ids embedded in scene data.
+  - Inference (medium confidence): the numeric method ids are the compiler's
+    ids and are correct verbatim for matching scene data. The command-table
+    offset matters only when translating a name-based global trigger into a
+    script-method id, which reframes the §60 blocker.
+- `HUD_root` constructor at `0x6fb4d0` (objdump): base ctor flags `(0,1)`,
+  `field_60 = 0x6fae20`, 19 members (the list already present in the sibling
+  `linux-port` tree) and ten methods
+  (`0x13a, 0x161, 0x1e7, 0x280, 0x280, 0x284, 0x440, 0x480, 0x483, 0x483`)
+  with distinct thread handlers (`0x6fae20`, `0x6fa1e0`, `0x6fa290`) on the
+  duplicate ids. That is why `_48A1B0` selects the entry whose handler matches
+  `field_60`. The port now carries the exact table with stub bodies;
+  `CalculateSize` groups duplicate ids and stores the group length.
+- Derived fix required by the new members: `Scriptbaked::AddPropertyByReference`
+  looked up the global property id in `m_PropertiesValues` but passed that id,
+  not the mapped local index, to `AddProperty`, and dereferenced `find()`'s
+  result without checking `end()`. With HUD_root's 19 members a fragment
+  property triggered an out-of-bounds `m_PropertiesList[id]` access and a
+  SIGSEGV during `Scene::Load`. Passing `propval->second` and checking `end()`
+  removes the crash; the skip-intro root-fixture run now exits **0** with
+  `script-root scriptData=… thread=…` and the original fixture still reporting
+  `entry=1 body=1`, `ticks=2`. The sibling `linux-port` tree has the same
+  unfixed code, so this is a targeted fix in our tree only.

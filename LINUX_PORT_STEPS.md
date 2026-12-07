@@ -418,9 +418,11 @@ the captured frame is black, consistent with authored transforms moving the
 geometry outside the test cameras.
 
 M6 script-class progress: `Scriptbaked::_48A7E0` now creates a thread on demand
-and the first real compiled class, `HUD_fade`, has been reconstructed from the
-shipped constructor (flags, five members, `field_60`, eight method ids and
-handler wiring). Its method bodies are still stubs, and the command-id offset
-between the shipped engine and the port's built-in command table is unresolved
-(section 60 of `PORT_NOTES.md`), so scene-driven HUD behaviour is not expected
-yet. The env-gated `TOD_SCRIPT_FADE=1` fixture exercises the new class.
+and two real compiled classes, `HUD_fade` and `HUD_root`, have been
+reconstructed from the shipped constructors (flags, members, `field_60`, method
+ids and handler wiring). Their method bodies are still stubs, so scene-driven
+HUD behaviour is not expected yet. Script ids are taken from scene data, not
+looked up by command name at the dispatch site; translating name-based global
+triggers into those ids remains open (sections 60–61 of `PORT_NOTES.md`). The
+env-gated `TOD_SCRIPT_FADE=1` / `TOD_SCRIPT_ROOT=1` fixtures exercise both
+classes.
