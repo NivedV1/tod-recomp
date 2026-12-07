@@ -3531,3 +3531,23 @@ makes the pointer type available without pulling in `Camera.h`.
   parameters are per texture object in GL but per stage in D3D9.
 - Evidence: mapping derived from FrameBuffer.cpp's Windows switch and the GL
   state queries listed in the analysis; build passes with 191 objects.
+
+## 125. Script re-registration deviation (M6, 2026-12-07)
+
+- `LoadScripts` is already fully ported (the earlier "stub" note was stale);
+  the native function is `0x7A1F60-0x7A7DB3` and its callee multiset matches
+  the source. `Database.bin` is only a property/command name dictionary
+  (u32 count, u32 length, "name:type\0", twice); no `.script` resources ship.
+- Observed discrepancy: each script `Create()` in the binary allocates a new
+  `Scriptbaked` on every call (e.g. `FUN_007a8010` checks only
+  `MemoryManager::Released` at `0x7A8010` and calls the allocator), while the
+  port's headers cache `static X* inst`. After
+  `UninitialiseGame` -> `ClearScriptLists` -> `InitialiseGame` ->
+  `LoadScripts`, the cached instances are not re-added to `ScriptsList`, so
+  `GlobalScriptsArray[...] = GetGlobalScriptById(n)` would index an empty
+  list.
+- Two possible fixes, neither applied yet: drop the `static` in the ~399
+  `Create()` bodies (faithful, large patch), or keep `ScriptsList` alive across
+  `ClearScriptLists` (small, deviation; `CalculateSize` then runs twice).
+- Remaining must-check: whether the 399 header include order matches the
+  binary's registration order (delegated analysis).
