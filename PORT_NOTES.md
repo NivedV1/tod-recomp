@@ -4067,3 +4067,22 @@ makes the pointer type available without pulling in `Camera.h`.
   ToggleLight is itself a stub and m_SceneLights is never populated, so
   ambient-vs-directional parity cannot be checked. The envmap stage is not
   exercised because all compiled texture submits use stage 0.
+
+## 152. Entity-type graph audit (M6, 2026-12-08)
+
+- The real InitEntitiesDatabase body is a SecuROM stub chain starting at
+  0x12E6A00 (0x93C950 is only a jmp stub, already marked missing). Traced by
+  following its push-return/jmp pattern and validated by content: Entity,
+  GetProperty("block_id:integer"), Node, then every type Register in order,
+  ending with the checksum/size getters.
+- All 65 port EntityTypes match the binary exactly: same list, order, names
+  and parents (Node/NodeSpatial/NodeLogical/Camera/Model/Folder/Scene/...,
+  MotionAnimSlot<-AnimSlot, MotionLayer<-AnimLayer, OverdoseVehicle<-RigidBody,
+  TextBox<-Sprite, RealtimeFolder<-Folder, placeholders<-PlaceHolder, ...).
+  Mismatch list is empty.
+- InheritFrom/PropagateProperties mechanics and ordering match the binary
+  (parent first, own scripts/properties override), and AssignScriptToEntity
+  sets Script before propagation.
+- No fix needed. The remaining intro/menu risks are elsewhere: property-table
+  content/order (§150), the unported script tick, and fragment scene linking.
+- Not exhaustively checked: per-type property sets (unknown).

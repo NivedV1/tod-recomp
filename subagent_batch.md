@@ -368,7 +368,7 @@ Exit: save and rewind round-trip a script-thread snapshot.
 
 Results: 21.2 mapped (`PORT_NOTES.md` §149); 21.1/21.3 pending (need Batch 10's build slot).
 
-## Batch 22 – Entity-type graph completeness  ⬜
+## Batch 22 – Entity-type graph completeness  ✅
 
 Depends on: Batch 14.
 
@@ -379,6 +379,8 @@ Depends on: Batch 14.
 
 Exit: every script's `m_BaseEntity` resolves to a registered type with the
 binary's parent.
+
+Results: complete match for all 65 types (`PORT_NOTES.md` §152); no fix needed. Per-type property sets remain unverified.
 
 ## Batch 23 – IntroMain handler bodies  ⬜
 
