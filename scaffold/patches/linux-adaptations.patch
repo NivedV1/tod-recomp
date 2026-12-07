@@ -15249,6 +15249,21 @@ index fe2e863..f1bcca6 100644
 -Introcutscene_ctrl::Create();
 \ No newline at end of file
 +Introcutscene_ctrl::Create();
+diff --git a/TOD1/scripts/Triger_Root_Mission.h b/TOD1/scripts/Triger_Root_Mission.h
+index d6bfed9..587ebc9 100644
+--- a/TOD1/scripts/Triger_Root_Mission.h
++++ b/TOD1/scripts/Triger_Root_Mission.h
+@@ -3,7 +3,9 @@ class Triger_Root_Mission : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Triger_Root_Mission", "Node", false, false);
++		// The binary registers the class as "Trigger_Root_Mission" (double g);
++		// the header/class name keeps the original decompiled typo.
++		static Scriptbaked* inst = new Scriptbaked("Trigger_Root_Mission", "Node", false, false);
+ 		
+ 		//	TODO: add members and methods to Triger_Root_Mission.
+ 		
 diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
 index 2af7dcf..10cccb7 100644
 --- a/TOD1/scripts/init_IntroCommon.h

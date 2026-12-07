@@ -3568,3 +3568,20 @@ makes the pointer type available without pulling in `Camera.h`.
   the promotions and flag clears remain the reconstruction's model because
   the body is VM-obfuscated.
 - Still unknown: the VM instruction set/key meanings and the dispatcher exit.
+
+## 127. Script registration order validated (M6, 2026-12-07)
+
+- Compared the 399 `Create()` registrations in binary `LoadScripts`
+  (0x7A1F60-0x7A7DB3, name read from the argument of each `0x48A530` call)
+  against the 399 source includes in ScriptDatabase.cpp.
+- Result: identical order at all 399 positions. The eleven intro-relevant
+  scripts (common, cache, common_trigger, common_animslot, IntroCommon,
+  IntroStringDB, IntroMain, IntroInputCtrl, Introcutscene_ctrl,
+  init_IntroCommon, Demo_Node) all match exactly, so the
+  `GlobalScriptsArray[i] = GetGlobalScriptById(n)` indices are preserved.
+- One spelling mismatch fixed: the binary registers
+  "Trigger_Root_Mission" (double g) while the port registered
+  "Triger_Root_Mission" at index 30. The string now matches the binary; the
+  header/class name keeps the decompiled typo.
+- Not checked: each script's parent type argument (`push <base>`), which the
+  port currently sets to "Node" for the generic bodies.
