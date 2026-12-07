@@ -105,7 +105,7 @@ Depends on: Batch 3.
 
 Exit: state maps reviewed; the intro-blocking states are ranked.
 
-Results: 5.1 mapped earlier; 5.2 mapped (`PORT_NOTES.md` §138); 5.3/5.4 running.
+Results: 5.1 mapped earlier; 5.2 mapped (§138); 5.3 mapped (§139); 5.4 running.
 
 ---
 

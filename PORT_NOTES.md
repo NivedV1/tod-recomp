@@ -3812,3 +3812,23 @@ makes the pointer type available without pulling in `Camera.h`.
 - Blocked for porting: 0x485E20 formatter, the 0x7227F0 VM target, the
   DAT_00A3BD88 symbol, and whether TriggerScript writes outputs back into the
   passed argument blocks (inferred).
+
+## 139. IntroMain Handler_726440 state map (M6, 2026-12-07)
+
+- 0x726440-0x726D3A, frame 0x20 + four saved registers; 23-state jump table
+  at 0x726D3C. `edi` = thread, `ebp` = current call-stack node,
+  `esi` = node->m_Parameters, `ebx` = frame local slot.
+- State 0 adjusts one slot, reads the region (`tBuiltin->GetRegion`), fetches
+  property 0x945 and the list(entity) element at `stride*params[0x17]`, then
+  triggers (0x52,0xAA) with `{params[0x27], element->_869E80(region==0?0x12:0x15)}`.
+  Region 0 continues at state 1, otherwise state 2; both then trigger
+  (0x53,0xAB) and wait one frame (state 3 sets +0x30 = frame+1 and returns).
+- States 4-13 run the (0x44,0x106) / (0x4E,0x110) / (0x51,0x113) /
+  (0x4A,0x10C) retry loop, set textbox slots 0-5 from list elements, and call
+  the 0x7227F0 VM thunk on `params[0x20..0x22]`; states 9 and 13 publish
+  StoreMethodInformation(...Handler_725980 / Handler_726440...); states 14-22
+  end with `SetSleepTime(0.2f,false)` at state 0xF or 0x15.
+- Resolved: `0xA3BD88` = cached `ScriptDatabase::GetGlobalScriptById(0x9a)`
+  (written at 0x7A74E4), the `a5` argument of StoreMethodInformation.
+- Blocked for porting: the 0x7227F0 VM target (unknown); 0x722810 is the
+  already-ported SetupCtrlbone.
