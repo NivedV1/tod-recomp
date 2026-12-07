@@ -15710,10 +15710,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..5c0f475 100644
+index 4993749..07138a6 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1079 @@
+@@ -1,16 +1,1082 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -16348,10 +16348,14 @@ index 4993749..5c0f475 100644
 +    //   if (thread->savedCallStack) goto exit;
 +    //   for (child = found->m_FirstChild; child; child = child->m_NextSibling) {
 +    //       CurrentScriptNode = IntroCommonScriptNode;
-+    //       SetupCtrlbone(thread, {child, name, value8, valueC});
++    //       SetupCtrlbone(thread, {child, &args, caller-frame words});
 +    //       if (thread->savedCallStack) goto exit;
 +    //   }
-+    static void MenuBuilder_InputCtrlChildren(ScriptThread* t, const char* name, int value8, int valueC)
++    // The ctrlbone argument tail is NOT authored data: only m_Node is stored,
++    // so m_Name points at the struct's own bytes, FindNode cannot match and
++    // no ctrlbone record is appended (PORT_NOTES §157). The call is therefore
++    // omitted as behaviourally equivalent.
++    static void MenuBuilder_InputCtrlChildren(ScriptThread* t)
 +    {
 +        if (t->HasSavedCallStack())
 +            return;
@@ -16374,8 +16378,7 @@ index 4993749..5c0f475 100644
 +        for (Node* child = ((Node*)findArgs[0])->m_FirstChild; child != nullptr; child = child->m_NextSibling)
 +        {
 +            ScriptThread::CurrentScriptNode = IntroCommonScriptNode;
-+            CtrlboneArgs args = { child, name, value8, valueC };
-+            SetupCtrlbone(t, &args);
++            (void)child;
 +            if (t->HasSavedCallStack())
 +                return;
 +        }

@@ -4154,3 +4154,22 @@ makes the pointer type available without pulling in `Camera.h`.
   but a particle list now continues instead of hitting the default abort
   (Batch 11's highest-risk finding, §154).
 - Build passes (191 objects); tod_smoke unchanged.
+
+## 157. CtrlboneArgs call-site model corrected (M6, 2026-12-08)
+
+- Verified from 0x514749: it reads +0x00 (generic value -> PerformOperation
+  param 0), +0x04 (FindNode name), +0x08 (-> buffer+0x1C), +0x0C (-> buffer+0x20).
+  The port's CtrlboneArgs layout and SetupCtrlbone body are faithful.
+- But FUN_00723E70 is `(ScriptThread*, int* outFlag)` at both call sites
+  (0x727222 State_727210, 0x7258F7 0x7258A0), with exactly two pushed dwords.
+  Inside the function only m_Node is written before each SetupCtrlbone call;
+  m_Name therefore points at the argument struct's own bytes and m_Value8/C are
+  adjacent caller-frame words. FindNode cannot match, so no ctrlbone record is
+  appended.
+- §105's mapping (name/value8/valueC = the function's 2nd-4th arguments) is
+  not supported by the binary. The eight fully-initialised 0x514740 calls in
+  0x5148B0 (skeleton bones "Head"/"Neck"/...) are the only intended examples.
+- Port change: MenuBuilder_InputCtrlChildren no longer takes the phantom
+  name/value8/valueC parameters and omits the call as behaviourally equivalent.
+- The out-flag at arg1 is the `*outFlag = 1` written by the final block
+  (already ported in MenuBuilder_FinalTwoStickLookup).
