@@ -2511,3 +2511,32 @@ makes the pointer type available without pulling in `Camera.h`.
   the shipped checksums). No claim is made either way; the press path of
   `FUN_00723280` remains unexercised.
 - No behaviour changed; diagnostics and this record only.
+
+## 75. Null-parameter crash in the cutscene sound tail, and fix (M6, 2026-12-07)
+
+- Observed: the `TOD_SCRIPT_CUTSCENE` run **segfaulted** after state 9 and never
+  reached "Game init complete". The fixture scripts masked it by ending in
+  `exit 0`; they now propagate a crash status (a timeout kill 124 is still
+  accepted).
+- Backtrace (debug-symbol build, `-g -O1`):
+  `SoundSlot::AllocateStream(this=<SoundSlot>, args=0x0)` at
+  `SoundSlot.cpp:569` <- `Node::TriggerGlobalScript(scriptId=223, args=0x0)`
+  <- `Introcutscene_ctrl::ThreadCutscene` (state 0xb,
+  `((Node*)params[4])->TriggerGlobalScript(0xdf, nullptr)`).
+  The authored state machine pushes 0 as the argument (0x722d3f), so the
+  dispatch reaches the native `allocate_stream(integer)` handler with a null
+  parameter block and the handler dereferenced it.
+- Fix: `SoundSlot::AllocateStream` now handles `args == nullptr` by calling
+  `AllocateStream_Impl(nullptr, false)` (non-spatial stream, no completion
+  callback) and logging `[sound] AllocateStream args=null` under
+  `TOD_SCRIPT_TRACE`, instead of dereferencing null. The EXE handler would take
+  its parameters from the script-thread context; that dispatch detail is not
+  reconstructed, so this is a documented port behaviour, not an EXE claim.
+- Verified after the fix: the same runner reports
+  `[test] reached Game init complete: 1`, `[test] engine exit status: 0`
+  (Escape closes the window cleanly), and the trace shows the state-0xb sound
+  trigger followed by `[sound] AllocateStream args=null` without a crash.
+- Side observation from the `-O1` debug build: fortify aborts in
+  `String::String("bmp")` (`TextureAsset::CreateInstance`, `strcpy_s` into a
+  small stack buffer). The release build does not trip it. Recorded as a
+  possible latent buffer issue; not investigated.

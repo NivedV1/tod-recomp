@@ -10013,7 +10013,7 @@ index ef22b81..a82eda0 100644
      void                    PlaySlot_Impl(SoundSlot* soundslot, const int stopCommand);   //  @89BB00
      void                    PlayEmitter_Impl(SoundSlot* soundslot, const int stopCommand);  //  @89B5C0
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
-index 0df6dfb..866e2bc 100644
+index 0df6dfb..1a18944 100644
 --- a/TOD1/SoundSlot.cpp
 +++ b/TOD1/SoundSlot.cpp
 @@ -1,4 +1,8 @@
@@ -10202,7 +10202,7 @@ index 0df6dfb..866e2bc 100644
      Play_Impl(pos);
  }
  
-@@ -502,11 +558,16 @@ void SoundSlot::LoadResource(int* args)
+@@ -502,11 +558,29 @@ void SoundSlot::LoadResource(int* args)
  
  void SoundSlot::UnLoadResource(int* args)
  {
@@ -10213,13 +10213,26 @@ index 0df6dfb..866e2bc 100644
  
  void SoundSlot::AllocateStream(int* args)
  {
++    if (!args)
++    {
++        // The authored cutscene state machine triggers global script 0xdf on
++        // the sound entity without arguments (0x722cfe / 0x722d3f push 0), and
++        // the dispatch reaches this native handler. The EXE handler would read
++        // its parameters through the script thread context; that path is not
++        // reconstructed, so avoid the null dereference (observed SIGSEGV) by
++        // allocating a non-spatial stream with no completion callback.
++        if (std::getenv("TOD_SCRIPT_TRACE"))
++            std::fprintf(stderr, "[sound] AllocateStream args=null\n");
++        AllocateStream_Impl(nullptr, false);
++        return;
++    }
 +    if (std::getenv("TOD_SCRIPT_TRACE"))
 +        std::fprintf(stderr, "[sound] AllocateStream node=%p stereo=%d\n",
 +                     (void*)args[0], args[1] != 0);
      AllocateStream_Impl((Node*)args[0], args[1] != 0);
  }
  
-@@ -542,7 +603,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
+@@ -542,7 +616,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
  
  void SoundSlot::RemoveSoundEmitter(SoundEmitter* soundemitter)
  {
@@ -10229,7 +10242,7 @@ index 0df6dfb..866e2bc 100644
  }
  
  void SoundSlot::LoadSoundResource(const char* const sound)
-@@ -568,6 +630,21 @@ void SoundSlot::LoadSoundResource(const char* const sound)
+@@ -568,6 +643,21 @@ void SoundSlot::LoadSoundResource(const char* const sound)
  #pragma message(TODO_IMPLEMENTATION)
  void SoundSlot::Play_Impl(const Vector4f& pos)
  {
@@ -10251,7 +10264,7 @@ index 0df6dfb..866e2bc 100644
  }
  
  void SoundSlot::StopSound()
-@@ -580,8 +657,10 @@ void SoundSlot::StopSound()
+@@ -580,8 +670,10 @@ void SoundSlot::StopSound()
  
          sndBuffer->Stop(m_StreamBufferIndex);
  
@@ -10262,7 +10275,7 @@ index 0df6dfb..866e2bc 100644
      }
  }
  
-@@ -616,6 +695,12 @@ void SoundSlot::SetUnPause()
+@@ -616,6 +708,12 @@ void SoundSlot::SetUnPause()
  
  bool SoundSlot::LoadRes(const bool b)
  {
@@ -10275,7 +10288,7 @@ index 0df6dfb..866e2bc 100644
      if (m_Flags.StaticMode)
          return false;
  
-@@ -648,6 +733,7 @@ bool SoundSlot::LoadRes(const bool b)
+@@ -648,6 +746,7 @@ bool SoundSlot::LoadRes(const bool b)
          LogDump::LogA("Couldn't find Sound-file '%s'.\n", m_Sound.m_Str);
          return false;
      }
@@ -10283,7 +10296,7 @@ index 0df6dfb..866e2bc 100644
  }
  
  const char* const SoundSlot::GetSoundName()
-@@ -668,6 +754,12 @@ const char* const SoundSlot::GetSoundName()
+@@ -668,6 +767,12 @@ const char* const SoundSlot::GetSoundName()
  
  bool SoundSlot::UnloadRes(const bool b)
  {
@@ -10296,7 +10309,7 @@ index 0df6dfb..866e2bc 100644
      if (m_Flags.StaticMode || m_StreamingSoundResource)
          return false;
  
-@@ -688,11 +780,27 @@ bool SoundSlot::UnloadRes(const bool b)
+@@ -688,11 +793,27 @@ bool SoundSlot::UnloadRes(const bool b)
  
      m_SoundResource.m_AssetPtr = nullptr;
      return true;
@@ -10324,7 +10337,7 @@ index 0df6dfb..866e2bc 100644
      if (m_StreamingSoundResource)
      {
          if (Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_STOP || !m_StreamBuffer)
-@@ -723,10 +831,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
+@@ -723,10 +844,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
              m_StreamAllocationCallback = nullptr;
          }
      }
@@ -10340,7 +10353,7 @@ index 0df6dfb..866e2bc 100644
      if (!m_StreamBuffer)
          return;
  
-@@ -734,8 +847,12 @@ void SoundSlot::DeallocateStream_Impl()
+@@ -734,8 +860,12 @@ void SoundSlot::DeallocateStream_Impl()
          m_SoundEmittersList[i]->m_SoundSlot = nullptr;
  
      m_SoundEmittersList.clear();
@@ -10353,7 +10366,7 @@ index 0df6dfb..866e2bc 100644
  }
  
  void SoundSlot::DumpStreamedSoundsToConsole()
-@@ -863,6 +980,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
+@@ -863,6 +993,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
  
  bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const bool monosound, const bool loopedsound)
  {
@@ -10366,7 +10379,7 @@ index 0df6dfb..866e2bc 100644
      delete GlobalStreamedSound;
  
      GlobalSoundLooped = loopedsound;
-@@ -874,16 +997,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
+@@ -874,16 +1010,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
  
      delete GlobalStreamedSound;
      return false;
@@ -10386,7 +10399,7 @@ index 0df6dfb..866e2bc 100644
              return false;
  
      GlobalStreamedSound->field_B = GlobalStreamedSound->field_A;
-@@ -893,9 +1018,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
+@@ -893,9 +1031,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
  
      GlobalStreamedSound->SetVolume(0, 1.f);
      GlobalStreamedSound->SetFrequency(0, 1.f);
@@ -10397,7 +10410,7 @@ index 0df6dfb..866e2bc 100644
  }
  
  bool SoundSlot::StopGlobalStreamedSound()
-@@ -914,7 +1037,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
+@@ -914,7 +1050,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
          return false;
  
      float volumeModifier = 0;
