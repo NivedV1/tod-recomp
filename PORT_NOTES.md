@@ -4173,3 +4173,21 @@ makes the pointer type available without pulling in `Camera.h`.
   name/value8/valueC parameters and omits the call as behaviourally equivalent.
 - The out-flag at arg1 is the `*outFlag = 1` written by the final block
   (already ported in MenuBuilder_FinalTwoStickLookup).
+
+## 158. Six language-entry blocks ported (M6, 2026-12-08)
+
+- Added `MenuBuilder_LanguageEntry` and `MenuBuilder_LanguageEntries`
+  (0x723FC8-0x724BD8). Override path (params[k] != 0): free/set/Clone the
+  LanguageName, set the language index, find the flag node, format
+  "Textbox%i" via FormatScriptValue, free/set the temporary name, find the
+  textbox, free/set/Clone the LanguageCode, increment the counter,
+  `_86B4B0(0x11)`, then `list(s_language)->PerformOperation(9, {row, params[0x14]})`.
+- Constants: params 3..8; names English/French/Italien/German/Spanish/Danish;
+  indices 0..5; flags FlagEnglish..FlagDanish; codes uk/fr/it/de/es/dk (the
+  three tail-jump codes remain inferred from the .rdata table).
+- Fallback path (params[k] == 0) performs the two node lookups only; its
+  SetupCtrlbone call is under-initialised and cannot match (§157).
+- `ScriptDatabase.cpp` also includes StringType.h at file scope.
+- Still open in Batch 4.3: consolidate the slices into one MenuBuilder with
+  the binary's control flow (including the 0x724C9A-0x724CCE gap) and wire
+  State_727210.
