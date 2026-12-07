@@ -3075,3 +3075,22 @@ makes the pointer type available without pulling in `Camera.h`.
 - Still unported in the IntroMain group: `FUN_00725980` (489 lines),
   `FUN_007273E0` (208), `FUN_00726440` (348) and `FUN_00723E70` (777, the menu
   construction).
+
+## 99. IntroMain remaining-function assessment (M6, 2026-12-07)
+
+- `FUN_007273E0` (`ev_ed081195…`, 208 lines) is an eleven-state machine that
+  drives a progress/text element: it reads properties with
+  `GetScriptEntityPropertyValue(0x945)`, runs script pairs
+  `(0x52,0xAA)`, `(0x53,0xAB)`, `(0x51,0x113)`, `(0x4A,0x10C)`, `(0x46,0xD1)`,
+  loops up to eleven `0x3C0`-sized chunks, formats a percentage string
+  (`FUN_00485E20`) and pushes a `MethodStruct` (`FUN_0048CDF0(FUN_007273E0,
+  FUN_00726E80, ...)`).
+- `FUN_00723E70` (777 lines, menu construction) and `FUN_007273E0` both need
+  calls that are still unresolved:
+  `FUN_00869E80` (a property getter at `0x869E80`), `FUN_0060FA50`,
+  `thunk_FUN_01317290`, `FUN_0087AE70`, `thunk_FUN_013124C0`, plus the
+  `FUN_00725980` (489 lines) / `FUN_00726440` (348) helpers.
+- Consequently no further IntroMain body could be ported faithfully in this
+  increment without first resolving those calls. The next session should
+  decode `0x869E80` and `0x87AE70` first: they are used at the start of the
+  menu/progress paths and are likely small property/scratchpad helpers.
