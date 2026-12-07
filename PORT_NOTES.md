@@ -2608,3 +2608,38 @@ makes the pointer type available without pulling in `Camera.h`.
   `0x114ec54`, indirect `jmp edx`); its purpose and the meaning of
   `0x405173` are unknown, so the call is not ported.
 - Verified: full cutscene runner still reaches `Game init complete` and exits 0.
+
+## 78. Command-checksum inputs corrected (M6, 2026-12-07)
+
+- Static recovery of the EXE's built-in command registrations: every
+  `push <rdata string>; call <registration helper>` in `.text`, assigned to the
+  nearest preceding `Register` entry from the `InitEntitiesDatabase` chain and
+  ordered by that chain. The helpers include `0x86EC70/0x86ED80/0x86EDC0`
+  (script registration), `0x872590` (`GetCommand`) and the `0x1313CE0`
+  wrapper. The recovered list (289 unique names) matches the port's order for
+  every entry it contains; sampled ids agree exactly with the port
+  (`play=124`, `stop=103`, `setwindpause=74`, `unload_resource=222`,
+  `allocate_stream(entity,truth)=223`, `playwithstopevent=241`,
+  `playwithstopevent_allocated=242`).
+- Two real bugs were found by diffing the recovered strings against the port:
+  1. `GlobalCommand`'s constructor copied `cmdname` into `m_ArgumentsString`
+     **after** `cmdname` had been truncated at `(`, so every checksum input was
+     the bare command name. It is now captured after the `:` truncation but
+     before the `(` parsing.
+  2. `GlobalCommand::GetReturnTypeString` assigned `outStr` before appending
+     the `:type` suffix (and mutated `m_ArgumentsString`, so a second call
+     appended twice). It now returns `name(args):type` without mutation.
+- Checksum progression of the engine's built-in command list:
+  `0x63639938` -> `0x21C06D36` -> `0x567D9E00`; the shipped asset carries
+  `0xE5AE7722`. The port now emits full signatures, e.g.
+  `getpropertyid(string):integer`.
+- Offline search (C++ reimplementation, validated to reproduce the engine's
+  `0x567D9E00` exactly) over single deletion, insertion or replacement of any
+  entry by any candidate (the recovered EXE names, the port's names, all 1410
+  `commands.txt` names and the `:entity` case variants) found **no** edit that
+  reproduces `0xE5AE7722`. At least two differences remain. Unknown which.
+- The recovered EXE list also has `:entity` where the port has `:Entity`
+  (13 entries); whether the EXE's runtime suffix is lower-case is unknown, so
+  no case change was made.
+- No behaviour change beyond the checksum strings; the full cutscene runner
+  still reaches `Game init complete` and exits 0.
