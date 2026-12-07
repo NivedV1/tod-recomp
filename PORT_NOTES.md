@@ -2572,9 +2572,18 @@ makes the pointer type available without pulling in `Camera.h`.
     equals the method handler of `0x161`/`0x1e7` (`0x723bb0`), matching
     `Scriptbaked::_48A1B0`'s `m_ThreadHandler != field_60` test.
 - Ported: the member list, all 15 method registrations and `field_60` in
-  `IntroMain.h`. The method/state bodies are labelled stubs, and the `AddLocal`
-  tail is not ported (several calls push a single stack argument, so the
-  argument pairing is unresolved). The script size therefore differs from the
-  EXE's.
+  `IntroMain.h`. The method/state bodies are labelled stubs.
+- `AddLocal` tail resolved from the instruction stream (0x727ef1-0x72805d):
+  every call is `push type; push procPtr; ecx=this`, i.e.
+  `AddLocal(procPtr, localType)`. Twenty-one entries are now ported:
+  `(0x723bb0, tTRUTH)`; `(0x725920, null)`; `(0x723c30, tTRUTH)` x2;
+  `(0x7235f0/0x723770/0x723890, null)`; `(0x725980, tEntity)` x5;
+  `(0x725980, tSTRING)`; `(0x725980, tNUMBER)`; `(0x7239b0, null)`;
+  `(0x7273e0, tINTEGER)` x3 and `(0x7273e0, tTRUTH)`;
+  `(0x726440, tTRUTH)`; `(0x726e80, tEntity)`.
+  The type globals A3CEB0/A3CEB8/A3CEC0/A3CEC4/A3CEE0 are `tSTRING`,
+  `tINTEGER`, `tNUMBER`, `tTRUTH` and `tEntity` (DataType.h).
+  The first call needed re-decoding from an instruction boundary (0x727ef1);
+  starting mid-instruction had hidden its `push tTRUTH`.
 - Verified: the project builds (191 objects) and the full cutscene runner still
   reaches `Game init complete` and exits 0.

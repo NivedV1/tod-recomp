@@ -12963,10 +12963,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..913de7f 100644
+index 4993749..6fd4b11 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,149 @@
+@@ -1,16 +1,176 @@
 +// IntroMain script class.
 +//
 +// Constructor FUN_00727AD0 (disassembly 0x727ad0-0x728064):
@@ -13025,6 +13025,10 @@ index 4993749..913de7f 100644
 +    static void Handler_725980(ScriptThread* t) { Body(t, "[IntroMain] handler 0x725980\n"); }
 +    static void Handler_7273E0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7273e0\n"); }
 +    static void Handler_726440(ScriptThread* t) { Body(t, "[IntroMain] handler 0x726440\n"); }
++
++    static void Proc_725920(ScriptThread* t) { Body(t, "[IntroMain] local 0x725920\n"); }
++    static void Proc_723C30(ScriptThread* t) { Body(t, "[IntroMain] local 0x723c30\n"); }
++    static void Proc_726E80(ScriptThread* t) { Body(t, "[IntroMain] local 0x726e80\n"); }
 +
 +    static void State_727210(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727210\n"); }
 +    static void State_7258A0(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x7258a0\n"); }
@@ -13114,6 +13118,29 @@ index 4993749..913de7f 100644
 +        AddMethod(0x452, &Handler_7239B0, &State_723B30);
 +        AddMethod(0x452, &Handler_726440, &State_726DA0);
 +        AddMethod(0x453, &Handler_7273E0, &State_723E40);
++
++        // AddLocal(procPtr, localType), decoded from 0x727ef1-0x72805d.
++        AddLocal(&ThreadMain, (DataType*)tTRUTH);
++        AddLocal(&Proc_725920, nullptr);
++        AddLocal(&Proc_723C30, (DataType*)tTRUTH);
++        AddLocal(&Proc_723C30, (DataType*)tTRUTH);
++        AddLocal(&Handler_7235F0, nullptr);
++        AddLocal(&Handler_723770, nullptr);
++        AddLocal(&Handler_723890, nullptr);
++        AddLocal(&Handler_725980, tEntity);
++        AddLocal(&Handler_725980, tEntity);
++        AddLocal(&Handler_725980, tEntity);
++        AddLocal(&Handler_725980, tEntity);
++        AddLocal(&Handler_725980, tEntity);
++        AddLocal(&Handler_725980, (DataType*)tSTRING);
++        AddLocal(&Handler_725980, (DataType*)tNUMBER);
++        AddLocal(&Handler_7239B0, nullptr);
++        AddLocal(&Handler_7273E0, (DataType*)tINTEGER);
++        AddLocal(&Handler_7273E0, (DataType*)tTRUTH);
++        AddLocal(&Handler_7273E0, (DataType*)tINTEGER);
++        AddLocal(&Handler_7273E0, (DataType*)tINTEGER);
++        AddLocal(&Handler_726440, (DataType*)tTRUTH);
++        AddLocal(&Proc_726E80, tEntity);
 +
 +        CalculateSize();
 +    }
