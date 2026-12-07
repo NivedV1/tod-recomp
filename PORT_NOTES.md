@@ -3509,3 +3509,25 @@ makes the pointer type available without pulling in `Camera.h`.
   (used by State_727210) passes `0`.
 - Evidence: direct objdump of `0x48E9E0`, `0x48CE30`, `0x48E470`, `0x48CD70`,
   `0x48CDF0`, `0x48CE10`.
+
+## 124. Render push/pop state stack in the Linux bridge (M3/M6, 2026-12-07)
+
+- `GfxInternal_Engine_Linux.cpp`'s `ExecuteRenderList` previously aborted on
+  every `CMD_PUSH_*`/`CMD_POP_*` command. Added a global state stack (128 deep,
+  reset once per frame in `GfxInternal::Render`) plus `CaptureRenderState` /
+  `ApplyRenderState`, dispatched by the contiguous enum ranges.
+- Snapshot/restore is exact for: ZWRITE, ZTEST, FOG, FOGPROPERTIES, CULLMODE,
+  ZBIAS, BLENDMODE (RGB factors), VIEWPORT, ALPHACHANNEL,
+  SETALPHATESTTHRESHHOLD, ENABLEALPHATEST, ENABLELIGHTING, MODELMATRIX and
+  PROJECTION (GL matrix contents), TEXTURE (binding + enable per stage),
+  FILTER/MIPMAPPING/MIPMAPBIAS/TEXTUREADDRESSMODE (applied to the bound
+  texture).
+- ENABLELIGHT consumes its light-pointer parameter on both push and pop but
+  does not restore GL light slots: the backend's slot map is not invertible
+  from the bridge.
+- No-ops with Windows parity or no OGL representation: ENVIRONMENTMAP,
+  ENVIRONMENTMAPCOEF, BRIGHTNESS, OPACITY, RENDERTARGET, PS2_SETGUARDBAND.
+- Known caveats: GL exposes only world x view for MODELMATRIX, and texture
+  parameters are per texture object in GL but per stage in D3D9.
+- Evidence: mapping derived from FrameBuffer.cpp's Windows switch and the GL
+  state queries listed in the analysis; build passes with 191 objects.
