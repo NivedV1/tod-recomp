@@ -13516,10 +13516,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..078baea 100644
+index 4993749..1f5b83a 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,867 @@
+@@ -1,16 +1,895 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13933,6 +13933,34 @@ index 4993749..078baea 100644
 +        languageTB->GetSpriteSize(size);
 +        Vector4f position(width * 0.5f - size.x * 0.5f, height * 0.2f, 0.0f, 0.0f);
 +        languageTB->SetPos(position);
++    }
++
++    // FUN_00723E70 slice 14, 0x72534F-0x7253BC: apply LangArt's children.
++    //   child = LangArt(params[0x0c])->m_FirstChild;
++    //   _86B4B0(0x13); list(entity)->PerformOperation(3, {params[0x16]});
++    //   while (child) {
++    //       _86B4B0(0x13);
++    //       list(entity)->PerformOperation(9, {child, params[0x16]});
++    //       child = child->m_NextSibling;
++    //   }
++    static void MenuBuilder_ApplyLangArtChildren()
++    {
++        Node* const currentNode = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = currentNode->m_Parameters;
++
++        Node* child = ((Node*)(uintptr_t)params[0x30 / 4])->m_FirstChild;
++
++        currentNode->_86B4B0(0x13);
++        int operationValue = (int)params[0x58 / 4];
++        ((DataType*)GlobalScriptsArray[65])->PerformOperation(3, &operationValue); // list(entity)
++
++        while (child != nullptr)
++        {
++            currentNode->_86B4B0(0x13);
++            int operationParams[2] = { (int)(uintptr_t)child, (int)params[0x58 / 4] };
++            ((DataType*)GlobalScriptsArray[65])->PerformOperation(9, operationParams);
++            child = child->m_NextSibling;
++        }
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every

@@ -3400,3 +3400,14 @@ makes the pointer type available without pulling in `Camera.h`.
 - The binary reads the size back through the call's `eax`; the port reads the
   out-parameter it passed, which the callee filled.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 117. FUN_00723E70 slice 14: apply LangArt children (M6, 2026-12-07)
+
+- Slice 14 ports `0x72534F-0x7253BC` as `MenuBuilder_ApplyLangArtChildren`:
+  `child = ((Node*)params[0x0c])->m_FirstChild; _86B4B0(0x13);
+  list(entity)->PerformOperation(3, {params[0x16]});` then for each sibling:
+  `_86B4B0(0x13); list(entity)->PerformOperation(9, {child, params[0x16]});
+  child = child->m_NextSibling;`.
+- Derived: `Node+0x34` = `m_NextSibling` and `Node+0x44` = `m_FirstChild`,
+  matching the reconstruction's member order (Entity 0x24 bytes, Node 0x50).
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
