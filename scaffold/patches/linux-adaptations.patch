@@ -13237,6 +13237,68 @@ index 4993749..a61b069 100644
 -IntroMain::Create();
 \ No newline at end of file
 +IntroMain::Create();
+diff --git a/TOD1/scripts/IntroStringDB.h b/TOD1/scripts/IntroStringDB.h
+index c617fb3..a991b9c 100644
+--- a/TOD1/scripts/IntroStringDB.h
++++ b/TOD1/scripts/IntroStringDB.h
+@@ -1,16 +1,45 @@
++// IntroStringDB script class.
++//
++// Constructor FUN_00728070 (disassembly 0x728070-0x728215):
++//   Scriptbaked("IntroStringDB", "Node", 0, 0), 22 AddMember calls
++//   (ids 0xdf4..0xe09, every default null) and CalculateSize.
++//   No field_60, no AddMethod and no AddLocal entries.
+ class IntroStringDB : public Scriptbaked
+ {
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("IntroStringDB", "Node", false, false);
+-		
+-		//	TODO: add members and methods to IntroStringDB.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    IntroStringDB() : Scriptbaked("IntroStringDB", "Node", false, false)
++    {
++        AddMember(0xdf4, 0, 0);
++        AddMember(0xdf5, 0, 0);
++        AddMember(0xdf6, 0, 0);
++        AddMember(0xdf7, 0, 0);
++        AddMember(0xdf8, 0, 0);
++        AddMember(0xdf9, 0, 0);
++        AddMember(0xdfa, 0, 0);
++        AddMember(0xdfb, 0, 0);
++        AddMember(0xdfc, 0, 0);
++        AddMember(0xdfd, 0, 0);
++        AddMember(0xdfe, 0, 0);
++        AddMember(0xdff, 0, 0);
++        AddMember(0xe00, 0, 0);
++        AddMember(0xe01, 0, 0);
++        AddMember(0xe02, 0, 0);
++        AddMember(0xe03, 0, 0);
++        AddMember(0xe04, 0, 0);
++        AddMember(0xe05, 0, 0);
++        AddMember(0xe06, 0, 0);
++        AddMember(0xe07, 0, 0);
++        AddMember(0xe08, 0, 0);
++        AddMember(0xe09, 0, 0);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static IntroStringDB* inst = new IntroStringDB();
++        return inst;
++    }
+ };
+ 
+-IntroStringDB::Create();
+\ No newline at end of file
++IntroStringDB::Create();
 diff --git a/TOD1/scripts/Introcutscene_ctrl.h b/TOD1/scripts/Introcutscene_ctrl.h
 index fe2e863..f1bcca6 100644
 --- a/TOD1/scripts/Introcutscene_ctrl.h

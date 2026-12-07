@@ -2753,3 +2753,14 @@ makes the pointer type available without pulling in `Camera.h`.
 - Not ported: `thunk_FUN_012F85D0` (`0xcc86d0(0x405173)`), the same
   SecuROM-obfuscated routine noted for `IntroMain`.
 - `init_IntroCommon` is now fully ported except that call.
+
+## 84. IntroStringDB constructor ported (M6, 2026-12-07)
+
+- Constructor `FUN_00728070` (disassembly 0x728070-0x728215):
+  `Scriptbaked("IntroStringDB", "Node", 0, 0)` followed by 22 `AddMember`
+  calls with ids `0xdf4` through `0xe09` (all defaults null) and
+  `CalculateSize` at 0x72820f. There is no `field_60`, no `AddMethod` and no
+  `AddLocal`, so the class is pure data (the five `IntroStringDB` scene nodes
+  hold menu strings).
+- Ported in `TOD1/scripts/IntroStringDB.h`; the member ids map through
+  `database.bin` like every other script member.
