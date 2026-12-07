@@ -198,9 +198,9 @@ is documented.
 
 ---
 
-## Batch 12 — Assets: fragment loader scene linking  🔄
+## Batch 12 — Assets: fragment loader scene linking  ✅
 
-Results: 12.1 done (`PORT_NOTES.md` §135); 12.2 = implement composite owner id + buffered parent pass + invariants.
+Results: 12.1 §135; 12.2 implemented and verified (§144: 102/102 reachable, 0 cycles).
 
 Depends on: nothing.
 

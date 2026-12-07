@@ -2690,7 +2690,7 @@ index acb7f6f..2f13694 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Fragment.cpp b/TOD1/Fragment.cpp
-index 5002fe3..f3897be 100644
+index 5002fe3..8c82f9e 100644
 --- a/TOD1/Fragment.cpp
 +++ b/TOD1/Fragment.cpp
 @@ -13,17 +13,26 @@ Fragment::Fragment(Node* owner)
@@ -2725,17 +2725,38 @@ index 5002fe3..f3897be 100644
  }
  
  void Fragment::ApplyFragment() const
+@@ -31,7 +40,15 @@ void Fragment::ApplyFragment() const
+     if (m_FragmentRes && m_FragmentRes.GetAsset<FragmentAsset>()->m_ResourceTimestamp)
+     {
+         g_AssetManager->AddLoadedAssetName(m_FragmentRes.GetAsset<FragmentAsset>()->m_ResourcePath);
+-        m_FragmentRes.GetAsset<FragmentAsset>()->ApplyFragmentResource(m_Owner->m_Id.Id, true);
++        // The owner id is a composite (index | (block + 1) << 20), the same
++        // convention as AssetManager::AddEntity/FindNodeById. m_Id.Id alone is
++        // the 15-bit index and drops the block, so rebuild it from the split
++        // fields (as AssetManager::FindNextEntity does). The binary passes the
++        // owner's raw id word shifted right by 8, which preserves its block
++        // field in that encoding.
++        const int32_t ownerId =
++            (int32_t)((m_Owner->m_Id.Id & 0x7FFF) | ((m_Owner->m_Id.BlockId & 7) << 20));
++        m_FragmentRes.GetAsset<FragmentAsset>()->ApplyFragmentResource(ownerId, true);
+         g_AssetManager->m_LoadedAssetsNames.pop_back();
+     }
+ }
+\ No newline at end of file
 diff --git a/TOD1/FragmentAsset.cpp b/TOD1/FragmentAsset.cpp
-index c387d21..7ff0419 100644
+index c387d21..55257e3 100644
 --- a/TOD1/FragmentAsset.cpp
 +++ b/TOD1/FragmentAsset.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,8 @@
  #include "FragmentAsset.h"
 +#include <cstdlib>
++#include <set>
++#include <utility>
++#include <vector>
  #include "Scene.h"
  #include "Progress.h"
  #include "StringType.h"
-@@ -12,15 +13,34 @@ FragmentAsset::FragmentInfo::FragmentInfo(FragmentInfo** rhs, AllocatorIndex(*Fi
+@@ -12,15 +16,34 @@ FragmentAsset::FragmentInfo::FragmentInfo(FragmentInfo** rhs, AllocatorIndex(*Fi
      field_10 = FindSuitableAllocatorProc;
      field_0 = NULL;
      field_4 = nullptr;
@@ -2743,11 +2764,11 @@ index c387d21..7ff0419 100644
 +    field_8 = 0x80000000;
      field_14 = owner;
 -    field_C = (*rhs)->field_C;
-+    field_C = (rhs && *rhs) ? (*rhs)->field_C : 10240;
- 
+-
 -    /*if (_f4)
 -        _f4->_406350(DataSize & 0x7FFFFFFF);*/
--
++    field_C = (rhs && *rhs) ? (*rhs)->field_C : 10240;
+ 
 -    field_4 = nullptr;
 -    field_8 = 0x80000000;
 +    if (rhs && *rhs)
@@ -2777,7 +2798,7 @@ index c387d21..7ff0419 100644
  }
  
  FragmentAsset::FragmentInfo::~FragmentInfo()
-@@ -71,20 +91,22 @@ AssetInstance* FragmentAsset::GetInstancePtr() const
+@@ -71,20 +94,22 @@ AssetInstance* FragmentAsset::GetInstancePtr() const
  void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
  {
      const uint8_t* assetPtr = (uint8_t*)this;
@@ -2804,7 +2825,7 @@ index c387d21..7ff0419 100644
  
      if ((field_24 & 1) != 0)
          GetAllocatorIndex = GetAllocatorForAsset;
-@@ -92,8 +114,9 @@ void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
+@@ -92,8 +117,9 @@ void FragmentAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
      if (GetAllocatorIndex)
          suitableAllocatorIndex = GetAllocatorIndex(sizeof(FragmentInfo), this);
  
@@ -2815,7 +2836,7 @@ index c387d21..7ff0419 100644
  }
  
  void FragmentAsset::CreateInstance()
-@@ -113,9 +136,9 @@ FragmentAsset* FragmentAsset::Create()
+@@ -113,9 +139,9 @@ FragmentAsset* FragmentAsset::Create()
      return new FragmentAsset(0);
  }
  
@@ -2827,18 +2848,20 @@ index c387d21..7ff0419 100644
          return;
  
      FragmentInfo* fragmentData = (FragmentInfo*)ALIGN_4BYTES(FragmentData);
-@@ -133,7 +156,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -130,9 +156,12 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+     static uint32_t uniqueId1 = GetPropertyIdByName("unique_id1:integer");
+     static uint32_t uniqueId2 = GetPropertyIdByName("unique_id2:integer");
+     static uint32_t uniqueId3 = GetPropertyIdByName("unique_id3:integer");
++    static const int parentPropertyId = GetPropertyIdByName("parent:Entity");
  
      auto currentEntitiesIdsMap = g_AssetManager->m_EntityIdsMap;
      std::map<int, int> entitiesIdsMap;
--    entitiesIdsMap[0] = entityId;
-+    entitiesIdsMap[0] = entityId > 0
-+        ? ((entityId & 0xFF8FFFFF) | (1 << 20))
-+        : entityId;
++    // entityId is already a composite (index | (block + 1) << 20); keep its
++    // block field. Forcing block 1 here broke owners outside block 1.
+     entitiesIdsMap[0] = entityId;
  
      bool recordUnused;
-     if (entityId <= 0)
-@@ -143,7 +168,7 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -143,7 +172,7 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
      }
      else
      {
@@ -2847,7 +2870,24 @@ index c387d21..7ff0419 100644
          recordUnused = true;
      }
  
-@@ -163,26 +188,59 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -151,6 +180,16 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+ 
+     char nodePropertyData[128] = {};
+     uint32_t* nextFragmentNodePtr = nullptr;
++
++    struct PendingParentLink
++    {
++        int childId;
++        int parentId;
++    };
++    std::vector<PendingParentLink> pendingParentLinks;
++    const bool treeCheck = std::getenv("TOD_TREE_CHECK") != nullptr;
++    std::vector<Node*> createdNodes;
++
+     for (auto fragmentNode = fragmentData->FindNextNode(firstFragmentNode); fragmentNode; fragmentNode = fragmentData->FindNextNode(nextFragmentNodePtr))
+     {
+         nextFragmentNodePtr = fragmentNode + 2;
+@@ -163,26 +202,75 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              if (nodeType == 1)
              {
                  nextFragmentNodePtr += tSTRING->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
@@ -2863,6 +2903,8 @@ index c387d21..7ff0419 100644
 -                if (recordUnused)
 -                    entitiesIdsMap[nodeId] = scriptEntity->m_Id.Id;
 +                auto scriptEntity = script ? (Entity*)script->CreateNode() : nullptr;
++                if (treeCheck && scriptEntity)
++                    createdNodes.push_back(static_cast<Node*>(scriptEntity));
 +                if (recordUnused && scriptEntity)
 +                {
 +                    // Store a composite (index | (block+1)<<20) so
@@ -2890,8 +2932,22 @@ index c387d21..7ff0419 100644
 +                }
 +                auto* gp = GlobalProperty::GetById(propertyIndex);
 +                auto nodeProperty = gp->m_PropertyType;
++                const uint32_t* const propertyData = nextFragmentNodePtr;
 +                const int consumed = nodeProperty->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
 +                nextFragmentNodePtr += consumed;
++
++                // CopyAndAllocate resolves the raw fragment id through whatever
++                // m_EntityIdsMap is installed right now, and nested fragments
++                // swap that map during the walk. Buffering the raw id and
++                // re-resolving it in the post-walk pass (after this fragment's
++                // map is restored) is therefore provable, while buffering the
++                // resolved Node* could keep a link resolved under a nested map.
++                if (parentPropertyId >= 0 && propertyIndex == (uint32_t)parentPropertyId)
++                {
++                    int parentId = 0;
++                    memcpy(&parentId, propertyData, sizeof(parentId));
++                    pendingParentLinks.push_back({ (int)nodeId, parentId });
++                }
 +
 +                // Native gate @0x85DB5D..0x85DBCF: call the setter when the
 +                // node exists, unless this is a non-identity pass and the
@@ -2918,7 +2974,7 @@ index c387d21..7ff0419 100644
              }
          }
          else
-@@ -192,7 +250,9 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -192,11 +280,93 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              {
                  existingNode->Destroy();
                  if (recordUnused)
@@ -2928,7 +2984,91 @@ index c387d21..7ff0419 100644
              }
          }
      }
-@@ -271,4 +331,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
+ 
++    // Deterministic post-walk pass: re-resolve the buffered parent links with
++    // this fragment's id map still installed, recovering records that could not
++    // resolve while a nested fragment had swapped m_EntityIdsMap. Nulls,
++    // self-links, already-correct links and cycles are skipped.
++    for (const PendingParentLink& link : pendingParentLinks)
++    {
++        Node* child = g_AssetManager->FindEntityById(link.childId);
++        Node* parent = g_AssetManager->FindEntityById(link.parentId);
++
++        if (!child || !parent || child == parent)
++            continue;
++        if (child->GetParent() == parent)
++            continue;
++
++        bool createsCycle = false;
++        for (Node* ancestor = parent; ancestor; ancestor = ancestor->GetParent())
++        {
++            if (ancestor == child)
++            {
++                createsCycle = true;
++                break;
++            }
++        }
++        if (createsCycle)
++            continue;
++
++        child->SetParent(parent);
++    }
++
++    if (treeCheck)
++    {
++        Node* root = g_AssetManager->FindEntityById(0);
++
++        std::set<Node*> reachable;
++        std::vector<std::pair<Node*, size_t>> pending;
++        size_t maxDepth = 0;
++        if (root)
++        {
++            reachable.insert(root);
++            pending.push_back({ root, 0 });
++        }
++        while (!pending.empty())
++        {
++            const auto entry = pending.back();
++            pending.pop_back();
++            if (entry.second > maxDepth)
++                maxDepth = entry.second;
++
++            for (Node* child = entry.first->m_FirstChild; child; child = child->m_NextSibling)
++            {
++                if (reachable.insert(child).second)
++                    pending.push_back({ child, entry.second + 1 });
++            }
++        }
++
++        size_t visited = 0;
++        for (Node* node : createdNodes)
++            if (reachable.count(node))
++                ++visited;
++
++        std::set<Node*> cycleNodes;
++        for (Node* node : createdNodes)
++        {
++            std::set<Node*> chain;
++            for (Node* parent = node; parent; parent = parent->GetParent())
++            {
++                if (!chain.insert(parent).second)
++                {
++                    cycleNodes.insert(parent);
++                    break;
++                }
++            }
++        }
++
++        LogDump::LogA("TREE_CHECK '%s' created=%zu visited=%zu unreachable=%zu maxdepth=%zu cycles=%zu links=%zu\n",
++                      GetName() ? GetName() : "?",
++                      createdNodes.size(), visited, createdNodes.size() - visited,
++                      maxDepth, cycleNodes.size(), pendingParentLinks.size());
++    }
++
+     g_AssetManager->m_EntityIdsMap = currentEntitiesIdsMap;
+     entitiesIdsMap.clear();
+ }
+@@ -271,4 +441,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
          MemoryManager::ReleaseMemory((void*)(ALIGN_4BYTES(unk)), false);
  
      fragmentInfo->_4069F0();
@@ -7829,7 +7969,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..f91da87 100644
+index 97ad82f..99d475c 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -8146,7 +8286,20 @@ index 97ad82f..f91da87 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -1101,7 +1353,9 @@ void Scene::Load(const char* sceneName)
+@@ -873,7 +1125,11 @@ void Scene::Reset()
+     InstantiateAssetsToLists();
+     ScriptThread::ResetCallStack();
+     m_SharedProbe->Reset_Impl();
+-    m_Fragment->m_FragmentRes.GetAsset<FragmentAsset>()->ApplyFragmentResource(m_Id.Id, true);
++    // The scene id has the same composite layout as any other entity; keep its
++    // block field instead of dropping it to the 15-bit index.
++    const int32_t sceneId =
++        (int32_t)((m_Id.Id & 0x7FFF) | ((m_Id.BlockId & 7) << 20));
++    m_Fragment->m_FragmentRes.GetAsset<FragmentAsset>()->ApplyFragmentResource(sceneId, true);
+     g_AssetManager->_8794B0(0);
+     Scriptbaked::AssignCommonNodes();
+     NextUpdateTime = 0;
+@@ -1101,7 +1357,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -8157,7 +8310,7 @@ index 97ad82f..f91da87 100644
              }
          }
      }
-@@ -1172,20 +1426,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1430,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -8186,7 +8339,7 @@ index 97ad82f..f91da87 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1492,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1496,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -8195,7 +8348,7 @@ index 97ad82f..f91da87 100644
      }
  }
  
-@@ -1311,4 +1565,4 @@ void Scene::Register()
+@@ -1311,4 +1569,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();

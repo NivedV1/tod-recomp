@@ -3907,3 +3907,22 @@ makes the pointer type available without pulling in `Camera.h`.
   is not overridden (shallow copy / double-free risk, §141). Guessing either
   would be unsafe; they need VM deobfuscation or a documented behavioural
   reconstruction.
+
+## 144. Fragment scene-tree linking implemented (M5, 2026-12-08)
+
+- Fragment::ApplyFragment now passes a composite owner id
+  `(m_Id.Id & 0x7FFF) | ((m_Id.BlockId & 7) << 20)` (the port's convention),
+  and FragmentAssetResource keeps the owner's real block for id 0 instead of
+  forcing block 1. Scene::Reset used the same 15-bit id and was updated too.
+- Added a buffered post-walk parent pass: each `parent:Entity` record buffers
+  `{childId, rawParentId}` (the raw id is buffered because nested fragments
+  swap m_EntityIdsMap), then one deterministic pass re-resolves with
+  FindEntityById and calls SetParent, skipping nulls, self-links, correct
+  links and cycles. The inline setter call is unchanged.
+- `TOD_TREE_CHECK=1` dumps BFS invariants. On the real intro fragment:
+  `TREE_CHECK 'OverdoseIntro.scene' created=102 visited=102 unreachable=0
+  maxdepth=6 cycles=0 links=102` (twice, both apply passes).
+- Verified: build passes, tod_smoke runs, and `tod_native --engine` with
+  TOD_NO_MOVIE reaches `Game init complete!` (~98 s).
+- Not yet exercised: a nested fragment that actually swaps the id map (the
+  second-block probe is still the next step).
