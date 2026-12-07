@@ -2664,3 +2664,27 @@ makes the pointer type available without pulling in `Camera.h`.
   pointer (same address as the native).
 - Verified: build passes (191 objects) and the full cutscene runner reaches
   `Game init complete` and exits 0.
+
+## 80. init_IntroCommon state machines ported (M6, 2026-12-07)
+
+- `FUN_00722320` (`ev_2b11c85d36a788e6ad78ce2e62d2880ed33ff42baedca746b53a162e887637e8`),
+  the second handler registered by `FUN_00722410`, is ported as
+  `init_IntroCommon::State_722320`: a six-state machine (jump table at
+  0x7223f4) that on state 0 initialises the IntroCommon parameters
+  (`FUN_00721F60`), runs the saved-callstack tail with index 1, sets state 2 and
+  pushes `FUN_007221D0` (`PushToCallStack(..., currentNode, DAT_00a3B8E0)`);
+  states 2/3 run tail 3, set state 4 and `SetSleepTime(-1, false)`; states 4/5
+  run tail 5 and otherwise pop.
+- `FUN_007221D0` (`ev_0fbc30cb69c5fad754e0205870bad2124337373e6e73ce49f051c53e3087f364`)
+  is ported as `State_7221D0`: a five-state machine that triggers
+  `0x13a`, `0x13b`, `0x161` and `0x1da` on every scene descendant with the
+  shared recursive helpers `FUN_00721DE0/1E40/1EA0/1F00`
+  (`ev_c2f0a7fa…`, `ev_19761f08…`, `ev_5d7bee33…`, `ev_9be77296…`), and
+  toggles an unidentified `Scene` byte at `+0x110` (1 at the start, 0 at the
+  end).
+- Still stubbed: `FUN_00721F60`, which fills IntroCommon parameters 4..9 from
+  the screen size and finds `"MainCtrl"`; it depends on `FUN_0076A3C5` and
+  `FUN_012F96D0`, which are not ported. `Proc_721D70` is also a stub.
+- `DAT_00a3B8E0` remains unidentified and is passed as null.
+- Verified: build passes (191 objects) and the full cutscene runner reaches
+  `Game init complete` and exits 0.

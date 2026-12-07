@@ -13628,21 +13628,16 @@ index fe2e863..f1bcca6 100644
 \ No newline at end of file
 +Introcutscene_ctrl::Create();
 diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
-index 2af7dcf..912a895 100644
+index 2af7dcf..1ceb78b 100644
 --- a/TOD1/scripts/init_IntroCommon.h
 +++ b/TOD1/scripts/init_IntroCommon.h
-@@ -1,16 +1,62 @@
+@@ -1,16 +1,199 @@
 +// init_IntroCommon script class.
 +//
 +// Constructor FUN_00722440 (disassembly 0x722440-0x7224ce):
 +//   Scriptbaked("init_IntroCommon", "Node", 0, 1), field_60 = FUN_00722410,
-+//   three AddLocal calls (0x722410/0x722320/0x7221D0, all with a null type)
-+//   and CalculateSize. No members and no AddMethod entries.
-+//
-+// FUN_00722410 (field_60): StoreMethodInformation(FUN_00721D70,
-+// FUN_00722320, CurrentScriptNode, DAT_00a3B8E0) then DecreaseStateMessageCount.
-+// FUN_00722320 (0x722320) is the six-state machine using FUN_00721F60 and
-+// FUN_007221D0; it is not ported yet and is a labelled stub.
++//   three AddLocal calls (FUN_00721D70, FUN_00722320, FUN_007221D0, all with a
++//   null type) and CalculateSize. No members and no AddMethod entries.
  class init_IntroCommon : public Scriptbaked
  {
 +    static void Trace(const char* label)
@@ -13659,9 +13654,151 @@ index 2af7dcf..912a895 100644
 +        t->AdjustAndPopStack();
 +    }
 +
++    // Native epilogue shared by the state machines: pop the frame.
++    static void PopFrame(ScriptThread* t) { t->PopFromCallstack(); }
++
++    // Native saved-callstack tail used by the 0x722320 machine:
++    //   -1 pops the frame and returns, 1 returns, 0 continues.
++    static bool Tail(ScriptThread* t, int index)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(index);
++        if (result == -1)
++        {
++            PopFrame(t);
++            return true;
++        }
++        return result == 1;
++    }
++
++    // FUN_00721F60: initialises IntroCommon parameters 4..9 from the screen
++    // size and finds "MainCtrl". It calls FUN_0076A3C5 and FUN_012F96D0,
++    // which are not ported, so it remains a stub.
++    static void InitCommonParams(ScriptThread* t, Node** scene) { Body(t, "[init_IntroCommon] params 0x721f60\n"); }
++
++    // FUN_00721DE0 / 1E40 / 1EA0 / 1F00 share one shape (REA
++    // ev_c2f0a7fa…, ev_19761f08…, ev_5d7bee33…, ev_9be77296…): walk every
++    // descendant of the node in 'param', trigger a global script on it and stop
++    // as soon as a MethodStruct is saved.
++    static void TriggerOnDescendants(ScriptThread* t, Node* node, int scriptId)
++    {
++        Node* const savedScriptNode = ScriptThread::CurrentScriptNode;
++        for (Node* child = node->m_FirstChild; child; child = child->m_NextSibling)
++        {
++            ScriptThread::CurrentScriptNode = savedScriptNode;
++            child->TriggerGlobalScript(scriptId, nullptr);
++            if (t->HasSavedCallStack())
++                return;
++            TriggerOnDescendants(t, child, scriptId);
++            if (t->HasSavedCallStack())
++                return;
++        }
++    }
++
++    // FUN_00722320 (ev_2b11c85d…): six-state machine.
++    static void State_722320(ScriptThread* t, void*)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        const int state = t->CurrentStackState();
++
++        if (state > 5)
++        {
++            PopFrame(t);
++            return;
++        }
++
++        if (state == 2 || state == 3)
++        {
++            if (Tail(t, 3))
++                return;
++            t->SetCurrentStackState(4);
++            t->SetSleepTime(-1.0f, false);
++            return;
++        }
++
++        if (state == 4 || state == 5)
++        {
++            if (t->HasSavedCallStack() && t->PopFromStackAndSetCurrent(5) == 1)
++                return;
++            PopFrame(t);
++            return;
++        }
++
++        // state 0 (or fall-through from 1): initialise parameters, then the tail.
++        if (state == 0)
++        {
++            Node* scene = (Node*)currentNode->GetScene();
++            ScriptThread::CurrentScriptNode = currentNode;
++            InitCommonParams(t, &scene);
++        }
++
++        if (Tail(t, 1))
++            return;
++
++        t->SetCurrentStackState(2);
++        // Native: FUN_0048E700(FUN_007221D0, 0, currentNode, DAT_00a3B8E0).
++        // The 4th argument is an unidentified global, passed as null here.
++        t->PushToCallStack(&State_7221D0, 0, currentNode, nullptr);
++    }
++
++    // FUN_007221D0 (ev_0fbc30cb…): five-state machine that triggers 0x13a,
++    // 0x13b, 0x161 and 0x1da on every scene descendant, toggling the
++    // unidentified Scene byte at +0x110 around it.
++    static void State_7221D0(ScriptThread* t)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        const int state = t->CurrentStackState();
++        Node* scene = (Node*)currentNode->GetScene();
++
++        if (state == 0)
++        {
++            // Unidentified Scene byte at +0x110 (native writes 1 here, 0 at the end).
++            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(scene) + 0x110) = 1;
++            scene = (Node*)currentNode->GetScene();
++            ScriptThread::CurrentScriptNode = currentNode;
++            TriggerOnDescendants(t, scene, 0x13a);
++        }
++
++        if (state == 0 || state == 1)
++        {
++            if (Tail(t, 1))
++                return;
++            scene = (Node*)currentNode->GetScene();
++            ScriptThread::CurrentScriptNode = currentNode;
++            TriggerOnDescendants(t, scene, 0x13b);
++        }
++
++        if (state <= 2)
++        {
++            if (Tail(t, 2))
++                return;
++            scene = (Node*)currentNode->GetScene();
++            ScriptThread::CurrentScriptNode = currentNode;
++            TriggerOnDescendants(t, scene, 0x161);
++        }
++
++        if (state <= 3)
++        {
++            if (Tail(t, 3))
++                return;
++            scene = (Node*)currentNode->GetScene();
++            ScriptThread::CurrentScriptNode = currentNode;
++            TriggerOnDescendants(t, scene, 0x1da);
++        }
++
++        if (state <= 4)
++        {
++            if (Tail(t, 4))
++                return;
++            scene = (Node*)currentNode->GetScene();
++            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(scene) + 0x110) = 0;
++        }
++
++        PopFrame(t);
++    }
++
 +    static void Proc_721D70(ScriptThread* t) { Body(t, "[init_IntroCommon] proc 0x721d70\n"); }
-+    static void Proc_7221D0(ScriptThread* t) { Body(t, "[init_IntroCommon] proc 0x7221d0\n"); }
-+    static void State_722320(ScriptThread* t, void*) { Body(t, "[init_IntroCommon] state machine 0x722320\n"); }
 +
 +    static void ThreadMain(ScriptThread* t)
 +    {
@@ -13691,7 +13828,7 @@ index 2af7dcf..912a895 100644
 +        // AddLocal stores a raw thread-function pointer; the native passes the
 +        // two-argument state handler here, so keep the same address.
 +        AddLocal((void (*)(ScriptThread*))&State_722320, nullptr);
-+        AddLocal(&Proc_7221D0, nullptr);
++        AddLocal(&State_7221D0, nullptr);
 +
 +        CalculateSize();
 +    }
