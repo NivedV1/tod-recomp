@@ -92,7 +92,7 @@ Exit: `FUN_00723E70` callable as one function and `State_727210` faithful.
 
 ---
 
-## Batch 5 — IntroMain secondary handlers  🔄
+## Batch 5 — IntroMain secondary handlers  ✅
 
 Depends on: Batch 3.
 
@@ -105,7 +105,7 @@ Depends on: Batch 3.
 
 Exit: state maps reviewed; the intro-blocking states are ranked.
 
-Results: 5.1 mapped earlier; 5.2 mapped (§138); 5.3 mapped (§139); 5.4 running.
+Results: 5.1 mapped earlier; 5.2 §138; 5.3 §139; 5.4 §140.
 
 ---
 

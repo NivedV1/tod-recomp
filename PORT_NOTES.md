@@ -3832,3 +3832,21 @@ makes the pointer type available without pulling in `Camera.h`.
   (written at 0x7A74E4), the `a5` argument of StoreMethodInformation.
 - Blocked for porting: the 0x7227F0 VM target (unknown); 0x722810 is the
   already-ported SetupCtrlbone.
+
+## 140. IntroMain Proc_726E80 state map (M6, 2026-12-07)
+
+- 0x726E80-0x7271D6, frame 0x10 + four saved registers; 11-state jump table
+  at 0x7271E0. `esi` = thread, `ebp` = current call-stack node,
+  `edi` = node->m_Parameters, `ebx` = frame local slot (recomputed after calls
+  that can reallocate the stack).
+- State 0 picks a random language-row index (`Rand_integer`, max =
+  list(entity) length/stride), stores it in params[0x2b], reads property 0x945
+  (CurrentCtrl) and triggers (0x53,0xAB). States 1-5 find "LoadingTB"
+  (0x9C61CC), trigger (0x48,0xD3), fill its text slot from a list element
+  (`_869E80(0xF)`), call the 0x7227F0 VM thunk, then trigger (0x46,0x120) and
+  global 0x11E on the selected element. State 6 waits one frame; states 7/8
+  request "/data/overdose_the_game/overdose.scene" (0x9C61A4) and sleep;
+  9/A unwind.
+- Corrections: the list stride here is `[GlobalScriptsArray[65]+0x24]`
+  (`list(entity)`), not `[81]`; `_86B4B0(0x28)` takes 0x28 as its argument.
+- VM-blocked: 0x7227F0 (slot 0x12B0910 -> .securom 0x1317290).
