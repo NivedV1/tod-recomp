@@ -13628,10 +13628,10 @@ index fe2e863..f1bcca6 100644
 \ No newline at end of file
 +Introcutscene_ctrl::Create();
 diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
-index 2af7dcf..3f44364 100644
+index 2af7dcf..10cccb7 100644
 --- a/TOD1/scripts/init_IntroCommon.h
 +++ b/TOD1/scripts/init_IntroCommon.h
-@@ -1,16 +1,253 @@
+@@ -1,16 +1,280 @@
 +// init_IntroCommon script class.
 +//
 +// Constructor FUN_00722440 (disassembly 0x722440-0x7224ce):
@@ -13852,7 +13852,34 @@ index 2af7dcf..3f44364 100644
 +        PopFrame(t);
 +    }
 +
-+    static void Proc_721D70(ScriptThread* t) { Body(t, "[init_IntroCommon] proc 0x721d70\n"); }
++    // FUN_00721D70 (ev_21127aa9…): same shape as IntroMain's FUN_00723BB0
++    // without the state-0 AdjustStackSize and without the stack-size
++    // decrement on the pop path:
++    //   state 0: continue; state 1/2: with a saved MethodStruct call
++    //   PopFromStackAndSetCurrent(2) (-1 pops, 1 returns, 0 continues);
++    //   other states pop; then state = 1 and SetSleepTime(-1, false).
++    // The following thunk_FUN_012f85d0 (0xcc86d0(0x405173)) is not ported.
++    static void Proc_721D70(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state != 0)
++        {
++            if (state != 1 && state != 2)
++            {
++                t->PopFromCallstack();
++                return;
++            }
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(2);
++                if (result == -1) { t->PopFromCallstack(); return; }
++                if (result == 1) return;
++            }
++        }
++
++        t->SetCurrentStackState(1);
++        t->SetSleepTime(-1.0f, false);
++    }
 +
 +    static void ThreadMain(ScriptThread* t)
 +    {

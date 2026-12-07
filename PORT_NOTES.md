@@ -2736,3 +2736,20 @@ makes the pointer type available without pulling in `Camera.h`.
   scene property 10; the exact property value handling is unresolved).
 - `InitCommonParams` in `init_IntroCommon.h` now implements the above; the
   script's parameter layout for `IntroCommon` is therefore reproduced.
+
+## 83. init_IntroCommon completed (proc 0x721D70) (M6, 2026-12-07)
+
+- `FUN_00721D70` (`ev_21127aa9472c4e7a3b63714d0bc84492776e3014580415d1a368c2f754301f33`)
+  is now ported as `init_IntroCommon::Proc_721D70`. Disassembly 0x721D70-0x721DD0:
+  - states 1/2: with a saved `MethodStruct`, `PopFromStackAndSetCurrent(2)`
+    (`-1` pops, `1` returns, `0` continues);
+  - other non-zero states: `PopFromCallstack` (no stack-size decrement,
+    unlike `IntroMain`'s `FUN_00723BB0`);
+  - state 0 falls through;
+  - then current state = 1, `flags = (flags & 0xFDFFFFFF) | 0x1000000`
+    (clear `SleepRealTime`, set `Sleeping`) with a `GetSceneTime` call when
+    not real-time, `thunk_FUN_012F85D0()`, and `+0x2c = -1`.
+  The flag update is expressed as `SetSleepTime(-1.0f, false)`.
+- Not ported: `thunk_FUN_012F85D0` (`0xcc86d0(0x405173)`), the same
+  SecuROM-obfuscated routine noted for `IntroMain`.
+- `init_IntroCommon` is now fully ported except that call.
