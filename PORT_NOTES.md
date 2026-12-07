@@ -3376,3 +3376,15 @@ makes the pointer type available without pulling in `Camera.h`.
   `ControlSetup.h`: the script headers are expanded inside `LoadScripts()`,
   where a class definition would become a local class.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 115. FUN_00723E70 slice 12: vinette sprite setup (M6, 2026-12-07)
+
+- Added `MenuCommonSize(&w,&h)` (reads `IntroCommonScriptNode->m_Parameters[1]/[2]`)
+  and used it in slice 11 as well.
+- Slice 12 ports `0x725161-0x72528B` as `MenuBuilder_VinetteSprites`:
+  `Vinette1 = params[0x0e]`, `Vinette2 = params[0x0f]`;
+  `Vinette1->SetPos({w*0.1f,h*0.15f,0,0}); Vinette1->SetSpriteSize({w*0.1f,h*0.2f,0,0});`
+  `Vinette2->SetPos({w*0.8f,h*0.15f,0,0}); Vinette2->SetSpriteSize({w*0.1f,h*0.2f,0,0});`
+- Constants read from .rdata: 0.1f (`0x9B38F4`), 0.15f (`0x9BE2A4`), 0.2f
+  (`0x9B3B90`), 0.8f (`0x9B3B80`).
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.

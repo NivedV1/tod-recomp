@@ -13516,10 +13516,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..b805325 100644
+index 4993749..1e8e214 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,817 @@
+@@ -1,16 +1,851 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13853,6 +13853,18 @@ index 4993749..b805325 100644
 +        return value.f;
 +    }
 +
++    // width/height live in IntroCommonScriptNode->m_Parameters[1]/[2]
++    // (Entity::m_Parameters is at 0x18; see init_IntroCommon).
++    static bool MenuCommonSize(float* width, float* height)
++    {
++        if (!IntroCommonScriptNode || !IntroCommonScriptNode->m_Parameters)
++            return false;
++        const uint32_t* const common = IntroCommonScriptNode->m_Parameters;
++        *width = MenuBitsToFloat(common[1]);
++        *height = MenuBitsToFloat(common[2]);
++        return true;
++    }
++
 +    // FUN_00723E70 slice 11, 0x724FA9-0x725089: FlagSelectionSprite lookup and
 +    // its size/position setup.
 +    //   FindNode("FlagSelectionSprite"); _86B4B0(8); params[0x0b] = found; gate;
@@ -13868,12 +13880,10 @@ index 4993749..b805325 100644
 +        if (MenuBuilder_FindAndStore(t, "FlagSelectionSprite", 0x8, 0x2c / 4))
 +            return true;
 +
-+        if (!IntroCommonScriptNode || !IntroCommonScriptNode->m_Parameters)
++        float width, height;
++        if (!MenuCommonSize(&width, &height))
 +            return false;
 +
-+        const uint32_t* const common = IntroCommonScriptNode->m_Parameters;
-+        const float width = MenuBitsToFloat(common[1]);
-+        const float height = MenuBitsToFloat(common[2]);
 +        const float offset = MenuBitsToFloat(params[0x40 / 4]);
 +
 +        Sprite* const sprite = (Sprite*)(uintptr_t)params[0x2c / 4];
@@ -13883,6 +13893,30 @@ index 4993749..b805325 100644
 +        Vector4f position(width * 0.35f - 5.0f, height * 0.3f - 5.0f, 0.0f, 0.0f);
 +        sprite->SetPos(position);
 +        return false;
++    }
++
++    // FUN_00723E70 slice 12, 0x725161-0x72528B: size/position of the two
++    // "vinette" sprites (params[0x0e]/params[0x0f]).
++    //   Vec2Pos = {w*0.1f, h*0.15f}; Vec2Size = {w*0.1f, h*0.2f};
++    //   Vinette1: SetPos(Vec2Pos); SetSpriteSize(Vec2Size);
++    //   Vinette2: SetPos({w*0.8f, h*0.15f}); SetSpriteSize(Vec2Size);
++    static void MenuBuilder_VinetteSprites()
++    {
++        float width, height;
++        if (!MenuCommonSize(&width, &height))
++            return;
++        uint32_t* const params = ScriptThread::CurrentScriptNode->m_Parameters;
++
++        Sprite* const vinette1 = (Sprite*)(uintptr_t)params[0x38 / 4];
++        Vector4f position(width * 0.1f, height * 0.15f, 0.0f, 0.0f);
++        vinette1->SetPos(position);
++        Vector4f size(width * 0.1f, height * 0.2f, 0.0f, 0.0f);
++        vinette1->SetSpriteSize(size);
++
++        Sprite* const vinette2 = (Sprite*)(uintptr_t)params[0x3c / 4];
++        Vector4f position2(width * 0.8f, height * 0.15f, 0.0f, 0.0f);
++        vinette2->SetPos(position2);
++        vinette2->SetSpriteSize(size);
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every
