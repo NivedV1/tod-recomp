@@ -86,25 +86,27 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   `timer_smoke`, `gfx_smoke`, `audio_smoke`, `pcm_smoke`, `stream_smoke`,
   `gamepad_smoke`, `video_smoke`, `movie_smoke`. Binaries land in `../build-linux/`.
 
-### Sibling tree: `/mnt/usb_hdd/TOD_tools/` (source reference only)
+### Reference repo: `NivedV1/tod_tools` (source reference only)
 
-- There is a second checkout at the absolute path `/mnt/usb_hdd/TOD_tools/`
-  (outside this workspace). It is on branch `linux-port`, based on the same
-  upstream `47d5832`, and is maintained by another session. It has run ahead on
-  decompiled-source fidelity (Step 8 fixes: `VectorType`/`QuaternionType`
-  setters, `Model::SetModelAsset`, `GetNumberOfTextureSets`, pivot hide list,
-  `ModelAsset`/`AssetManager`/`FragmentAsset`, plus `DictType`/`ListType`/
-  `TextBox`/`File`/`BuiltinType`/`ScriptDatabase`). Use
-  `git -C /mnt/usb_hdd/TOD_tools log --oneline 47d5832..linux-port` and
-  `git -C /mnt/usb_hdd/TOD_tools show <hash> -- <file>` to inspect it.
+- Many decompiled-source fidelity fixes land in the `NivedV1/tod_tools`
+  repository on GitHub. Treat it as the reference source for derived fixes
+  (for example `VectorType`/`QuaternionType` setters, `Model::SetModelAsset`,
+  `GetNumberOfTextureSets`, pivot hide list, `ModelAsset`/`AssetManager`/
+  `FragmentAsset`, plus `DictType`/`ListType`/`TextBox`/`File`/`BuiltinType`/
+  `ScriptDatabase`). Inspect it with `gh repo view NivedV1/tod_tools`,
+  `gh api repos/NivedV1/tod_tools/commits`, or by cloning it to a scratch
+  directory outside this repo and using `git log` / `git show <hash> -- <file>`.
+- The local checkout at `/mnt/usb_hdd/TOD_tools/` is not the source of truth
+  for these fixes; do not rely on it being up to date with `NivedV1/tod_tools`.
 - **Do not switch the build or CI to it, and do not copy it wholesale.** This
   repo's CI builds from `../TOD_tools` by applying
   `scaffold/patches/linux-adaptations.patch` to a fresh `47d5832` checkout;
   replacing the tree would break that workflow and lose local integration work.
 - Port overlapping fixes **into** `../TOD_tools/TOD1/` as targeted edits: take
-  the specific hunks from the sibling commit, apply them by hand to our files,
-  keep our Linux-only changes, and validate each against the reference binary
-  with REA where a binary claim is made. Never overwrite unfamiliar local state.
+  the specific hunks from the relevant `NivedV1/tod_tools` commit, apply them by
+  hand to our files, keep our Linux-only changes, and validate each against the
+  reference binary with REA where a binary claim is made. Never overwrite
+  unfamiliar local state.
 - After porting, regenerate the patch from the **whole** working tree:
   `git -C ../TOD_tools diff -- $(git -C ../TOD_tools status --short | awk '$1=="M"{print $2}') > scaffold/patches/linux-adaptations.patch`.
   A partial patch would omit earlier fixes and break CI.
@@ -185,10 +187,10 @@ document the blocker explicitly in your report.
 ## 5. Mandatory workflow for every code-changing task
 
 1. **Read** `LINUX_PORT_STEPS.md` and the relevant section of this file. If the
-   task touches a decompiled function, check whether the sibling `linux-port`
-   tree (section 2) already has a derived fix: inspect its commits with
-   `git -C /mnt/usb_hdd/TOD_tools log --oneline 47d5832..linux-port` and
-   `git -C /mnt/usb_hdd/TOD_tools show <hash> -- <file>`. Port only the specific
+   task touches a decompiled function, check whether `NivedV1/tod_tools`
+   (section 2) already has a derived fix: inspect its commits with
+   `gh api repos/NivedV1/tod_tools/commits` (or a scratch clone's
+   `git log --oneline` and `git show <hash> -- <file>`). Port only the specific
    hunks into `../TOD_tools/TOD1/`; never replace our tree with that checkout.
 2. **Validate against the binary** with REA before changing a decompiled
    function: `open_binary` → `binary_overview` → `search_procedures` →
