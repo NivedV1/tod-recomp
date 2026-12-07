@@ -3297,3 +3297,16 @@ makes the pointer type available without pulling in `Camera.h`.
   pointer comes from `ebp`, whose producer is in the unported middle.
   Pseudocode evidence:
   `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 108. FUN_00723E70 slice 5: Xbox button lookup ported (M6, 2026-12-07)
+
+- Extracted the repeated pattern (0x72566D-0x725746 and elsewhere) into
+  `IntroMain::MenuBuilder_FindAndStore(t, name, methodId, paramIndex)`:
+  `GetScene()->FindNode_Impl({0, name}); _86B4B0(methodId);
+  params[paramIndex] = found;` returning `thread->savedCallStack != 0`.
+- Slice 5 ports `0x72566D-0x725746` as `MenuBuilder_FindXboxButtons`:
+  `Xbox_FreeBlocks`/0x20/params[0x23], `Xbox_Continue`/0x21/params[0x24],
+  `Xbox_B`/0x22/params[0x25], `Xbox_A`/0x23/params[0x26], gating after each.
+  The names were read from .rdata at `0x9C5FCC/0x9C5FC4/0x9C5FB4/0x9C5FA4`.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`
+  (pseudocode) plus direct objdump-of-.text/.rdata derivation.

@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..6f0b26c 100644
+index 4993749..152dc2e 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,650 @@
+@@ -1,16 +1,675 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13714,6 +13714,31 @@ index 4993749..6f0b26c 100644
 +            if (t->HasSavedCallStack())
 +                return true;
 +        }
++        return false;
++    }
++
++    // Repeated FUN_00723E70 pattern (e.g. 0x72566D-0x725746):
++    //   findArgs = {0, name}; GetScene()->FindNode_Impl(findArgs);
++    //   _86B4B0(methodId); params[paramIndex] = findArgs[0];
++    //   if (thread->savedCallStack) goto exit;
++    static bool MenuBuilder_FindAndStore(ScriptThread* t, const char* name, int methodId, int paramIndex)
++    {
++        Node* const currentNode = ScriptThread::CurrentScriptNode;
++        int findArgs[2] = { 0, (int)name };
++        ((Node*)currentNode->GetScene())->FindNode_Impl(findArgs);
++        currentNode->_86B4B0(methodId);
++        currentNode->m_Parameters[paramIndex] = (uint32_t)(uintptr_t)findArgs[0];
++        return t->HasSavedCallStack();
++    }
++
++    // FUN_00723E70 slice 5, 0x72566D-0x725746: locate the four Xbox button
++    // nodes (strings at 0x9C5FCC/0x9C5FC4/0x9C5FB4/0x9C5FA4).
++    static bool MenuBuilder_FindXboxButtons(ScriptThread* t)
++    {
++        if (MenuBuilder_FindAndStore(t, "Xbox_FreeBlocks", 0x20, 0x8c / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "Xbox_Continue", 0x21, 0x90 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "Xbox_B", 0x22, 0x94 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "Xbox_A", 0x23, 0x98 / 4)) return true;
 +        return false;
 +    }
 +
