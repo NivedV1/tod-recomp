@@ -217,7 +217,7 @@ Exit: scene tree populated from the fragment, or a precise blocker report.
 
 ---
 
-## Batch 13 — Assets: checksum reconciliation  ⬜
+## Batch 13 — Assets: checksum reconciliation  🔄
 
 Depends on: Batch 12.
 
@@ -228,6 +228,8 @@ Depends on: Batch 12.
 | 13.3 | Identify the remaining 2+ command differences against `database.bin` | explore |
 
 Exit: checksums match or the residual differences are enumerated.
+
+Results: algorithm proven and database.bin validated; the gap is isolated to the 711 built-in entries (`PORT_NOTES.md` §150). Native registration order still to recover.
 
 ---
 

@@ -4021,3 +4021,28 @@ makes the pointer type available without pulling in `Camera.h`.
   in-memory mode-4 save -> load of one scripted node's thread snapshot.
 - VM-protected and unknown: GetEntityDataBuffer (0x873BA0), _874940,
   SaveScriptThreadData, and parts of the replay chain.
+
+## 150. Script checksum reconciliation (M5/M6, 2026-12-08)
+
+- Re-derived both checksum loops (properties 0x873440, commands 0x871DD0) and
+  the CRC (0x4657C0): CRC starts at 0, bits are consumed LSB-first, polynomial
+  0x04C11DB7, no final XOR, and four zero salt bytes are appended. The message
+  per entry is `LE32(index) + strlen(name:type)` with no NUL or separator.
+- The algorithm was validated exactly: inverting the salt from the 711-entry
+  gate 0xE99606BA, then feeding the 5283 database.bin entries with indices
+  711..5993, reproduces the loaded gate 0x65C37710 exactly. This also proves
+  database.bin is byte-consistent with the shipped data.
+- The database side is faithful: properties.txt == database.bin, and the
+  port's 711 runtime entries equal kCanonicalBuiltinProperties with 0 string
+  differences. Therefore the discrepancy is entirely in the 711 built-in
+  entries' content or order (kCanonicalBuiltinProperties differs from the
+  native runtime list).
+- The 10,000-byte cap covers only 406/711 entries; removing it gives
+  0x077BFC27, still not the native value, so the cap is not the only cause.
+  The cap is a workaround for allocator starvation, not native behaviour.
+- Ruled out (bounded): one adjacent swap, one deleted entry, simple orderings,
+  and index-offset shifts. Arbitrary multi-entry/reordering differences remain
+  unsearched.
+- Next: recover the native built-in registration order (InitEntitiesDatabase
+  is virtualised) or make the uncapped checksum allocation-safe; then diff and
+  correct the canonical list. The mismatch is currently benign for gameplay.
