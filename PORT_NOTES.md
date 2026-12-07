@@ -3926,3 +3926,19 @@ makes the pointer type available without pulling in `Camera.h`.
   TOD_NO_MOVIE reaches `Game init complete!` (~98 s).
 - Not yet exercised: a nested fragment that actually swaps the id map (the
   second-block probe is still the next step).
+
+## 145. Script re-registration fixed (M6, 2026-12-08)
+
+- Removed the one-shot `static` from all 399 `Create()` bodies (390 generic +
+  9 dedicated subclasses), so each LoadScripts() allocates and registers fresh
+  Scriptbaked instances, matching FUN_007a8010.
+- `DataType::ClearScriptLists` now truncates TypesList to its first 8 entries
+  (the fundamental types created in InitScriptTypes) instead of clearing it,
+  matching the native type-list clear at 0x863320. Guarded by size > 8.
+- Added `--script-selftest` to tod_native: it runs init/load, snapshots
+  ScriptsList/TypesList sizes, every script name and m_ScriptSize and ten
+  GlobalScriptsArray bindings, clears, re-runs, and compares. Result: all 14
+  assertions PASS (399 scripts, 574 types, 0 per-name size mismatches, all
+  bindings preserved), exit 0.
+- Not changed: Scriptbaked ownership/deletion (destructor contract unknown), so
+  re-init leaks the old instances and dropped EntityTypes by design.

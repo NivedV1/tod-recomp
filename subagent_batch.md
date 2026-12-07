@@ -227,11 +227,11 @@ Exit: checksums match or the residual differences are enumerated.
 
 ---
 
-## Batch 14 — Script registration fixes  🔄
+## Batch 14 — Script registration fixes  ✅
 
 Inputs: §129 (67 parent-type mismatches), §130 (re-registration: remove `static` from 399 `Create()` bodies, preserve the 8 fundamental types in `ClearScriptLists`, add `scripts_reinit_smoke`), §125/§127 (name spelling).
 
-Results: 14.1 done (67 parent types corrected, §137); 14.2 (re-registration) pending.
+Results: 14.1 done (67 parent types, §137); 14.2 done (static caches removed, type list preserved, --script-selftest passes, §145).
 
 Depends on: Batch 1 (1.3, 1.4).
 

@@ -16,6 +16,9 @@
 #include "KapowEngineClass.h"
 #include "Platform.h"
 #include "Platform_Linux.h"
+#include "AssetManager.h"
+#include "DataType.h"
+#include "ScriptDatabase.h"
 
 #include <SDL2/SDL.h>
 
@@ -23,6 +26,8 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 #include <unistd.h>
 
 namespace
@@ -75,6 +80,132 @@ namespace
         }
         return fallback ? fallback : "";
     }
+
+    // --script-selftest: run the script database registration twice across a
+    // ClearScriptLists() and compare the observable results. This exercises the
+    // re-registration path documented in PORT_NOTES.md section 130.
+    struct ScriptSnapshot
+    {
+        size_t scriptCount = 0;
+        size_t typeCount = 0;
+        std::vector<std::pair<std::string, int>> scriptSizes;
+        std::vector<std::pair<int, std::string>> bindings;
+        bool allEntriesNonNull = true;
+    };
+
+    const int ScriptTestBindingIndices[] = { 65, 50, 203, 18, 380, 25, 251, 5, 147, 368 };
+
+    int g_ScriptTestFailures = 0;
+
+    void ScriptTestAssert(const bool ok, const std::string& what)
+    {
+        std::printf("[script-selftest] %s %s\n", ok ? "PASS" : "FAIL", what.c_str());
+        if (!ok)
+            ++g_ScriptTestFailures;
+    }
+
+    void RunScriptInitPhases(KapowEngineClass& engine)
+    {
+        DataType::InitScriptTypes();
+        engine.InitEntitiesDatabase();
+        LoadScripts();
+    }
+
+    ScriptSnapshot TakeScriptSnapshot()
+    {
+        ScriptSnapshot snapshot;
+        snapshot.scriptCount = Scriptbaked::ScriptsList.size();
+        snapshot.typeCount = DataType::GetTypesListSize();
+
+        for (size_t i = 0; i < Scriptbaked::ScriptsList.size(); ++i)
+        {
+            Scriptbaked* const script = Scriptbaked::ScriptsList[i];
+            if (!script)
+            {
+                snapshot.allEntriesNonNull = false;
+                snapshot.scriptSizes.emplace_back("<null>", -1);
+                continue;
+            }
+            snapshot.scriptSizes.emplace_back(script->GetScriptName(), script->GetScriptSize());
+        }
+
+        for (const int index : ScriptTestBindingIndices)
+        {
+            void* const binding = GlobalScriptsArray[index];
+            if (!binding)
+            {
+                snapshot.allEntriesNonNull = false;
+                snapshot.bindings.emplace_back(index, "<null>");
+                continue;
+            }
+            // LoadScripts stores DataType pointers in these slots.
+            const DataType* const type = static_cast<const DataType*>(binding);
+            snapshot.bindings.emplace_back(index, type->TypeName.m_Str);
+        }
+        return snapshot;
+    }
+
+    int RunScriptReinitSelfTest()
+    {
+        // The script database keeps thousands of String allocations alive;
+        // let them use the native heap as the --engine path does.
+        auto*& tempAllocator = MemoryManager::AllocatorsList[TEMP];
+        auto* const previousTempAllocator = tempAllocator;
+        tempAllocator = MemoryManager::AllocatorsList[DEFAULT];
+
+        g_AssetManager = new AssetManager(false);
+        KapowEngineClass engine;
+
+        RunScriptInitPhases(engine);
+        const ScriptSnapshot first = TakeScriptSnapshot();
+
+        DataType::ClearScriptLists();
+
+        RunScriptInitPhases(engine);
+        const ScriptSnapshot second = TakeScriptSnapshot();
+
+        ScriptTestAssert(first.scriptCount == second.scriptCount,
+            "ScriptsList size (" + std::to_string(first.scriptCount) + " == " +
+            std::to_string(second.scriptCount) + ")");
+        ScriptTestAssert(first.typeCount == second.typeCount,
+            "TypesList size (" + std::to_string(first.typeCount) + " == " +
+            std::to_string(second.typeCount) + ")");
+        ScriptTestAssert(first.allEntriesNonNull && second.allEntriesNonNull,
+            "ScriptsList entries and GlobalScriptsArray bindings non-null");
+
+        bool sizesMatch = first.scriptSizes.size() == second.scriptSizes.size();
+        size_t sizeMismatches = 0;
+        if (sizesMatch)
+        {
+            for (size_t i = 0; i < first.scriptSizes.size(); ++i)
+            {
+                const auto& a = first.scriptSizes[i];
+                const auto& b = second.scriptSizes[i];
+                if (a.first != b.first || a.second != b.second)
+                {
+                    ++sizeMismatches;
+                    std::printf("[script-selftest] FAIL m_ScriptSize '%s' %d != '%s' %d\n",
+                        a.first.c_str(), a.second, b.first.c_str(), b.second);
+                }
+            }
+        }
+        ScriptTestAssert(sizesMatch && sizeMismatches == 0,
+            "per-name m_ScriptSize (" + std::to_string(first.scriptSizes.size()) +
+            " scripts, " + std::to_string(sizeMismatches) + " mismatches)");
+
+        for (size_t i = 0; i < first.bindings.size() && i < second.bindings.size(); ++i)
+        {
+            const auto& a = first.bindings[i];
+            const auto& b = second.bindings[i];
+            ScriptTestAssert(a.first == b.first && a.second == b.second && a.second != "<null>",
+                "GlobalScriptsArray[" + std::to_string(a.first) + "] '" + a.second +
+                "' == '" + b.second + "'");
+        }
+
+        tempAllocator = previousTempAllocator;
+        SDL_Quit();
+        return g_ScriptTestFailures ? 1 : 0;
+    }
 }
 
 int main(int argc, char** argv)
@@ -83,6 +214,7 @@ int main(int argc, char** argv)
     const char* assetToCheck = nullptr;
     bool runEngine = false;
     bool playIntro = false;
+    bool scriptSelfTest = false;
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--engine") == 0)
@@ -93,6 +225,11 @@ int main(int argc, char** argv)
         if (std::strcmp(argv[i], "--intro") == 0)
         {
             playIntro = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--script-selftest") == 0)
+        {
+            scriptSelfTest = true;
             continue;
         }
         const bool gameDirectoryOption = std::strcmp(argv[i], "--game-dir") == 0;
@@ -136,6 +273,9 @@ int main(int argc, char** argv)
 
     if (assetToCheck)
         return CheckAsset(assetToCheck);
+
+    if (scriptSelfTest)
+        return RunScriptReinitSelfTest();
 
     if (playIntro)
     {
