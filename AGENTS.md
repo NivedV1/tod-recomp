@@ -41,7 +41,7 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
 | `NAZ_FORMAT.md` | Complete `.naz` footer, entry-header and data layout plus validation notes |
 | `source_annotations.jsonl`, `source_groups.json` | Extracted `// @XXXXXX` annotations and 152 `.cpp` files grouped by API usage |
 | `scaffold/` | CMake + source list, Linux shims (`stdafx_linux.h`, `sal.h`, `windef.h`), patches, native `main`, platform/audio/input/video/gfx implementations, Ogg config shim, CI recipe |
-| `tools/` | All maintained scripts: `extract_annotations.py`, `map_sources.py`, `classify_sources.py`, `naz_inspect.py`, `naz_extract.py`, `test_naz_extract.py`, `generate_progress.py` |
+| `tools/` | All maintained scripts: `extract_annotations.py`, `map_sources.py`, `classify_sources.py`, `naz_inspect.py`, `naz_extract.py`, `test_naz_extract.py`, `generate_progress.py`, `stack_emulator.py` (symbolic decoder for hand-tracing one function's objdump listing; analysis aid only, never part of the build) |
 | `.github/workflows/linux-build.yml` | Active CI (copy of `scaffold/linux-build.yml.example`) |
 
 ### Workspace root (`../`) — local only, never commit

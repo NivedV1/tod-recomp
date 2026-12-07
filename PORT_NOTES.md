@@ -2716,7 +2716,9 @@ makes the pointer type available without pulling in `Camera.h`.
 
 - A small symbolic stack emulator (`esp` as an index into an absolute word
   array, registers holding symbolic values) was run over the objdump listing
-  of 0x721F60-0x7221C0. It only models the instruction subset this function
+  of 0x721F60-0x7221C0. It is preserved as `tools/stack_emulator.py` (analysis
+  aid only, never part of the build):
+  `python3 tools/stack_emulator.py <objdump-listing.asm>`. It only models the instruction subset this function
   uses, and two emulator bugs had to be fixed first (register-to-memory `mov`
   was not handled, and `[IntroCommon+0x18]` was not recognized as the
   parameter array); the recovered stores are now consistent with the
