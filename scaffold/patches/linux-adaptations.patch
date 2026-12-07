@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..152dc2e 100644
+index 4993749..f3c5379 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,675 @@
+@@ -1,16 +1,686 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13739,6 +13739,17 @@ index 4993749..152dc2e 100644
 +        if (MenuBuilder_FindAndStore(t, "Xbox_Continue", 0x21, 0x90 / 4)) return true;
 +        if (MenuBuilder_FindAndStore(t, "Xbox_B", 0x22, 0x94 / 4)) return true;
 +        if (MenuBuilder_FindAndStore(t, "Xbox_A", 0x23, 0x98 / 4)) return true;
++        return false;
++    }
++
++    // FUN_00723E70 slice 6, 0x725589-0x72566D: intro text slot and the three
++    // "no memory" textboxes (strings at 0x9C5FF8/0x9C5FEC/0x9C5FE0/0x9C5FD4).
++    static bool MenuBuilder_FindTextboxes(ScriptThread* t)
++    {
++        if (MenuBuilder_FindAndStore(t, "IntroTextSlot", 0x24, 0x9c / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "NoMemoryTB1", 0x1d, 0x80 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "NoMemoryTB2", 0x1e, 0x84 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "NoMemoryTB3", 0x1f, 0x88 / 4)) return true;
 +        return false;
 +    }
 +

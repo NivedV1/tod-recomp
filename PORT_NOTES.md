@@ -3310,3 +3310,12 @@ makes the pointer type available without pulling in `Camera.h`.
   The names were read from .rdata at `0x9C5FCC/0x9C5FC4/0x9C5FB4/0x9C5FA4`.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`
   (pseudocode) plus direct objdump-of-.text/.rdata derivation.
+
+## 109. FUN_00723E70 slice 6: textbox lookups ported (M6, 2026-12-07)
+
+- Slice 6 ports `0x725589-0x72566D` as `MenuBuilder_FindTextboxes`, built on
+  `MenuBuilder_FindAndStore`: `IntroTextSlot`/0x24/params[0x27],
+  `NoMemoryTB1`/0x1d/params[0x20], `NoMemoryTB2`/0x1e/params[0x21],
+  `NoMemoryTB3`/0x1f/params[0x22], gating after each.
+- Names read from .rdata at `0x9C5FF8/0x9C5FEC/0x9C5FE0/0x9C5FD4`.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
