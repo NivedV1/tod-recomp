@@ -3465,3 +3465,13 @@ makes the pointer type available without pulling in `Camera.h`.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
 - Unknowns: the numeric stride (inferred 1), the exact custom list storage type,
   and whether a row is one language (inferred from the language-id scan).
+
+## 121. MemoryManager::ReleaseMemory argument count (M6, 2026-12-07)
+
+- Resolves the caveat in §106: `0x4778D0` reads only `[esp+4]` (the pointer)
+  and `[esp+8]` (the aligned flag). It never reads the third word pushed by
+  FUN_00723E70's exit block and returns with a plain `ret` (caller cleans
+  0xc). The reconstruction's `ReleaseMemory(void*, bool)` declaration matches
+  what the callee actually consumes; the extra push is dead.
+- Evidence: direct objdump of `0x4778D0` (`mov 0x4(%esp),%edx`,
+  `mov 0x8(%esp),%al`, no `0xc(%esp)` access).
