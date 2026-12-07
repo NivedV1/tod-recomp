@@ -2871,10 +2871,18 @@ makes the pointer type available without pulling in `Camera.h`.
 
 ## 90. Compiled-script loader entry identified (M6, 2026-12-07)
 
-- Follow-up to section 89: the loader that calls `GetGlobalScriptByName` at
-  `0x86B3B5` starts at **`0x86B0B0`** (the preceding bytes are `int3`
-  padding). It is unanalyzed by Ghidra (no procedure in the inventory), so it
-  must be decoded from objdump like `Node::Register`.
+- Follow-up to section 89 (corrects an earlier reading): the function that
+  calls `GetGlobalScriptByName` at `0x86B3B5` starts at **`0x86B340`**
+  (preceded by `int3` padding at 0x86B335). `0x86B0B0` is a separate small
+  block of SecuROM jump stubs, not the loader.
+- Decoded shape of `0x86B340`: it takes a script-name string, compares it
+  with the empty string, formats `"%s(%s)"` from the entity type name
+  (`0x9BD7E8`), resolves it with `GetGlobalScriptByName`, calls `0x863070`
+  and then `Node::SetScript` (`0x869E20`); for an empty name it attaches the
+  existing script data through `0x489C90`/`0x489BE0`. It is effectively a
+  "set node script by name" helper, not the `.main` script-data reader.
+- It is unanalyzed by Ghidra (no procedure in the inventory), so it must be
+  decoded from objdump like `Node::Register`.
 - The archives contain no script sources: `blocks.naz` holds `.main`,
   `.mission`, `.map`, `.submap`, `.playerdata` and a few others, so the
   script data comes from the `.main` blocks parsed by that loader.
