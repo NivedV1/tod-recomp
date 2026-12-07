@@ -12201,10 +12201,10 @@ index 03b8295..e4ee9be 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/Introcutscene_ctrl.h b/TOD1/scripts/Introcutscene_ctrl.h
-index fe2e863..3c894fa 100644
+index fe2e863..808a30e 100644
 --- a/TOD1/scripts/Introcutscene_ctrl.h
 +++ b/TOD1/scripts/Introcutscene_ctrl.h
-@@ -1,16 +1,215 @@
+@@ -1,16 +1,221 @@
 +// Introcutscene_ctrl script class.
 +//
 +// Constructor FUN_00723040
@@ -12296,7 +12296,10 @@ index fe2e863..3c894fa 100644
 +        case 3:
 +            if (SavedStep(t, 3))
 +                return;
-+            TraceCommand("video_allocate_finished", GetCommandByName("video_allocate_finished"));
++            const int videoFinished = GetCommandByName("video_allocate_finished");
++            TraceCommand("video_allocate_finished", videoFinished);
++            if (ScriptThread::CurrentScriptNode)
++                ScriptThread::CurrentScriptNode->TriggerGlobalScript(videoFinished, nullptr);
 +            t->SetCurrentStackState(4);
 +            return;
 +        case 4:
@@ -12304,7 +12307,10 @@ index fe2e863..3c894fa 100644
 +            // video/sound helpers, which are not ported. To keep this slice
 +            // bounded, resolve the second authored command here and drain the
 +            // frame instead of oscillating between 4 and 5.
-+            TraceCommand("cutscene_finished", GetCommandByName("cutscene_finished"));
++            const int cutFinished = GetCommandByName("cutscene_finished");
++            TraceCommand("cutscene_finished", cutFinished);
++            if (ScriptThread::CurrentScriptNode)
++                ScriptThread::CurrentScriptNode->TriggerGlobalScript(cutFinished, nullptr);
 +            PopFrame(t);
 +            return;
 +        case 5:

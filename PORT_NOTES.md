@@ -2166,5 +2166,9 @@ makes the pointer type available without pulling in `Camera.h`.
   `FUN_004014b0`, `FUN_00485e20`, `FUN_00cb86d0`) are not ported, so states 5
   onward are truncated: state 4 resolves the second command and drains the
   frame instead of oscillating. A first attempt did oscillate and hit the
-  engine timeout; the bounded version exits **0**. No movie is played by this
-  slice — it only demonstrates real command resolution.
+  engine timeout; the bounded version exits **0**. The port's own command
+  table places `database.bin` commands after 294 built-ins, so ids 1112/1113
+  name exactly `video_allocate_finished`/`cutscene_finished` (db indices 818/819);
+  the state now calls `Node::TriggerGlobalScript` with those ids instead of
+  only logging them. The re-run exits **0** with both dispatches. No movie is
+  played by this slice: the EXE's sound/movie helpers are still absent.
