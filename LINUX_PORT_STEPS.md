@@ -430,4 +430,5 @@ classes. `ScriptThread`'s fields are now laid out at the EXE's offsets and
 (`FUN_0048ce10`) are ported, and a cache-index bug in `_48A1B0` is fixed; two
 EXE thunks and the other method bodies remain open. `HUD_root`'s three thread
 handlers and its entry-body `DecreaseStateMessageCount` path are now ported too
-(section 63).
+(section 63). `HUD_root` method `0x480` is the first method body ported: it
+dispatches a global script through the script parameter at `+0x30` (section 64).

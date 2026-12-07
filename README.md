@@ -112,9 +112,9 @@ Highlights:
   creates, dispatches and ticks a thread and shuts down cleanly. The first
   compiled classes `HUD_fade` and `HUD_root` carry binary-derived ctor flags,
   members, `field_60` and method ids. `ScriptThread`'s field layout now matches
-  the EXE, and `HUD_fade`/`HUD_root` carry their real thread handlers and entry
-  registration paths; only unresolved EXE thunks and the remaining method
-  bodies are stubs. Script ids come from scene data;
+  the EXE, and `HUD_fade`/`HUD_root` carry their real thread handlers, entry
+  registration paths and one real method body (`HUD_root` 0x480); the other
+  method bodies and two EXE thunks are still stubs. Script ids come from scene data;
   the command-table translation remains open (`PORT_NOTES.md` §§58–62).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support

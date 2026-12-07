@@ -4148,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..4b6bc6e 100644
+index dd6b912..45825ad 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4163,7 +4163,7 @@ index dd6b912..4b6bc6e 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,155 @@
+@@ -77,12 +83,156 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4268,7 +4268,8 @@ index dd6b912..4b6bc6e 100644
 +            {
 +                Node* const rootNode = new Node(NODE_MASK_EMPTY);
 +                rootNode->SetScript(rootType);
-+                rootNode->TriggerGlobalScript(0x13a, nullptr);
++                const int rootMethod = std::getenv("TOD_SCRIPT_ROOT480") ? 0x480 : 0x13a;
++                rootNode->TriggerGlobalScript(rootMethod, nullptr);
 +                ScriptThread* const rootThread =
 +                    rootNode->m_ScriptData ? rootNode->m_ScriptData->m_ScriptThread : nullptr;
 +                std::fprintf(stderr, "[script-root] scriptData=%p thread=%p\n",
@@ -4321,7 +4322,7 @@ index dd6b912..4b6bc6e 100644
  
  namespace Script
  {
-@@ -563,6 +712,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +713,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4342,7 +4343,7 @@ index dd6b912..4b6bc6e 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +795,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +796,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4357,7 +4358,7 @@ index dd6b912..4b6bc6e 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +836,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +837,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4407,7 +4408,7 @@ index dd6b912..4b6bc6e 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +887,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +888,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4421,7 +4422,7 @@ index dd6b912..4b6bc6e 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +960,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +961,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4467,7 +4468,7 @@ index dd6b912..4b6bc6e 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1042,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1043,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4479,7 +4480,7 @@ index dd6b912..4b6bc6e 100644
      return true;
  }
  
-@@ -862,7 +1126,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1127,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4585,7 +4586,7 @@ index dd6b912..4b6bc6e 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1249,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1250,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4601,7 +4602,7 @@ index dd6b912..4b6bc6e 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1274,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1275,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4609,7 +4610,7 @@ index dd6b912..4b6bc6e 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1282,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1283,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4618,7 +4619,7 @@ index dd6b912..4b6bc6e 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1783,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1784,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -11794,10 +11795,10 @@ index c08030e..1e5004c 100644
 \ No newline at end of file
 +HUD_fade::Create();
 diff --git a/TOD1/scripts/HUD_root.h b/TOD1/scripts/HUD_root.h
-index 9a42fb3..2307501 100644
+index 9a42fb3..d067745 100644
 --- a/TOD1/scripts/HUD_root.h
 +++ b/TOD1/scripts/HUD_root.h
-@@ -1,16 +1,158 @@
+@@ -1,16 +1,173 @@
 +// HUD_root script class.
 +//
 +// Constructor data read from the shipped EXE at 0x6fb4d0 (local objdump
@@ -11903,7 +11904,22 @@ index 9a42fb3..2307501 100644
 +    static void Method_280_B(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x280/b (6faa90)\n"); }
 +    static void Method_284(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x284 (6fa670)\n"); }
 +    static void Method_440(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x440 (6fafe0)\n"); }
-+    static void Method_480(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x480 (6faea0)\n"); }
++    static void Method_480(ScriptThread* t, void*)
++    {
++        Trace("[HUD_root] method 0x480 (6faea0)\n");
++        // FUN_006faea0 (ev_8bb4dd90…) calls FUN_0086a340(0x480, 0), which
++        // (ev_7318cac9…) takes its receiver from the current node's script
++        // parameter at +0x30 (parameters[12]) and dispatches a global script.
++        Node* const current = ScriptThread::CurrentScriptNode;
++        if (current && current->m_Parameters)
++        {
++            Node* const target = reinterpret_cast<Node*>(current->m_Parameters[0x30 / 4]);
++            if (target)
++                target->TriggerGlobalScript(0x480, nullptr);
++        }
++        t->DecreaseStateMessageCount();
++        StartBody(t, "[HUD_root] method 0x480 follow-up\n");
++    }
 +    static void Method_483_A(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x483/a (6fa260)\n"); }
 +    static void Method_483_B(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x483/b (6fa2e0)\n"); }
 +

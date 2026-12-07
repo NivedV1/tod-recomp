@@ -2088,3 +2088,21 @@ makes the pointer type available without pulling in `Camera.h`.
 - The remaining nine `HUD_root` method bodies are compiled thunks/large
   functions (`0x6faef0`, `0x6faec0`, `0x6fa230`, `0x6faa90`, `0x6fa670`,
   `0x6fafe0`, `0x6faea0`, `0x6fa260`, `0x6fa2e0`) and are still stubs.
+
+## 64. First real method body: HUD_root 0x480
+
+- Observed `FUN_006faea0`
+  (`ev_8bb4dd9083d150ae94f8115e76bb8d54f0f22959b4815e7856760ec7533cf72d`):
+  `FUN_0086a340(0x480, 0)` followed by `FUN_0048cd50`. `FUN_0086a340`
+  (`ev_7318cac9067585797f3366c3ab42411f7c19db32730e9bfd0675206c77076390`)
+  calls `FUN_0048a7e0` on a receiver obtained from the current node's script
+  parameter at `+0x30` (`m_Parameters[12]`) and falls back to the entity's
+  `ScriptsList`.
+- Ported `Method_480`: it resolves `m_Parameters[12]` to a `Node*` and calls
+  `TriggerGlobalScript(0x480, nullptr)` when non-null, then reproduces
+  `DecreaseStateMessageCount`. The fixture's default parameter is null, so no
+  recursive dispatch occurs; this is a literal port of the observed path, not
+  evidence that the authored value is non-null in a real scene.
+- Verification: `TOD_SCRIPT_ROOT=1 TOD_SCRIPT_ROOT480=1` skip-intro run exits
+  **0**, logs `method 0x480 (6faea0)` and its follow-up, and the synthetic
+  fixture still reports `entry=1 body=1`, `ticks=2`.
