@@ -3028,3 +3028,29 @@ makes the pointer type available without pulling in `Camera.h`.
   `MethodStruct` pushed by a state handler), not through a plain
   `TriggerGlobalScript`. Which code establishes that frame is still unknown.
 - Verified: the full cutscene runner reaches `Game init complete` and exits 0.
+
+## 97. IntroMain 0x161 entry runs, then the thread dies; menu construction found (M6, 2026-12-07)
+
+- The cutscene fixture now triggers `0x161` on `MainCtrl` first (that group's
+  method handler is `field_60`, so `_48A1B0` can create the thread), ticks it,
+  and then triggers `0x285`.
+- Observed: `0x161` dispatches (`[IntroMain] state 0x727210` runs), but
+  afterwards `MainCtrl` has no thread any more (`thread=(nil)`), so the
+  `0x285` trigger again finds nothing. The state handler is still a stub that
+  pops the frame and lets the thread finish; the real one keeps it alive.
+- Decoded `FUN_00727210`
+  (`ev_f6ba61915f1d9c183c4933b2210262c140168d77f68dd0a495ec4b985e6ccd41`):
+  it calls `FUN_00723E70(thread, &node)` and, if `node != 0`, does
+  `StoreMethodInformation(FUN_00723BB0, FUN_00725920, CurrentScriptNode,
+  DAT_00A3BD88)` followed by `DecreaseStateMessageCount`.
+- Decoded `FUN_00723E70`
+  (`ev_acb859506708e2a0579dda8d47fe142d84374c7a3ea1294eafd67c0eb0c85d52`):
+  a large setup function that resolves `"InputCtrl"`, formats
+  `"Textbox%i"` names, reads/writes language text (e.g. `"French"`), uses
+  `Textbox`/`TextSlot` nodes and the script node's parameter block at
+  `+0x48`, `+0x50`, `+0xa8`. It is clearly part of building the intro/menu UI,
+  and it is not ported.
+- This supports the earlier evidence that the main menu is built by the intro
+  scripts in the same scene (the scene data also names
+  `/Fonts/Screenfont_ODmenutext.font` and `mainmenu_music_loop.wav`).
+- Verified: full run reaches `Game init complete` and exits 0.
