@@ -3237,3 +3237,28 @@ makes the pointer type available without pulling in `Camera.h`.
   end (the full function keeps it until the epilogue); the following
   language-textbox branches, sprite sizing and the other 12 ctrlbone setups
   are not ported. `State_727210` is deliberately not wired to this slice yet.
+
+## 105. FUN_00723E70 slice 2: InputCtrl children ported (M6, 2026-12-07)
+
+- Slice 2 ports `0x723F20-0x723FC0` as
+  `IntroMain::MenuBuilder_InputCtrlChildren(t, name, value8, valueC)`:
+  gate `thread->savedCallStack`; `_86B4B0(0x11)`;
+  `list(s_language)[0xA3B8E8]->PerformOperation(3, {params[0x14]})`;
+  `GetScene()->FindNode_Impl({0, "InputCtrl"})`; gate again; then for every
+  child (`m_FirstChild` -> `m_NextSibling`) set
+  `CurrentScriptNode = IntroCommonScriptNode` and call
+  `SetupCtrlbone(thread, {child, name, value8, valueC})`, gating after each.
+- Argument mapping (derived from the stack at the call sites): FUN_00723E70's
+  argument area is used as the `CtrlboneArgs` struct. The first word is
+  overwritten with the child node, so `name/value8/valueC` are the function's
+  second/third/fourth arguments. `State_727210` passes `(thread, &threadslot)`,
+  i.e. only the name slot is explicit there; value8/valueC come from the VM
+  caller's argument area. Confidence: high for the layout, unproven for the
+  VM's extra arguments.
+- Observed: the loop passes the same `name` to every child (the struct is
+  reused).
+- Not ported yet: the continuation at `0x723FC8` (nested `params[0xc]`,
+  `params[0x10]`, `params[0x14]`, `params[0x18]`, `params[0x1c]`, `params[0x20]`
+  language branches), the sprite sizing, the remaining ctrlbone setups and the
+  epilogue. Pseudocode evidence:
+  `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.

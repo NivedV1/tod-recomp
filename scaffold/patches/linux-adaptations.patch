@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..57d2019 100644
+index 4993749..d2e6ff6 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,579 @@
+@@ -1,16 +1,619 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13684,6 +13684,46 @@ index 4993749..57d2019 100644
 +
 +        languageType->_87AE10(&languageBuffer);
 +        return (Node*)findArgs[0];
++    }
++
++    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every
++    // child of "InputCtrl".
++    //   if (thread->savedCallStack) goto exit;
++    //   _86B4B0(0x11);
++    //   v = params[0x14]; list(s_language)->PerformOperation(3, &v);
++    //   findArgs = {0, "InputCtrl"}; GetScene()->FindNode_Impl(findArgs);
++    //   if (thread->savedCallStack) goto exit;
++    //   for (child = found->m_FirstChild; child; child = child->m_NextSibling) {
++    //       CurrentScriptNode = IntroCommonScriptNode;
++    //       SetupCtrlbone(thread, {child, name, value8, valueC});
++    //       if (thread->savedCallStack) goto exit;
++    //   }
++    static void MenuBuilder_InputCtrlChildren(ScriptThread* t, const char* name, int value8, int valueC)
++    {
++        if (t->HasSavedCallStack())
++            return;
++
++        Node* const currentNode = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = currentNode->m_Parameters;
++
++        currentNode->_86B4B0(0x11);
++        int operationValue = (int)params[0x50 / 4];
++        ((DataType*)GlobalScriptsArray[81])->PerformOperation(3, &operationValue); // list(s_language)
++
++        Node* const scene = (Node*)currentNode->GetScene();
++        int findArgs[2] = { 0, (int)"InputCtrl" };
++        scene->FindNode_Impl(findArgs);
++        if (t->HasSavedCallStack())
++            return;
++
++        for (Node* child = ((Node*)findArgs[0])->m_FirstChild; child != nullptr; child = child->m_NextSibling)
++        {
++            ScriptThread::CurrentScriptNode = IntroCommonScriptNode;
++            CtrlboneArgs args = { child, name, value8, valueC };
++            SetupCtrlbone(t, &args);
++            if (t->HasSavedCallStack())
++                return;
++        }
 +    }
 +
 +    // FUN_00723BB0 (ev_517c5465f79a14c68d978c5e0bae12dae52e906f0bc0a8b508798d72a2235c39),
