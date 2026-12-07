@@ -3001,3 +3001,30 @@ makes the pointer type available without pulling in `Camera.h`.
   no other intro class is driven yet: the scheduler is ready, but the intro
   flow still does not start (section 93).
 - Replace this loop with the faithful driver when it is recovered.
+
+## 96. Intro entry chain: IntroMain 0x285 ported, dispatch still rejected (M6, 2026-12-07)
+
+- `IntroMain::Handler_7235F0` is now a faithful port of `FUN_007235F0`
+  (`ev_20d7b7cb…`): state 0 waits one frame; states 1/2 run tail 2, find
+  `"SCIIntro"` in the scene, `_86B4B0(0x15)` and store it in `params[0x18]`;
+  state 3 runs tail 3 and triggers `SCIIntro->TriggerGlobalScript(0x282,
+  {currentNode})`; state 4 runs tail 4 and sleeps (`SetSleepTime(-1)`); states
+  5/6 run tail 6 and sleep; other states pop. `State_723B50` is ported too
+  (`StoreMethodInformation(FUN_007235F0, FUN_00723770, node, DAT_00A3BD88)` +
+  `DecreaseStateMessageCount`).
+- `AddMethod`'s native layout was re-checked (0x48A690): the entry stores
+  `{id, arg2, arg3}` and `arg2` is the second pushed value, so
+  `m_ThreadHandler` = the port's `methodHandler` and `m_MethodPtr` =
+  `stateHandler`. The port's mapping is correct.
+- Observed: the cutscene fixture now triggers the real entry
+  (`MainCtrl->TriggerGlobalScript(0x285)`) instead of `SCIIntro->0x282`
+  directly. Result: no thread is created (`scriptData=nil thread=nil`). In
+  `_48A1B0` the group search requires an entry whose `m_ThreadHandler` equals
+  `field_60` (0x723BB0), but the four `0x285` entries have method handlers
+  `0x7235F0`, `0x7239B0`, `0x723770`, `0x723890`. The EntityType fallback then
+  finds nothing, so the menu path cannot start from this call.
+- Derived: the `0x285` group must be entered through a callstack frame whose
+  function pointer matches one of those handlers (e.g. via a saved
+  `MethodStruct` pushed by a state handler), not through a plain
+  `TriggerGlobalScript`. Which code establishes that frame is still unknown.
+- Verified: the full cutscene runner reaches `Game init complete` and exits 0.

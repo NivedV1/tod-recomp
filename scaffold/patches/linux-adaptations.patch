@@ -4198,7 +4198,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..bd3fa74 100644
+index dd6b912..254af66 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4213,7 +4213,7 @@ index dd6b912..bd3fa74 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,291 @@
+@@ -77,12 +83,309 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4423,7 +4423,25 @@ index dd6b912..bd3fa74 100644
 +                        std::fprintf(stderr, " %u", cutNode->m_Parameters ? cutNode->m_Parameters[i] : 0);
 +                    std::fprintf(stderr, "\n");
 +                }
-+                cutNode->TriggerGlobalScript(0x282, nullptr);
++                // Prefer the real entry point: IntroMain's 0x285 handler finds
++                // SCIIntro and triggers its 0x282 with Call_trigger = MainCtrl.
++                Node* const mainCtrl = Scene::SceneInstance
++                    ? (Node*)Scene::SceneInstance->FindNode("MainCtrl") : nullptr;
++                if (mainCtrl)
++                {
++                    std::fprintf(stderr, "[script-cutscene] trigger IntroMain 0x285 on '%s'\n",
++                                 mainCtrl->m_Name ? mainCtrl->m_Name : "");
++                    mainCtrl->TriggerGlobalScript(0x285, nullptr);
++                    ScriptThread* const mainThread = mainCtrl->m_ScriptData
++                        ? mainCtrl->m_ScriptData->m_ScriptThread : nullptr;
++                    if (mainThread)
++                        for (int frame = 0; frame < 16; ++frame)
++                            mainThread->Tick();
++                }
++                else
++                {
++                    cutNode->TriggerGlobalScript(0x282, nullptr);
++                }
 +                ScriptThread* const cutThread =
 +                    cutNode->m_ScriptData ? cutNode->m_ScriptData->m_ScriptThread : nullptr;
 +                std::fprintf(stderr, "[script-cutscene] scriptData=%p thread=%p\n",
@@ -4507,7 +4525,7 @@ index dd6b912..bd3fa74 100644
  
  namespace Script
  {
-@@ -563,6 +848,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +866,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4528,7 +4546,7 @@ index dd6b912..bd3fa74 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +931,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +949,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4543,7 +4561,7 @@ index dd6b912..bd3fa74 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +972,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +990,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4667,7 +4685,7 @@ index dd6b912..bd3fa74 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +1097,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +1115,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4681,7 +4699,7 @@ index dd6b912..bd3fa74 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1170,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1188,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4727,7 +4745,7 @@ index dd6b912..bd3fa74 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1252,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1270,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4739,7 +4757,7 @@ index dd6b912..bd3fa74 100644
      return true;
  }
  
-@@ -862,7 +1336,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1354,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4845,7 +4863,7 @@ index dd6b912..bd3fa74 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1459,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1477,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4861,7 +4879,7 @@ index dd6b912..bd3fa74 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1484,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1502,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4869,7 +4887,7 @@ index dd6b912..bd3fa74 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1492,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1510,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4878,7 +4896,7 @@ index dd6b912..bd3fa74 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1993,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2011,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -13391,10 +13409,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..a61b069 100644
+index 4993749..ae72cb9 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,209 @@
+@@ -1,16 +1,300 @@
 +// IntroMain script class.
 +//
 +// Constructor FUN_00727AD0 (disassembly 0x727ad0-0x728064):
@@ -13479,7 +13497,91 @@ index 4993749..a61b069 100644
 +        t->SetCurrentStackState(1);
 +        t->SetSleepTime(-1.0f, false);
 +    }
-+    static void Handler_7235F0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7235f0\n"); }
++    // FUN_007235F0 (ev_20d7b7cb0c6e5d5c84fbef8f02555d4d2f40c9f1aeb164061bd7f9b7c04d5d73),
++    // method handler of the 0x285 group -- this is what starts the intro cutscene:
++    //   state 0:    state = 1 and wait one frame;
++    //   state 1/2:  saved-callstack tail 2, then find "SCIIntro" in the scene,
++    //               _86B4B0(0x15) and params[0x18] = found;
++    //   state 3:    tail 3, then SCIIntro->TriggerGlobalScript(0x282,
++    //               {currentNode}) -- the argument becomes Call_trigger;
++    //   state 4:    tail 4, then state = 5 and SetSleepTime(-1, false);
++    //   state 5/6:  saved-callstack tail 6 then the same sleep;
++    //   other states pop the frame.
++    static void Handler_7235F0(ScriptThread* t)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        if (!currentNode || !currentNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        uint32_t* const params = currentNode->m_Parameters;
++
++        const int state = t->CurrentStackState();
++        switch (state)
++        {
++        case 0:
++            t->SetCurrentStackState(1);
++            t->WaitOneFrame();
++            return;
++        case 1:
++        case 2:
++            break;
++        case 5:
++        case 6:
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(6);
++                if (result == -1) { t->PopFromCallstack(); return; }
++                if (result == 1) return;
++            }
++            t->SetCurrentStackState(5);
++            t->SetSleepTime(-1.0f, false);
++            return;
++        default:
++            t->PopFromCallstack();
++            return;
++        }
++
++        if (t->HasSavedCallStack())
++        {
++            const int result = t->PopFromStackAndSetCurrent(2);
++            if (result == -1) { t->PopFromCallstack(); return; }
++            if (result == 1) return;
++        }
++
++        {
++            Node* const scene = (Node*)currentNode->GetScene();
++            int findArgs[2] = { 0, (int)"SCIIntro" };
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            currentNode->_86B4B0(0x15);
++            params[0x18] = (uint32_t)(uintptr_t)findArgs[0];
++        }
++
++        if (t->HasSavedCallStack())
++        {
++            const int result = t->PopFromStackAndSetCurrent(3);
++            if (result == -1) { t->PopFromCallstack(); return; }
++            if (result == 1) return;
++        }
++
++        if (params[0x18])
++        {
++            int triggerArg = (int)(uintptr_t)currentNode;
++            ((Node*)(uintptr_t)params[0x18])->TriggerGlobalScript(0x282, &triggerArg);
++        }
++
++        if (t->HasSavedCallStack())
++        {
++            const int result = t->PopFromStackAndSetCurrent(4);
++            if (result == -1) { t->PopFromCallstack(); return; }
++            if (result == 1) return;
++        }
++
++        t->SetCurrentStackState(5);
++        t->SetSleepTime(-1.0f, false);
++    }
 +    static void Handler_7239B0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7239b0\n"); }
 +    static void Handler_723770(ScriptThread* t) { Body(t, "[IntroMain] handler 0x723770\n"); }
 +    static void Handler_723890(ScriptThread* t) { Body(t, "[IntroMain] handler 0x723890\n"); }
@@ -13493,7 +13595,14 @@ index 4993749..a61b069 100644
 +
 +    static void State_727210(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727210\n"); }
 +    static void State_7258A0(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x7258a0\n"); }
-+    static void State_723B50(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b50\n"); }
++    // FUN_00723B50 (ev_e8daf228...): StoreMethodInformation(FUN_007235F0,
++    // FUN_00723770, CurrentScriptNode, DAT_00A3BD88) then DecreaseStateMessageCount.
++    static void State_723B50(ScriptThread* t, void*)
++    {
++        t->StoreMethodInformation(&Handler_7235F0, 0, &Handler_723770,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_726410(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x726410\n"); }
 +    static void State_723B80(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b80\n"); }
 +    static void State_727260(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727260\n"); }
