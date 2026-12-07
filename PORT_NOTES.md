@@ -3441,3 +3441,27 @@ makes the pointer type available without pulling in `Camera.h`.
 - Derived: `ebp` = `0x9C5F38` ("TwoStickSetup") set at `0x7253FE` and never
   rewritten before this block; no branch jumps directly to `0x725834`.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 120. FUN_00723E70 language-textbox loop ported (M6, 2026-12-07)
+
+- Ported `0x724CCE-0x724FA9` as `MenuBuilder_LanguageTextboxLoop`, with the
+  16-byte row struct (`text`, `language`, `Sprite*`, `TextBox*`) and the list
+  value layout (`+0x04` holder, `+0x08` dword length, `holder+0x04` data).
+- Observed: `IntroCommonScriptNode` parameters are reset to 800x600
+  (`0x9B6B4C`/`0x9B6B44`), then `params[0x10]=h*0.07f`,
+  `params[0x11]=w*0.10f`, `rowX=w*0.35f`, `rowY=h*0.30f`,
+  `lineHeight=h*0.09f`; the loop walks `stride*params[0x2b]` rows
+  (`stride = [GlobalScriptsArray[81]+0x24]`, i.e. `ListType::m_ListElementSize`)
+  and does `SetSpriteSize`, `SetPos`, textbox `SetPos`/`SetText`, then
+  `rowY += lineHeight` and `++params[0x2b]`.
+- Stack locals mapped (frame is 0x64 bytes after four saved registers):
+  `[E+0x68]` = row x anchor, `[E+0x6C]` = running y (updated each iteration),
+  `[E+0x70]` = line height. The stores at `0x724D88/0x724D9E/0x724DB8` are
+  offset by an outstanding push; `0x724F6C` writes `E+0x6C` under `push 0x28`.
+- Correction (derived): `0xA3B8E8` is `GlobalScriptsArray[81]` (`list(s_language)`),
+  not `[247]`; `0xA3BB80` is `[247]` (`s_language`). `ScriptDatabase.h` bases
+  the array at `0xA3B7A4`.
+- `ScriptDatabase.cpp` now also includes `TextBox.h` at file scope.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+- Unknowns: the numeric stride (inferred 1), the exact custom list storage type,
+  and whether a row is one language (inferred from the language-id scan).

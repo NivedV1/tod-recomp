@@ -8076,7 +8076,7 @@ index 97ad82f..e240ca4 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..3057bab 100644
+index e2b4fec..402b72e 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,9 @@
@@ -8089,7 +8089,7 @@ index e2b4fec..3057bab 100644
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -9,6 +14,10 @@
+@@ -9,6 +14,11 @@
  #include "Entity.h"
  #include "Scene.h"
  #include "ScriptThread.h"
@@ -8097,10 +8097,11 @@ index e2b4fec..3057bab 100644
 +// LoadScripts(), where including a class definition would create a local class.
 +#include "ControlSetup.h"
 +#include "Sprite.h"
++#include "TextBox.h"
  
  //  NOTE: actual source path "/data_baked/tnt/production/_c++_/scriptresource.cpp".
  std::vector<GlobalProperty>  GlobalPropertiesList;
-@@ -34,21 +43,37 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +44,37 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -8150,7 +8151,7 @@ index e2b4fec..3057bab 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +83,37 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +84,37 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -8198,7 +8199,7 @@ index e2b4fec..3057bab 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +128,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +129,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -8951,7 +8952,7 @@ index e2b4fec..3057bab 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -740,7 +1524,7 @@ void LoadScripts()
+@@ -740,7 +1525,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -8960,7 +8961,7 @@ index e2b4fec..3057bab 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1544,7 @@ void LoadScripts()
+@@ -760,7 +1545,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -8969,7 +8970,7 @@ index e2b4fec..3057bab 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2373,28 @@ void LoadScripts()
+@@ -1589,13 +2374,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -9003,7 +9004,7 @@ index e2b4fec..3057bab 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2450,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2451,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -9015,7 +9016,7 @@ index e2b4fec..3057bab 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2465,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2466,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -9029,7 +9030,7 @@ index e2b4fec..3057bab 100644
      }
  }
  
-@@ -1699,6 +2498,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2499,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -9043,7 +9044,7 @@ index e2b4fec..3057bab 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2541,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2542,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -9052,7 +9053,7 @@ index e2b4fec..3057bab 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1809,19 +2613,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2614,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -9082,7 +9083,7 @@ index e2b4fec..3057bab 100644
      }
  }
  
-@@ -1834,6 +2636,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2637,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -9092,7 +9093,7 @@ index e2b4fec..3057bab 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2652,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2653,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -9101,7 +9102,7 @@ index e2b4fec..3057bab 100644
              return false;
      }
  
-@@ -1865,31 +2670,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2671,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -9148,7 +9149,7 @@ index e2b4fec..3057bab 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2822,142 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2020,65 +2823,142 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -9322,7 +9323,7 @@ index e2b4fec..3057bab 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3087,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3088,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -9339,7 +9340,7 @@ index e2b4fec..3057bab 100644
      }
      else
      {
-@@ -2266,7 +3150,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3151,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -9348,7 +9349,7 @@ index e2b4fec..3057bab 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2348,48 +3232,38 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2348,48 +3233,38 @@ void Scriptbaked::InstantiateGlobalScripts()
          if (!script->m_Flags.IsCompiled)
              continue;
  
@@ -9424,7 +9425,7 @@ index e2b4fec..3057bab 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,8 +3280,11 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,8 +3281,11 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -9438,7 +9439,7 @@ index e2b4fec..3057bab 100644
              }
          }
      }
-@@ -2477,4 +3354,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3355,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -13577,10 +13578,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..4f46ebf 100644
+index 4993749..014b347 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,908 @@
+@@ -1,16 +1,1035 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -14035,6 +14036,133 @@ index 4993749..4f46ebf 100644
 +            return true;
 +        *outFlag = 1;
 +        return false;
++    }
++
++    static uint32_t MenuFloatToBits(float value)
++    {
++        union { float f; uint32_t u; } bits;
++        bits.f = value;
++        return bits.u;
++    }
++
++    // 16-byte language row reached through the list value in params[0x14].
++    //   +0x00 text (argument of TextBox::SetText), +0x04 language id,
++    //   +0x08 Sprite*, +0x0C TextBox*
++    struct MenuLanguageRow
++    {
++        const char* m_Text;
++        int         m_Language;
++        Sprite*     m_Sprite;
++        TextBox*    m_TextBox;
++    };
++
++    // Script list value in params[0x14]: +0x04 holder, +0x08 dword length.
++    // holder+0x04 is the element data (ListType::PerformOperation 0xB).
++    struct MenuLanguageList
++    {
++        int     m_Unused0;
++        int*    m_Holder;
++        int     m_Length;
++    };
++
++    // [GlobalScriptsArray[81]+0x24] = ListType::m_ListElementSize (dwords per
++    // element); used as the index stride and the divisor of the length.
++    static int MenuBuilder_LanguageStride()
++    {
++        return *(const int*)((const char*)GlobalScriptsArray[81] + 0x24);
++    }
++
++    static MenuLanguageList* MenuBuilder_LanguageList(const uint32_t* params)
++    {
++        return (MenuLanguageList*)(uintptr_t)params[0x50 / 4];
++    }
++
++    static MenuLanguageRow* MenuBuilder_LanguageRow(const uint32_t* params, int index)
++    {
++        int* const data = (int*)(uintptr_t)MenuBuilder_LanguageList(params)->m_Holder[1];
++        return (MenuLanguageRow*)(uintptr_t)data[index];
++    }
++
++    // FUN_00723E70, 0x724CCE-0x724FA9: reset IntroCommon to the 800x600 design
++    // size and lay out one flag sprite + textbox per language row.
++    //   common[1]=800; common[2]=600;
++    //   params[0x10]=height*0.07f; params[0x11]=width*0.10f;
++    //   rowX=width*0.35f; rowY=height*0.30f; lineHeight=height*0.09f;
++    //   params[0x2b]=0;
++    //   while (params[0x2b] < length/stride) {
++    //       row = rows[stride*params[0x2b]];
++    //       row->sprite->SetSpriteSize({params[0x11],params[0x10],1,0});
++    //       row->sprite->SetPos({rowX,rowY,0,0});
++    //       row->textbox->SetPos({width*0.12f+rowX, params[0x10]*0.2f+rowY,0,0});
++    //       row->textbox->SetText(row->text);
++    //       rowY += lineHeight; ++params[0x2b];
++    //   }
++    static void MenuBuilder_LanguageTextboxLoop()
++    {
++        Node* const currentNode = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = currentNode->m_Parameters;
++
++        if (!IntroCommonScriptNode || !IntroCommonScriptNode->m_Parameters)
++            return;
++        uint32_t* const common = IntroCommonScriptNode->m_Parameters;
++
++        IntroCommonScriptNode->_86B4B0(0);
++        common[1] = MenuFloatToBits(800.0f);
++        IntroCommonScriptNode->_86B4B0(1);
++        common[2] = MenuFloatToBits(600.0f);
++
++        currentNode->_86B4B0(0xd);
++        params[0x40 / 4] = MenuFloatToBits(MenuBitsToFloat(common[2]) * 0.07f);
++
++        currentNode->_86B4B0(0xe);
++        params[0x44 / 4] = MenuFloatToBits(MenuBitsToFloat(common[1]) * 0.10f);
++
++        const float width = MenuBitsToFloat(common[1]);
++        const float height = MenuBitsToFloat(common[2]);
++        const float rowX = width * 0.35f;
++        float rowY = height * 0.30f;
++        const float lineHeight = height * 0.09f;
++
++        currentNode->_86B4B0(0x28);
++        params[0xAC / 4] = 0;
++        currentNode->_86B4B0(0x11);
++
++        const int stride = MenuBuilder_LanguageStride();
++        if ((int)params[0xAC / 4] >= MenuBuilder_LanguageList(params)->m_Length / stride)
++            return;
++
++        do
++        {
++            currentNode->_86B4B0(0x11);
++            MenuLanguageRow* const row =
++                MenuBuilder_LanguageRow(params, stride * (int)params[0xAC / 4]);
++
++            const Vector4f size(MenuBitsToFloat(params[0x44 / 4]),
++                                MenuBitsToFloat(params[0x40 / 4]), 1.0f, 0.0f);
++            row->m_Sprite->SetSpriteSize(size);
++
++            currentNode->_86B4B0(0x11);
++            const Vector4f spritePosition(rowX, rowY, 0.0f, 0.0f);
++            row->m_Sprite->SetPos(spritePosition);
++
++            currentNode->_86B4B0(0x11);
++            const Vector4f textPosition(
++                MenuBitsToFloat(common[1]) * 0.12f + rowX,
++                MenuBitsToFloat(params[0x40 / 4]) * 0.2f + rowY,
++                0.0f, 0.0f);
++            row->m_TextBox->SetPos(textPosition);
++
++            currentNode->_86B4B0(0x11);
++            currentNode->_86B4B0(0x11);
++            row->m_TextBox->SetText(row->m_Text);
++
++            rowY += lineHeight;
++            currentNode->_86B4B0(0x28);
++
++            params[0xAC / 4] = params[0xAC / 4] + 1;
++            currentNode->_86B4B0(0x11);
++        }
++        while ((int)params[0xAC / 4] < MenuBuilder_LanguageList(params)->m_Length / stride);
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every
