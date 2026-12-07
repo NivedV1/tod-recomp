@@ -4148,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..fadce84 100644
+index dd6b912..8f15418 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4455,7 +4455,7 @@ index dd6b912..fadce84 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +934,94 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +934,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4500,6 +4500,35 @@ index dd6b912..fadce84 100644
 +                          block, nodes.size(), nonZero, menuNodes);
 +        }
 +    }
++
++#ifdef PLATFORM_LINUX
++    // M6: locate the "%s_Sound" receiver used by Introcutscene_ctrl's sound
++    // branch. Node names are only available from the loader's own vectors.
++    if (std::getenv("TOD_SOUND_NODES"))
++    {
++        size_t total = 0;
++        for (int block = 0; block < 6; ++block)
++        {
++            for (Entity* ent : g_AssetManager->m_NodesList[block])
++            {
++                Node* node = static_cast<Node*>(ent);
++                if (!node)
++                    continue;
++                const char* name = node->m_Name ? node->m_Name : "";
++                if (!_stricmp(name, "sound") || std::strstr(name, "_Sound") ||
++                    std::strstr(name, "_sound"))
++                {
++                    ++total;
++                    std::fprintf(stderr,
++                                 "[sound-node] block=%d name='%s' script='%s'\n",
++                                 block, name,
++                                 node->m_ScriptEntity ? node->m_ScriptEntity->TypeName.m_Str : "(none)");
++                }
++            }
++        }
++        std::fprintf(stderr, "[sound-node] total=%zu\n", total);
++    }
++#endif
 +
 +    // Dump authored script parameters for nodes running an authentic script.
 +    // m_Parameters[12] is the receiver used by HUD_root method 0x480, so this
@@ -4550,7 +4579,7 @@ index dd6b912..fadce84 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +1030,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +1059,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4564,7 +4593,7 @@ index dd6b912..fadce84 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1103,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1132,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4610,7 +4639,7 @@ index dd6b912..fadce84 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1185,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1214,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4622,7 +4651,7 @@ index dd6b912..fadce84 100644
      return true;
  }
  
-@@ -862,7 +1269,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1298,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4728,7 +4757,7 @@ index dd6b912..fadce84 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1392,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1421,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4744,7 +4773,7 @@ index dd6b912..fadce84 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1417,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1446,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4752,7 +4781,7 @@ index dd6b912..fadce84 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1425,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1454,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4761,7 +4790,7 @@ index dd6b912..fadce84 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1926,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1955,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -6519,7 +6548,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..ac93d50 100644
+index 5cb12f7..044d10c 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -6645,7 +6674,126 @@ index 5cb12f7..ac93d50 100644
          m_GlobalIdInSceneList = -1;
      }
  
-@@ -213,17 +283,75 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+@@ -108,7 +178,11 @@ void Node::_484CC0(int)
+     m_Id._3 = 1;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++// REA: FUN_0088EED0 (ev_b63237d75d03d5268263334b70aa619cc5c91dc73a0e3c5fa93cde564fe5398b)
++// uses the CRC fast-find vector when it is populated, otherwise compares the
++// node's own name (or its model asset file name) and falls through to the
++// recursive walk. The fast vector stores lower-cased name CRCs (see
++// AssetManager::FillFastFindNodeVector @877B00), so search with the same CRC.
+ Node* Node::FindNode(const char* nodeName)
+ {
+     if (!nodeName || !nodeName[0])
+@@ -116,71 +190,57 @@ Node* Node::FindNode(const char* nodeName)
+ 
+     if (g_AssetManager->m_FastFindNodeVector.size())
+     {
++        String lowered(nodeName);
++        lowered.ToLowerCase();
++        const unsigned int crc = (unsigned int)Utils::CalcCRC32(lowered.m_Str, lowered.m_Length);
++        for (const AssetManager::FastFindInfo& info : g_AssetManager->m_FastFindNodeVector)
++        {
++            if (info.m_NodeNameCRC != crc || !info.m_Node)
++                continue;
++            // Reject CRC collisions before returning a node with a different name.
++            if (info.m_Node->m_Name && !_stricmp(info.m_Node->m_Name, nodeName))
++                return info.m_Node;
++        }
++        return nullptr;
++    }
+ 
++    if (m_Name)
++    {
++        if (String::EqualIgnoreCase(m_Name, nodeName, strlen(m_Name)))
++            return this;
+     }
+     else
+     {
+-        if (m_Name)
++        Model* modelEntity = (Model*)EntityType::IsParentOf(tModel, (Entity*)this);
++        if (modelEntity && modelEntity->m_ModelRes.m_AssetPtr)
+         {
+-            if (String::EqualIgnoreCase(m_Name, nodeName, strlen(m_Name)))
++            String fileName;
++            FileBuffer::ExtractFileName(fileName, modelEntity->m_ModelRes.m_AssetPtr->GetName());
++            if (String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length))
+                 return this;
+         }
+-        else
+-        {
+-            Model* modelEntity = (Model*)EntityType::IsParentOf(tModel, (Entity*)this);
+-            if (modelEntity && modelEntity->m_ModelRes.m_AssetPtr)
+-            {
+-                String fileName;
+-                FileBuffer::ExtractFileName(fileName, modelEntity->m_ModelRes.m_AssetPtr->GetName());
+-                if (String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length))
+-                    return this;
+-            }
+-        }
+-
+-        return FindNodeSlowRecursive(nodeName);
+     }
+ 
+-    return nullptr;
++    return FindNodeSlowRecursive(nodeName);
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
++// REA: FUN_0088DFF0 (ev_ff05cb3343464bf7089674b2f7233e5c4741443ad34b34cd4b1cbab4037f5727)
++// walks m_FirstChild (+0x44) and m_NextSibling (+0x34), comparing names
++// case-insensitively and recursing into each child's subtree. The model-asset
++// file name is an accepted alias for nameless Model nodes in the same walk.
+ Node* Node::FindNodeSlowRecursive(const char* const nodeName)
+ {
+-    if (!m_FirstChild)
+-        return nullptr;
+-
+-    while (true)
++    for (Node* child = m_FirstChild; child; child = child->m_NextSibling)
+     {
+-        if (m_FirstChild->m_Name)
+-            if (!_stricmp(m_FirstChild->m_Name, nodeName))
+-                return m_FirstChild;
+-
+-        String nodeNameStr(nodeName);
+-        nodeNameStr.ToLowerCase();
+-        const unsigned int nodeNameCrc = (unsigned int)Utils::CalcCRC32(nodeNameStr.m_Str, nodeNameStr.m_Length);
++        if (child->m_Name && !_stricmp(child->m_Name, nodeName))
++            return child;
+ 
+-        AssetManager::FastFindInfo ffiTemp { 0, nodeNameCrc, nullptr };
+-        std::vector<AssetManager::FastFindInfo>::iterator ffindNode = std::find(g_AssetManager->m_FastFindNodeVector.begin(), g_AssetManager->m_FastFindNodeVector.end(), ffiTemp);
+-
+-        Node* result = nullptr;
+-        if (ffindNode != g_AssetManager->m_FastFindNodeVector.end())
+-        {
+-            do
+-            {
+-                if (ffindNode->m_NodeNameCRC != nodeNameCrc)
+-                    break;
+-
+-                if (ffindNode->m_Node)
+-                {
+-                    //  ...
+-                }
+-
+-                ffindNode++;
+-            }while(ffindNode != g_AssetManager->m_FastFindNodeVector.end());
+-        }
+-
+-        return result;
++        if (Node* found = child->FindNodeSlowRecursive(nodeName))
++            return found;
+     }
++
++    return nullptr;
+ }
+ 
+ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType)
+@@ -213,17 +273,75 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
  
  void Node::TriggerScript(const uint16_t scriptId, const uint16_t scriptIdA, const uint8_t* scriptParams) const
  {
@@ -6698,35 +6846,35 @@ index 5cb12f7..ac93d50 100644
 +    for (uint16_t i = 0; i < scriptId; ++i)
 +        ++scriptIt;
 +
-+    if (scriptIt->first != scriptIdA)
++    // Port compatibility for authored .main data (PORT_NOTES sections 68-70):
++    // the scene scripts were compiled against a built-in command table whose
++    // SoundSlot ids are shifted relative to this tree's ids.  The expected id
++    // remains authoritative; translate the one observed shifted id and then
++    // resolve it in the same type's table.  222 is `allocate_stream(entity,
++    // truth)` in the shipped table -- the cutscene passes {node, 1} to it --
++    // which is id 223 here.  MoviePlayer's 242/241 and Scene's 74 need no
++    // translation.  The EXE itself silently rejects any mismatch (FUN_0086A2B0).
++    const uint16_t authoredId = scriptIdA;
++    const uint16_t portId = (authoredId == 222u) ? 223u : authoredId;
++
++    if (scriptIt->first != portId)
 +    {
-+        // Port compatibility for authored .main data: the shipped scene scripts
-+        // were compiled against a built-in table that has one extra entry before
-+        // the MoviePlayer/SoundSlot script ids.  Every observed call site with a
-+        // mismatch carries the id of the script one rank below the port's entry
-+        // (Scene 0x45/74 matches; MoviePlayer 0x4a/242, 0x49/241 and SoundSlot
-+        // 77/222 sit at rank-1 in the port).  Resolve by id in that single
-+        // adjacent slot instead of silently dropping the call; see PORT_NOTES
-+        // section 68.  The EXE itself would reject the mismatch (FUN_0086A2B0).
-+        if (scriptId == 0)
++        auto targetIt = entity->ScriptsList.find(portId);
++        if (targetIt == entity->ScriptsList.end())
 +            return;
-+        auto previousIt = scriptIt;
-+        --previousIt;
-+        if (previousIt->first != scriptIdA)
-+            return;
-+        scriptIt = previousIt;
++        scriptIt = targetIt;
 +        if (traceRanks)
 +            std::fprintf(stderr,
 +                         "[script-rank] compat fallback node='%s' rank=%u expected=%u resolved=%u\n",
-+                         m_Name ? m_Name : "", (unsigned)scriptId, (unsigned)scriptIdA,
-+                         (unsigned)previousIt->first);
++                         m_Name ? m_Name : "", (unsigned)scriptId, (unsigned)authoredId,
++                         (unsigned)portId);
 +    }
 +
 +    const EntityType::ScriptInfo* scriptInfo = scriptIt->second;
  #ifdef INCLUDE_FIXES
      //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
      ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
-@@ -327,9 +455,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -327,9 +445,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -6739,7 +6887,7 @@ index 5cb12f7..ac93d50 100644
          (inPos.a)
      };
  }
-@@ -340,16 +468,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +458,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -6763,7 +6911,7 @@ index 5cb12f7..ac93d50 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -470,9 +598,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +588,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -6776,7 +6924,7 @@ index 5cb12f7..ac93d50 100644
              inPos.a
          };
      }
-@@ -693,10 +821,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +811,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -6794,7 +6942,7 @@ index 5cb12f7..ac93d50 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +899,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +889,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -6803,7 +6951,7 @@ index 5cb12f7..ac93d50 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -1088,6 +1223,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1213,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -6811,7 +6959,7 @@ index 5cb12f7..ac93d50 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1421,56 +1557,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1547,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -6934,7 +7082,7 @@ index 5cb12f7..ac93d50 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1571,13 +1732,13 @@ void Node::SetOrientation(const Orientation& orient)
+@@ -1571,13 +1722,13 @@ void Node::SetOrientation(const Orientation& orient)
      Orientation currentOrientation = BuiltinType::Orient;
  
      if (m_Position)
@@ -6953,7 +7101,7 @@ index 5cb12f7..ac93d50 100644
  
      if (m_Position)
          currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1847,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1837,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -6966,7 +7114,7 @@ index 5cb12f7..ac93d50 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1867,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +1857,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -6979,7 +7127,7 @@ index 5cb12f7..ac93d50 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1792,8 +1953,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +1943,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -6994,7 +7142,7 @@ index 5cb12f7..ac93d50 100644
  }
  
  void Node::Instantiate()
-@@ -1904,9 +2069,11 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,9 +2059,11 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -7007,7 +7155,7 @@ index 5cb12f7..ac93d50 100644
  }
  
  Node::~Node()
-@@ -2000,7 +2167,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2157,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -7016,7 +7164,7 @@ index 5cb12f7..ac93d50 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2182,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2172,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -7024,7 +7172,7 @@ index 5cb12f7..ac93d50 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2189,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2179,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -7035,7 +7183,7 @@ index 5cb12f7..ac93d50 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2240,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2230,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -7065,7 +7213,7 @@ index 5cb12f7..ac93d50 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2280,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2270,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -7095,7 +7243,7 @@ index 5cb12f7..ac93d50 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2359,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2349,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -7103,7 +7251,7 @@ index 5cb12f7..ac93d50 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2262,7 +2463,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2262,7 +2453,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
  {
      if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
      {
@@ -7115,7 +7263,7 @@ index 5cb12f7..ac93d50 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2332,6 +2536,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2526,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -7123,7 +7271,7 @@ index 5cb12f7..ac93d50 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2550,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2540,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -7132,7 +7280,7 @@ index 5cb12f7..ac93d50 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2735,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2725,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -9648,7 +9796,7 @@ index ef22b81..a82eda0 100644
      void                    PlaySlot_Impl(SoundSlot* soundslot, const int stopCommand);   //  @89BB00
      void                    PlayEmitter_Impl(SoundSlot* soundslot, const int stopCommand);  //  @89B5C0
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
-index 0df6dfb..7e9c4ce 100644
+index 0df6dfb..866e2bc 100644
 --- a/TOD1/SoundSlot.cpp
 +++ b/TOD1/SoundSlot.cpp
 @@ -1,4 +1,8 @@
@@ -9660,7 +9808,16 @@ index 0df6dfb..7e9c4ce 100644
  #include "StringType.h"
  #include "NumberType.h"
  #include "TruthType.h"
-@@ -39,13 +43,15 @@ SoundSlot::SoundSlot() : Node(NODE_MASK_EMPTY)
+@@ -7,6 +11,8 @@
+ #include "StreamedSoundBuffers.h"
+ #include "Scene.h"
+ #include "SoundEmitter.h"
++#include <cstdio>
++#include <cstdlib>
+ 
+ int SoundSlot::StreamAllocateFailedCommand;
+ int SoundSlot::StreamAllocateFinishedCommand;
+@@ -39,13 +45,15 @@ SoundSlot::SoundSlot() : Node(NODE_MASK_EMPTY)
      m_LfeLevel = 0;
      m_PausedInstanceIndex = -1;
  
@@ -9677,7 +9834,7 @@ index 0df6dfb..7e9c4ce 100644
      {
          VolumeGroupsList.push_back(1.f);
          VolumeModifiersList.push_back(1.f);
-@@ -59,8 +65,12 @@ SoundSlot::~SoundSlot()
+@@ -59,8 +67,12 @@ SoundSlot::~SoundSlot()
  
      StopSound();
  
@@ -9690,7 +9847,7 @@ index 0df6dfb..7e9c4ce 100644
  
      delete m_StreamBuffer;
      delete[] m_StreamingSoundName;
-@@ -87,6 +97,9 @@ String* SoundSlot::GetResourceName(String* outResourceName)
+@@ -87,6 +99,9 @@ String* SoundSlot::GetResourceName(String* outResourceName)
  
  const char* const SoundSlot::GetSound() const
  {
@@ -9700,7 +9857,7 @@ index 0df6dfb..7e9c4ce 100644
      if (m_SoundResource)
          return m_SoundResource.m_AssetPtr->GetName();
  
-@@ -94,10 +107,19 @@ const char* const SoundSlot::GetSound() const
+@@ -94,10 +109,19 @@ const char* const SoundSlot::GetSound() const
          return m_Sound.m_Str;
  
      return nullptr;
@@ -9720,7 +9877,7 @@ index 0df6dfb..7e9c4ce 100644
      if (!m_StreamingSoundResource)
      {
          LogDump::LogA("ERROR: You cannot specify a NON-STREAMED sound-file on a SoundSlot, if you already have specified a STREAMED sound-file. Clear the STREAMED sound-file first, before selecting a NON-STREAMED sound-file.\n");
-@@ -105,6 +127,7 @@ void SoundSlot::SetSound(const char* const sound)
+@@ -105,6 +129,7 @@ void SoundSlot::SetSound(const char* const sound)
      }
  
      //  TODO: !
@@ -9728,7 +9885,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  const float SoundSlot::GetMinRange() const
-@@ -175,12 +198,15 @@ void SoundSlot::SetCutAtMaxRange(const bool cut)
+@@ -175,12 +200,15 @@ void SoundSlot::SetCutAtMaxRange(const bool cut)
  
  const float SoundSlot::GetVolume() const
  {
@@ -9745,7 +9902,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  const float SoundSlot::GetLFELevel() const
-@@ -237,6 +263,9 @@ const float SoundSlot::GetPitch() const
+@@ -237,6 +265,9 @@ const float SoundSlot::GetPitch() const
  void SoundSlot::SetPitch(const float pitch)
  {
      m_Pitch = (unsigned short)(pitch * 10000.f);
@@ -9755,7 +9912,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  const bool SoundSlot::HasHardPause() const
-@@ -322,6 +351,9 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
+@@ -322,6 +353,9 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
  
  const char* const SoundSlot::GetStreamingSound()
  {
@@ -9765,7 +9922,7 @@ index 0df6dfb..7e9c4ce 100644
      delete[] m_StreamingSoundName;
  
      if (!m_StreamingSoundResource)
-@@ -332,10 +364,25 @@ const char* const SoundSlot::GetStreamingSound()
+@@ -332,10 +366,25 @@ const char* const SoundSlot::GetStreamingSound()
      strcpy(strrchr(m_StreamingSoundName, '.'), ".wav");
  
      return m_StreamingSoundName;
@@ -9791,7 +9948,7 @@ index 0df6dfb..7e9c4ce 100644
      if (sound && (m_SoundResource || !m_Sound.Empty()))
      {
          LogDump::LogA("ERROR: You cannot specify a STREAMED sound-file on a SoundSlot, if you already have specified a NON-STREAMED sound-file. Clear the NON-STREAMED sound-file first, before selecting a STREAMED sound-file.\n");
-@@ -363,6 +410,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
+@@ -363,6 +412,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
  
      if (m_StreamingSoundResource)
          m_Flags.HasStreamedSound = 1;
@@ -9799,7 +9956,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  const bool SoundSlot::Is3DEnabled() const
-@@ -414,6 +462,9 @@ const bool SoundSlot::IsPlaying() const
+@@ -414,6 +464,9 @@ const bool SoundSlot::IsPlaying() const
  
  const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
  {
@@ -9809,7 +9966,7 @@ index 0df6dfb..7e9c4ce 100644
      if (!m_StreamingSoundResource)
          return nullptr;
  
-@@ -424,6 +475,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
+@@ -424,6 +477,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
      StreamingSoundPath = buffer;
  
      return StreamingSoundPath.m_Str;
@@ -9817,7 +9974,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  const int SoundSlot::GetGroup() const
-@@ -448,7 +500,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
+@@ -448,7 +502,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
  
  void SoundSlot::PlayAt(int* args)
  {
@@ -9828,7 +9985,24 @@ index 0df6dfb..7e9c4ce 100644
      Play_Impl(pos);
  }
  
-@@ -542,7 +596,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
+@@ -502,11 +558,16 @@ void SoundSlot::LoadResource(int* args)
+ 
+ void SoundSlot::UnLoadResource(int* args)
+ {
++    if (std::getenv("TOD_SCRIPT_TRACE"))
++        std::fprintf(stderr, "[sound] UnLoadResource\n");
+     UnloadRes(true);
+ }
+ 
+ void SoundSlot::AllocateStream(int* args)
+ {
++    if (std::getenv("TOD_SCRIPT_TRACE"))
++        std::fprintf(stderr, "[sound] AllocateStream node=%p stereo=%d\n",
++                     (void*)args[0], args[1] != 0);
+     AllocateStream_Impl((Node*)args[0], args[1] != 0);
+ }
+ 
+@@ -542,7 +603,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
  
  void SoundSlot::RemoveSoundEmitter(SoundEmitter* soundemitter)
  {
@@ -9838,7 +10012,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  void SoundSlot::LoadSoundResource(const char* const sound)
-@@ -568,6 +623,21 @@ void SoundSlot::LoadSoundResource(const char* const sound)
+@@ -568,6 +630,21 @@ void SoundSlot::LoadSoundResource(const char* const sound)
  #pragma message(TODO_IMPLEMENTATION)
  void SoundSlot::Play_Impl(const Vector4f& pos)
  {
@@ -9860,7 +10034,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  void SoundSlot::StopSound()
-@@ -580,8 +650,10 @@ void SoundSlot::StopSound()
+@@ -580,8 +657,10 @@ void SoundSlot::StopSound()
  
          sndBuffer->Stop(m_StreamBufferIndex);
  
@@ -9871,7 +10045,7 @@ index 0df6dfb..7e9c4ce 100644
      }
  }
  
-@@ -616,6 +688,12 @@ void SoundSlot::SetUnPause()
+@@ -616,6 +695,12 @@ void SoundSlot::SetUnPause()
  
  bool SoundSlot::LoadRes(const bool b)
  {
@@ -9884,7 +10058,7 @@ index 0df6dfb..7e9c4ce 100644
      if (m_Flags.StaticMode)
          return false;
  
-@@ -648,6 +726,7 @@ bool SoundSlot::LoadRes(const bool b)
+@@ -648,6 +733,7 @@ bool SoundSlot::LoadRes(const bool b)
          LogDump::LogA("Couldn't find Sound-file '%s'.\n", m_Sound.m_Str);
          return false;
      }
@@ -9892,7 +10066,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  const char* const SoundSlot::GetSoundName()
-@@ -668,6 +747,12 @@ const char* const SoundSlot::GetSoundName()
+@@ -668,6 +754,12 @@ const char* const SoundSlot::GetSoundName()
  
  bool SoundSlot::UnloadRes(const bool b)
  {
@@ -9905,7 +10079,7 @@ index 0df6dfb..7e9c4ce 100644
      if (m_Flags.StaticMode || m_StreamingSoundResource)
          return false;
  
-@@ -688,11 +773,27 @@ bool SoundSlot::UnloadRes(const bool b)
+@@ -688,11 +780,27 @@ bool SoundSlot::UnloadRes(const bool b)
  
      m_SoundResource.m_AssetPtr = nullptr;
      return true;
@@ -9933,7 +10107,7 @@ index 0df6dfb..7e9c4ce 100644
      if (m_StreamingSoundResource)
      {
          if (Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_STOP || !m_StreamBuffer)
-@@ -723,10 +824,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
+@@ -723,10 +831,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
              m_StreamAllocationCallback = nullptr;
          }
      }
@@ -9949,7 +10123,7 @@ index 0df6dfb..7e9c4ce 100644
      if (!m_StreamBuffer)
          return;
  
-@@ -734,8 +840,12 @@ void SoundSlot::DeallocateStream_Impl()
+@@ -734,8 +847,12 @@ void SoundSlot::DeallocateStream_Impl()
          m_SoundEmittersList[i]->m_SoundSlot = nullptr;
  
      m_SoundEmittersList.clear();
@@ -9962,7 +10136,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  void SoundSlot::DumpStreamedSoundsToConsole()
-@@ -863,6 +973,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
+@@ -863,6 +980,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
  
  bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const bool monosound, const bool loopedsound)
  {
@@ -9975,7 +10149,7 @@ index 0df6dfb..7e9c4ce 100644
      delete GlobalStreamedSound;
  
      GlobalSoundLooped = loopedsound;
-@@ -874,16 +990,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
+@@ -874,16 +997,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
  
      delete GlobalStreamedSound;
      return false;
@@ -9995,7 +10169,7 @@ index 0df6dfb..7e9c4ce 100644
              return false;
  
      GlobalStreamedSound->field_B = GlobalStreamedSound->field_A;
-@@ -893,9 +1011,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
+@@ -893,9 +1018,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
  
      GlobalStreamedSound->SetVolume(0, 1.f);
      GlobalStreamedSound->SetFrequency(0, 1.f);
@@ -10006,7 +10180,7 @@ index 0df6dfb..7e9c4ce 100644
  }
  
  bool SoundSlot::StopGlobalStreamedSound()
-@@ -914,7 +1030,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
+@@ -914,7 +1037,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
          return false;
  
      float volumeModifier = 0;

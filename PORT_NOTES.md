@@ -2340,3 +2340,41 @@ makes the pointer type available without pulling in `Camera.h`.
 - Still open: exact EXE built-in command/property table (checksum mismatch),
   `_Sound` node path, `Call_trigger`, script compiler/scheduler integration,
   and the remaining ~400 empty script classes.
+
+## 70. Real `_Sound` receiver found; sound branch exercises `allocate_stream` (M6, 2026-12-07)
+
+- `TOD_SOUND_NODES=1` dumps the loader's node vectors and finds four real
+  `SoundSlot` nodes: `SCIIntro_Sound`, `DeadlineIntro_Sound`,
+  `Attractmovie_Sound`, `GameIntro_Sound` (all block 0). The earlier census
+  missed them because it only looked at script names.
+- `Node::FindNode` and `Node::FindNodeSlowRecursive` were stubs (the fast-find
+  branch was empty and the recursive walk returned a null `result`). They are
+  now ported from REA:
+  - `FUN_0088EED0` (`ev_b63237d75d03d5268263334b70aa619cc5c91dc73a0e3c5fa93cde564fe5398b`):
+    with a populated `m_FastFindNodeVector`, lower-case the name, compute
+    `Utils::CalcCRC32`, search by CRC and verify the name to reject collisions;
+    otherwise compare the node's own name/model-resource file name and fall
+    through to the recursive walk.
+  - `FUN_0088DFF0` (`ev_ff05cb3343464bf7089674b2f7233e5c4741443ad34b34cd4b1cbab4037f5727`):
+    walk `m_FirstChild` (+0x44) / `m_NextSibling` (+0x34), case-insensitive
+    name compare, recurse into each child. The model-name alias in this walk is
+    not ported (no nameless `Model` node is needed for the cutscene path).
+  After this fix `Introcutscene_ctrl` state 0 reports `sound_entity_lookup=1`
+  on the real `SCIIntro_Sound` node.
+- Correction to section 69's generic `rank-1` fallback: the first version
+  dispatched `unload_resource` for the state-2 call `TriggerScript(77, 222,
+  {node, 1})`, which is semantically impossible (that script takes no
+  arguments). The authored id `222` is `allocate_stream(entity,truth)` in the
+  shipped command table and is id `223` in this port. `Node::TriggerScript`
+  now translates that one observed authored id (`222 -> 223`) and resolves it
+  in the same table; MoviePlayer's `242`/`241` and Scene's `74` are identity
+  translations. Unknown mismatches still fall back to strict rejection.
+- Verified with the full runner: `sound_entity_lookup=1`,
+  `[sound] AllocateStream node=... stereo=1`, then
+  `[movie] PlayWithStopEventAllocated(stopEvent=1112) playing=1`, exit 0.
+  State 7's `TriggerScript(69, 124, 0)` matches the ranked `play` entry and
+  needs no translation. No streamed audio asset is asserted to play here: only
+  the allocation call is observed.
+- Diagnostics added (all env-gated): `TOD_SOUND_NODES` (node census),
+  `TOD_DUMP_CMDCRC` (command checksum input), `[movie]` and `[sound]` call
+  traces under `TOD_SCRIPT_TRACE`.

@@ -449,6 +449,9 @@ documented port compatibility fallback in `Node::TriggerScript` (section 69)
 now resolves the authored id at `rank-1`; the full runner shows the real
 `SCIIntro` starting the native movie through
 `MoviePlayer::PlayWithStopEventAllocated(1112)`. Remaining: the exact EXE
-built-in table (command/property checksums still differ), `_Sound` path,
-`Call_trigger`, script compiler/`ScriptThread` scheduler integration and the
-other ~400 script classes (sections 67–69 of `PORT_NOTES.md`).
+built-in table (command/property checksums still differ), `Call_trigger`,
+script compiler/`ScriptThread` scheduler integration and the other ~400 script
+classes (sections 67–70 of `PORT_NOTES.md`). `Node::FindNode` is now ported, so
+the real `SCIIntro_Sound` node is found and the cutscene's state 2 reaches
+`SoundSlot::AllocateStream(node, stereo=1)`; state 7's `play` call also
+dispatches.
