@@ -4198,7 +4198,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..f45c785 100644
+index dd6b912..bd3fa74 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4213,7 +4213,7 @@ index dd6b912..f45c785 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,272 @@
+@@ -77,12 +83,291 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4439,6 +4439,25 @@ index dd6b912..f45c785 100644
 +                    for (int frame = 0; frame < 16; ++frame)
 +                        cutThread->Tick();
 +                    cutThread->RunRestAndReset();
++
++                    // Simulate the movie finishing: MoviePlayer::Update fires the
++                    // stop event on the player node, which the cutscene machine
++                    // receives as its baked method id.
++                    const int videoFinishedId = GetCommandByName("video_allocate_finished");
++                    if (videoFinishedId >= 0)
++                    {
++                        std::fprintf(stderr, "[script-cutscene] simulate movie stop event %d\n",
++                                     videoFinishedId);
++                        cutNode->TriggerGlobalScript(videoFinishedId, nullptr);
++                        ScriptThread* const stopThread =
++                            cutNode->m_ScriptData ? cutNode->m_ScriptData->m_ScriptThread : nullptr;
++                        if (stopThread)
++                        {
++                            for (int frame = 0; frame < 16; ++frame)
++                                stopThread->Tick();
++                            stopThread->RunRestAndReset();
++                        }
++                    }
 +                }
 +                if (syntheticNode)
 +                {
@@ -4488,7 +4507,7 @@ index dd6b912..f45c785 100644
  
  namespace Script
  {
-@@ -563,6 +829,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +848,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4509,7 +4528,7 @@ index dd6b912..f45c785 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +912,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +931,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4524,7 +4543,7 @@ index dd6b912..f45c785 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +953,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +972,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4648,7 +4667,7 @@ index dd6b912..f45c785 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +1078,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +1097,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4662,7 +4681,7 @@ index dd6b912..f45c785 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1151,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1170,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4708,7 +4727,7 @@ index dd6b912..f45c785 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1233,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1252,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4720,7 +4739,7 @@ index dd6b912..f45c785 100644
      return true;
  }
  
-@@ -862,7 +1317,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1336,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4826,7 +4845,7 @@ index dd6b912..f45c785 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1440,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1459,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4842,7 +4861,7 @@ index dd6b912..f45c785 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1465,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1484,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4850,7 +4869,7 @@ index dd6b912..f45c785 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1473,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1492,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4859,7 +4878,7 @@ index dd6b912..f45c785 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1974,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1993,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -9298,19 +9317,21 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..f02ab95 100644
+index 3deffde..179635c 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,10 @@
  #include "Node.h"
  #include "Scene.h"
  
 +#include <cstring>
++#include <cstdio>
++#include <cstdlib>
 +
  int ScriptThread::CurrentThread;
  ScriptThread* ScriptThread::Threads[100];
  bool ScriptThread::WarnDelayedException;
-@@ -50,7 +52,10 @@ void ScriptThread::PopFromCallstack()
+@@ -50,7 +54,10 @@ void ScriptThread::PopFromCallstack()
  
      if (callstackSize)
      {
@@ -9322,7 +9343,7 @@ index 3deffde..f02ab95 100644
      }
      else
      {
-@@ -123,8 +128,8 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -123,8 +130,8 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
          }
      }
  
@@ -9333,7 +9354,7 @@ index 3deffde..f02ab95 100644
  
      m_ThreadFlags.Sleeping = buffDup[2];
      m_ThreadFlags.SleepRealTime = buffDup[3];
-@@ -185,8 +190,8 @@ void ScriptThread::Reset()
+@@ -185,8 +192,8 @@ void ScriptThread::Reset()
      m_ThreadFlags.Priority = true;
  
      m_CurrentStackElement = nullptr;
@@ -9344,7 +9365,7 @@ index 3deffde..f02ab95 100644
  
      if (m_ScriptNode)
          m_ThreadFlags.HasScriptNode = true;
-@@ -208,18 +213,21 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -208,18 +215,33 @@ void ScriptThread::RunActiveThreadFunction()
              else
                  nextWakeTimeMs = Scene::GameTimeMs;
  
@@ -9360,6 +9381,18 @@ index 3deffde..f02ab95 100644
 +            m_FrameWaitUntil = -1;
              m_ThreadFlags.Sleeping = false;
              Threads[CurrentThread++] = this;
++#ifdef PLATFORM_LINUX
++            static const bool traceBody = std::getenv("TOD_SCRIPT_BODY") != nullptr;
++            if (traceBody)
++            {
++                static int traceCount = 0;
++                if (traceCount++ < 300)
++                    std::fprintf(stderr, "[body] wake node='%s' func=%p state=%d\n",
++                                 m_ScriptNode && m_ScriptNode->m_Name ? m_ScriptNode->m_Name : "",
++                                 (void*)m_CurrentStackElement->m_FuncPtr,
++                                 m_CurrentStackElement->m_Current);
++            }
++#endif
              m_CurrentStackElement->m_FuncPtr(this);
  
              while (m_CallStack.size())
@@ -9369,7 +9402,7 @@ index 3deffde..f02ab95 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -230,19 +238,21 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -230,19 +252,21 @@ void ScriptThread::RunActiveThreadFunction()
      }
      else
      {
@@ -9395,7 +9428,7 @@ index 3deffde..f02ab95 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -255,13 +265,28 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -255,13 +279,28 @@ void ScriptThread::RunActiveThreadFunction()
  
  void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
  {
@@ -9426,7 +9459,7 @@ index 3deffde..f02ab95 100644
  }
  
  int ScriptThread::EnqueueScriptMethod()
-@@ -270,6 +295,8 @@ int ScriptThread::EnqueueScriptMethod()
+@@ -270,6 +309,8 @@ int ScriptThread::EnqueueScriptMethod()
          return 0;
  
      m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
@@ -9435,7 +9468,7 @@ index 3deffde..f02ab95 100644
  
      if (!m_CallStackRef->field_4 && m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
          m_CallStackRef->field_4 = 1;
-@@ -279,7 +306,7 @@ int ScriptThread::EnqueueScriptMethod()
+@@ -279,7 +320,7 @@ int ScriptThread::EnqueueScriptMethod()
          if (m_CallStackRef->field_8)
          {
              PushToCallStack(m_CallStackRef->field_8, 0, m_CallStackRef->field_C, m_CallStackRef->field_10);
@@ -9444,7 +9477,7 @@ index 3deffde..f02ab95 100644
              m_ThreadFlags.Sleeping = false;
  
              if (CallStackIndex == 4)
-@@ -307,7 +334,7 @@ int ScriptThread::EnqueueScriptMethod()
+@@ -307,7 +348,7 @@ int ScriptThread::EnqueueScriptMethod()
              m_CallStackRef->field_4 = 1;
  
          m_ThreadFlags.Sleeping = false;
@@ -9453,7 +9486,7 @@ index 3deffde..f02ab95 100644
          return -1;
      }
  }
-@@ -334,17 +361,34 @@ void ScriptThread::ResetCallStack()
+@@ -334,17 +375,34 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -9492,7 +9525,7 @@ index 3deffde..f02ab95 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +423,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +437,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -9506,7 +9539,7 @@ index 3deffde..f02ab95 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -447,8 +496,8 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -447,8 +510,8 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
          }
      }
  
@@ -9517,7 +9550,7 @@ index 3deffde..f02ab95 100644
      *outInformation++ = m_ThreadFlags.SleepRealTime;
      *outInformation++ = m_ThreadFlags.Sleeping;
      *outInformation++ = m_ThreadFlags.Priority;
-@@ -483,7 +532,7 @@ void ScriptThread::RunRestAndReset()
+@@ -483,7 +546,7 @@ void ScriptThread::RunRestAndReset()
      while (m_CallStackRef)
      {
          m_ThreadFlags.Sleeping = false;
@@ -9526,7 +9559,7 @@ index 3deffde..f02ab95 100644
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +542,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +556,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -9570,7 +9603,7 @@ index 3deffde..f02ab95 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -575,4 +640,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +654,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;

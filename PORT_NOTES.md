@@ -2959,3 +2959,25 @@ makes the pointer type available without pulling in `Camera.h`.
   `IntroMain` method ids `0x161`, `0x1E7`, `0x285`, `0x451`-`0x453`, ...) in
   the `.main` script data or in the native bodies that call
   `TriggerGlobalScript`.
+
+## 94. Batch results: body trace, node list, checksum subset search (M6, 2026-12-07)
+
+- Body trace at the `RunActiveThreadFunction` call site (`TOD_SCRIPT_BODY`):
+  the only bodies executed are ones already ported: `Introcutscene_ctrl::
+  ThreadMain` in states 5 and 9, then in state 1 repeatedly after the fixture
+  simulates the movie stop event (`video_allocate_finished`, 1112). The
+  runtime address in the trace resolves to `ThreadMain` (offset 0xd3f4f), so
+  the machine idles in state 1.
+- `1112` dispatches no method: it is not among `Introcutscene_ctrl`'s native
+  `AddMethod` ids, so the movie-stop completion path must come from data we
+  cannot load yet. No new body was identified to port from this trace.
+- Script-node list `Node::NodesWithUpdateOrBlockingScripts` (`@A11CC0`, count
+  `@A11CC4`) walkers examined: `FUN_00893A50`
+  (`ev_7067ca87…`) clears update flags on entries, and `FUN_00894950`
+  (`ev_6a6529dc…`) tears the list down at scene end. Neither is a per-frame
+  thread-tick driver; that driver remains unidentified.
+- Command-checksum subset search (offline C++, CRC validated against the
+  engine's `0x567D9E00`): deleting any 1, 2 or 3 entries from the port's
+  294-entry list never yields the asset's `0xE5AE7722` (exhaustive,
+  1m22s). So the EXE list is not the port list minus up to three entries;
+  it differs in content or order as well.
