@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..c199cd8 100644
+index 4993749..6f0b26c 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,629 @@
+@@ -1,16 +1,650 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13694,6 +13694,27 @@ index 4993749..c199cd8 100644
 +    {
 +        ((StructType*)GlobalScriptsArray[247])->_87AE10(languageBuffer);
 +        MemoryManager::ReleaseMemory(localString, 0);
++    }
++
++    // FUN_00723E70 slice 4, 0x725751-0x725832: six identical script triggers.
++    // For params[0x20], [0x21], [0x22], [0x25], [0x26], [0x27]:
++    //   arg = (Node*)params[0x27];
++    //   ((Node*)params[i])->TriggerScript(0x48, 0xd3, (uint8_t*)&arg);
++    //   if (thread->savedCallStack) goto exit;
++    // Returns true when the binary would jump to the exit block.
++    static bool MenuBuilder_TriggerScripts(ScriptThread* t)
++    {
++        uint32_t* const params = ScriptThread::CurrentScriptNode->m_Parameters;
++        static const int targets[6] = { 0x20, 0x21, 0x22, 0x25, 0x26, 0x27 };
++
++        for (int i = 0; i < 6; ++i)
++        {
++            Node* const arg = (Node*)(uintptr_t)params[0x27];
++            ((Node*)(uintptr_t)params[targets[i]])->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++            if (t->HasSavedCallStack())
++                return true;
++        }
++        return false;
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every

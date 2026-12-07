@@ -3280,3 +3280,20 @@ makes the pointer type available without pulling in `Camera.h`.
   (zero-initialised in the prologue); its producer in the unported middle
   blocks is still unknown.
 - Still not ported: the language-textbox middle (`0x723FC8-0x72586E`).
+
+## 107. FUN_00723E70 slice 4: six script triggers ported (M6, 2026-12-07)
+
+- Slice 4 ports `0x725751-0x725832` as
+  `IntroMain::MenuBuilder_TriggerScripts(t)` (returns true where the binary
+  jumps to the exit block). Six repeats over `params[0x20]`, `[0x21]`,
+  `[0x22]`, `[0x25]`, `[0x26]`, `[0x27]`:
+  `arg = (Node*)params[0x27]; ((Node*)params[i])->TriggerScript(0x48, 0xd3,
+  (uint8_t*)&arg);` then the `thread->savedCallStack` gate.
+  `0x86A2B0` is `Node::TriggerScript` (`source_binary_map.jsonl`).
+- Derived: the three pushed words at every call are `(0x48, 0xd3, &arg)` and
+  the struct written through the pushed pointer is `arg = params[0x27]`;
+  verified by accounting for the pushes in `mov %reg,0x78/0x84(%esp)`.
+- Not ported: the closing `FindNode` block at `0x725834-0x72586E`; its name
+  pointer comes from `ebp`, whose producer is in the unported middle.
+  Pseudocode evidence:
+  `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
