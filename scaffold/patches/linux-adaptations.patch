@@ -4933,19 +4933,89 @@ index bb71c14..1f2d4a1 100644
  
  void Light_Properties::SetPosition(const Vector3f& position)
 diff --git a/TOD1/ListType.cpp b/TOD1/ListType.cpp
-index 604757f..2795821 100644
+index 604757f..820e141 100644
 --- a/TOD1/ListType.cpp
 +++ b/TOD1/ListType.cpp
-@@ -89,8 +89,56 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
+@@ -88,9 +88,109 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
+ {
  }
  
++namespace
++{
++    // Script list header, decoded from 0x8712F0 / 0x8BD820 (dword units).
++    struct ScriptListHeader
++    {
++        int   m_Allocator;  // +0x00
++        int*  m_Holder;     // +0x04; m_Holder[1] is the element storage
++        int   m_Length;     // +0x08
++        int   m_Capacity;   // +0x0C
++        int   m_Flags;      // +0x10
++    };
++
++    // FUN_00870510: word-wise memmove of `count` dwords from src to dest.
++    void CopyWords(int* dest, const int* source, int count)
++    {
++        if (dest == source)
++            return;
++        if (dest < source)
++        {
++            while (count-- > 0)
++                *dest++ = *source++;
++        }
++        else
++        {
++            dest += count - 1;
++            source += count - 1;
++            while (count-- > 0)
++                *dest-- = *source--;
++        }
++    }
++}
++
  #pragma message(TODO_IMPLEMENTATION)
-+// Only operation 0xB (set element) is ported; the rest of the switch in
-+// FUN_008712F0 is still missing.
++// Operations 3 (clear), 9 (push_back) and 0xB (set element) are ported; the
++// rest of the switch in FUN_008712F0 is still missing.
  void ListType::PerformOperation(int operationId, void* params) const
  {
 +    switch (operationId)
 +    {
++    case 3:
++    {
++        // Native 0x87143B: delete every element (complex types), then
++        // length = 0 and trim capacity. The trim (FUN_008BD820) only frees
++        // backing storage, so it is skipped here.
++        ScriptListHeader* const list = (ScriptListHeader*)(uintptr_t)((int*)params)[0];
++        if (m_ComplexType)
++        {
++            char* const data = (char*)(uintptr_t)list->m_Holder[1];
++            for (int i = 0; i < list->m_Length; i += (int)m_ListElementSize)
++                m_ListElementsType->Delete(data + i * 4);
++        }
++        list->m_Length = 0;
++        break;
++    }
++    case 9:
++    {
++        // Native 0x87161A: resize to length+elementSize, then write the new
++        // last element from params. Capacity growth lives in the SecuROM VM
++        // routine 0x1316A10, so it is guarded rather than reimplemented.
++        int* const p = (int*)params;
++        const int elementSize = (int)m_ListElementSize;
++        ScriptListHeader* const list = (ScriptListHeader*)(uintptr_t)p[elementSize];
++        const int newSize = list->m_Length + elementSize;
++        if (newSize > list->m_Capacity)
++            break; // VM-blocked growth; do not write past the allocation
++
++        list->m_Length = newSize;
++        const int index = list->m_Length / elementSize - 1;
++        char* const element =
++            (char*)(uintptr_t)list->m_Holder[1] + index * elementSize * 4;
++        if (m_ComplexType)
++            m_ListElementsType->Clone(p, (int*)element);
++        else
++            CopyWords((int*)element, p, elementSize);
++        break;
++    }
 +    case 0xb:
 +    {
 +        // params = { index, value, ..., list }, list at params[elementSize+1].
@@ -4966,24 +5036,7 @@ index 604757f..2795821 100644
 +        }
 +        else
 +        {
-+            int* source = p + 1;
-+            int* dest = (int*)element;
-+            if (dest != source)
-+            {
-+                int count = elementSize;
-+                if (dest < source)
-+                {
-+                    while (count-- > 0)
-+                        *dest++ = *source++;
-+                }
-+                else
-+                {
-+                    dest += count - 1;
-+                    source += count - 1;
-+                    while (count-- > 0)
-+                        *dest-- = *source--;
-+                }
-+            }
++            CopyWords((int*)element, p + 1, elementSize);
 +        }
 +        break;
 +    }

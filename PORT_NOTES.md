@@ -3689,3 +3689,23 @@ makes the pointer type available without pulling in `Camera.h`.
   base+4+4*n (port: &buffptr[4*n]) and derives the block from `Id` bits 28-30
   (port: `m_Id.BlockId - 1`, always 0). Left for the save/rewind batch rather
   than guessed.
+
+## 133. ListType::PerformOperation operations 3 and 9 (M6, 2026-12-07)
+
+- Decoded from `0x8712F0` (jump table `0x8716E0`: 3 -> 0x87143B,
+  9 -> 0x87161A, 0xB -> 0x871690).
+- Case 3 (clear): for complex types call `elementsType->Delete(data + i*4)`
+  for `i = 0, elementSize, ... < length`; then `list->length = 0`; the native
+  trim (`FUN_008BD820`, a shrink-to-fit that frees excess capacity) is
+  skipped because it does not change observable contents.
+- Case 9 (push_back): native calls the SecuROM VM routine `0x1316A10` with
+  `newSize = length + elementSize`; after it, `length` is re-read, so the
+  contract is "grow capacity and set length = newSize". The element is
+  `data + (length/elementSize - 1)*elementSize*4`, written with
+  `elementsType->Clone(params, element)` (complex) or `FUN_00870510`
+  (word-wise memmove). The port implements the length update and element
+  write, and guards `newSize > capacity` because the growth protocol is
+  VM-obfuscated.
+- Container layout derived: +0x00 allocator, +0x04 holder (data at holder[1]),
+  +0x08 length (dwords), +0x0C capacity, +0x10 flags.
+- Refactored the 0xB word copy into `CopyWords` (same memmove).
