@@ -3779,3 +3779,16 @@ makes the pointer type available without pulling in `Camera.h`.
   timer (native `0x8974FD`/`0x897E41`); the faithful driver remains open.
 - Caller contract confirmed across 6,236 call sites: -1 pops the frame,
   1 returns, 0 continues.
+
+## 137. Script parent types corrected (M6, 2026-12-07)
+
+- Implemented the §129 fix: 67 script headers now pass their real engine base
+  type instead of "Node". Histogram applied: Folder 12, Model 10, PlaceHolder 6,
+  NodeSpatial 4, Character 3, MotionAnimSlot 3, and 2 each for
+  Camera/AnimLayer/Light/Sprite/Fog/TextBox/NodeLogical plus 15 singles.
+- Verified by the script-wide histogram: 323 inline `Node` registrations plus
+  the 9 dedicated subclasses whose constructors also pass `Node` = 332, i.e.
+  exactly the binary's Node count; all other bases match §129.
+- Build passes (191 objects). All 29 parent EntityTypes are registered in
+  KapowEngineClass::InitEntitiesDatabase before LoadScripts runs.
+- The intro path is unaffected (all eleven intro scripts are `Node`).

@@ -13117,6 +13117,45 @@ index d3053f3..9f579a8 100644
      return outvec;
  }
  
+diff --git a/TOD1/scripts/Bullet_Manager.h b/TOD1/scripts/Bullet_Manager.h
+index 56cc218..d52a041 100644
+--- a/TOD1/scripts/Bullet_Manager.h
++++ b/TOD1/scripts/Bullet_Manager.h
+@@ -3,7 +3,7 @@ class Bullet_Manager : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Bullet_Manager", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Bullet_Manager", "Bullet", false, false);
+ 		
+ 		//	TODO: add members and methods to Bullet_Manager.
+ 		
+diff --git a/TOD1/scripts/Character_ctrl.h b/TOD1/scripts/Character_ctrl.h
+index 640b2ba..53d11e7 100644
+--- a/TOD1/scripts/Character_ctrl.h
++++ b/TOD1/scripts/Character_ctrl.h
+@@ -3,7 +3,7 @@ class Character_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Character_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Character_ctrl", "Character", false, false);
+ 		
+ 		//	TODO: add members and methods to Character_ctrl.
+ 		
+diff --git a/TOD1/scripts/Default_Shutter.h b/TOD1/scripts/Default_Shutter.h
+index 40fa24a..d37e389 100644
+--- a/TOD1/scripts/Default_Shutter.h
++++ b/TOD1/scripts/Default_Shutter.h
+@@ -3,7 +3,7 @@ class Default_Shutter : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Default_Shutter", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Default_Shutter", "Sprite", false, false);
+ 		
+ 		//	TODO: add members and methods to Default_Shutter.
+ 		
 diff --git a/TOD1/scripts/Demo_Node.h b/TOD1/scripts/Demo_Node.h
 index e581efb..4775d78 100644
 --- a/TOD1/scripts/Demo_Node.h
@@ -13242,6 +13281,84 @@ index e581efb..4775d78 100644
 -Demo_Node::Create();
 \ No newline at end of file
 +Demo_Node::Create();
+diff --git a/TOD1/scripts/Destroyable_Object_Move_Ctrl.h b/TOD1/scripts/Destroyable_Object_Move_Ctrl.h
+index 479abbb..051a96e 100644
+--- a/TOD1/scripts/Destroyable_Object_Move_Ctrl.h
++++ b/TOD1/scripts/Destroyable_Object_Move_Ctrl.h
+@@ -3,7 +3,7 @@ class Destroyable_Object_Move_Ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Destroyable_Object_Move_Ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Destroyable_Object_Move_Ctrl", "RigidBody", false, false);
+ 		
+ 		//	TODO: add members and methods to Destroyable_Object_Move_Ctrl.
+ 		
+diff --git a/TOD1/scripts/FOG_Controller.h b/TOD1/scripts/FOG_Controller.h
+index 8beaa14..8d4bd2c 100644
+--- a/TOD1/scripts/FOG_Controller.h
++++ b/TOD1/scripts/FOG_Controller.h
+@@ -3,7 +3,7 @@ class FOG_Controller : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("FOG_Controller", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("FOG_Controller", "Fog", false, false);
+ 		
+ 		//	TODO: add members and methods to FOG_Controller.
+ 		
+diff --git a/TOD1/scripts/GFX_controller.h b/TOD1/scripts/GFX_controller.h
+index 1e8dfb8..8c1b024 100644
+--- a/TOD1/scripts/GFX_controller.h
++++ b/TOD1/scripts/GFX_controller.h
+@@ -3,7 +3,7 @@ class GFX_controller : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("GFX_controller", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("GFX_controller", "GFXEffect", false, false);
+ 		
+ 		//	TODO: add members and methods to GFX_controller.
+ 		
+diff --git a/TOD1/scripts/Goodie_Default.h b/TOD1/scripts/Goodie_Default.h
+index 683bf99..093c7f7 100644
+--- a/TOD1/scripts/Goodie_Default.h
++++ b/TOD1/scripts/Goodie_Default.h
+@@ -3,7 +3,7 @@ class Goodie_Default : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Goodie_Default", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Goodie_Default", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to Goodie_Default.
+ 		
+diff --git a/TOD1/scripts/HUD_bracket_sub_ctrl.h b/TOD1/scripts/HUD_bracket_sub_ctrl.h
+index b152970..dbd9e30 100644
+--- a/TOD1/scripts/HUD_bracket_sub_ctrl.h
++++ b/TOD1/scripts/HUD_bracket_sub_ctrl.h
+@@ -3,7 +3,7 @@ class HUD_bracket_sub_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("HUD_bracket_sub_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("HUD_bracket_sub_ctrl", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to HUD_bracket_sub_ctrl.
+ 		
+diff --git a/TOD1/scripts/HUD_countdown.h b/TOD1/scripts/HUD_countdown.h
+index fb05e08..534c11a 100644
+--- a/TOD1/scripts/HUD_countdown.h
++++ b/TOD1/scripts/HUD_countdown.h
+@@ -3,7 +3,7 @@ class HUD_countdown : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("HUD_countdown", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("HUD_countdown", "TextBox", false, false);
+ 		
+ 		//	TODO: add members and methods to HUD_countdown.
+ 		
 diff --git a/TOD1/scripts/HUD_fade.h b/TOD1/scripts/HUD_fade.h
 index c08030e..1e5004c 100644
 --- a/TOD1/scripts/HUD_fade.h
@@ -13610,6 +13727,19 @@ index 9a42fb3..d067745 100644
 -HUD_root::Create();
 \ No newline at end of file
 +HUD_root::Create();
+diff --git a/TOD1/scripts/HUD_text_enlarger.h b/TOD1/scripts/HUD_text_enlarger.h
+index 5cd5dbb..09f59f6 100644
+--- a/TOD1/scripts/HUD_text_enlarger.h
++++ b/TOD1/scripts/HUD_text_enlarger.h
+@@ -3,7 +3,7 @@ class HUD_text_enlarger : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("HUD_text_enlarger", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("HUD_text_enlarger", "TextBox", false, false);
+ 		
+ 		//	TODO: add members and methods to HUD_text_enlarger.
+ 		
 diff --git a/TOD1/scripts/IntroCommon.h b/TOD1/scripts/IntroCommon.h
 index 1f30ba0..26cfe90 100644
 --- a/TOD1/scripts/IntroCommon.h
@@ -15460,6 +15590,71 @@ index fe2e863..f1bcca6 100644
 -Introcutscene_ctrl::Create();
 \ No newline at end of file
 +Introcutscene_ctrl::Create();
+diff --git a/TOD1/scripts/Ladder_Root.h b/TOD1/scripts/Ladder_Root.h
+index 1ff00b3..5efe6e2 100644
+--- a/TOD1/scripts/Ladder_Root.h
++++ b/TOD1/scripts/Ladder_Root.h
+@@ -3,7 +3,7 @@ class Ladder_Root : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Ladder_Root", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Ladder_Root", "Group", false, false);
+ 		
+ 		//	TODO: add members and methods to Ladder_Root.
+ 		
+diff --git a/TOD1/scripts/LoopSoundPlaceholder.h b/TOD1/scripts/LoopSoundPlaceholder.h
+index a66092d..4097fc2 100644
+--- a/TOD1/scripts/LoopSoundPlaceholder.h
++++ b/TOD1/scripts/LoopSoundPlaceholder.h
+@@ -3,7 +3,7 @@ class LoopSoundPlaceholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("LoopSoundPlaceholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("LoopSoundPlaceholder", "NodeSpatial", false, false);
+ 		
+ 		//	TODO: add members and methods to LoopSoundPlaceholder.
+ 		
+diff --git a/TOD1/scripts/Pedestriansystem.h b/TOD1/scripts/Pedestriansystem.h
+index db2e21c..9e047b0 100644
+--- a/TOD1/scripts/Pedestriansystem.h
++++ b/TOD1/scripts/Pedestriansystem.h
+@@ -3,7 +3,7 @@ class Pedestriansystem : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Pedestriansystem", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Pedestriansystem", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to Pedestriansystem.
+ 		
+diff --git a/TOD1/scripts/SpriteFader.h b/TOD1/scripts/SpriteFader.h
+index a5cbf31..b05f5ae 100644
+--- a/TOD1/scripts/SpriteFader.h
++++ b/TOD1/scripts/SpriteFader.h
+@@ -3,7 +3,7 @@ class SpriteFader : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("SpriteFader", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("SpriteFader", "Sprite", false, false);
+ 		
+ 		//	TODO: add members and methods to SpriteFader.
+ 		
+diff --git a/TOD1/scripts/Subtitle.h b/TOD1/scripts/Subtitle.h
+index 2c2122b..07b503d 100644
+--- a/TOD1/scripts/Subtitle.h
++++ b/TOD1/scripts/Subtitle.h
+@@ -3,7 +3,7 @@ class Subtitle : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("Subtitle", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("Subtitle", "SoundSlot", false, false);
+ 		
+ 		//	TODO: add members and methods to Subtitle.
+ 		
 diff --git a/TOD1/scripts/Triger_Root_Mission.h b/TOD1/scripts/Triger_Root_Mission.h
 index d6bfed9..587ebc9 100644
 --- a/TOD1/scripts/Triger_Root_Mission.h
@@ -15474,6 +15669,487 @@ index d6bfed9..587ebc9 100644
 +		static Scriptbaked* inst = new Scriptbaked("Trigger_Root_Mission", "Node", false, false);
  		
  		//	TODO: add members and methods to Triger_Root_Mission.
+ 		
+diff --git a/TOD1/scripts/animal_placeholder.h b/TOD1/scripts/animal_placeholder.h
+index 3586c01..f2e650c 100644
+--- a/TOD1/scripts/animal_placeholder.h
++++ b/TOD1/scripts/animal_placeholder.h
+@@ -3,7 +3,7 @@ class animal_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("animal_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("animal_placeholder", "PlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to animal_placeholder.
+ 		
+diff --git a/TOD1/scripts/bird_root.h b/TOD1/scripts/bird_root.h
+index f9345ee..9a90758 100644
+--- a/TOD1/scripts/bird_root.h
++++ b/TOD1/scripts/bird_root.h
+@@ -3,7 +3,7 @@ class bird_root : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("bird_root", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("bird_root", "Character", false, false);
+ 		
+ 		//	TODO: add members and methods to bird_root.
+ 		
+diff --git a/TOD1/scripts/camera_root.h b/TOD1/scripts/camera_root.h
+index 2cd51f4..774cdf3 100644
+--- a/TOD1/scripts/camera_root.h
++++ b/TOD1/scripts/camera_root.h
+@@ -3,7 +3,7 @@ class camera_root : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("camera_root", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("camera_root", "Camera", false, false);
+ 		
+ 		//	TODO: add members and methods to camera_root.
+ 		
+diff --git a/TOD1/scripts/car_move_ctrl.h b/TOD1/scripts/car_move_ctrl.h
+index 55a410a..4ca5580 100644
+--- a/TOD1/scripts/car_move_ctrl.h
++++ b/TOD1/scripts/car_move_ctrl.h
+@@ -3,7 +3,7 @@ class car_move_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("car_move_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("car_move_ctrl", "OverdoseVehicle", false, false);
+ 		
+ 		//	TODO: add members and methods to car_move_ctrl.
+ 		
+diff --git a/TOD1/scripts/character_action_ctrl.h b/TOD1/scripts/character_action_ctrl.h
+index 62a4d12..bf91b79 100644
+--- a/TOD1/scripts/character_action_ctrl.h
++++ b/TOD1/scripts/character_action_ctrl.h
+@@ -3,7 +3,7 @@ class character_action_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_action_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_action_ctrl", "AnimLayer", false, false);
+ 		
+ 		//	TODO: add members and methods to character_action_ctrl.
+ 		
+diff --git a/TOD1/scripts/character_animation_ctrl.h b/TOD1/scripts/character_animation_ctrl.h
+index 7fd0320..af5e1fa 100644
+--- a/TOD1/scripts/character_animation_ctrl.h
++++ b/TOD1/scripts/character_animation_ctrl.h
+@@ -3,7 +3,7 @@ class character_animation_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_animation_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_animation_ctrl", "MotionLayer", false, false);
+ 		
+ 		//	TODO: add members and methods to character_animation_ctrl.
+ 		
+diff --git a/TOD1/scripts/character_deathpose.h b/TOD1/scripts/character_deathpose.h
+index b7c12d3..7062515 100644
+--- a/TOD1/scripts/character_deathpose.h
++++ b/TOD1/scripts/character_deathpose.h
+@@ -3,7 +3,7 @@ class character_deathpose : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_deathpose", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_deathpose", "Character", false, false);
+ 		
+ 		//	TODO: add members and methods to character_deathpose.
+ 		
+diff --git a/TOD1/scripts/character_deathpose_placeholder.h b/TOD1/scripts/character_deathpose_placeholder.h
+index 8ca52f8..ee9ceac 100644
+--- a/TOD1/scripts/character_deathpose_placeholder.h
++++ b/TOD1/scripts/character_deathpose_placeholder.h
+@@ -3,7 +3,7 @@ class character_deathpose_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_deathpose_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_deathpose_placeholder", "PlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to character_deathpose_placeholder.
+ 		
+diff --git a/TOD1/scripts/character_face_ctrl.h b/TOD1/scripts/character_face_ctrl.h
+index b822caf..84ed6d2 100644
+--- a/TOD1/scripts/character_face_ctrl.h
++++ b/TOD1/scripts/character_face_ctrl.h
+@@ -3,7 +3,7 @@ class character_face_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_face_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_face_ctrl", "AnimLayer", false, false);
+ 		
+ 		//	TODO: add members and methods to character_face_ctrl.
+ 		
+diff --git a/TOD1/scripts/character_navigator.h b/TOD1/scripts/character_navigator.h
+index 626fd65..a79dcc6 100644
+--- a/TOD1/scripts/character_navigator.h
++++ b/TOD1/scripts/character_navigator.h
+@@ -3,7 +3,7 @@ class character_navigator : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_navigator", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_navigator", "Navigator", false, false);
+ 		
+ 		//	TODO: add members and methods to character_navigator.
+ 		
+diff --git a/TOD1/scripts/character_placeholder.h b/TOD1/scripts/character_placeholder.h
+index 2f90849..0bb6d51 100644
+--- a/TOD1/scripts/character_placeholder.h
++++ b/TOD1/scripts/character_placeholder.h
+@@ -3,7 +3,7 @@ class character_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_placeholder", "CharacterPlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to character_placeholder.
+ 		
+diff --git a/TOD1/scripts/character_root.h b/TOD1/scripts/character_root.h
+index 35d7214..8c329ac 100644
+--- a/TOD1/scripts/character_root.h
++++ b/TOD1/scripts/character_root.h
+@@ -3,7 +3,7 @@ class character_root : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_root", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_root", "NodeSpatial", false, false);
+ 		
+ 		//	TODO: add members and methods to character_root.
+ 		
+diff --git a/TOD1/scripts/character_trigger_ctrl.h b/TOD1/scripts/character_trigger_ctrl.h
+index 362bb6d..ee1d3db 100644
+--- a/TOD1/scripts/character_trigger_ctrl.h
++++ b/TOD1/scripts/character_trigger_ctrl.h
+@@ -3,7 +3,7 @@ class character_trigger_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("character_trigger_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("character_trigger_ctrl", "CollisionProbe", false, false);
+ 		
+ 		//	TODO: add members and methods to character_trigger_ctrl.
+ 		
+diff --git a/TOD1/scripts/cutscene_camera.h b/TOD1/scripts/cutscene_camera.h
+index b3574cb..927003f 100644
+--- a/TOD1/scripts/cutscene_camera.h
++++ b/TOD1/scripts/cutscene_camera.h
+@@ -3,7 +3,7 @@ class cutscene_camera : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("cutscene_camera", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("cutscene_camera", "Camera", false, false);
+ 		
+ 		//	TODO: add members and methods to cutscene_camera.
+ 		
+diff --git a/TOD1/scripts/cutscene_default_weapon.h b/TOD1/scripts/cutscene_default_weapon.h
+index 307026a..f83fc98 100644
+--- a/TOD1/scripts/cutscene_default_weapon.h
++++ b/TOD1/scripts/cutscene_default_weapon.h
+@@ -3,7 +3,7 @@ class cutscene_default_weapon : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("cutscene_default_weapon", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("cutscene_default_weapon", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to cutscene_default_weapon.
+ 		
+diff --git a/TOD1/scripts/database_action_animslot.h b/TOD1/scripts/database_action_animslot.h
+index 42cea1f..a09a074 100644
+--- a/TOD1/scripts/database_action_animslot.h
++++ b/TOD1/scripts/database_action_animslot.h
+@@ -3,7 +3,7 @@ class database_action_animslot : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_action_animslot", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_action_animslot", "AnimSlot", false, false);
+ 		
+ 		//	TODO: add members and methods to database_action_animslot.
+ 		
+diff --git a/TOD1/scripts/database_animslot.h b/TOD1/scripts/database_animslot.h
+index 80c220e..92360e9 100644
+--- a/TOD1/scripts/database_animslot.h
++++ b/TOD1/scripts/database_animslot.h
+@@ -3,7 +3,7 @@ class database_animslot : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_animslot", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_animslot", "MotionAnimSlot", false, false);
+ 		
+ 		//	TODO: add members and methods to database_animslot.
+ 		
+diff --git a/TOD1/scripts/database_animslot_actioninfo_for_motions.h b/TOD1/scripts/database_animslot_actioninfo_for_motions.h
+index a0899f3..eae302e 100644
+--- a/TOD1/scripts/database_animslot_actioninfo_for_motions.h
++++ b/TOD1/scripts/database_animslot_actioninfo_for_motions.h
+@@ -3,7 +3,7 @@ class database_animslot_actioninfo_for_motions : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_animslot_actioninfo_for_motions", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_animslot_actioninfo_for_motions", "MotionAnimSlot", false, false);
+ 		
+ 		//	TODO: add members and methods to database_animslot_actioninfo_for_motions.
+ 		
+diff --git a/TOD1/scripts/database_animslot_crossblend.h b/TOD1/scripts/database_animslot_crossblend.h
+index bbee683..0dfefb5 100644
+--- a/TOD1/scripts/database_animslot_crossblend.h
++++ b/TOD1/scripts/database_animslot_crossblend.h
+@@ -3,7 +3,7 @@ class database_animslot_crossblend : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_animslot_crossblend", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_animslot_crossblend", "MotionAnimSlot", false, false);
+ 		
+ 		//	TODO: add members and methods to database_animslot_crossblend.
+ 		
+diff --git a/TOD1/scripts/database_camera_type.h b/TOD1/scripts/database_camera_type.h
+index 361af28..420808c 100644
+--- a/TOD1/scripts/database_camera_type.h
++++ b/TOD1/scripts/database_camera_type.h
+@@ -3,7 +3,7 @@ class database_camera_type : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_camera_type", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_camera_type", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to database_camera_type.
+ 		
+diff --git a/TOD1/scripts/database_enemy_speaks.h b/TOD1/scripts/database_enemy_speaks.h
+index b279c4d..ca9a4e4 100644
+--- a/TOD1/scripts/database_enemy_speaks.h
++++ b/TOD1/scripts/database_enemy_speaks.h
+@@ -3,7 +3,7 @@ class database_enemy_speaks : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_enemy_speaks", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_enemy_speaks", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to database_enemy_speaks.
+ 		
+diff --git a/TOD1/scripts/database_map_specific.h b/TOD1/scripts/database_map_specific.h
+index 16f1baf..fdd230f 100644
+--- a/TOD1/scripts/database_map_specific.h
++++ b/TOD1/scripts/database_map_specific.h
+@@ -3,7 +3,7 @@ class database_map_specific : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_map_specific", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_map_specific", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to database_map_specific.
+ 		
+diff --git a/TOD1/scripts/database_mission_specific.h b/TOD1/scripts/database_mission_specific.h
+index 3565d37..af51d81 100644
+--- a/TOD1/scripts/database_mission_specific.h
++++ b/TOD1/scripts/database_mission_specific.h
+@@ -3,7 +3,7 @@ class database_mission_specific : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_mission_specific", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_mission_specific", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to database_mission_specific.
+ 		
+diff --git a/TOD1/scripts/database_pedestrian_speaks.h b/TOD1/scripts/database_pedestrian_speaks.h
+index 3baf922..0b7f37d 100644
+--- a/TOD1/scripts/database_pedestrian_speaks.h
++++ b/TOD1/scripts/database_pedestrian_speaks.h
+@@ -3,7 +3,7 @@ class database_pedestrian_speaks : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_pedestrian_speaks", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_pedestrian_speaks", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to database_pedestrian_speaks.
+ 		
+diff --git a/TOD1/scripts/database_ram_taunts.h b/TOD1/scripts/database_ram_taunts.h
+index a9e9069..ced3f08 100644
+--- a/TOD1/scripts/database_ram_taunts.h
++++ b/TOD1/scripts/database_ram_taunts.h
+@@ -3,7 +3,7 @@ class database_ram_taunts : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_ram_taunts", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_ram_taunts", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to database_ram_taunts.
+ 		
+diff --git a/TOD1/scripts/database_traffic_point.h b/TOD1/scripts/database_traffic_point.h
+index 01e4492..1009d75 100644
+--- a/TOD1/scripts/database_traffic_point.h
++++ b/TOD1/scripts/database_traffic_point.h
+@@ -3,7 +3,7 @@ class database_traffic_point : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_traffic_point", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_traffic_point", "NodeSpatial", false, false);
+ 		
+ 		//	TODO: add members and methods to database_traffic_point.
+ 		
+diff --git a/TOD1/scripts/database_vehicle_sound_folder.h b/TOD1/scripts/database_vehicle_sound_folder.h
+index 573ab8c..74f2e94 100644
+--- a/TOD1/scripts/database_vehicle_sound_folder.h
++++ b/TOD1/scripts/database_vehicle_sound_folder.h
+@@ -3,7 +3,7 @@ class database_vehicle_sound_folder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("database_vehicle_sound_folder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("database_vehicle_sound_folder", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to database_vehicle_sound_folder.
+ 		
+diff --git a/TOD1/scripts/default_Lever.h b/TOD1/scripts/default_Lever.h
+index d9661ee..e7568a5 100644
+--- a/TOD1/scripts/default_Lever.h
++++ b/TOD1/scripts/default_Lever.h
+@@ -3,7 +3,7 @@ class default_Lever : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_Lever", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_Lever", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to default_Lever.
+ 		
+diff --git a/TOD1/scripts/default_deathPosePlaceholders.h b/TOD1/scripts/default_deathPosePlaceholders.h
+index d2f0f31..18680f4 100644
+--- a/TOD1/scripts/default_deathPosePlaceholders.h
++++ b/TOD1/scripts/default_deathPosePlaceholders.h
+@@ -3,7 +3,7 @@ class default_deathPosePlaceholders : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_deathPosePlaceholders", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_deathPosePlaceholders", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to default_deathPosePlaceholders.
+ 		
+diff --git a/TOD1/scripts/default_global_light.h b/TOD1/scripts/default_global_light.h
+index 31e58b2..f8c68d0 100644
+--- a/TOD1/scripts/default_global_light.h
++++ b/TOD1/scripts/default_global_light.h
+@@ -3,7 +3,7 @@ class default_global_light : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_global_light", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_global_light", "Light", false, false);
+ 		
+ 		//	TODO: add members and methods to default_global_light.
+ 		
+diff --git a/TOD1/scripts/default_lightEmitters.h b/TOD1/scripts/default_lightEmitters.h
+index e29f57c..b908ebd 100644
+--- a/TOD1/scripts/default_lightEmitters.h
++++ b/TOD1/scripts/default_lightEmitters.h
+@@ -3,7 +3,7 @@ class default_lightEmitters : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_lightEmitters", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_lightEmitters", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to default_lightEmitters.
+ 		
+diff --git a/TOD1/scripts/default_loopSoundEmitters.h b/TOD1/scripts/default_loopSoundEmitters.h
+index ab1fa8b..9abb97c 100644
+--- a/TOD1/scripts/default_loopSoundEmitters.h
++++ b/TOD1/scripts/default_loopSoundEmitters.h
+@@ -3,7 +3,7 @@ class default_loopSoundEmitters : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_loopSoundEmitters", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_loopSoundEmitters", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to default_loopSoundEmitters.
+ 		
+diff --git a/TOD1/scripts/default_mounted_weapon.h b/TOD1/scripts/default_mounted_weapon.h
+index a9f4f5b..502b498 100644
+--- a/TOD1/scripts/default_mounted_weapon.h
++++ b/TOD1/scripts/default_mounted_weapon.h
+@@ -3,7 +3,7 @@ class default_mounted_weapon : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_mounted_weapon", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_mounted_weapon", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to default_mounted_weapon.
+ 		
+diff --git a/TOD1/scripts/default_prop.h b/TOD1/scripts/default_prop.h
+index bfa89e3..c34bbdf 100644
+--- a/TOD1/scripts/default_prop.h
++++ b/TOD1/scripts/default_prop.h
+@@ -3,7 +3,7 @@ class default_prop : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_prop", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_prop", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to default_prop.
+ 		
+diff --git a/TOD1/scripts/default_weapon.h b/TOD1/scripts/default_weapon.h
+index 2cb576c..e5bfef5 100644
+--- a/TOD1/scripts/default_weapon.h
++++ b/TOD1/scripts/default_weapon.h
+@@ -3,7 +3,7 @@ class default_weapon : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("default_weapon", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("default_weapon", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to default_weapon.
+ 		
+diff --git a/TOD1/scripts/destructable_object_placeholder.h b/TOD1/scripts/destructable_object_placeholder.h
+index eefa759..2f3ee17 100644
+--- a/TOD1/scripts/destructable_object_placeholder.h
++++ b/TOD1/scripts/destructable_object_placeholder.h
+@@ -3,7 +3,7 @@ class destructable_object_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("destructable_object_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("destructable_object_placeholder", "HavocPlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to destructable_object_placeholder.
+ 		
+diff --git a/TOD1/scripts/goodie_placeholder.h b/TOD1/scripts/goodie_placeholder.h
+index 1d96aaa..cad85c8 100644
+--- a/TOD1/scripts/goodie_placeholder.h
++++ b/TOD1/scripts/goodie_placeholder.h
+@@ -3,7 +3,7 @@ class goodie_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("goodie_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("goodie_placeholder", "GoodiePlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to goodie_placeholder.
  		
 diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
 index 2af7dcf..10cccb7 100644
@@ -15772,6 +16448,201 @@ index 2af7dcf..10cccb7 100644
 -init_IntroCommon::Create();
 \ No newline at end of file
 +init_IntroCommon::Create();
+diff --git a/TOD1/scripts/interest_point.h b/TOD1/scripts/interest_point.h
+index 0d3c904..6420a00 100644
+--- a/TOD1/scripts/interest_point.h
++++ b/TOD1/scripts/interest_point.h
+@@ -3,7 +3,7 @@ class interest_point : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("interest_point", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("interest_point", "NodeSpatial", false, false);
+ 		
+ 		//	TODO: add members and methods to interest_point.
+ 		
+diff --git a/TOD1/scripts/light_ctrl.h b/TOD1/scripts/light_ctrl.h
+index 873245f..d88242b 100644
+--- a/TOD1/scripts/light_ctrl.h
++++ b/TOD1/scripts/light_ctrl.h
+@@ -3,7 +3,7 @@ class light_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("light_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("light_ctrl", "Light", false, false);
+ 		
+ 		//	TODO: add members and methods to light_ctrl.
+ 		
+diff --git a/TOD1/scripts/master_control_Bleed_Ctrl.h b/TOD1/scripts/master_control_Bleed_Ctrl.h
+index b1f4b26..e6161a2 100644
+--- a/TOD1/scripts/master_control_Bleed_Ctrl.h
++++ b/TOD1/scripts/master_control_Bleed_Ctrl.h
+@@ -3,7 +3,7 @@ class master_control_Bleed_Ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("master_control_Bleed_Ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("master_control_Bleed_Ctrl", "Fog", false, false);
+ 		
+ 		//	TODO: add members and methods to master_control_Bleed_Ctrl.
+ 		
+diff --git a/TOD1/scripts/master_control_streamed_sound_Emitter.h b/TOD1/scripts/master_control_streamed_sound_Emitter.h
+index 25a7a7a..3ddd64a 100644
+--- a/TOD1/scripts/master_control_streamed_sound_Emitter.h
++++ b/TOD1/scripts/master_control_streamed_sound_Emitter.h
+@@ -3,7 +3,7 @@ class master_control_streamed_sound_Emitter : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("master_control_streamed_sound_Emitter", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("master_control_streamed_sound_Emitter", "SoundEmitter", false, false);
+ 		
+ 		//	TODO: add members and methods to master_control_streamed_sound_Emitter.
+ 		
+diff --git a/TOD1/scripts/master_ctrl_rumble_ctrl.h b/TOD1/scripts/master_ctrl_rumble_ctrl.h
+index c0f9801..245614b 100644
+--- a/TOD1/scripts/master_ctrl_rumble_ctrl.h
++++ b/TOD1/scripts/master_ctrl_rumble_ctrl.h
+@@ -3,7 +3,7 @@ class master_ctrl_rumble_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("master_ctrl_rumble_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("master_ctrl_rumble_ctrl", "NodeLogical", false, false);
+ 		
+ 		//	TODO: add members and methods to master_ctrl_rumble_ctrl.
+ 		
+diff --git a/TOD1/scripts/target_trig_forwarder.h b/TOD1/scripts/target_trig_forwarder.h
+index 299e9d4..2370f2e 100644
+--- a/TOD1/scripts/target_trig_forwarder.h
++++ b/TOD1/scripts/target_trig_forwarder.h
+@@ -3,7 +3,7 @@ class target_trig_forwarder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("target_trig_forwarder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("target_trig_forwarder", "Folder", false, false);
+ 		
+ 		//	TODO: add members and methods to target_trig_forwarder.
+ 		
+diff --git a/TOD1/scripts/traffic_vehicle_placeholder.h b/TOD1/scripts/traffic_vehicle_placeholder.h
+index 31c2e48..ef6d759 100644
+--- a/TOD1/scripts/traffic_vehicle_placeholder.h
++++ b/TOD1/scripts/traffic_vehicle_placeholder.h
+@@ -3,7 +3,7 @@ class traffic_vehicle_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("traffic_vehicle_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("traffic_vehicle_placeholder", "PlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to traffic_vehicle_placeholder.
+ 		
+diff --git a/TOD1/scripts/trafficsystem_vehicledata.h b/TOD1/scripts/trafficsystem_vehicledata.h
+index 8e69154..55f90c4 100644
+--- a/TOD1/scripts/trafficsystem_vehicledata.h
++++ b/TOD1/scripts/trafficsystem_vehicledata.h
+@@ -3,7 +3,7 @@ class trafficsystem_vehicledata : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("trafficsystem_vehicledata", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("trafficsystem_vehicledata", "NodeLogical", false, false);
+ 		
+ 		//	TODO: add members and methods to trafficsystem_vehicledata.
+ 		
+diff --git a/TOD1/scripts/trailer_ctrl.h b/TOD1/scripts/trailer_ctrl.h
+index 518967e..563bfe9 100644
+--- a/TOD1/scripts/trailer_ctrl.h
++++ b/TOD1/scripts/trailer_ctrl.h
+@@ -3,7 +3,7 @@ class trailer_ctrl : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("trailer_ctrl", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("trailer_ctrl", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to trailer_ctrl.
+ 		
+diff --git a/TOD1/scripts/vaporize_object_placeholder.h b/TOD1/scripts/vaporize_object_placeholder.h
+index cb97ad0..e0fb3fb 100644
+--- a/TOD1/scripts/vaporize_object_placeholder.h
++++ b/TOD1/scripts/vaporize_object_placeholder.h
+@@ -3,7 +3,7 @@ class vaporize_object_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("vaporize_object_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("vaporize_object_placeholder", "PlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to vaporize_object_placeholder.
+ 		
+diff --git a/TOD1/scripts/vehicle_placeholder.h b/TOD1/scripts/vehicle_placeholder.h
+index 6dd535d..5e167b1 100644
+--- a/TOD1/scripts/vehicle_placeholder.h
++++ b/TOD1/scripts/vehicle_placeholder.h
+@@ -3,7 +3,7 @@ class vehicle_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("vehicle_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("vehicle_placeholder", "PlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to vehicle_placeholder.
+ 		
+diff --git a/TOD1/scripts/vehicle_root.h b/TOD1/scripts/vehicle_root.h
+index b414338..9be6a4f 100644
+--- a/TOD1/scripts/vehicle_root.h
++++ b/TOD1/scripts/vehicle_root.h
+@@ -3,7 +3,7 @@ class vehicle_root : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("vehicle_root", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("vehicle_root", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to vehicle_root.
+ 		
+diff --git a/TOD1/scripts/weapon_placeholder.h b/TOD1/scripts/weapon_placeholder.h
+index bad093a..9ccf295 100644
+--- a/TOD1/scripts/weapon_placeholder.h
++++ b/TOD1/scripts/weapon_placeholder.h
+@@ -3,7 +3,7 @@ class weapon_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("weapon_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("weapon_placeholder", "WeaponPlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to weapon_placeholder.
+ 		
+diff --git a/TOD1/scripts/weapon_shell.h b/TOD1/scripts/weapon_shell.h
+index 2932dd6..759e45f 100644
+--- a/TOD1/scripts/weapon_shell.h
++++ b/TOD1/scripts/weapon_shell.h
+@@ -3,7 +3,7 @@ class weapon_shell : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("weapon_shell", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("weapon_shell", "Model", false, false);
+ 		
+ 		//	TODO: add members and methods to weapon_shell.
+ 		
+diff --git a/TOD1/scripts/wear_placeholder.h b/TOD1/scripts/wear_placeholder.h
+index 2073c07..fc65570 100644
+--- a/TOD1/scripts/wear_placeholder.h
++++ b/TOD1/scripts/wear_placeholder.h
+@@ -3,7 +3,7 @@ class wear_placeholder : public Scriptbaked
+ public:
+ 	static Scriptbaked* Create()
+ 	{
+-		static Scriptbaked* inst = new Scriptbaked("wear_placeholder", "Node", false, false);
++		static Scriptbaked* inst = new Scriptbaked("wear_placeholder", "PlaceHolder", false, false);
+ 		
+ 		//	TODO: add members and methods to wear_placeholder.
+ 		
 diff --git a/TOD1/stdafx.h b/TOD1/stdafx.h
 index c0b9dd7..ae3c891 100644
 --- a/TOD1/stdafx.h
