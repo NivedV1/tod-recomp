@@ -2484,3 +2484,30 @@ makes the pointer type available without pulling in `Camera.h`.
   **unknown**. The press/trigger path of `FUN_00723280` therefore remains
   unexercised.
 - No behaviour was changed in this step; only diagnostics and this record.
+
+## 74. Where the intro control nodes live (M6, 2026-12-07)
+
+- `ControlSetup::Start` now also logs the node's type and parent chain
+  (bounded to 64 lines, `TOD_SCRIPT_TRACE` only).
+- Observed chains after a real `Scene::Start()`:
+  - `TwoStickSetup` (`ControlSetup`) under `Control` / `DataBase`;
+  - `menu_up`, `menu_down`, `menu_select`, `menu_freeblocks` under
+    `menu` / `Keyboard` / `TwoStickSetup`;
+  - `cutscene_fast_fwd` under `cutscene` / `Keyboard` / `TwoStickSetup` (three
+    instances) and under `cutscene` / `PS2 Controller` / `TwoStickSetup`.
+  All of them are typed **`ControlSetup`**, not `Control`.
+- `ControlSetup::Start_Impl` (native `FUN_00925A60`,
+  `ev_32fb4960ad1078923f0d81567afa4aadc60b8283f53a615fb14ba31d7b97e2dd`) walks
+  the node's type parents and accepts a node only if it reaches
+  `DAT_00a3e158`. Disassembly of `Control::Register` (0x924A30) writes
+  `0xa3e158` and `ControlSetup::Register` (0x925BA0) writes `0xa3e15c`, so
+  `0xa3e158` is `tControl`: the check accepts only `Control`-derived nodes.
+  The port's `while (tControl != script)` is therefore binary-faithful, and the
+  empty `TwoStickSetup` list follows from the nodes' `ControlSetup` type.
+- Unknown: whether the shipped data really types these controls as
+  `ControlSetup` (in which case the EXE's list would also be empty until some
+  script attaches `Control` leaves), or whether the port resolves their script
+  type incorrectly (the built-in type/command tables are known to differ from
+  the shipped checksums). No claim is made either way; the press path of
+  `FUN_00723280` remains unexercised.
+- No behaviour changed; diagnostics and this record only.

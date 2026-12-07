@@ -1569,16 +1569,27 @@ index 9b1fa3a..c7c9fd7 100644
  #include "BuiltinType.h"
  #include "NumberType.h"
 diff --git a/TOD1/ControlSetup.cpp b/TOD1/ControlSetup.cpp
-index b1cf726..26c31f3 100644
+index b1cf726..4680c70 100644
 --- a/TOD1/ControlSetup.cpp
 +++ b/TOD1/ControlSetup.cpp
-@@ -254,6 +254,9 @@ void ControlSetup::Start(const int* args)
+@@ -254,6 +254,20 @@ void ControlSetup::Start(const int* args)
  {
      m_ControlsList.clear();
      Start_Impl(this);
 +    if (std::getenv("TOD_SCRIPT_TRACE"))
-+        std::fprintf(stderr, "[controls] Start on '%s' -> %zu controls\n",
-+                     m_Name ? m_Name : "", m_ControlsList.size());
++    {
++        static int traceCount = 0;
++        if (traceCount++ < 64)
++        {
++            std::fprintf(stderr, "[controls] Start on '%s' type='%s' -> %zu controls chain:",
++                         m_Name ? m_Name : "",
++                         m_ScriptEntity ? m_ScriptEntity->TypeName.m_Str : "(none)",
++                         m_ControlsList.size());
++            for (Node* parent = m_Parent; parent; parent = parent->m_Parent)
++                std::fprintf(stderr, " '%s'", parent->m_Name ? parent->m_Name : "(unnamed)");
++            std::fprintf(stderr, "\n");
++        }
++    }
  }
  
  void ControlSetup::Start_Impl(Node* node)
