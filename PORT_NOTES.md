@@ -2775,3 +2775,46 @@ makes the pointer type available without pulling in `Camera.h`.
 - These eight members are the parameter block that
   `init_IntroCommon::InitCommonParams` fills (`params[1..8]`, section 82).
 - Ported in `TOD1/scripts/IntroCommon.h`.
+
+## 86. Demo_Node constructor ported (M6, 2026-12-07)
+
+- Constructor `FUN_00668790` (disassembly 0x668790-0x668B30; string xref
+  `0x9c20e8` -> `0x6687bb`):
+  `Scriptbaked("Demo_Node", "Node", 1, 0)`, `field_60 = FUN_00668630`,
+  35 `AddMember`, 7 `AddMethod`, 6 `AddLocal` and `CalculateSize`.
+- Members include `0x1331..0x1345`, `0x8b`, `0x9b`, `0x93`, `0xa3`, `0xe3f`,
+  `0xe43`, `0xe44`, `0x5b9`, `0x3a8`, `0x3a9`, `0x3ad`, `0x3ae`, `0xb31` and
+  `0x10e`; the non-null defaults are `"0"` (`0x1335`, `0x1337`, `0x1342`),
+  `"false"` (`0x1336`) and `"0.100000"` (`0x133d`, `0x133e`, `0x10e`), from
+  the strings at `0x9b5108` ("0"), `0x9b36e4` ("false") and `0x9be5d4`
+  ("0.100000").
+- Methods: `0x1e7 (0x6686f0, 0x668630)`, `0x285 (0x668780, 0x668750)`,
+  `0x459 (0x668710, 0x668630)`, `0x536 (0x668740, 0x668630)`,
+  `0x537 (0x668700, 0x668630)`, `0x538 (0x668720, 0x668630)`,
+  `0x539 (0x668730, 0x668630)`.
+- Locals: `0x668630` with `tINTEGER`, `tEntity`, `tEntity` and
+  `list(integer)`; `0x668750` with `tTRUTH` twice.
+- Ported in `TOD1/scripts/Demo_Node.h`; method/state bodies are labelled
+  stubs. This completes the constructors of all 11 scripts instantiated in the
+  intro scene census (section 76).
+
+## 87. InstantiateGlobalScripts loop fixed (SIGSEGV) (M6, 2026-12-07)
+
+- Symptom: after porting `Demo_Node`'s constructor the engine segfaulted in
+  `Scriptbaked::InstantiateGlobalScripts` during `Scene::Load` and never
+  reached "Game init complete". A systemd coredump of the release build
+  showed the faulting instruction `mov 0x4(%eax),%eax` with `eax = 0`, i.e.
+  `child->m_ScriptEntity` with a null `child`.
+- Cause (port bug): the child walk was a `while (!foundScript)` loop; when the
+  walk reached the end without a match it created the missing node but then
+  repeated the loop with `child == nullptr`.
+- Native behaviour (`FUN_0048C960`,
+  `ev_a23f6af0b366dc2d40d230df2dd97538dd04dc8b53a7a792312fd99ebd01fd06`):
+  one pass over the scene's children, comparing the child's script type with
+  the attached type and its name (an unnamed child is treated as `""`,
+  `DAT_009b3356`), then exactly one node creation if nothing matched.
+- Fix: the walk is now a `for` over `m_NextSibling` with a `foundScript` flag,
+  followed by a single creation block; an unresolved attached type is skipped
+  with a trace instead of being dereferenced.
+- Verified: the full cutscene runner again reaches `Game init complete` and
+  exits 0, with no `[scripts]` warnings.

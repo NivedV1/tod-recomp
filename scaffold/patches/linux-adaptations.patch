@@ -7900,7 +7900,7 @@ index 97ad82f..323c437 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..8a14935 100644
+index e2b4fec..e4ead4a 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,9 @@
@@ -8979,21 +8979,21 @@ index e2b4fec..8a14935 100644
  bool Scriptbaked::_48A7E0(Node* node, int scriptId, void* args)
  {
 -    if (scriptId == -1)
--        return false;
--
--    if (!node->m_ScriptData)
 +    // REA evidence ev_ce8fe6ac855a1956a19d34f14fb25558f6c3c97e2498dbccbde8e1159a39c690
 +    // (FUN_0048a7e0): the binary rejects id -1, treats a missing node script
 +    // data or thread as "no thread", and then calls _48A1B0 to create one.
 +    if (!node || scriptId == -1)
          return false;
  
--    if (!node->m_ScriptData->m_ScriptThread)
+-    if (!node->m_ScriptData)
 -        return false;
 +    ScriptThread* thread = nullptr;
 +    if (node->m_ScriptData)
 +        thread = node->m_ScriptData->m_ScriptThread;
  
+-    if (!node->m_ScriptData->m_ScriptThread)
+-        return false;
+-
 -    ScriptThread* scriptThread = node->m_ScriptData->m_ScriptThread;
 -    if (scriptThread->m_ThreadFlags.Suspended)
 +    if (thread && thread->m_ThreadFlags.Suspended)
@@ -9137,7 +9137,97 @@ index e2b4fec..8a14935 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2477,4 +3324,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2348,48 +3195,38 @@ void Scriptbaked::InstantiateGlobalScripts()
+         if (!script->m_Flags.IsCompiled)
+             continue;
+ 
+-        Node* child = Scene::SceneInstance->m_FirstChild;
+-        if (child)
++        EntityType* const attachedScript = script->GetAttachedScript();
++        if (!attachedScript)
+         {
+-            bool foundScript = false;
+-            while (!foundScript)
+-            {
+-                if (script->GetAttachedScript() == child->m_ScriptEntity &&
+-                    String::EqualIgnoreCase(script->GetAttachedScript()->TypeName.m_Str, child->m_Name, strlen(child->m_Name)))
+-                    foundScript = true;
+-
+-                child = child->m_NextSibling;
+-                if (!child)
+-                {
+-                    if (foundScript)
+-                        break;
+-
+-                    Node* newNode = (Node*)(script->GetAttachedScript()->CreateNode());
+-                    if (newNode)
+-                    {
+-                        EntityType* nnEnt = newNode->m_ScriptEntity;
+-                        if (nnEnt)
+-                        {
+-                            while (tNode != nnEnt)
+-                            {
+-                                nnEnt = nnEnt->Parent;
+-                                if (!nnEnt)
+-                                {
+-                                    newNode = nullptr;
+-                                    break;
+-                                }
+-                            }
+-                        }
++            // Defensive: the rest of this block dereferences the type.
++            if (std::getenv("TOD_SCRIPT_TRACE"))
++                std::fprintf(stderr, "[scripts] '%s' has no attached script type\n",
++                             script->m_Name.m_Str);
++            continue;
++        }
+ 
+-                        newNode->SetName(script->GetAttachedScript()->TypeName.m_Str);
+-                        newNode->SetParent(Scene::SceneInstance);
+-                    }
+-                }
++        // Native FUN_0048C960 walks the scene's children once. An unnamed
++        // child is compared as "" (the binary substitutes DAT_009b3356).
++        // After the walk, if no matching node was found, exactly one node of
++        // the attached type is created. The earlier port re-entered the walk
++        // with a null child after creating the node and crashed (observed
++        // SIGSEGV in the Demo_Node run).
++        bool foundScript = false;
++        for (Node* child = Scene::SceneInstance->m_FirstChild; child; child = child->m_NextSibling)
++        {
++            if (attachedScript != child->m_ScriptEntity)
++                continue;
++            const char* const childName = child->m_Name ? child->m_Name : "";
++            if (String::EqualIgnoreCase(attachedScript->TypeName.m_Str, childName, strlen(childName)))
++            {
++                foundScript = true;
++                break;
+             }
+         }
+-        else
++
++        if (!foundScript)
+         {
+-            Node* newNode = (Node*)(script->GetAttachedScript()->CreateNode());
++            Node* newNode = (Node*)(attachedScript->CreateNode());
+             if (newNode)
+             {
+                 EntityType* nnEnt = newNode->m_ScriptEntity;
+@@ -2406,8 +3243,11 @@ void Scriptbaked::InstantiateGlobalScripts()
+                     }
+                 }
+ 
+-                newNode->SetName(script->GetAttachedScript()->TypeName.m_Str);
+-                newNode->SetParent(Scene::SceneInstance);
++                if (newNode)
++                {
++                    newNode->SetName(attachedScript->TypeName.m_Str);
++                    newNode->SetParent(Scene::SceneInstance);
++                }
+             }
+         }
+     }
+@@ -2477,4 +3317,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -12384,6 +12474,131 @@ index d3053f3..9f579a8 100644
      return outvec;
  }
  
+diff --git a/TOD1/scripts/Demo_Node.h b/TOD1/scripts/Demo_Node.h
+index e581efb..9274423 100644
+--- a/TOD1/scripts/Demo_Node.h
++++ b/TOD1/scripts/Demo_Node.h
+@@ -1,16 +1,108 @@
++// Demo_Node script class.
++//
++// Constructor FUN_00668790 (disassembly 0x668790-0x668B30):
++//   Scriptbaked("Demo_Node", "Node", 1, 0), field_60 = FUN_00668630,
++//   35 AddMember calls, 7 AddMethod calls, 6 AddLocal calls, CalculateSize.
++//
++// Members (id, default): 0x1331, 0x1332, 0x8b, 0x1333, 0x1334, 0x9b,
++//   0x1335 ("0"), 0x1336 ("false"), 0x93, 0x1337 ("0"), 0xe3f, 0x1338, 0xa3,
++//   0xe44, 0xe43, 0x1339..0x133c, 0x5b9, 0x3a8, 0x3a9, 0x3ad, 0x3ae,
++//   0x133d ("0.100000"), 0x133e ("0.100000"), 0x10e ("0.100000"), 0x133f,
++//   0x1340, 0x1341, 0x1342 ("0"), 0x1343, 0x1344, 0xb31, 0x1345
++//   (unlisted defaults are null).
++// Methods (id, method handler, state handler):
++//   0x1e7 (0x6686f0, 0x668630)   0x285 (0x668780, 0x668750)
++//   0x459 (0x668710, 0x668630)   0x536 (0x668740, 0x668630)
++//   0x537 (0x668700, 0x668630)   0x538 (0x668720, 0x668630)
++//   0x539 (0x668730, 0x668630)
++// Locals: 0x668630 with tINTEGER, tEntity, tEntity and list(integer);
++//   0x668750 with tTRUTH twice.
+ class Demo_Node : public Scriptbaked
+ {
++    static void Body(ScriptThread* t, const char* label)
++    {
++        if (std::getenv("TOD_SCRIPT_TRACE"))
++            LogDump::LogA((char*)label);
++        t->PopFromCallstack();
++        t->AdjustAndPopStack();
++    }
++
++    static void ThreadMain(ScriptThread* t) { Body(t, "[Demo_Node] thread main\n"); }
++    static void Handler_6686F0(ScriptThread* t) { Body(t, "[Demo_Node] handler 0x6686f0\n"); }
++    static void Handler_668780(ScriptThread* t) { Body(t, "[Demo_Node] handler 0x668780\n"); }
++    static void Handler_668710(ScriptThread* t) { Body(t, "[Demo_Node] handler 0x668710\n"); }
++    static void Handler_668740(ScriptThread* t) { Body(t, "[Demo_Node] handler 0x668740\n"); }
++    static void Handler_668700(ScriptThread* t) { Body(t, "[Demo_Node] handler 0x668700\n"); }
++    static void Handler_668720(ScriptThread* t) { Body(t, "[Demo_Node] handler 0x668720\n"); }
++    static void Handler_668730(ScriptThread* t) { Body(t, "[Demo_Node] handler 0x668730\n"); }
++
++    static void State_668630(ScriptThread* t, void*) { Body(t, "[Demo_Node] state 0x668630\n"); }
++    static void State_668750(ScriptThread* t, void*) { Body(t, "[Demo_Node] state 0x668750\n"); }
++
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("Demo_Node", "Node", false, false);
+-		
+-		//	TODO: add members and methods to Demo_Node.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    Demo_Node() : Scriptbaked("Demo_Node", "Node", true, false)
++    {
++        field_60 = &ThreadMain;
++
++        AddMember(0x1331, 0, 0);
++        AddMember(0x1332, 0, 0);
++        AddMember(0x8b, 0, 0);
++        AddMember(0x1333, 0, 0);
++        AddMember(0x1334, 0, 0);
++        AddMember(0x9b, 0, 0);
++        AddMember(0x1335, (char*)"0", 0);
++        AddMember(0x1336, (char*)"false", 0);
++        AddMember(0x93, 0, 0);
++        AddMember(0x1337, (char*)"0", 0);
++        AddMember(0xe3f, 0, 0);
++        AddMember(0x1338, 0, 0);
++        AddMember(0xa3, 0, 0);
++        AddMember(0xe44, 0, 0);
++        AddMember(0xe43, 0, 0);
++        AddMember(0x1339, 0, 0);
++        AddMember(0x133a, 0, 0);
++        AddMember(0x133b, 0, 0);
++        AddMember(0x133c, 0, 0);
++        AddMember(0x5b9, 0, 0);
++        AddMember(0x3a8, 0, 0);
++        AddMember(0x3a9, 0, 0);
++        AddMember(0x3ad, 0, 0);
++        AddMember(0x3ae, 0, 0);
++        AddMember(0x133d, (char*)"0.100000", 0);
++        AddMember(0x133e, (char*)"0.100000", 0);
++        AddMember(0x10e, (char*)"0.100000", 0);
++        AddMember(0x133f, 0, 0);
++        AddMember(0x1340, 0, 0);
++        AddMember(0x1341, 0, 0);
++        AddMember(0x1342, (char*)"0", 0);
++        AddMember(0x1343, 0, 0);
++        AddMember(0x1344, 0, 0);
++        AddMember(0xb31, 0, 0);
++        AddMember(0x1345, 0, 0);
++
++        AddMethod(0x1e7, &Handler_6686F0, &State_668630);
++        AddMethod(0x285, &Handler_668780, &State_668750);
++        AddMethod(0x459, &Handler_668710, &State_668630);
++        AddMethod(0x536, &Handler_668740, &State_668630);
++        AddMethod(0x537, &Handler_668700, &State_668630);
++        AddMethod(0x538, &Handler_668720, &State_668630);
++        AddMethod(0x539, &Handler_668730, &State_668630);
++
++        AddLocal(&ThreadMain, (DataType*)tINTEGER);
++        AddLocal(&ThreadMain, (DataType*)tEntity);
++        AddLocal(&ThreadMain, (DataType*)tEntity);
++        AddLocal(&ThreadMain, DataType::LoadScript("list(integer)"));
++        AddLocal(&State_668750, (DataType*)tTRUTH);
++        AddLocal(&State_668750, (DataType*)tTRUTH);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static Demo_Node* inst = new Demo_Node();
++        return inst;
++    }
+ };
+ 
+-Demo_Node::Create();
+\ No newline at end of file
++Demo_Node::Create();
 diff --git a/TOD1/scripts/HUD_fade.h b/TOD1/scripts/HUD_fade.h
 index c08030e..1e5004c 100644
 --- a/TOD1/scripts/HUD_fade.h
