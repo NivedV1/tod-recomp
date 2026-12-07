@@ -12752,6 +12752,57 @@ index 9a42fb3..d067745 100644
 -HUD_root::Create();
 \ No newline at end of file
 +HUD_root::Create();
+diff --git a/TOD1/scripts/IntroCommon.h b/TOD1/scripts/IntroCommon.h
+index 1f30ba0..26cfe90 100644
+--- a/TOD1/scripts/IntroCommon.h
++++ b/TOD1/scripts/IntroCommon.h
+@@ -1,16 +1,34 @@
++// IntroCommon script class.
++//
++// Constructor FUN_00722830 (disassembly 0x722830-0x7228F7):
++//   Scriptbaked("IntroCommon", "Node", 1, 0), eight AddMember calls
++//   (ids 0x3a8..0x3ae and 0x5c1, every default null) and CalculateSize.
++//   No field_60, no AddMethod and no AddLocal entries.
++//
++// The parameters initialised by init_IntroCommon::InitCommonParams
++// (params[1..8], PORT_NOTES section 82) live in this member block.
+ class IntroCommon : public Scriptbaked
+ {
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("IntroCommon", "Node", false, false);
+-		
+-		//	TODO: add members and methods to IntroCommon.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    IntroCommon() : Scriptbaked("IntroCommon", "Node", true, false)
++    {
++        AddMember(0x3a8, 0, 0);
++        AddMember(0x3a9, 0, 0);
++        AddMember(0x3aa, 0, 0);
++        AddMember(0x3ab, 0, 0);
++        AddMember(0x3ac, 0, 0);
++        AddMember(0x3ad, 0, 0);
++        AddMember(0x3ae, 0, 0);
++        AddMember(0x5c1, 0, 0);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static IntroCommon* inst = new IntroCommon();
++        return inst;
++    }
+ };
+ 
+-IntroCommon::Create();
+\ No newline at end of file
++IntroCommon::Create();
 diff --git a/TOD1/scripts/IntroInputCtrl.h b/TOD1/scripts/IntroInputCtrl.h
 index 03b8295..8041970 100644
 --- a/TOD1/scripts/IntroInputCtrl.h

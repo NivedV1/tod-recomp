@@ -2764,3 +2764,14 @@ makes the pointer type available without pulling in `Camera.h`.
   hold menu strings).
 - Ported in `TOD1/scripts/IntroStringDB.h`; the member ids map through
   `database.bin` like every other script member.
+
+## 85. IntroCommon constructor ported (M6, 2026-12-07)
+
+- Constructor `FUN_00722830` (disassembly 0x722830-0x7228F7):
+  `Scriptbaked("IntroCommon", "Node", 1, 0)` followed by eight `AddMember`
+  calls (ids `0x3a8..0x3ae` and `0x5c1`, all defaults null) and
+  `CalculateSize`. No `field_60`, no `AddMethod`, no `AddLocal`; the class is
+  pure data.
+- These eight members are the parameter block that
+  `init_IntroCommon::InitCommonParams` fills (`params[1..8]`, section 82).
+- Ported in `TOD1/scripts/IntroCommon.h`.
