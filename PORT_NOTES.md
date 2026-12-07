@@ -3133,3 +3133,33 @@ makes the pointer type available without pulling in `Camera.h`.
   and `+0x28` is `EntityType::Script`, so it forwards to
   `Scriptbaked::GetEntityPropertyValue(this, propertyIndex, out)`. Ported in
   `Node.h/.cpp` (`ev_deadbee0…`).
+
+## 102. VM thunk -> island -> real body; StructType destroy helper (M6, 2026-12-07)
+
+- The SecuROM stubs are entered through `jmp ds:[slot]` thunks whose slots live
+  in `.securom`. Each thunk is immediately followed by an "island" that
+  computes a pointer and jumps to the real function. Three observed chains:
+  - `0x4855D0` (annotated `BuiltinType::GetSystemLanguage`) -> island
+    `sub esp,0xe0; jmp 0x8BFB76`
+  - `0x5145F0` (annotated `StringType::Clone`) -> island
+    `jmp 0x640B29`
+  - `0x722810` (`thunk_FUN_01319bf0`, used 13x by `FUN_00723E70`) -> island
+    `jmp 0x514749`
+  The first two are already implemented in the port under their known
+  semantics, which validates the pattern; `0x722810` therefore resolves to
+  `0x514749` (inferred from the same pattern, not observed at runtime).
+- `0x514749` (manual disassembly, not a Ghidra procedure start) is a render
+  setup helper: it walks `CurrentScriptNode`, allocates a struct buffer with
+  `StructType::_87AE70`, finds a node named by `params[0x64]`, fills the
+  buffer with two vectors from `0x9B7084/88/8C/90`, `[arg+8]`, `[arg+0xc]`,
+  calls `Node::_86B4B0(1)` and a global vtable `PerformOperation(0xB, ...)`,
+  then destroys the buffer.
+- `FUN_0087AE10` is `StructType::_87AE10(int* buffer)`: for every field record
+  it calls `fieldType->vtable[3]` (`DataType::Delete`) at
+  `buffer + fieldOffset`, then `MemoryManager::ReleaseMemory(*buffer, 0)`.
+  Ported in `StructType.h/.cpp`.
+- Caveat for future sessions: REA resolves a bare hex argument as a *file
+  offset* when the value is ambiguous, so `procedure_pseudo_code("0x514749")`
+  returned the procedure containing VMA `0x914749` (`FUN_00914320`), not the
+  VMA `0x514749` we disassembled. Verify the resolved address before trusting
+  a decompilation.
