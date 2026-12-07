@@ -3607,3 +3607,18 @@ makes the pointer type available without pulling in `Camera.h`.
 - Not determinable from source: which FVF/stride layouts the authored
   intro/menu 3D models actually use (log the `ModelAsset` declaration match
   while running the intro).
+
+## 129. Script parent-type audit (M6, 2026-12-07)
+
+- Compared the `push <base>; push <name>` pair before all 399 `0x48A530`
+  calls in `LoadScripts` with the port's constructor arguments.
+- Result: the port passes `"Node"` for all 399, while the binary uses `Node`
+  for 332 and 28 other engine types for 67 scripts (10 `Model`, 12 `Folder`,
+  6 `PlaceHolder`, 4 `NodeSpatial`, 3 `Character`, 3 `MotionAnimSlot`, 2 each
+  Camera/AnimLayer/Light/Sprite/Fog/TextBox/NodeLogical, and 15 singles such
+  as `SoundEmitter`, `AnimSlot`, `Navigator`, `RigidBody`).
+- No binary parent is itself one of the 399 script names, so include order
+  cannot affect resolution; all 29 parent names have `EntityType` definitions
+  in the port.
+- Intro path unaffected: all eleven intro scripts use `Node` in the binary.
+- The 67 mismatches are a Batch 14 fix (subagent_batch.md).
