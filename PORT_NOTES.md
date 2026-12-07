@@ -2643,3 +2643,24 @@ makes the pointer type available without pulling in `Camera.h`.
   no case change was made.
 - No behaviour change beyond the checksum strings; the full cutscene runner
   still reaches `Game init complete` and exits 0.
+
+## 79. init_IntroCommon constructor and field_60 ported (M6, 2026-12-07)
+
+- Constructor `FUN_00722440` (disassembly 0x722440-0x7224ce):
+  `Scriptbaked("init_IntroCommon", "Node", 0, 1)`, `field_60 = FUN_00722410`,
+  three `AddLocal` calls (`FUN_00721D70`, `FUN_00722320`, `FUN_007221D0`, all
+  with a null type) and `CalculateSize`. No members, no `AddMethod`.
+- `FUN_00722410` (field_60) is ported: `StoreMethodInformation(FUN_00721D70,
+  FUN_00722320, CurrentScriptNode, DAT_00a3B8E0)` then
+  `DecreaseStateMessageCount`. As with `Introcutscene_ctrl::Method_282`, the
+  fifth argument (`DAT_00a3B8E0`) is an unidentified global pointer and the port
+  passes null.
+- `FUN_00722320` is a six-state machine (jump table at 0x7223f4:
+  0x72233e, 0x72235d, 0x72239a x2, 0x7223cf x2) using `FUN_00721F60` and
+  `FUN_007221D0`; it is a labelled stub in the port, as are the two
+  procedure locals.
+- The `AddLocal` for `0x722320` passes the two-argument state handler; the
+  port casts the pointer because `AddLocal` stores a raw thread-function
+  pointer (same address as the native).
+- Verified: build passes (191 objects) and the full cutscene runner reaches
+  `Game init complete` and exits 0.

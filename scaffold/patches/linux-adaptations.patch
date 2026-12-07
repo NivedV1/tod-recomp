@@ -13627,6 +13627,85 @@ index fe2e863..f1bcca6 100644
 -Introcutscene_ctrl::Create();
 \ No newline at end of file
 +Introcutscene_ctrl::Create();
+diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
+index 2af7dcf..912a895 100644
+--- a/TOD1/scripts/init_IntroCommon.h
++++ b/TOD1/scripts/init_IntroCommon.h
+@@ -1,16 +1,62 @@
++// init_IntroCommon script class.
++//
++// Constructor FUN_00722440 (disassembly 0x722440-0x7224ce):
++//   Scriptbaked("init_IntroCommon", "Node", 0, 1), field_60 = FUN_00722410,
++//   three AddLocal calls (0x722410/0x722320/0x7221D0, all with a null type)
++//   and CalculateSize. No members and no AddMethod entries.
++//
++// FUN_00722410 (field_60): StoreMethodInformation(FUN_00721D70,
++// FUN_00722320, CurrentScriptNode, DAT_00a3B8E0) then DecreaseStateMessageCount.
++// FUN_00722320 (0x722320) is the six-state machine using FUN_00721F60 and
++// FUN_007221D0; it is not ported yet and is a labelled stub.
+ class init_IntroCommon : public Scriptbaked
+ {
++    static void Trace(const char* label)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++            LogDump::LogA((char*)label);
++    }
++
++    static void Body(ScriptThread* t, const char* label)
++    {
++        Trace(label);
++        t->PopFromCallstack();
++        t->AdjustAndPopStack();
++    }
++
++    static void Proc_721D70(ScriptThread* t) { Body(t, "[init_IntroCommon] proc 0x721d70\n"); }
++    static void Proc_7221D0(ScriptThread* t) { Body(t, "[init_IntroCommon] proc 0x7221d0\n"); }
++    static void State_722320(ScriptThread* t, void*) { Body(t, "[init_IntroCommon] state machine 0x722320\n"); }
++
++    static void ThreadMain(ScriptThread* t)
++    {
++        // FUN_00722410: the 5th argument is DAT_00a3B8E0, an unidentified
++        // global script-type pointer; the port passes null like Method_282.
++        t->StoreMethodInformation(&Proc_721D70, 0, &State_722320,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++    }
++
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("init_IntroCommon", "Node", false, false);
+-		
+-		//	TODO: add members and methods to init_IntroCommon.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    init_IntroCommon() : Scriptbaked("init_IntroCommon", "Node", false, true)
++    {
++        field_60 = &ThreadMain;
++
++        AddLocal(&Proc_721D70, nullptr);
++        // AddLocal stores a raw thread-function pointer; the native passes the
++        // two-argument state handler here, so keep the same address.
++        AddLocal((void (*)(ScriptThread*))&State_722320, nullptr);
++        AddLocal(&Proc_7221D0, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static init_IntroCommon* inst = new init_IntroCommon();
++        return inst;
++    }
+ };
+ 
+-init_IntroCommon::Create();
+\ No newline at end of file
++init_IntroCommon::Create();
 diff --git a/TOD1/stdafx.h b/TOD1/stdafx.h
 index c0b9dd7..ae3c891 100644
 --- a/TOD1/stdafx.h
