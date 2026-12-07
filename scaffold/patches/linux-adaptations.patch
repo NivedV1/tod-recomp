@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..ed51448 100644
+index 4993749..960f583 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,756 @@
+@@ -1,16 +1,765 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13820,6 +13820,15 @@ index 4993749..ed51448 100644
 +            int operationParams[2] = { (int)(uintptr_t)child, (int)params[0x4c / 4] };
 +            ((DataType*)GlobalScriptsArray[65])->PerformOperation(9, operationParams);
 +        }
++        return false;
++    }
++
++    // FUN_00723E70 slice 9, 0x7253BC-0x725429: controller node lookups
++    // (strings at 0x9C6030 and 0x9C5F38), gating after each store.
++    static bool MenuBuilder_FindControllerNodes(ScriptThread* t)
++    {
++        if (MenuBuilder_FindAndStore(t, "ControllerTB", 0x16, 0x64 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "TwoStickSetup", 0x17, 0x68 / 4)) return true;
 +        return false;
 +    }
 +

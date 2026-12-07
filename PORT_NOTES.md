@@ -3340,3 +3340,11 @@ makes the pointer type available without pulling in `Camera.h`.
   `list(entity)->PerformOperation(9, {child, params[0x13]})`.
 - `0x9C6024` = "LoadScreen"; `GlobalScriptsArray[65]` = `list(entity)`.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 112. FUN_00723E70 slice 9: controller node lookups (M6, 2026-12-07)
+
+- Slice 9 ports `0x7253BC-0x725429` as `MenuBuilder_FindControllerNodes`:
+  find `ControllerTB` -> `_86B4B0(0x16)` -> `params[0x19]`, gate;
+  find `TwoStickSetup` -> `_86B4B0(0x17)` -> `params[0x1a]`, gate.
+- `.rdata`: `0x9C6030` = "ControllerTB", `0x9C5F38` = "TwoStickSetup".
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
