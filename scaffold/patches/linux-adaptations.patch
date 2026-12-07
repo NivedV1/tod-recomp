@@ -6666,7 +6666,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..044d10c 100644
+index 5cb12f7..18c166a 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -6879,9 +6879,7 @@ index 5cb12f7..044d10c 100644
 -        String nodeNameStr(nodeName);
 -        nodeNameStr.ToLowerCase();
 -        const unsigned int nodeNameCrc = (unsigned int)Utils::CalcCRC32(nodeNameStr.m_Str, nodeNameStr.m_Length);
-+        if (child->m_Name && !_stricmp(child->m_Name, nodeName))
-+            return child;
- 
+-
 -        AssetManager::FastFindInfo ffiTemp { 0, nodeNameCrc, nullptr };
 -        std::vector<AssetManager::FastFindInfo>::iterator ffindNode = std::find(g_AssetManager->m_FastFindNodeVector.begin(), g_AssetManager->m_FastFindNodeVector.end(), ffiTemp);
 -
@@ -6892,7 +6890,9 @@ index 5cb12f7..044d10c 100644
 -            {
 -                if (ffindNode->m_NodeNameCRC != nodeNameCrc)
 -                    break;
--
++        if (child->m_Name && !_stricmp(child->m_Name, nodeName))
++            return child;
+ 
 -                if (ffindNode->m_Node)
 -                {
 -                    //  ...
@@ -6911,8 +6911,20 @@ index 5cb12f7..044d10c 100644
  }
  
  void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType)
-@@ -213,17 +273,75 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+@@ -211,19 +271,87 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+     m_ScriptEntity->GetPropertyValue(this, m_Parameters, propertyId, outPropertyValue);
+ }
  
++void Node::_869E80(const unsigned int propertyIndex, int* outPropertyValue) const
++{
++    // Native @869E80: ecx = [this+4]->Script ([m_ScriptEntity+0x28]); pushes
++    // this, propertyIndex, outPropertyValue and calls Scriptbaked::
++    // GetEntityPropertyValue (thiscall).
++    m_ScriptEntity->Script->GetEntityPropertyValue(
++        const_cast<Entity*>(static_cast<const Entity*>(this)),
++        propertyIndex, outPropertyValue);
++}
++
  void Node::TriggerScript(const uint16_t scriptId, const uint16_t scriptIdA, const uint8_t* scriptParams) const
  {
 +    //  Native @86A2B0 does NOT look the id up directly: it treats the first
@@ -6992,7 +7004,7 @@ index 5cb12f7..044d10c 100644
  #ifdef INCLUDE_FIXES
      //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
      ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
-@@ -327,9 +445,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -327,9 +455,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -7005,7 +7017,7 @@ index 5cb12f7..044d10c 100644
          (inPos.a)
      };
  }
-@@ -340,16 +458,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +468,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -7029,7 +7041,7 @@ index 5cb12f7..044d10c 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -470,9 +588,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +598,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -7042,7 +7054,7 @@ index 5cb12f7..044d10c 100644
              inPos.a
          };
      }
-@@ -693,10 +811,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +821,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -7060,7 +7072,7 @@ index 5cb12f7..044d10c 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +889,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +899,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -7069,7 +7081,7 @@ index 5cb12f7..044d10c 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -1088,6 +1213,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1223,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -7077,7 +7089,7 @@ index 5cb12f7..044d10c 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1421,56 +1547,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1557,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -7200,7 +7212,7 @@ index 5cb12f7..044d10c 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1571,13 +1722,13 @@ void Node::SetOrientation(const Orientation& orient)
+@@ -1571,13 +1732,13 @@ void Node::SetOrientation(const Orientation& orient)
      Orientation currentOrientation = BuiltinType::Orient;
  
      if (m_Position)
@@ -7219,7 +7231,7 @@ index 5cb12f7..044d10c 100644
  
      if (m_Position)
          currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1837,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1847,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -7232,7 +7244,7 @@ index 5cb12f7..044d10c 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1857,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +1867,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -7245,7 +7257,7 @@ index 5cb12f7..044d10c 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1792,8 +1943,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +1953,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -7260,7 +7272,7 @@ index 5cb12f7..044d10c 100644
  }
  
  void Node::Instantiate()
-@@ -1904,9 +2059,11 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,9 +2069,11 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -7273,7 +7285,7 @@ index 5cb12f7..044d10c 100644
  }
  
  Node::~Node()
-@@ -2000,7 +2157,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2167,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -7282,7 +7294,7 @@ index 5cb12f7..044d10c 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2172,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2182,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -7290,7 +7302,7 @@ index 5cb12f7..044d10c 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2179,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2189,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -7301,7 +7313,7 @@ index 5cb12f7..044d10c 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2230,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2240,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -7331,7 +7343,7 @@ index 5cb12f7..044d10c 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2270,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2280,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -7361,7 +7373,7 @@ index 5cb12f7..044d10c 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2349,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2359,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -7369,7 +7381,7 @@ index 5cb12f7..044d10c 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2262,7 +2453,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2262,7 +2463,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
  {
      if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
      {
@@ -7381,7 +7393,7 @@ index 5cb12f7..044d10c 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2332,6 +2526,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2536,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -7389,7 +7401,7 @@ index 5cb12f7..044d10c 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2540,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2550,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -7398,7 +7410,7 @@ index 5cb12f7..044d10c 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2725,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2735,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -7406,7 +7418,7 @@ index 5cb12f7..044d10c 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Node.h b/TOD1/Node.h
-index 367c42d..b07b793 100644
+index 367c42d..199b394 100644
 --- a/TOD1/Node.h
 +++ b/TOD1/Node.h
 @@ -2,7 +2,7 @@
@@ -7426,6 +7438,14 @@ index 367c42d..b07b793 100644
          };
          unsigned int    m_Flags;
      }                   m_Flags;
+@@ -285,6 +286,7 @@ public:
+     Node*               FindNodeSlowRecursive(const char* const nodeName); //  @88DFF0
+     void                StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType);   //  @86A020
+     void                GetScriptEntityPropertyValue(const int propertyId, uint8_t* outPropertyValue) const;  //  @86A6A0
++    void                _869E80(const unsigned int propertyIndex, int* outPropertyValue) const;   //  @869E80
+     void                TriggerScript(const uint16_t scriptId, const uint16_t scriptIdA, const uint8_t* scriptParams) const;    //  @86A2B0
+     void                SaveScriptData() const;  //  @86AED0
+     void                SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t* param) const; //  @86ABD0
 diff --git a/TOD1/NumberType.cpp b/TOD1/NumberType.cpp
 index 18f3ca5..7c74874 100644
 --- a/TOD1/NumberType.cpp
@@ -11441,6 +11461,62 @@ index 5cf92f0..40e57ec 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/StructType.cpp b/TOD1/StructType.cpp
+index c7bca0d..34fef53 100644
+--- a/TOD1/StructType.cpp
++++ b/TOD1/StructType.cpp
+@@ -1,4 +1,5 @@
+ #include "StructType.h"
++#include "MemoryManager.h"
+ 
+ StructType::StructType(const String& name, const ScriptFieldsList& fields) : DataType(TYPE_STRUCT, name.m_Str, TYPE_STRUCT_SIZE)
+ {
+@@ -27,6 +28,29 @@ int StructType::GetSize(int* dummy, int* list) const
+     return counter;
+ }
+ 
++void StructType::_87AE70(int* outBuffer)
++{
++    // Native @87AE70: allocate [this+0x40]*4 bytes through the default
++    // allocator (unless MemoryManager::Released), store the pointer through
++    // the argument, then for every [this+0x34] field record of stride 0x18
++    // call fieldType->vtable[2](buffer + fieldOffset*4). vtable[2] is
++    // DataType::ReturnNew (placement default construction). The binary treats
++    // +0x34 as a count; the reconstruction stores the fields in a vector, so
++    // its size() is the equivalent.
++    uint32_t* buffer = nullptr;
++    if (!MemoryManager::Released)
++        buffer = (uint32_t*)MemoryManager::AllocatorsList[DEFAULT]->Allocate(
++            m_Fields.m_TotalSize * 4, "", 0);
++
++    *outBuffer = (int)(uintptr_t)buffer;
++
++    for (unsigned int i = 0; i < m_Fields.m_List.size(); ++i)
++    {
++        const StructField& field = m_Fields.m_List[i];
++        field.m_Type->ReturnNew(&buffer[field.m_FieldOffset]);
++    }
++}
++
+ void StructType::ScriptFieldsList::Add(const char* const fieldname, DataType* fieldtype, unsigned int)
+ {
+     m_List.push_back({ fieldname, fieldtype, m_TotalSizeBytes });
+diff --git a/TOD1/StructType.h b/TOD1/StructType.h
+index bbf6eab..925a0e2 100644
+--- a/TOD1/StructType.h
++++ b/TOD1/StructType.h
+@@ -38,6 +38,10 @@ public:
+ 
+     virtual ~StructType() override; // @7A1F20
+     virtual int GetSize(int* dummy, int* list) const override;   //  @87AAD0
++
++    // Allocates m_Fields.m_TotalSize words and placement-constructs a default
++    // value of every field type at its field offset (stride 0x18 records).
++    void _87AE70(int* outBuffer); // @87AE70
+ };
+ 
+ ASSERT_CLASS_SIZE(StructType, 72);
+\ No newline at end of file
 diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
 index c9ca67a..cc9ff7d 100644
 --- a/TOD1/TextAsset.cpp

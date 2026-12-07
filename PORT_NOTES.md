@@ -3111,3 +3111,25 @@ makes the pointer type available without pulling in `Camera.h`.
   identified yet.
 - Both are small but need one more register-level pass each before a faithful
   port. They remain the immediate blockers for `FUN_00723E70`.
+
+## 101. The two gating helpers ported (M6, 2026-12-07)
+
+- `FUN_0087AE70` is `StructType::_87AE70(int* outBuffer)` (disassembly:
+  `[this+0x30]` field records of stride 0x18, `[this+0x34]` count,
+  `[this+0x40]` total size in words). It allocates `m_TotalSize * 4` bytes
+  through the default allocator (or 0 when `MemoryManager::Released`), stores
+  the pointer through the argument, and calls `fieldType->vtable[2]`
+  (`DataType::ReturnNew`, placement default construction) at
+  `buffer + fieldOffset` for every field. The same pattern already exists at
+  `Scriptbaked.cpp:3009`. Its only caller is `FUN_00723E70`, where the object
+  is `DataType::LoadScript("s_language")` (`0xA3BB80`, written at `0x7A6271`).
+  Ported in `StructType.h/.cpp` (`ev_bc75f5bf…`).
+  - Note: the binary treats `+0x34` as a count, while the reconstruction stores
+    the fields in a `std::vector`; the port uses `m_List.size()`, which is the
+    equivalent value. The exact original container layout remains unproven.
+- `FUN_00869E80` is `Node::_869E80(propertyIndex, outPropertyValue)`
+  (disassembly: `ecx = [[ecx+4]+0x28]`, push `this`, `propertyIndex`,
+  `outPropertyValue`, call `0x489E50`). `[this+4]` is `Entity::m_ScriptEntity`
+  and `+0x28` is `EntityType::Script`, so it forwards to
+  `Scriptbaked::GetEntityPropertyValue(this, propertyIndex, out)`. Ported in
+  `Node.h/.cpp` (`ev_deadbee0…`).
