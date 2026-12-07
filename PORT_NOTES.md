@@ -2587,3 +2587,24 @@ makes the pointer type available without pulling in `Camera.h`.
   starting mid-instruction had hidden its `push tTRUTH`.
 - Verified: the project builds (191 objects) and the full cutscene runner still
   reaches `Game init complete` and exits 0.
+
+## 77. IntroMain field_60 handler FUN_00723BB0 ported (M6, 2026-12-07)
+
+- Decoded from `ev_517c5465f79a14c68d978c5e0bae12dae52e906f0bc0a8b508798d72a2235c39`:
+  - state 0: `AdjustStackSize(1)` (`FUN_0048E6A0`);
+  - states 1/2: when a saved `MethodStruct` exists, `PopFromStackAndSetCurrent(2)`
+    (`-1` pops the frame, `1` returns, `0` continues);
+  - any other state: `StackSize -= 1` then `PopFromCallstack`;
+  - then: current element state = 1, inline flag update
+    `flags = (flags & 0xFDFFFFFF) | 0x1000000` (clear `SleepRealTime`, set
+    `Sleeping`), an obfuscated call `thunk_FUN_012f85d0`, and
+    `m_SleepDeadlineMs = -1`.
+- Ported in `IntroMain.h` as `ThreadMain`: the flag update is expressed as
+  `SetSleepTime(-1.0f, false)`, and the pop path as
+  `FinishStateMachineFrame()`, both existing binary-derived helpers.
+- Unresolved: `thunk_FUN_012f85d0` decodes to `0xcc86d0(0x405173)` (push ret,
+  push arg, push encoded target, `pushf`, `sub [esp+4]`, `popf`, `ret`). The
+  target `0xcb86d0` is a SecuROM-obfuscated routine (spin lock on
+  `0x114ec54`, indirect `jmp edx`); its purpose and the meaning of
+  `0x405173` are unknown, so the call is not ported.
+- Verified: full cutscene runner still reaches `Game init complete` and exits 0.

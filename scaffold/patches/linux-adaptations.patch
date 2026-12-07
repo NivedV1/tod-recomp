@@ -12963,10 +12963,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..6fd4b11 100644
+index 4993749..a61b069 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,176 @@
+@@ -1,16 +1,209 @@
 +// IntroMain script class.
 +//
 +// Constructor FUN_00727AD0 (disassembly 0x727ad0-0x728064):
@@ -13016,8 +13016,41 @@ index 4993749..6fd4b11 100644
 +        t->AdjustAndPopStack();
 +    }
 +
-+    // FUN_00723BB0 is field_60 and the method handler of 0x161/0x1e7.
-+    static void ThreadMain(ScriptThread* t) { Body(t, "[IntroMain] thread main\n"); }
++    // FUN_00723BB0 (ev_517c5465f79a14c68d978c5e0bae12dae52e906f0bc0a8b508798d72a2235c39),
++    // field_60 and the method handler of 0x161/0x1e7:
++    //   state 0:     AdjustStackSize(1)
++    //   state 1/2:   with a saved MethodStruct call PopFromStackAndSetCurrent(2);
++    //                -1 pops the frame, 1 returns, 0 continues
++    //   other state: StackSize -= 1 and pop the frame
++    //   then:        state = 1; clear SleepRealTime, set Sleeping, deadline -1
++    //                (the inline flag update is SetSleepTime(-1, false)) and an
++    //                obfuscated call thunk_FUN_012f85d0 -> 0xcc86d0(0x405173),
++    //                which is not ported.
++    static void ThreadMain(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state != 0)
++        {
++            if (state != 1 && state != 2)
++            {
++                t->FinishStateMachineFrame();
++                return;
++            }
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(2);
++                if (result == -1) { t->FinishStateMachineFrame(); return; }
++                if (result == 1) return;
++            }
++        }
++        else
++        {
++            t->AdjustStackSize(1);
++        }
++
++        t->SetCurrentStackState(1);
++        t->SetSleepTime(-1.0f, false);
++    }
 +    static void Handler_7235F0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7235f0\n"); }
 +    static void Handler_7239B0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7239b0\n"); }
 +    static void Handler_723770(ScriptThread* t) { Body(t, "[IntroMain] handler 0x723770\n"); }
