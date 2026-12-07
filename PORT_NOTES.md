@@ -3585,3 +3585,25 @@ makes the pointer type available without pulling in `Camera.h`.
   header/class name keeps the decompiled typo.
 - Not checked: each script's parent type argument (`push <base>`), which the
   port currently sets to "Node" for the generic bodies.
+
+## 128. Mesh vertex-layout audit (M3, 2026-12-07)
+
+- The Linux draw path is FVF-based. `BindMeshArrays` decodes the canonical
+  D3D element order (position/normal/diffuse/TEX1/TEX2) and its offsets match
+  all 12 entries of `VertexBuffer::VertexDeclarations`; rows 10/11 are correct
+  only if their extra 16 bytes per vertex are trailing (the FVF does not
+  describe them).
+- The four `IDirect3DVertexDeclaration9` objects built by
+  `MeshBuffer_Dx9::CreateStaticVertexDeclaration` are never bound anywhere in
+  this tree (and are compiled out on Linux). They are latent, not a live bug;
+  their stream-0 offsets still line up, but multi-stream COLOR0 and
+  COLOR1-vs-DIFFUSE cannot be expressed by the current single-stream binding.
+- Potential issues found, all unproven in practice:
+  `FillFromMesh` selects FVF index 7 (TEX2) when `TexCoordsLevel != 1` but
+  writes only `TexCoordsLevel` UV sets, so a 0-UV mesh would leave 16 unwritten
+  bytes per vertex; `glColorPointer(GL_BGRA, ...)` is D3DCOLOR-correct in memory
+  but GL_BGRA is not universally accepted by `glColorPointer`;
+  `DrawPrimitiveMesh` does not wrap XYZRHW draws in `PixelSpaceOrtho`.
+- Not determinable from source: which FVF/stride layouts the authored
+  intro/menu 3D models actually use (log the `ModelAsset` declaration match
+  while running the intro).
