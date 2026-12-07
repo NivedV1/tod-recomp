@@ -341,3 +341,247 @@ remaining blocker list.
 - Serialised chains: 2 -> 3 -> 4 -> 6 -> 18 -> 20; 1 -> 7 -> 8.
 - Safe concurrent pairs: (7, 12), (9, 12), (14, 15), (16, 17) as long as only
   one task per batch performs builds or edits the same file.
+
+---
+
+# Second wave: batches 21-40
+
+Continuation after the first 20 batches (M6 closeout). These cover the systems
+needed for a full-game Linux port. All are ⬜ planned; renumber freely if an
+earlier batch changes the dependency order.
+
+## Batch 21 — Save / rewind journals  ⬜
+
+Depends on: Batch 14 (re-registration), §132.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 21.1 | Fix `_86AA10` header/block/value/end-pointer to match `0x86AA10` (§132) | general |
+| 21.2 | Implement `SceneSaveLoad` play-mode transitions (2/3/4) and `GetEntityDataBuffer` | explore |
+| 21.3 | Implement the rewind read-back path around `0x897F20` and flag clearing | general |
+
+Exit: save and rewind round-trip a script-thread snapshot.
+
+## Batch 22 – Entity-type graph completeness  ⬜
+
+Depends on: Batch 14.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 22.1 | Audit every `EntityType::Register()` against the binary's type names and inheritance | explore |
+| 22.2 | Fill missing `InheritFrom`/property propagation paths | general |
+
+Exit: every script's `m_BaseEntity` resolves to a registered type with the
+binary's parent.
+
+## Batch 23 – IntroMain handler bodies  ⬜
+
+Depends on: Batch 4 (formatter/Clone unblock), Batch 5 maps.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 23.1 | Port `Handler_725980` (states 0-5 first) | general |
+| 23.2 | Port `Handler_7273E0` (states 0-6, then wake tails) | general |
+| 23.3 | Port `Handler_726440` (states 0-14, then sleep tails) | general |
+| 23.4 | Port `Proc_726E80` | general |
+
+Exit: each handler builds and its state transitions match the map.
+
+## Batch 24 – Intro → menu → first level  ⬜
+
+Depends on: Batch 23, Batch 6.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 24.1 | Trace the full chain with `TOD_SCRIPT_TRACE` and list blockers | general |
+| 24.2 | Fix each blocker until the menu is submitted | general |
+| 24.3 | Continue until the first level loads | general |
+
+Exit: an automated run reaches the first playable level.
+
+## Batch 25 – Script compiler / loader  ⬜
+
+Depends on: Batch 3, Batch 22.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 25.1 | Reconstruct the `.script` on-disk format and `LoadScripts @0x7A1F60` data path | explore |
+| 25.2 | Implement the compiler/loader and register its output | general |
+
+Exit: shipped scripts load through the native path (or the bounded negative is
+proven: none ship).
+
+## Batch 26 – Main menu and HUD scripts  ⬜
+
+Depends on: Batch 24.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 26.1 | Port the menu-root/HUD script bodies used after the intro | general |
+| 26.2 | Validate text, sprites and input focus on the main menu | general |
+
+Exit: main menu navigable with the gamepad/keyboard.
+
+## Batch 27 – Player controller and input  ⬜
+
+Depends on: Batch 24.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 27.1 | Map the player-control script/entity and input bindings | explore |
+| 27.2 | Port movement, camera and animation state | general |
+
+Exit: the player can move in the first level.
+
+## Batch 28 – Collision and rigid-body physics  ⬜
+
+Depends on: Batch 27.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 28.1 | Implement `CollisionProbe::IsLineColliding_Impl` and the probe query | general |
+| 28.2 | Port `RigidBody`/Havoc integration boundaries | explore |
+
+Exit: player collision works; audio occlusion (Batch 15) unblocked.
+
+## Batch 29 – Vehicles  ⬜
+
+Depends on: Batch 28.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 29.1 | Map vehicle scripts (`vehicle_root`, `vehicle_ai`, ...) | explore |
+| 29.2 | Port driving, wheels and damage | general |
+
+Exit: a vehicle can be driven.
+
+## Batch 30 – AI, pedestrians and traffic  ⬜
+
+Depends on: Batch 28.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 30.1 | Map pedestrian/traffic systems and spawners | explore |
+| 30.2 | Port basic AI state machines | general |
+
+Exit: pedestrians spawn and react.
+
+## Batch 31 – Weapons and combat  ⬜
+
+Depends on: Batch 27.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 31.1 | Map weapon/bullet/manager scripts | explore |
+| 31.2 | Port firing, hit detection and damage | general |
+
+Exit: the player can shoot and damage targets.
+
+## Batch 32 – Missions and streaming  ⬜
+
+Depends on: Batch 24.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 32.1 | Map the mission state machine and trigger chain | explore |
+| 32.2 | Port block streaming and mission startup | general |
+
+Exit: a mission can start and stream its blocks.
+
+## Batch 33 – Audio completion  ⬜
+
+Depends on: Batch 28.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 33.1 | World-geometry occlusion using the collision probe | general |
+| 33.2 | Music/state transitions and remaining mixer features | general |
+
+Exit: occlusion works against world geometry; audio parity list closed.
+
+## Batch 34 – Save/load and memory card  ⬜
+
+Depends on: Batch 21.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 34.1 | Implement save/load of script data and entity state | general |
+| 34.2 | Replace the memory-card stubs with a POSIX file backend | general |
+
+Exit: save, quit, reload restores the game state.
+
+## Batch 35 – Allocator and defragmentation parity  ⬜
+
+Depends on: Batch 21.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 35.1 | Compare allocator pools/blocks with the binary's geometry | explore |
+| 35.2 | Port defragmentation and fix remaining leaks | general |
+
+Exit: long-run memory stable; no double frees under ASan.
+
+## Batch 36 – Performance and frame pacing  ⬜
+
+Depends on: Batch 24.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 36.1 | Profile the intro/level frame time and identify hotspots | general |
+| 36.2 | Match the engine's fixed-step update and frame limiter | general |
+
+Exit: documented frame-time budget with no regressions.
+
+## Batch 37 – Determinism and regression harness  ⬜
+
+Depends on: Batch 24.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 37.1 | Build a headless replay/determinism test with fixed clock and input | general |
+| 37.2 | Capture per-scene hashes and add to CI | general |
+
+Exit: CI detects behavioural regressions.
+
+## Batch 38 – Build and CI hardening  ⬜
+
+Depends on: all code batches.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 38.1 | Clean multi-config build matrix and warnings audit | general |
+| 38.2 | Verify the scaffold patch applies to a fresh upstream checkout | general |
+| 38.3 | Add ASan/UBSan CI job | general |
+
+Exit: green CI from a clean checkout on every supported config.
+
+## Batch 39 – Packaging and release  ⬜
+
+Depends on: Batch 38.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 39.1 | Reproducible release build and install layout | general |
+| 39.2 | Document prerequisites, game-data setup and legal boundary | general |
+
+Exit: a release artifact is produced without shipping any game data.
+
+## Batch 40 – Final playthrough and milestone review  ⬜
+
+Depends on: all previous batches.
+
+| Id | Task | Type |
+| --- | --- | --- |
+| 40.1 | Full-game automated/assisted playthrough | general |
+| 40.2 | Compare against `LINUX_PORT_STEPS.md` acceptance criteria | explore |
+| 40.3 | Write the final milestone report and residual-risk list | general |
+
+Exit: acceptance criteria evaluated with a written verdict.
+
+## Second-wave parallelism
+
+- Independent tracks: script/menu (23-26), gameplay (27-31), assets/audio
+  (32-33), infrastructure (35-38).
+- Serialised: 24 -> 25/26/27/32 -> 28 -> 29/30/33 -> 34/35 -> 36/37 -> 38 -> 39 -> 40.
+- Keep at most one general subagent building at a time; read-only explore tasks
+  can run alongside it.
