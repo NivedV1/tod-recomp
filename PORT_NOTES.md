@@ -2106,3 +2106,34 @@ makes the pointer type available without pulling in `Camera.h`.
 - Verification: `TOD_SCRIPT_ROOT=1 TOD_SCRIPT_ROOT480=1` skip-intro run exits
   **0**, logs `method 0x480 (6faea0)` and its follow-up, and the synthetic
   fixture still reports `entry=1 body=1`, `ticks=2`.
+
+## 65. Real scene census; IntroInputCtrl reconstructed
+
+- Added env-gated diagnostics (`TOD_SCRIPT_PARAMS`, `TOD_SCRIPT_NAMES`) in
+  `KapowEngineClass.cpp`, run over the loaded scene with exit status **0**.
+  Observed: 106 nodes with scripts, 11 unique script names — `Demo_Node`,
+  `IntroCommon`, `IntroInputCtrl`, `IntroMain`, `IntroStringDB` (5),
+  `Introcutscene_ctrl` (4), `cache`, `common`, `common_animslot`,
+  `common_trigger`, `init_IntroCommon`. **No HUD_root node exists in the
+  loaded scene**, so the `m_Parameters[12]` receiver for method 0x480 remains
+  untested against real data; the dumped `IntroInputCtrl` parameter 12 is 0.
+- Observed constructor `FUN_00723500`
+  (`ev_cb42b83010b85903c75e1ea06dd3da8e1b70053360847da14c149ce8187d280b`):
+  `("IntroInputCtrl", "Node", 0, 1)`, `field_60 = FUN_00723210`, six members
+  (`0x945 CurrentCtrl`, `0xc55..0xc57` menu command slots, `0xc9e` fast-forward,
+  `0xe2e` freeblocks) and one method `0x13a`.
+- Ported handler `FUN_00723210`
+  (`ev_bf633e8e92172a22586f7f6a0f2424099453f20c38da41e72131b642abde1467`):
+  the same state machine as `HUD_fade`'s ThreadOther. The entry body
+  `FUN_007233e0` (`ev_b7d744efcb694e7b31b32beb3c693dae683d0e32d4446e56e3c856dc9a6e5f64`)
+  binds five command ids into parameters 1..5 and installs
+  `(FUN_00723210, FUN_00723280)` via `FUN_0048ce10`; the port reproduces the
+  registration and `DecreaseStateMessageCount`, but not the input-binding
+  helpers or the large second body `FUN_00723280`
+  (`ev_e4220099ccb75455ede74f49f5ad5602aacd61d5fd5f2ba161d757be3af91536`).
+- Verification: the env-gated `TOD_SCRIPT_INPUT=1` skip-intro run exits **0**
+  with `script-input` thread creation, `method 0x13a`, `second body 0x723280`
+  and the synthetic fixture still `entry=1 body=1`, `ticks=2`. `scriptData` is
+  nil afterwards because the completed thread is detached and cached, as with
+  `HUD_fade`. A first attempt spun on the stub second body and hit the engine
+  timeout; draining that frame fixed it.

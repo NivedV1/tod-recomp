@@ -4148,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..45825ad 100644
+index dd6b912..3cf317e 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4163,7 +4163,7 @@ index dd6b912..45825ad 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,156 @@
+@@ -77,12 +83,180 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4283,6 +4283,30 @@ index dd6b912..45825ad 100644
 +            }
 +        }
 +
++        // Exercise the reconstructed intro controller from the scene census.
++        if (std::getenv("TOD_SCRIPT_INPUT"))
++        {
++            EntityType* const inputType = DataType::GetScriptEntityByName("IntroInputCtrl(Node)");
++            if (!inputType || !inputType->Script)
++                std::fprintf(stderr, "[script-input] script entity missing\n");
++            else
++            {
++                Node* const inputNode = new Node(NODE_MASK_EMPTY);
++                inputNode->SetScript(inputType);
++                inputNode->TriggerGlobalScript(0x13a, nullptr);
++                ScriptThread* const inputThread =
++                    inputNode->m_ScriptData ? inputNode->m_ScriptData->m_ScriptThread : nullptr;
++                std::fprintf(stderr, "[script-input] scriptData=%p thread=%p\n",
++                             static_cast<void*>(inputNode->m_ScriptData),
++                             static_cast<void*>(inputThread));
++                if (inputThread)
++                    inputThread->RunRestAndReset();
++                delete inputNode->m_NodePosition;
++                inputNode->m_NodePosition = nullptr;
++                delete inputNode;
++            }
++        }
++
 +        ScriptFixture* script = new ScriptFixture();
 +        EntityType* const entityType = DataType::GetScriptEntityByName("TOD_M6Fixture(Node)");
 +        if (!entityType || entityType->Script != script)
@@ -4322,7 +4346,7 @@ index dd6b912..45825ad 100644
  
  namespace Script
  {
-@@ -563,6 +713,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +737,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4343,7 +4367,7 @@ index dd6b912..45825ad 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +796,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +820,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4358,7 +4382,7 @@ index dd6b912..45825ad 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +837,49 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +861,94 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4403,12 +4427,57 @@ index dd6b912..45825ad 100644
 +                          block, nodes.size(), nonZero, menuNodes);
 +        }
 +    }
++
++    // Dump authored script parameters for nodes running an authentic script.
++    // m_Parameters[12] is the receiver used by HUD_root method 0x480, so this
++    // is the real-data check for the ported body (section 64 of PORT_NOTES).
++    const bool dumpParams = std::getenv("TOD_SCRIPT_PARAMS") != nullptr;
++    const bool dumpNames = std::getenv("TOD_SCRIPT_NAMES") != nullptr;
++    if (dumpParams || dumpNames)
++    {
++        std::map<String, int> scriptCounts;
++        int totalNodes = 0;
++        for (int block = 0; block < 6; ++block)
++        {
++            const std::vector<Entity*>& nodes = g_AssetManager->m_NodesList[block];
++            for (Entity* ent : nodes)
++            {
++                Node* const node = static_cast<Node*>(ent);
++                if (!node || !node->m_ScriptEntity)
++                    continue;
++                ++totalNodes;
++                const char* const scriptName = node->GetScript();
++                if (!scriptName)
++                    continue;
++                if (dumpNames)
++                    ++scriptCounts[String(scriptName)];
++                if (dumpParams)
++                {
++                    LogDump::LogA("SCRIPTPARAMS block=%d name='%s' script='%s' params:",
++                                  block, node->m_Name ? node->m_Name : "", scriptName);
++                    if (node->m_Parameters)
++                        for (int i = 0; i < 16; ++i)
++                            LogDump::LogA(" %u", node->m_Parameters[i]);
++                    else
++                        LogDump::LogA(" (no parameters)");
++                    LogDump::LogA("\n");
++                }
++            }
++        }
++        if (dumpNames)
++        {
++            LogDump::LogA("SCRIPTNAMES total_nodes=%d unique=%zu\n",
++                          totalNodes, scriptCounts.size());
++            for (const auto& entry : scriptCounts)
++                LogDump::LogA("SCRIPTNAME %s %d\n", entry.first.m_Str, entry.second);
++        }
++    }
 +#endif
 +
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +888,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +957,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4422,7 +4491,7 @@ index dd6b912..45825ad 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +961,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1030,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4468,7 +4537,7 @@ index dd6b912..45825ad 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1043,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1112,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4480,7 +4549,7 @@ index dd6b912..45825ad 100644
      return true;
  }
  
-@@ -862,7 +1127,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1196,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4586,7 +4655,7 @@ index dd6b912..45825ad 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1250,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1319,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4602,7 +4671,7 @@ index dd6b912..45825ad 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1275,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1344,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4610,7 +4679,7 @@ index dd6b912..45825ad 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1283,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1352,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4619,7 +4688,7 @@ index dd6b912..45825ad 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1784,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1853,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -11984,6 +12053,129 @@ index 9a42fb3..d067745 100644
 -HUD_root::Create();
 \ No newline at end of file
 +HUD_root::Create();
+diff --git a/TOD1/scripts/IntroInputCtrl.h b/TOD1/scripts/IntroInputCtrl.h
+index 03b8295..e4ee9be 100644
+--- a/TOD1/scripts/IntroInputCtrl.h
++++ b/TOD1/scripts/IntroInputCtrl.h
+@@ -1,16 +1,106 @@
++// IntroInputCtrl script class.
++//
++// Constructor FUN_00723500 (REA ev_cb42b83010b85903c75e1ea06dd3da8e1b70053360847da14c149ce8187d280b):
++//   Scriptbaked("IntroInputCtrl", "Node", 0, 1), field_60 = FUN_00723210,
++//   six members and one method (0x13a). The member ids map through
++//   database.bin (id - 711) to CurrentCtrl (Entity) and the five command
++//   slots c_menu_up/down/select, c_cutscene_fast_fwd, c_freeblocks.
+ class IntroInputCtrl : public Scriptbaked
+ {
++    static void Trace(const char* label)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++            LogDump::LogA((char*)label);
++    }
++
++    static void PopFrame(ScriptThread* t) { t->PopFromCallstack(); }
++
++    // FUN_00723210 (ev_bf633e8e92172a22586f7f6a0f2424099453f20c38da41e72131b642abde1467)
++    // is the same state machine as HUD_fade's ThreadOther: state 0 falls
++    // through to the ready state, invalid states pop, and a saved callstack
++    // is advanced through PopFromStackAndSetCurrent(2).
++    static bool TrySavedCallStack(ScriptThread* t)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(2);
++        if (result == -1) { PopFrame(t); return true; }
++        return result == 1;
++    }
++
++    static void ThreadMain(ScriptThread* t)
++    {
++        Trace("[IntroInputCtrl] thread main\n");
++        const int state = t->CurrentStackState();
++        if (state != 0)
++        {
++            if (state != 1 && state != 2) { PopFrame(t); return; }
++            if (TrySavedCallStack(t))
++                return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    // FUN_00723280 (ev_e4220099ccb75455ede74f49f5ad5602aacd61d5fd5f2ba161d757be3af91536)
++    // is a large control-state switch; only its existence is preserved here.
++    static void SecondBody(ScriptThread* t, void*)
++    {
++        Trace("[IntroInputCtrl] second body 0x723280\n");
++        // The real state machine advances through several states; until it is
++        // ported, drain the frame so RunActiveThreadFunction cannot spin on
++        // the same handler.
++        t->PopFromCallstack();
++        t->AdjustAndPopStack();
++    }
++
++    static void IdleTick(ScriptThread* t)
++    {
++        Trace("[IntroInputCtrl] idle tick\n");
++        t->PopFromCallstack();
++        t->AdjustAndPopStack();
++    }
++
++    static void Method_13A(ScriptThread* t, void*)
++    {
++        // FUN_007233e0 (ev_b7d744efcb694e7b31b32beb3c693dae683d0e32d4446e56e3c856dc9a6e5f64)
++        // binds Five command ids into parameters 1..5 and calls
++        // FUN_0048ce10(threadHandler, secondBody, ...) followed by
++        // FUN_0048cd50. The binding helpers (FUN_0088c570/FUN_009250e0)
++        // are not ported; the handler registration and count decrement are.
++        Trace("[IntroInputCtrl] method 0x13a\n");
++        t->StoreMethodInformation(&ThreadMain, 0, &SecondBody,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
++    }
++
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("IntroInputCtrl", "Node", false, false);
+-		
+-		//	TODO: add members and methods to IntroInputCtrl.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    IntroInputCtrl() : Scriptbaked("IntroInputCtrl", "Node", false, true)
++    {
++        field_60 = &ThreadMain;
++
++        AddMember(0x945, 0, 0);
++        AddMember(0xc55, 0, 0);
++        AddMember(0xc56, 0, 0);
++        AddMember(0xc57, 0, 0);
++        AddMember(0xc9e, 0, 0);
++        AddMember(0xe2e, 0, 0);
++
++        AddMethod(0x13a, &ThreadMain, &Method_13A);
++        // Two AddLocal calls in the shipped ctor: (ThreadMain, 0) and
++        // (FUN_00723280, 0); their DataType counterparts are not identified.
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static IntroInputCtrl* inst = new IntroInputCtrl();
++        return inst;
++    }
+ };
+ 
+-IntroInputCtrl::Create();
+\ No newline at end of file
++IntroInputCtrl::Create();
 diff --git a/TOD1/stdafx.h b/TOD1/stdafx.h
 index c0b9dd7..ae3c891 100644
 --- a/TOD1/stdafx.h

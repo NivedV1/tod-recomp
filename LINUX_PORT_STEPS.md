@@ -432,3 +432,6 @@ EXE thunks and the other method bodies remain open. `HUD_root`'s three thread
 handlers and its entry-body `DecreaseStateMessageCount` path are now ported too
 (section 63). `HUD_root` method `0x480` is the first method body ported: it
 dispatches a global script through the script parameter at `+0x30` (section 64).
+A real-scene census found 106 scripted nodes using 11 intro scripts (not
+`HUD_root`), and `IntroInputCtrl` is now reconstructed from its constructor and
+handler (section 65).
