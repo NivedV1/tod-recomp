@@ -92,7 +92,7 @@ Exit: `FUN_00723E70` callable as one function and `State_727210` faithful.
 
 ---
 
-## Batch 5 — IntroMain secondary handlers  ⬜
+## Batch 5 — IntroMain secondary handlers  🔄
 
 Depends on: Batch 3.
 
@@ -104,6 +104,8 @@ Depends on: Batch 3.
 | 5.4 | `0x726E80` (11 states): random language selection and script 0x53/0xAB triggers | explore |
 
 Exit: state maps reviewed; the intro-blocking states are ranked.
+
+Results: 5.1 mapped earlier; 5.2 mapped (`PORT_NOTES.md` §138); 5.3/5.4 running.
 
 ---
 

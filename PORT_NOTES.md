@@ -3792,3 +3792,23 @@ makes the pointer type available without pulling in `Camera.h`.
 - Build passes (191 objects). All 29 parent EntityTypes are registered in
   KapowEngineClass::InitEntitiesDatabase before LoadScripts runs.
 - The intro path is unaffected (all eleven intro scripts are `Node`).
+
+## 138. IntroMain Handler_7273E0 state map (M6, 2026-12-07)
+
+- 0x7273E0-0x7276F5, frame 0x3C + four saved registers; 11-state jump table
+  at 0x727900. `esi` = thread, `edi` = node->m_Parameters, `ebx` = frame
+  parameter array, `ebp` = current call-stack node (reused as row height).
+- Shape: state 0 adjusts 4 stack slots and triggers (0x52,0xaa) with
+  {params[0x27], element->_869E80(0x13)}; state 1 triggers (0x53,0xab);
+  state 2 lays out up to 10 rows, triggering (0x4A,0x10C) three times per row
+  and (0x51,0x113), comparing a fixed-point time against row height*1024 and
+  bailing through StoreMethodInformation(Handler_7273E0,-1,Proc_726E80,
+  node,0xA3BD88); states 3-4 convert the remaining time to a formatted number
+  via 0x485E20("%i") and trigger (0x46,0xD1); state 5 sets the textbox slot and
+  calls the 0x7227F0 VM thunk on IntroCommonScriptNode; state 6 sleeps
+  (`SetSleepTime(-1,false)`) and returns. States 7-10 are wake-up tails.
+- Cleanup drops the 4 slots and pops the frame; tail pattern is the standard
+  -1 cleanup / 1 return / 0 continue.
+- Blocked for porting: 0x485E20 formatter, the 0x7227F0 VM target, the
+  DAT_00A3BD88 symbol, and whether TriggerScript writes outputs back into the
+  passed argument blocks (inferred).
