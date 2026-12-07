@@ -3490,3 +3490,22 @@ makes the pointer type available without pulling in `Camera.h`.
   they call the unported `0x485E20` script-value formatter and, for
   English/Italian/Spanish, a SecuROM-obfuscated stub whose target is only
   decrypted at runtime (inferred to store the language code).
+
+## 123. ScriptThread audit fixes from the runtime map (M6, 2026-12-07)
+
+- **RestoreFromBuffer** (`@0x48E9E0`): the native code advances four dwords per
+  call-stack element and stores `m_ParameterOffset = (uint16_t)buff[2]`,
+  `m_LocalOffset = (uint16_t)buff[3]`. The reconstruction read three dwords and
+  derived the local offset as `(buff[2] & 0xFF00) >> 2`. Fixed to match the
+  native instruction sequence (`0x48EA6C-0x48EA81`) and
+  `WriteScriptInformation`, which writes four dwords per element.
+- **CallStack pool**: the effective array is four slots at `0xA3B5B8`
+  (annotation says `0xA3B5B4`). `ResetCallStack` (`0x48CE90`) deletes slots
+  `index-1` down to 0, so the port now uses `CallStack[4]` and
+  `delete CallStack[--CallStackIndex]` (the old post-decrement leaked slot 0).
+- **StoreMethodInformation second argument**: the four ported state handlers
+  whose binary call goes through the wrapper `0x48CDF0` (State_723B50,
+  State_726410, State_723B80, State_727260) pass `-1`, not `0`. `0x48CE10`
+  (used by State_727210) passes `0`.
+- Evidence: direct objdump of `0x48E9E0`, `0x48CE30`, `0x48E470`, `0x48CD70`,
+  `0x48CDF0`, `0x48CE10`.
