@@ -12429,7 +12429,7 @@ index 07e649c..d50dc3d 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
 diff --git a/TOD1/StringType.cpp b/TOD1/StringType.cpp
-index 47c0f04..d9e6719 100644
+index 47c0f04..9bdf84e 100644
 --- a/TOD1/StringType.cpp
 +++ b/TOD1/StringType.cpp
 @@ -1,5 +1,24 @@
@@ -12457,7 +12457,7 @@ index 47c0f04..d9e6719 100644
  StringType::StringType(ScriptTypeId typeId, const char* const typeName, ScriptTypeSize typeSize) : DataType(TYPE_STRING, "string", TYPE_STRING_SIZE)
  {
      MESSAGE_CLASS_CREATED(StringType);
-@@ -31,7 +50,34 @@ void* StringType::ReturnNew(void* a1) const
+@@ -31,13 +50,55 @@ void* StringType::ReturnNew(void* a1) const
  
  void StringType::Delete(char* a1)
  {
@@ -12467,10 +12467,17 @@ index 47c0f04..d9e6719 100644
 +        delete[] *reinterpret_cast<char**>(a1);
 +        *reinterpret_cast<char**>(a1) = nullptr;
 +    }
-+}
-+
+ }
+ 
+-void StringType::Clone(int* a1, int* a2)
 +int StringType::CopyAndAllocate(const char* const from, char* to)
-+{
+ {
+-    if (*a1)
+-        *(char**)&a2 = new char[45];
+-    else
+-        *(char**)&a2 = nullptr;
+-}
+\ No newline at end of file
 +    if (!from || !to)
 +        return 0;
 +
@@ -12490,24 +12497,40 @@ index 47c0f04..d9e6719 100644
 +    copy[len] = '\0';
 +    *reinterpret_cast<char**>(to) = copy;
 +    return static_cast<int>(1 + wordCount);
- }
- 
- void StringType::Clone(int* a1, int* a2)
-@@ -40,4 +86,4 @@ void StringType::Clone(int* a1, int* a2)
-         *(char**)&a2 = new char[45];
-     else
-         *(char**)&a2 = nullptr;
--}
-\ No newline at end of file
++}
++
++// Native body is SecuROM VM code (0x5145F0 -> 0x1312880), so this is
++// reconstructed from the callers' invariants: `to` is write-only (it may even
++// hold a dangling pointer), `from` may hold null, and the copy must be owned
++// and independent because both sides are later deleted. Pairs with Delete's
++// delete[].
++void StringType::Clone(const int* from, int* to)
++{
++    if (!from || !to || from == to)
++        return;
++
++    const char* const src = *reinterpret_cast<const char* const*>(from);
++    if (!src)
++    {
++        *reinterpret_cast<char**>(to) = nullptr;
++        return;
++    }
++
++    const size_t length = strlen(src);
++    char* const copy = new char[length + 1];
++    memcpy(copy, src, length + 1);
++    *reinterpret_cast<char**>(to) = copy;
 +}
 diff --git a/TOD1/StringType.h b/TOD1/StringType.h
-index 6d53551..ab92711 100644
+index 6d53551..8073392 100644
 --- a/TOD1/StringType.h
 +++ b/TOD1/StringType.h
-@@ -11,6 +11,12 @@ public:
+@@ -10,7 +10,13 @@ public:
+     virtual int  GetSize(int*, int*); // @87A9E0
      virtual void* ReturnNew(void*) const; // @87AA10
      virtual void Delete(char*); // @87AA20
-     virtual void Clone(int*, int*); // @5145F0
+-    virtual void Clone(int*, int*); // @5145F0
++    virtual void Clone(const int*, int*) override; // @5145F0 (VM body at 0x1312880)
 +    virtual int  CopyAndAllocate(const char* const from, char* to) override;
 +#ifdef PLATFORM_LINUX
 +    void CallSetterFunction(const void* data, Node* callerNode,
@@ -12552,7 +12575,7 @@ index 5cf92f0..40e57ec 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/StructType.cpp b/TOD1/StructType.cpp
-index c7bca0d..058af60 100644
+index c7bca0d..5279c6c 100644
 --- a/TOD1/StructType.cpp
 +++ b/TOD1/StructType.cpp
 @@ -1,4 +1,5 @@
@@ -12561,7 +12584,7 @@ index c7bca0d..058af60 100644
  
  StructType::StructType(const String& name, const ScriptFieldsList& fields) : DataType(TYPE_STRUCT, name.m_Str, TYPE_STRUCT_SIZE)
  {
-@@ -27,6 +28,45 @@ int StructType::GetSize(int* dummy, int* list) const
+@@ -27,6 +28,81 @@ int StructType::GetSize(int* dummy, int* list) const
      return counter;
  }
  
@@ -12588,6 +12611,42 @@ index c7bca0d..058af60 100644
 +    }
 +}
 +
++void* StructType::ReturnNew(void* outdataptr) const
++{
++    // _87AE70 only reads this; the cast bridges the native non-const signature.
++    const_cast<StructType*>(this)->_87AE70((int*)outdataptr);
++    return outdataptr;
++}
++
++void StructType::Delete(char* dataptr)
++{
++    _87AE10((int*)dataptr);
++}
++
++// Native @0x87AD80: allocate m_Fields.m_TotalSize words, store through `to`,
++// then clone every field into the new buffer. `to` is write-only (never read or
++// freed); no call site passes a null source.
++void StructType::Clone(const int* from, int* to)
++{
++    if (!from || !to || from == to)
++        return;
++
++    const uint32_t* const src = (const uint32_t*)(uintptr_t)*from;
++    uint32_t* buffer = nullptr;
++    if (!MemoryManager::Released)
++        buffer = (uint32_t*)MemoryManager::AllocatorsList[DEFAULT]->Allocate(
++            m_Fields.m_TotalSize * 4, "", 0);
++
++    *to = (int)(uintptr_t)buffer;
++
++    for (unsigned int i = 0; i < m_Fields.m_List.size(); ++i)
++    {
++        const StructField& field = m_Fields.m_List[i];
++        field.m_Type->Clone((const int*)&src[field.m_FieldOffset],
++                            (int*)&buffer[field.m_FieldOffset]);
++    }
++}
++
 +void StructType::_87AE10(int* buffer)
 +{
 +    // Native @87AE10: for every field record (stride 0x18) call
@@ -12608,13 +12667,17 @@ index c7bca0d..058af60 100644
  {
      m_List.push_back({ fieldname, fieldtype, m_TotalSizeBytes });
 diff --git a/TOD1/StructType.h b/TOD1/StructType.h
-index bbf6eab..b5be1f4 100644
+index bbf6eab..686b542 100644
 --- a/TOD1/StructType.h
 +++ b/TOD1/StructType.h
-@@ -38,6 +38,14 @@ public:
+@@ -38,6 +38,18 @@ public:
  
      virtual ~StructType() override; // @7A1F20
      virtual int GetSize(int* dummy, int* list) const override;   //  @87AAD0
++    // Native vtable (0x9C7768) wires slots 2/3/4 to 0x87AE70/0x87AE10/0x87AD80.
++    virtual void* ReturnNew(void* outdataptr) const override;   //  @87AE70
++    virtual void Delete(char* dataptr) override;                //  @87AE10
++    virtual void Clone(const int* from, int* to) override;      //  @87AD80
 +
 +    // Allocates m_Fields.m_TotalSize words and placement-constructs a default
 +    // value of every field type at its field offset (stride 0x18 records).

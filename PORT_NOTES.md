@@ -4086,3 +4086,23 @@ makes the pointer type available without pulling in `Camera.h`.
 - No fix needed. The remaining intro/menu risks are elsewhere: property-table
   content/order (§150), the unported script tick, and fragment scene linking.
 - Not exhaustively checked: per-type property sets (unknown).
+
+## 153. Clone bodies reconstructed (M6, 2026-12-08)
+
+- `StringType::Clone` now has the base signature (`const int*, int*`,
+  override) and a reconstructed deep copy: null source -> null destination;
+  otherwise allocate strlen+1 and copy. `to` is write-only (callers Delete it
+  first or pass uninitialised storage) and pairs with Delete's delete[]. The
+  native body is SecuROM VM code at 0x1312880, so this is invariant-derived.
+- `StructType` now overrides ReturnNew/Delete/Clone, wired to _87AE70/
+  _87AE10/0x87AD80. `StructType::Clone` allocates m_TotalSize words, stores the
+  pointer through `to`, and field-wise clones into it; it never reads or frees
+  `to`. The native vtable at 0x9C7768 confirms slot 4 is 0x87AD80 (a real
+  override, contrary to the earlier shallow-copy assumption).
+- Call-site invariants (derived from 0x489F3F, 0x87161A, 0x871690, 0x87189A,
+  0x87ADF5, 0x868AD2): `to` may be uninitialised or dangling; `from` is live and
+  may hold null for strings; both sides are later deleted, so the copy must be
+  independent.
+- Still open: ListType/DictType Clone signatures still do not override (their
+  bodies are stubs anyway), and the native String clone internals remain
+  unknown.
