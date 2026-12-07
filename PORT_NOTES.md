@@ -4106,3 +4106,23 @@ makes the pointer type available without pulling in `Camera.h`.
 - Still open: ListType/DictType Clone signatures still do not override (their
   bodies are stubs anyway), and the native String clone internals remain
   unknown.
+
+## 154. Skinning and particle map (M3/M6, 2026-12-08)
+
+- Skinning: the native path is CPU software skinning (`SWSkin` at 0x462690
+  blends position+normal from a 255-entry bone palette filled by
+  `SetBoneMatrix` at 0x44F640), then a 0x112 (XYZ|NORMAL|TEX1) indexed draw.
+  The port discards CMD_SETBONEMATRIX, treats character-render commands as
+  no-ops, and draws skinned meshes rigidly per pivot; no skin weights reach the
+  renderer (ModelAsset builds a plain MeshBuffer with m_Mesh=nullptr).
+- Proposed: OGL bone palette + CPU SWSkin into a 32-byte vertex scratch, then
+  the existing DrawIndexedMesh; populate weights in ModelAsset.
+- Particles: the OGL backend has no particle state and the bridge has no
+  particle cases, so any particle command hits default and ABORTS the rest of
+  the render list (highest-risk gap). The emitter (`ParticleSystem::Render`
+  is empty in source; 0x8E9BB0/0x4256B0 real in binary) is unported;
+  EndParticleSystem is VM-protected and RenderParticle's source body is a stub.
+- Ranked: (1) parameter-consuming bridge cases for all particle commands,
+  (2) skin data + CPU skinning, (3) OGL RenderParticle, (4) the emitter.
+- Neither subsystem is needed to reach the 2D menu (inferred); skinning matters
+  for the first level and animated menu previews.

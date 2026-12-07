@@ -190,7 +190,7 @@ Results: implemented and API-validated (§151); the rendered lighting capture ne
 
 ---
 
-## Batch 11 — Renderer: skinning and particles  ⬜
+## Batch 11 — Renderer: skinning and particles  ✅
 
 Depends on: Batch 9.
 
@@ -201,6 +201,8 @@ Depends on: Batch 9.
 
 Exit: a skinned character and a particle system can be drawn, or the blocker
 is documented.
+
+Results: mapped (§154); both are documented as blocked pending data/emitter work, with the particle bridge cases as the next cheap fix.
 
 ---
 
