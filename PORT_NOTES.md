@@ -2424,3 +2424,34 @@ makes the pointer type available without pulling in `Camera.h`.
 - Limitations: the fixture has no `ControlSetup` instance or input, so the
   press/trigger paths are compiled but not exercised; `Method_13A`'s control-id
   binding helpers (`FUN_0088c570`/`FUN_009250e0`) are still unported.
+
+## 72. IntroInputCtrl method 0x13a control binding (M6, 2026-12-07)
+
+- Ported `FUN_007233E0`
+  (`ev_b7d744efcb694e7b31b32beb3c693dae683d0e32d4446e56e3c856dc9a6e5f64`) fully:
+  - `scene = CurrentScriptNode->GetScene()` (`FUN_0088C570`, already ported as
+    `Node::GetScene`).
+  - `scene->FindNode_Impl({out, "TwoStickSetup"})` (`FUN_0088EB60` =
+    `Node::FindNode_Impl`).
+  - `_86B4B0(0)`, `params[1] = found node`.
+  - While `thread->m_CallStackRef == 0`, for each of `menu_up`, `menu_down`,
+    `menu_select`, `cutscene_fast_fwd`, `menu_freeblocks`:
+    `params[2+i] = setup->GetControlId_Impl(name)` (`FUN_009250E0`) then
+    `_86B4B0(1+i)`.
+  - Then `StoreMethodInformation(FUN_00723210, FUN_00723280, node, ...)` and
+    `DecreaseStateMessageCount()` (`FUN_0048CD50`).
+  `ControlSetup::GetControlIdForScript` is a public wrapper for the private
+  `GetControlId_Impl`.
+- This corrects the earlier comment that said five ids were bound into
+  parameters 1..5: the setup goes to `params[1]` and the ids to `params[2..6]`,
+  so `FUN_00723280` polls `params[4..6]` = menu_select, cutscene_fast_fwd,
+  menu_freeblocks.
+- Verified (`TOD_SCRIPT_INPUT=1`, real scene): `setup=0x61f04f70` (the real
+  `TwoStickSetup` node is found) and the five ids are bound; all five are `-1`
+  because `ControlSetup::m_ControlsList` is empty for that node in the port.
+  The state machine then behaves exactly as in section 71 (state 0 -> 4, one
+  re-entry per advanced frame, no spin). The old placeholder's two
+  `IdleTick` frames are gone; no `AdjustAndPopStack` drain is needed.
+- Limitation: whether the shipped `TwoStickSetup` really contains those five
+  control names is unknown; the port's fragment property application does not
+  populate that list yet, so the press path remains unexercised.

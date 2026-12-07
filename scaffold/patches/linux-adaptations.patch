@@ -1569,10 +1569,10 @@ index 9b1fa3a..c7c9fd7 100644
  #include "BuiltinType.h"
  #include "NumberType.h"
 diff --git a/TOD1/ControlSetup.h b/TOD1/ControlSetup.h
-index 4a3beb7..cad7d45 100644
+index 4a3beb7..cdabef6 100644
 --- a/TOD1/ControlSetup.h
 +++ b/TOD1/ControlSetup.h
-@@ -84,6 +84,14 @@ private:
+@@ -84,6 +84,20 @@ private:
      static void             SetWaitForControllerText_Impl(TextSlot* textslot, const int textindex);  //  @9252F0
  
  public:
@@ -1582,6 +1582,12 @@ index 4a3beb7..cad7d45 100644
 +    bool                    IsControlPressedForScript(const float control) const
 +    {
 +        return IsControlPressed_Impl(control);
++    }
++    // Public binding query used by IntroInputCtrl's method 0x13a
++    // (native FUN_007233e0 calls GetControlId_Impl for five control names).
++    int                     GetControlIdForScript(const char* const controlname) const
++    {
++        return GetControlId_Impl(controlname);
 +    }
 +
      static ControlSetup*    CurrentController; // @A3E16C
@@ -12660,10 +12666,10 @@ index 9a42fb3..d067745 100644
 \ No newline at end of file
 +HUD_root::Create();
 diff --git a/TOD1/scripts/IntroInputCtrl.h b/TOD1/scripts/IntroInputCtrl.h
-index 03b8295..d9f0140 100644
+index 03b8295..71c724a 100644
 --- a/TOD1/scripts/IntroInputCtrl.h
 +++ b/TOD1/scripts/IntroInputCtrl.h
-@@ -1,16 +1,206 @@
+@@ -1,16 +1,233 @@
 +// IntroInputCtrl script class.
 +//
 +// Constructor FUN_00723500 (REA ev_cb42b83010b85903c75e1ea06dd3da8e1b70053360847da14c149ce8187d280b):
@@ -12821,26 +12827,53 @@ index 03b8295..d9f0140 100644
 +        t->WaitOneFrame();
 +    }
 +
-+    static void IdleTick(ScriptThread* t)
-+    {
-+        Trace("[IntroInputCtrl] idle tick\n");
-+        t->PopFromCallstack();
-+        t->AdjustAndPopStack();
-+    }
-+
 +    static void Method_13A(ScriptThread* t, void*)
 +    {
-+        // FUN_007233e0 (ev_b7d744efcb694e7b31b32beb3c693dae683d0e32d4446e56e3c856dc9a6e5f64)
-+        // binds Five command ids into parameters 1..5 and calls
-+        // FUN_0048ce10(threadHandler, secondBody, ...) followed by
-+        // FUN_0048cd50. The binding helpers (FUN_0088c570/FUN_009250e0)
-+        // are not ported; the handler registration and count decrement are.
++        // FUN_007233e0 (ev_b7d744efcb694e7b31b32beb3c693dae683d0e32d4446e56e3c856dc9a6e5f64):
++        //   params = CurrentScriptNode->m_Parameters
++        //   scene  = CurrentScriptNode->GetScene()          (FUN_0088c570)
++        //   scene->FindNode_Impl({"TwoStickSetup"})          (FUN_0088eb60)
++        //   _86B4B0(0); params[1] = found setup
++        //   while (thread->m_CallStackRef == 0):
++        //     params[2+i] = setup->GetControlId_Impl(name[i]); _86B4B0(1+i)
++        //     names: menu_up, menu_down, menu_select, cutscene_fast_fwd,
++        //            menu_freeblocks
++        //   StoreMethodInformation(FUN_00723210, FUN_00723280, node, ...)
++        //   DecreaseStateMessageCount()
 +        Trace("[IntroInputCtrl] method 0x13a\n");
-+        t->StoreMethodInformation(&ThreadMain, 0, &SecondBody,
-+                                  ScriptThread::CurrentScriptNode, nullptr);
++
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++            return;
++        uint32_t* const params = node->m_Parameters;
++
++        Node* const scene = (Node*)node->GetScene();
++        int findArgs[2] = { 0, (int)"TwoStickSetup" };
++        if (scene)
++            scene->FindNode_Impl(findArgs);
++        Node* const setupNode = (Node*)(uintptr_t)findArgs[0];
++
++        node->_86B4B0(0);
++        params[1] = (uint32_t)(uintptr_t)setupNode;
++
++        ControlSetup* const setup = (ControlSetup*)setupNode;
++        static const char* const controlNames[5] = {
++            "menu_up", "menu_down", "menu_select", "cutscene_fast_fwd", "menu_freeblocks"
++        };
++        for (int i = 0; i < 5 && !t->HasSavedCallStack(); ++i)
++        {
++            params[2 + i] = setup ? (uint32_t)setup->GetControlIdForScript(controlNames[i]) : 0;
++            node->_86B4B0(1 + i);
++        }
++
++        if (!t->HasSavedCallStack())
++            t->StoreMethodInformation(&ThreadMain, 0, &SecondBody, node, nullptr);
++
++        if (std::getenv("TOD_SCRIPT_TRACE"))
++            std::fprintf(stderr, "[IntroInputCtrl] setup=%p controls=%u,%u,%u,%u,%u\n",
++                         (void*)setupNode, params[2], params[3], params[4], params[5], params[6]);
++
 +        t->DecreaseStateMessageCount();
-+        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
-+        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
 +    }
 +
  public:

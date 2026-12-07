@@ -457,4 +457,7 @@ the real `SCIIntro_Sound` node is found and the cutscene's state 2 reaches
 dispatches. `IntroInputCtrl`'s control state machine (`FUN_00723280`) is now
 ported and its one-frame wait verified against the `TOD_SCRIPT_INPUT` fixture
 (section 71); the sleep/frame-wait fields were corrected to the binary's
-semantics in the same change.
+semantics in the same change. Method `0x13a` now binds the `TwoStickSetup`
+`ControlSetup` and its five control ids (menu_up/down/select,
+cutscene_fast_fwd, menu_freeblocks) into parameters 1..6, as `FUN_007233e0`
+does (section 72).
