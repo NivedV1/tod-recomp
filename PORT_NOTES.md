@@ -3644,3 +3644,30 @@ makes the pointer type available without pulling in `Camera.h`.
   per-name `m_ScriptSize` and `GlobalScriptsArray` bindings) is specified in the
   memo.
 - Not applied yet: off the intro path and needs the test first.
+
+## 131. Post-process / render-target slice map (M3, 2026-12-07)
+
+- `CMD_RENDERTEXTUREDTRIANGLE` (28 ints: texture, 3 positions, 3 UVs, 3
+  colours) has no submitter in the decompiled tree. The existing OGL
+  `RenderTexturedTriangle` is the pixel-space shadow path (ortho, depth off),
+  not a 3D equivalent; no bridge case exists.
+- `CMD_DRAWBRIGHTNESS`/`CMD_DRAWSATURATION` (one float each): Dx9 uses
+  ONE/ONE with REVSUBTRACT (b<1) or ADD (b>1), respectively DESTCOLOR/ONE for
+  saturation. OGL has neither method nor bridge case, and the Linux
+  FrameBuffer_Linux.cpp lacks the submitters.
+- `CMD_DRAWVIGNETTE` reads `tex, intensity, rgb, shape, size` (7 ints; the
+  decompiled executor omitted the texture). The native body at
+  `0x45AE60-0x45BDAB` draws four textured quads with sin/cos-derived
+  geometry/colour; the exact formula is not reconstructed.
+- `CMD_SETRENDERTARGET` currently just skips its argument. Render targets need:
+  a lazily created `Texture_OGL` per engine texture (engine textures have
+  `m_Texture == nullptr` on Linux), an FBO + depth renderbuffer per size, a
+  real display resolution separate from the viewport, and Y-orientation
+  validation. Every draw command targets the current surface, and the
+  PUSH/POP_RENDERTARGET state-stack entries should save/restore the FBO and
+  viewport.
+- The two OGL backend copies (`TOD1/GfxInternal_OGL.cpp` and
+  `gfx/GfxInternal_OGL.cpp`) differ only in four diagnostic lines and must be
+  kept in sync.
+- Causal note: the blank menu is a script-driving problem, not missing render
+  commands; these slices improve fidelity once the menu is populated.
