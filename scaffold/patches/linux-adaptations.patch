@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..960f583 100644
+index 4993749..6c8802f 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,765 @@
+@@ -1,16 +1,776 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13829,6 +13829,17 @@ index 4993749..960f583 100644
 +    {
 +        if (MenuBuilder_FindAndStore(t, "ControllerTB", 0x16, 0x64 / 4)) return true;
 +        if (MenuBuilder_FindAndStore(t, "TwoStickSetup", 0x17, 0x68 / 4)) return true;
++        return false;
++    }
++
++    // FUN_00723E70 slice 10, 0x725089-0x725161: language-art node lookups
++    // (strings at 0x9C6064/0x9C6058/0x9C604C/0x9C6040), gating after each.
++    static bool MenuBuilder_FindLanguageNodes(ScriptThread* t)
++    {
++        if (MenuBuilder_FindAndStore(t, "LangArt", 0x9, 0x30 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "LanguageTB", 0xa, 0x34 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "Vinette1", 0xb, 0x38 / 4)) return true;
++        if (MenuBuilder_FindAndStore(t, "Vinette2", 0xc, 0x3c / 4)) return true;
 +        return false;
 +    }
 +

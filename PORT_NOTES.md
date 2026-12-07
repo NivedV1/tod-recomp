@@ -3348,3 +3348,13 @@ makes the pointer type available without pulling in `Camera.h`.
   find `TwoStickSetup` -> `_86B4B0(0x17)` -> `params[0x1a]`, gate.
 - `.rdata`: `0x9C6030` = "ControllerTB", `0x9C5F38` = "TwoStickSetup".
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 113. FUN_00723E70 slice 10: language-art node lookups (M6, 2026-12-07)
+
+- Slice 10 ports `0x725089-0x725161` as `MenuBuilder_FindLanguageNodes`,
+  built on `MenuBuilder_FindAndStore`: `LangArt`/0x9/params[0x0c],
+  `LanguageTB`/0xa/params[0x0d], `Vinette1`/0xb/params[0x0e],
+  `Vinette2`/0xc/params[0x0f], gating after each.
+- `.rdata`: `0x9C6064` = "LangArt", `0x9C6058` = "LanguageTB",
+  `0x9C604C` = "Vinette1", `0x9C6040` = "Vinette2".
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
