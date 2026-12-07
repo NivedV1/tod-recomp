@@ -3262,3 +3262,21 @@ makes the pointer type available without pulling in `Camera.h`.
   language branches), the sprite sizing, the remaining ctrlbone setups and the
   epilogue. Pseudocode evidence:
   `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 106. FUN_00723E70 slice 3: shared exit block ported (M6, 2026-12-07)
+
+- `MenuBuilder_Init` now returns the `s_language` buffer to its caller instead
+  of releasing it, and the epilogue `0x72586F-0x725897` is ported as
+  `IntroMain::MenuBuilder_Exit(languageBuffer, localString)`:
+  `s_language[0xA3BB80]->_87AE10(&languageBuffer)` then
+  `MemoryManager::ReleaseMemory(localString, 0)` (`0x4778D0` =
+  `MemoryManager::ReleaseMemory`, per `source_binary_map.jsonl`).
+- This supersedes the deviation noted in §104: the language buffer now has the
+  same lifetime as in the binary (allocated in the prologue, released in the
+  shared exit).
+- Caveat: the binary pushes three words before `0x4778D0` and cleans
+  `add esp,0xc`; the reconstruction declares `ReleaseMemory(void*, bool)`, so
+  the third word is not modelled. `localString` is the local at `[esp+0x58]`
+  (zero-initialised in the prologue); its producer in the unported middle
+  blocks is still unknown.
+- Still not ported: the language-textbox middle (`0x723FC8-0x72586E`).

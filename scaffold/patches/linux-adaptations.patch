@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..d2e6ff6 100644
+index 4993749..c199cd8 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,619 @@
+@@ -1,16 +1,629 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13655,17 +13655,16 @@ index 4993749..d2e6ff6 100644
 +    //   CurrentScriptNode->GetScene()->FindNode_Impl(findArgs);
 +    //   _86B4B0(0x27); params[0x2a] = findArgs[0];
 +    // The following blocks (language textboxes, sprites and the 12 remaining
-+    // ctrlbone setups) are NOT ported yet. The s_language buffer is allocated
-+    // and released inside the slice; in the full function it lives until the
-+    // epilogue, so this boundary is a documented deviation.
-+    static Node* MenuBuilder_Init(ScriptThread* t)
++    // ctrlbone setups) are NOT ported yet. The s_language buffer is returned
++    // to the caller and released by MenuBuilder_Exit, matching the full
++    // function's lifetime.
++    static Node* MenuBuilder_Init(ScriptThread* t, int* languageBuffer)
 +    {
 +        Node* const currentNode = ScriptThread::CurrentScriptNode;
 +        uint32_t* const params = currentNode->m_Parameters;
 +
 +        StructType* const languageType = (StructType*)GlobalScriptsArray[247]; // s_language
-+        int languageBuffer = 0;
-+        languageType->_87AE70(&languageBuffer);
++        languageType->_87AE70(languageBuffer);
 +
 +        int systemLanguage = 0;
 +        tBuiltin->GetSystemLanguage(&systemLanguage);
@@ -13682,8 +13681,19 @@ index 4993749..d2e6ff6 100644
 +        currentNode->_86B4B0(0x27);
 +        params[0xa8 / 4] = (uint32_t)(uintptr_t)findArgs[0];
 +
-+        languageType->_87AE10(&languageBuffer);
 +        return (Node*)findArgs[0];
++    }
++
++    // FUN_00723E70 exit block, 0x72586F-0x725897:
++    //   s_language[0xA3BB80]->_87AE10(&languageBuffer);
++    //   MemoryManager::ReleaseMemory(localString, 0);
++    //   return;
++    // The binary pushes three words to 0x4778D0; the reconstruction declares
++    // ReleaseMemory(void*, bool), so the extra word is not modelled.
++    static void MenuBuilder_Exit(int* languageBuffer, void* localString)
++    {
++        ((StructType*)GlobalScriptsArray[247])->_87AE10(languageBuffer);
++        MemoryManager::ReleaseMemory(localString, 0);
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every
