@@ -2868,3 +2868,16 @@ makes the pointer type available without pulling in `Camera.h`.
 - Next concrete step: decode the script data format read at `0x86B3xx`
   (entry header, method table, handler references) against
   `overdoseintro_uk.main` and port the reader incrementally.
+
+## 90. Compiled-script loader entry identified (M6, 2026-12-07)
+
+- Follow-up to section 89: the loader that calls `GetGlobalScriptByName` at
+  `0x86B3B5` starts at **`0x86B0B0`** (the preceding bytes are `int3`
+  padding). It is unanalyzed by Ghidra (no procedure in the inventory), so it
+  must be decoded from objdump like `Node::Register`.
+- The archives contain no script sources: `blocks.naz` holds `.main`,
+  `.mission`, `.map`, `.submap`, `.playerdata` and a few others, so the
+  script data comes from the `.main` blocks parsed by that loader.
+- The loader's data format (entry header, method table, native handler
+  references) is the next thing to decode; the port's `m_MethodsList` stays
+  native-only until then.
