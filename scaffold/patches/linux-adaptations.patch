@@ -11868,7 +11868,7 @@ index 5cf92f0..40e57ec 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/StructType.cpp b/TOD1/StructType.cpp
-index c7bca0d..1bffbf4 100644
+index c7bca0d..058af60 100644
 --- a/TOD1/StructType.cpp
 +++ b/TOD1/StructType.cpp
 @@ -1,4 +1,5 @@
@@ -11877,7 +11877,7 @@ index c7bca0d..1bffbf4 100644
  
  StructType::StructType(const String& name, const ScriptFieldsList& fields) : DataType(TYPE_STRUCT, name.m_Str, TYPE_STRUCT_SIZE)
  {
-@@ -27,6 +28,43 @@ int StructType::GetSize(int* dummy, int* list) const
+@@ -27,6 +28,45 @@ int StructType::GetSize(int* dummy, int* list) const
      return counter;
  }
  
@@ -11915,7 +11915,9 @@ index c7bca0d..1bffbf4 100644
 +        field.m_Type->Delete((char*)&buffer[field.m_FieldOffset]);
 +    }
 +
-+    MemoryManager::ReleaseMemory(buffer, 0);
++    // Native @0x87AE4B-0x87AE56 loads the pointer stored in the slot
++    // (`mov (%ecx),%edx`) and releases that, not the slot's address.
++    MemoryManager::ReleaseMemory((void*)(uintptr_t)*buffer, 0);
 +}
 +
  void StructType::ScriptFieldsList::Add(const char* const fieldname, DataType* fieldtype, unsigned int)
@@ -14051,10 +14053,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..371a32b 100644
+index 4993749..b6fcd17 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1071 @@
+@@ -1,16 +1,1073 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -14518,15 +14520,17 @@ index 4993749..371a32b 100644
 +        return bits.u;
 +    }
 +
-+    // 16-byte language row reached through the list value in params[0x14].
-+    //   +0x00 text (argument of TextBox::SetText), +0x04 language id,
-+    //   +0x08 Sprite*, +0x0C TextBox*
++    // 20-byte s_language row reached through the list value in params[0x14]
++    // (five 1-dword fields, PORT_NOTES §141):
++    //   +0x00 LanguageName (string), +0x04 Language (integer),
++    //   +0x08 Flag (entity), +0x0C TextB (entity), +0x10 LanguageCode (string)
 +    struct MenuLanguageRow
 +    {
-+        const char* m_Text;
++        const char* m_LanguageName;
 +        int         m_Language;
-+        Sprite*     m_Sprite;
-+        TextBox*    m_TextBox;
++        Sprite*     m_Flag;      // entity field; the runtime objects are sprites
++        TextBox*    m_TextB;     // entity field; the runtime objects are textboxes
++        const char* m_LanguageCode;
 +    };
 +
 +    // Script list value in params[0x14]: +0x04 holder, +0x08 dword length.
@@ -14612,22 +14616,22 @@ index 4993749..371a32b 100644
 +
 +            const Vector4f size(MenuBitsToFloat(params[0x44 / 4]),
 +                                MenuBitsToFloat(params[0x40 / 4]), 1.0f, 0.0f);
-+            row->m_Sprite->SetSpriteSize(size);
++            row->m_Flag->SetSpriteSize(size);
 +
 +            currentNode->_86B4B0(0x11);
 +            const Vector4f spritePosition(rowX, rowY, 0.0f, 0.0f);
-+            row->m_Sprite->SetPos(spritePosition);
++            row->m_Flag->SetPos(spritePosition);
 +
 +            currentNode->_86B4B0(0x11);
 +            const Vector4f textPosition(
 +                MenuBitsToFloat(common[1]) * 0.12f + rowX,
 +                MenuBitsToFloat(params[0x40 / 4]) * 0.2f + rowY,
 +                0.0f, 0.0f);
-+            row->m_TextBox->SetPos(textPosition);
++            row->m_TextB->SetPos(textPosition);
 +
 +            currentNode->_86B4B0(0x11);
 +            currentNode->_86B4B0(0x11);
-+            row->m_TextBox->SetText(row->m_Text);
++            row->m_TextB->SetText(row->m_LanguageName);
 +
 +            rowY += lineHeight;
 +            currentNode->_86B4B0(0x28);

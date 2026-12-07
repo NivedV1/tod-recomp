@@ -3850,3 +3850,24 @@ makes the pointer type available without pulling in `Camera.h`.
 - Corrections: the list stride here is `[GlobalScriptsArray[65]+0x24]`
   (`list(entity)`), not `[81]`; `_86B4B0(0x28)` takes 0x28 as its argument.
 - VM-blocked: 0x7227F0 (slot 0x12B0910 -> .securom 0x1317290).
+
+## 141. s_language layout and script string representation (M6, 2026-12-07)
+
+- A script `string` value in a parameter buffer is one dword: a `char*`
+  (`StringType::ReturnNew` writes one NULL dword, `Delete` frees `*(char**)`).
+  The 16-byte `String` class is metadata only.
+- Resolved the L4c contradiction: `L4c` always holds the s_language buffer
+  pointer. `mov 0x58(%esp),%ecx` executes with three pushes outstanding, so it
+  addresses the same slot but LOADS its value (the buffer pointer); the write
+  goes to buffer[0], not to the slot.
+- s_language layout (5 dwords, 20 bytes): +0x00 LanguageName (string),
+  +0x04 Language (integer), +0x08 Flag (entity), +0x0C TextB (entity),
+  +0x10 LanguageCode (string). The port's `MenuLanguageRow` was 4 dwords; it
+  now has all five fields.
+- Fixed `StructType::_87AE10`: native `0x87AE4B-0x87AE56` releases the pointer
+  stored in the slot (`mov (%ecx),%edx; push edx`), while the port passed the
+  slot address itself (leak + invalid free).
+- Open: `StructType::Clone` is not overridden, so `PerformOperation(9)` on
+  list(s_language) may shallow-copy the struct and double-free; the real
+  `StringType::Clone` body is a SecuROM VM thunk (0x1312880); the
+  English/Italian/Spanish code strings are inferred from the .rdata table.
