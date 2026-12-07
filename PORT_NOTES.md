@@ -3163,3 +3163,45 @@ makes the pointer type available without pulling in `Camera.h`.
   returned the procedure containing VMA `0x914749` (`FUN_00914320`), not the
   VMA `0x514749` we disassembled. Verify the resolved address before trusting
   a decompilation.
+
+## 103. 0x514749 ported: the ctrlbone setup helper behind 0x722810 (M6, 2026-12-07)
+
+- Re-derived `0x514749` from the unpacked reference EXE with objdump (the
+  address is not a Ghidra procedure start; see §102's caveat). Two adjacent
+  entries are involved:
+  - `0x514740` is the protected prologue: `sub esp,0x20; jmp ds:[0x12aeaec]`.
+    Its stub reaches the body at `0x514749`, which returns through
+    `add esp,0x20; ret`. So the body runs with an 0x20-byte local frame.
+  - `0x722810` (`jmp ds:[0x12af6ac]`) -> island `0x722816` (`pushf`; resolve
+    `ecx`; `popf`; `jmp 0x514749`). Callers inside `FUN_00723E70` push two
+    arguments and clean them with `add esp,8` afterwards.
+- Observed from the body and its call sites: the helper takes
+  `(ScriptThread* thread, Args* args)` with
+  `Args = {Node* node; const char* name; int value8; int valueC}` (offsets
+  0/4/8/0xc). `[thread+0x3c]` is the saved callstack (`ScriptThread` layout),
+  i.e. the gate is `!thread->HasSavedCallStack()`.
+- Global identifications (all derived from the addresses):
+  - `0xA3BB18` = `GlobalScriptsArray[221]` = `s_ctrlbone` (also at the
+    `_87AE10` destroy site). `0xA3B7A4` is the array base.
+  - `0xA3BA70` = `GlobalScriptsArray[179]` = `list(s_ctrlbone)`; the indirect
+    call at vtable `+0x44` is `PerformOperation(0xB, params)`.
+  - `0x9B7084` = `BuiltinType::ZeroVector`. Only x/y/z are copied, into the two
+    vector fields at buffer `+4` and `+0x10`.
+- Ported semantics (`IntroMain::SetupCtrlbone`):
+  `buffer = s_ctrlbone->_87AE70()`; find `args->name` under
+  `(Node*)CurrentScriptNode->m_Parameters[0x19]`; `buffer[0] = found`;
+  if no saved callstack and found != null: fill `+4..+0x18` with ZeroVector,
+  `buffer[0x1c] = args->value8`, `buffer[0x20] = args->valueC`,
+  `buffer[0x24] = 0`, `CurrentScriptNode->_86B4B0(1)`, then
+  `list(s_ctrlbone)->PerformOperation(0xB,
+  {args->node, buffer, CurrentScriptNode->m_Parameters[3]})`; finally
+  `s_ctrlbone->_87AE10(&buffer)`.
+- Caveats / unknowns:
+  - The allocate call at `0x514762` does not visibly load `ecx`; the type
+    `s_ctrlbone` is inferred from the explicit destroy site (`0x51488d`) and
+    the buffer layout. Confidence: high, not observed at runtime.
+  - `ListType::PerformOperation` is still a `TODO_IMPLEMENTATION` stub in the
+    port (`@8712F0`), so operation `0xB` is called faithfully but has no
+    effect yet. It must be implemented before the menu path can progress.
+  - The helper is compiled but not yet called: `FUN_00723E70` is still
+    unported (§97-99).

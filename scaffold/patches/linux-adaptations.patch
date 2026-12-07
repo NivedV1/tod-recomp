@@ -13515,10 +13515,12 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..955bbe9 100644
+index 4993749..b560777 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,461 @@
+@@ -1,16 +1,538 @@
++#include "../BuiltinType.h"
++
 +// IntroMain script class.
 +//
 +// Constructor FUN_00727AD0 (disassembly 0x727ad0-0x728064):
@@ -13566,6 +13568,81 @@ index 4993749..955bbe9 100644
 +        Trace(label);
 +        t->PopFromCallstack();
 +        t->AdjustAndPopStack();
++    }
++
++    // 0x514740/0x514749: the real body behind the VM thunk 0x722810
++    // (jmp ds:[slot] -> island 0x722816 -> jmp 0x514749; PORT_NOTES.md §102).
++    // 0x514740 reserves the local frame (`sub esp,0x20`) and the body returns
++    // through it (`add esp,0x20; ret`). The body builds one s_ctrlbone record
++    // and appends it to list(s_ctrlbone) (manual objdump disassembly; the
++    // address is not a procedure start, so there is no REA procedure):
++    //   buffer = s_ctrlbone[0xA3BB18]->_87AE70();
++    //   findArgs = {0, args->m_Name};
++    //   ((Node*)CurrentScriptNode->m_Parameters[0x19])->FindNode_Impl(findArgs);
++    //   buffer->m_Node = findArgs[0];
++    //   if (!thread->HasSavedCallStack() && findArgs[0]) {
++    //       buffer->m_Position = buffer->m_Rotation = ZeroVector (xyz);
++    //       buffer->m_Value1 = args->m_Value8;
++    //       buffer->m_Value2 = args->m_ValueC;
++    //       buffer->m_Reserved = 0;
++    //       CurrentScriptNode->_86B4B0(1);
++    //       list(s_ctrlbone)[0xA3BA70]->PerformOperation(0xB,
++    //           {args->m_Node, buffer, CurrentScriptNode->m_Parameters[3]});
++    //   }
++    //   s_ctrlbone->_87AE10(&buffer);
++    struct CtrlboneArgs
++    {
++        Node*       m_Node;     // +0x00
++        const char* m_Name;     // +0x04
++        int         m_Value8;   // +0x08
++        int         m_ValueC;   // +0x0c
++    };
++
++    struct CtrlboneValue
++    {
++        Node*   m_Node;             // +0x00
++        float   m_Position[3];      // +0x04
++        float   m_Rotation[3];      // +0x10
++        int     m_Value1;           // +0x1c
++        int     m_Value2;           // +0x20
++        int     m_Reserved;         // +0x24
++    };
++
++    static void SetupCtrlbone(ScriptThread* t, CtrlboneArgs* args)
++    {
++        StructType* const ctrlboneType = (StructType*)GlobalScriptsArray[221];
++        int buffer = 0;
++        ctrlboneType->_87AE70(&buffer);
++
++        Node* const parent = (Node*)(uintptr_t)ScriptThread::CurrentScriptNode->m_Parameters[0x19];
++        int findArgs[2] = { 0, (int)args->m_Name };
++        parent->FindNode_Impl(findArgs);
++
++        CtrlboneValue* const value = (CtrlboneValue*)buffer;
++        value->m_Node = (Node*)findArgs[0];
++        if (!t->HasSavedCallStack() && findArgs[0] != 0)
++        {
++            value->m_Position[0] = BuiltinType::ZeroVector.x;
++            value->m_Position[1] = BuiltinType::ZeroVector.y;
++            value->m_Position[2] = BuiltinType::ZeroVector.z;
++            value->m_Rotation[0] = BuiltinType::ZeroVector.x;
++            value->m_Rotation[1] = BuiltinType::ZeroVector.y;
++            value->m_Rotation[2] = BuiltinType::ZeroVector.z;
++            value->m_Value1 = args->m_Value8;
++            value->m_Value2 = args->m_ValueC;
++            value->m_Reserved = 0;
++
++            ScriptThread::CurrentScriptNode->_86B4B0(1);
++
++            int operationParams[3] = {
++                (int)args->m_Node,
++                buffer,
++                (int)ScriptThread::CurrentScriptNode->m_Parameters[3]
++            };
++            ((DataType*)GlobalScriptsArray[179])->PerformOperation(0xB, operationParams);
++        }
++
++        ctrlboneType->_87AE10(&buffer);
 +    }
 +
 +    // FUN_00723BB0 (ev_517c5465f79a14c68d978c5e0bae12dae52e906f0bc0a8b508798d72a2235c39),
