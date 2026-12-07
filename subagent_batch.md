@@ -45,7 +45,9 @@ evidence.
 
 ---
 
-## Batch 2 — Script runtime foundations  ⬜
+## Batch 2 — Script runtime foundations  ✅
+
+Results: 2.1 and 2.2 integrated (`PORT_NOTES.md` §133, §134), 2.3 integrated (§132).
 
 Depends on: nothing (source-level).
 

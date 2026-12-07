@@ -3709,3 +3709,23 @@ makes the pointer type available without pulling in `Camera.h`.
 - Container layout derived: +0x00 allocator, +0x04 holder (data at holder[1]),
   +0x08 length (dwords), +0x0C capacity, +0x10 flags.
 - Refactored the 0xB word copy into `CopyWords` (same memmove).
+
+## 134. DataType virtual matrix (M6, 2026-12-07)
+
+- The save/restore path calls `GetSize`, `CopyAndAllocate`, `CopyNoAllocate`,
+  `Clone`, `Delete` and `ReturnNew` on every parameter/property type.
+  `RestoreFromBuffer` still has no caller, but `WriteScriptInformation` runs on
+  every script wake.
+- Many subclass bodies never reach the vtable because of `const`/parameter
+  mismatches with the base declaration (`GetSize`, `Clone`, `Copy*`,
+  `MakeFromString`, `IsReferenced` in List/Dict/String). This is a cheap class
+  of bug separate from missing bodies.
+- No tree has implementations for the List/Dict container copy/clone/delete
+  virtuals; `StringType::Clone` is broken everywhere (allocates 45 bytes, copies
+  nothing) and `StringType::CopyNoAllocate` is missing.
+- Fixed the base copy: `DataType::CopyValue` now copies `size` DWORDs with the
+  native backward/forward overlap handling (REA @4893C0,
+  `ev_df719c665d492bcc65c092a10765abd15b8788f3c7e059677c1f6391edc91fda`,
+  ported from the validated sibling commit 6c07fd6).
+- Direct intro-menu blockers remaining: `StringType` clone/serialize and the
+  List/Dict container virtuals; `StructType` already has `_87AE70`/`_87AE10`.
