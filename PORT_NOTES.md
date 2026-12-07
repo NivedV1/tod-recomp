@@ -4126,3 +4126,21 @@ makes the pointer type available without pulling in `Camera.h`.
   (2) skin data + CPU skinning, (3) OGL RenderParticle, (4) the emitter.
 - Neither subsystem is needed to reach the 2D menu (inferred); skinning matters
   for the first level and animated menu previews.
+
+## 155. Build/CI/patch hygiene checkpoint (2026-12-08)
+
+- Clean configure + full rebuild: PASS, 191 object files, 202 targets, 0
+  errors. ~24.8k warning lines (dominated by -Wignored-qualifiers,
+  -Wconversion-null, unknown DirectXMath pragmas, -Wunused-function), repeated
+  per translation unit.
+- The regenerated scaffold patch (503 tracked-file diffs) applies cleanly to a
+  pristine 47d5832 checkout (`git apply --check` exit 0).
+- Mirror audit: all untracked Linux files matched scaffold except
+  platform/linux/File_Linux.cpp (scaffold 873 lines vs TOD_tools 216). Since CI
+  builds from the scaffold copy, the scaffold version is canonical: synced it
+  into TOD_tools, rebuilt (pass) and ran the engine, which still reaches
+  `Game init complete!` (~96 s). No regression.
+- CI: the five latest runs are successful; the latest is for the pushed
+  checksum-docs commit. Annotation: actions/checkout@v4 Node 20 deprecation.
+- Smoke: timer/audio/gamepad PASS; tod_smoke TIMEOUT (interactive by design);
+  pcm/stream/video/movie SKIP (require media arguments).

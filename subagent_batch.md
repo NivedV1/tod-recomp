@@ -284,7 +284,7 @@ Results: three defects found and fixed (§147); all other slices PASS.
 
 ---
 
-## Batch 17 — Build, CI and patch hygiene  ⬜
+## Batch 17 — Build, CI and patch hygiene  ✅
 
 Depends on: any batch that changed sources.
 
@@ -295,6 +295,8 @@ Depends on: any batch that changed sources.
 | 17.3 | Confirm every untracked Linux file changed is mirrored in `scaffold/` | general |
 
 Exit: clean build, patch applies to a fresh upstream checkout, CI green.
+
+Results: all exit criteria met (§155); File_Linux.cpp mirror drift resolved.
 
 ---
 
