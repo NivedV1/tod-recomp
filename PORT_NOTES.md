@@ -2711,3 +2711,26 @@ makes the pointer type available without pulling in `Camera.h`.
   (0x86A340 reads its receiver from `ecx`).
 - Not ported: exact stack-slot bookkeeping for `params[2]` and the remainder of
   the float expressions. `FUN_00721F60` stays a stub in `init_IntroCommon.h`.
+
+## 82. FUN_00721F60 fully resolved and ported (M6, 2026-12-07)
+
+- A small symbolic stack emulator (`esp` as an index into an absolute word
+  array, registers holding symbolic values) was run over the objdump listing
+  of 0x721F60-0x7221C0. It only models the instruction subset this function
+  uses, and two emulator bugs had to be fixed first (register-to-memory `mov`
+  was not handled, and `[IntroCommon+0x18]` was not recognized as the
+  parameter array); the recovered stores are now consistent with the
+  disassembly's `_86B4B0(k)` / store-`params[k+1]` pattern.
+- Result: `params[1] = screen width`, `params[2] = screen height`,
+  `params[3] = params[1] * 0.5f`, `params[4] = params[2] * 0.5f`,
+  `params[5] = 0.05f`, `params[6] = (float)(int)(0.05f * params[1] * 0.5f)`,
+  `params[7] = (float)(int)(0.05f * params[2] * 0.5f)`, and
+  `params[8] = scene->FindNode("MainCtrl")`, each preceded by
+  `_86B4B0(k)`. The function returns early if the thread has a saved
+  `MethodStruct`.
+- `Node::GetScreenSize` returns `{resolution.x, resolution.y, 0}` in the port,
+  so width/height map directly.
+- The leading `FUN_0070EE70(scene, 1.0f)` call is not ported (its body stores
+  scene property 10; the exact property value handling is unresolved).
+- `InitCommonParams` in `init_IntroCommon.h` now implements the above; the
+  script's parameter layout for `IntroCommon` is therefore reproduced.

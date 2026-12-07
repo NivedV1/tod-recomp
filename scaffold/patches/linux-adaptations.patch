@@ -13628,10 +13628,10 @@ index fe2e863..f1bcca6 100644
 \ No newline at end of file
 +Introcutscene_ctrl::Create();
 diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
-index 2af7dcf..1ceb78b 100644
+index 2af7dcf..3f44364 100644
 --- a/TOD1/scripts/init_IntroCommon.h
 +++ b/TOD1/scripts/init_IntroCommon.h
-@@ -1,16 +1,199 @@
+@@ -1,16 +1,253 @@
 +// init_IntroCommon script class.
 +//
 +// Constructor FUN_00722440 (disassembly 0x722440-0x7224ce):
@@ -13672,10 +13672,64 @@ index 2af7dcf..1ceb78b 100644
 +        return result == 1;
 +    }
 +
-+    // FUN_00721F60: initialises IntroCommon parameters 4..9 from the screen
-+    // size and finds "MainCtrl". It calls FUN_0076A3C5 and FUN_012F96D0,
-+    // which are not ported, so it remains a stub.
-+    static void InitCommonParams(ScriptThread* t, Node** scene) { Body(t, "[init_IntroCommon] params 0x721f60\n"); }
++    static uint32_t FloatBits(float v)
++    {
++        union { float f; uint32_t u; } bits;
++        bits.f = v;
++        return bits.u;
++    }
++
++    // FUN_00721F60 (ev_5e40a869…), decoded instruction by instruction with a
++    // symbolic stack emulator (PORT_NOTES section 82):
++    //   scene = CurrentScriptNode->GetScene()
++    //   (FUN_0070EE70(scene, 1.0f) -- not ported)
++    //   scene->GetScreenSize(size)          // x = width, y = height
++    //   if (thread->m_CallStackRef) return;
++    //   _86B4B0(0); params[1] = width
++    //   _86B4B0(1); params[2] = height
++    //   _86B4B0(2); params[3] = params[1] * 0.5f
++    //   _86B4B0(3); params[4] = params[2] * 0.5f
++    //   _86B4B0(4); params[5] = 0.05f
++    //   _86B4B0(5); params[6] = (float)(int)(0.05f * params[1] * 0.5f)
++    //   _86B4B0(6); params[7] = (float)(int)(0.05f * params[2] * 0.5f)
++    //   scene->FindNode("MainCtrl"); _86B4B0(7); params[8] = found
++    static void InitCommonParams(ScriptThread* t, Node** scenePtr)
++    {
++        Node* const scene = *scenePtr;
++        Vector3f screenSize;
++        scene->GetScreenSize(screenSize);
++
++        if (t->HasSavedCallStack())
++            return;
++
++        Node* const common = IntroCommonScriptNode;
++        if (!common || !common->m_Parameters)
++            return;
++
++        uint32_t* const params = common->m_Parameters;
++        const float width = screenSize.x;
++        const float height = screenSize.y;
++
++        common->_86B4B0(0);
++        params[1] = FloatBits(width);
++        common->_86B4B0(1);
++        params[2] = FloatBits(height);
++        common->_86B4B0(2);
++        params[3] = FloatBits(width * 0.5f);
++        common->_86B4B0(3);
++        params[4] = FloatBits(height * 0.5f);
++        common->_86B4B0(4);
++        params[5] = FloatBits(0.05f);
++        common->_86B4B0(5);
++        params[6] = FloatBits((float)(int)(0.05f * width * 0.5f));
++        common->_86B4B0(6);
++        params[7] = FloatBits((float)(int)(0.05f * height * 0.5f));
++
++        int findArgs[2] = { 0, (int)"MainCtrl" };
++        scene->FindNode_Impl(findArgs);
++        common->_86B4B0(7);
++        params[8] = (uint32_t)(uintptr_t)findArgs[0];
++    }
 +
 +    // FUN_00721DE0 / 1E40 / 1EA0 / 1F00 share one shape (REA
 +    // ev_c2f0a7fa…, ev_19761f08…, ev_5d7bee33…, ev_9be77296…): walk every
