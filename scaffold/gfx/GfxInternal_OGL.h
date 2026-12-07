@@ -65,6 +65,22 @@ public:
     void SetFilterMode(unsigned int mode);
     void SetMipMapBias(float bias);
     void ApplyTextureStageState(unsigned int stage);
+    // Sampler address mode per texture stage (0 = wrap, 1 = clamp,
+    // 2 = mirror, 3 = border), mirroring GfxInternal_Dx9::SetTextureAddressMode.
+    void SetTextureAddressMode(unsigned int mode, unsigned int index);
+    unsigned int GetTextureAddressMode(unsigned int index) const;
+    // Stage-0 texture-coordinate translation (D3D texture transform COUNT2).
+    void SetTextureScroll(float scroll);
+    bool GetMipMapping() const;
+    unsigned int GetFilterMode() const;
+    float GetMipMapBias() const;
+    bool GetEnvironmentMapEnabled() const { return m_EnvironmentMapEnabled; }
+    float GetEnvironmentMapCoefficient() const { return m_EnvironmentMapCoefficient; }
+    // Scene-light registry mirroring GfxInternal_Dx9::GetLightStatus /
+    // RemoveLightFromScene (keyed by the Light_Properties address submitted
+    // with CMD_ENABLELIGHT).
+    bool GetLightStatus(const struct Light_Properties* light) const;
+    void RemoveLightFromScene(const struct Light_Properties* light);
     void RenderLine2D(const Vector2f& start, const Vector2f& end, const ColorRGB& color);
     void RenderTriangle2D(const Vector2f& top, const Vector2f& bottomLeft,
                           const Vector2f& bottomRight, const ColorRGB& color);
@@ -146,7 +162,19 @@ private:
         float mipMapBias = 0.0f;
     };
     TextureStageState m_TextureStageStates[8]{};
+    unsigned int      m_TextureAddressModes[8]{};
 
+    struct SceneLight
+    {
+        const struct Light_Properties* m_Properties = nullptr;
+        unsigned int                   m_Slot = 0;
+        bool                           m_Enabled = false;
+        float                          m_Color[3] = { 0.0f, 0.0f, 0.0f };
+    };
+    SceneLight   m_SceneLights[8]{};
+    unsigned int m_SceneLightCount = 0;
+
+    void RecomputeAmbientLight();
     void ApplyModelView();
 };
 #pragma pack(pop)

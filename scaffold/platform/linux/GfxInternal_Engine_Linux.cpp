@@ -104,6 +104,20 @@ namespace
         g_RenderStateDepth = 0;
     }
 
+    // States with no OpenGL representation stay on the stack (push/pop remain
+    // balanced) and are reported once per command instead of aborting the list.
+    void LogNoOpStateOnce(RenderList::RenderCommand command)
+    {
+        static bool logged[RenderList::CMD_POP_PS2_SETGUARDBAND + 1] = {};
+        const unsigned int index = static_cast<unsigned int>(command);
+        if (index > RenderList::CMD_POP_PS2_SETGUARDBAND || logged[index])
+            return;
+        logged[index] = true;
+        std::fprintf(stderr,
+                     "[GfxInternal] render state command %u has no OpenGL representation; keeping the stack balanced\n",
+                     index);
+    }
+
     void CaptureRenderState(RenderList::RenderCommand command, RenderCursor& cursor)
     {
         if (g_RenderStateDepth >= kMaxRenderStateDepth)
@@ -134,9 +148,12 @@ namespace
             entry.ints[0] = glIsEnabled(GL_LIGHTING) ? 1 : 0;
             break;
         case RenderList::CMD_PUSH_ENABLELIGHT:
-            // Light pointer is a render-list parameter. The GL light-slot
-            // mapping is not invertible from here, so only consume it.
+            // Light pointer is a render-list parameter; capture its status so
+            // the pop can restore it (Dx9 pushes GetLightStatus()).
             entry.ints[0] = cursor.Int();
+            entry.ints[1] = g_GfxInternal_OGL->GetLightStatus(
+                reinterpret_cast<const Light_Properties*>(
+                    static_cast<intptr_t>(entry.ints[0]))) ? 1 : 0;
             break;
         case RenderList::CMD_PUSH_ZWRITE:
             {
@@ -159,8 +176,9 @@ namespace
             glGetFloatv(GL_FOG_DENSITY, &entry.floats[6]);
             break;
         case RenderList::CMD_PUSH_FILTER:
-            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &entry.ints[0]);
-            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &entry.ints[1]);
+            // Capture the backend's tracked stage state, not raw GL: the pop
+            // must go back through the backend so both stay consistent.
+            entry.ints[0] = static_cast<int>(g_GfxInternal_OGL->GetFilterMode());
             break;
         case RenderList::CMD_PUSH_CULLMODE:
             entry.ints[0] = glIsEnabled(GL_CULL_FACE) ? 1 : 0;
@@ -184,14 +202,14 @@ namespace
             glGetFloatv(GL_PROJECTION_MATRIX, entry.matrix);
             break;
         case RenderList::CMD_PUSH_MIPMAPBIAS:
-            glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, &entry.floats[0]);
+            entry.floats[0] = g_GfxInternal_OGL->GetMipMapBias();
             break;
         case RenderList::CMD_PUSH_MIPMAPPING:
-            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &entry.ints[0]);
+            entry.ints[0] = g_GfxInternal_OGL->GetMipMapping() ? 1 : 0;
             break;
         case RenderList::CMD_PUSH_TEXTUREADDRESSMODE:
-            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &entry.ints[0]);
-            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &entry.ints[1]);
+            entry.ints[0] = static_cast<int>(g_GfxInternal_OGL->GetTextureAddressMode(0));
+            entry.ints[1] = static_cast<int>(g_GfxInternal_OGL->GetTextureAddressMode(1));
             break;
         case RenderList::CMD_PUSH_ALPHACHANNEL:
             entry.ints[0] = glIsEnabled(GL_BLEND) ? 1 : 0;
@@ -209,12 +227,17 @@ namespace
             entry.ints[6] = static_cast<int>(g_GfxInternal_OGL->m_ViewportResolution.y);
             break;
         case RenderList::CMD_PUSH_ENVIRONMENTMAP:
+            entry.ints[0] = g_GfxInternal_OGL->GetEnvironmentMapEnabled() ? 1 : 0;
+            break;
         case RenderList::CMD_PUSH_ENVIRONMENTMAPCOEF:
+            entry.floats[0] = g_GfxInternal_OGL->GetEnvironmentMapCoefficient();
+            break;
         case RenderList::CMD_PUSH_BRIGHTNESS:
         case RenderList::CMD_PUSH_OPACITY:
         case RenderList::CMD_PUSH_PS2_SETGUARDBAND:
         default:
             // No queryable OpenGL representation; the pop is a no-op.
+            LogNoOpStateOnce(command);
             break;
         }
     }
@@ -252,7 +275,11 @@ namespace
             g_GfxInternal_OGL->EnableLighting(entry.ints[0] != 0);
             break;
         case RenderList::CMD_POP_ENABLELIGHT:
-            cursor.Int(); // consume the light pointer
+            {
+                const auto* light = reinterpret_cast<const Light_Properties*>(
+                    static_cast<intptr_t>(cursor.Int()));
+                g_GfxInternal_OGL->ToggleLight(light, entry.ints[1] != 0);
+            }
             break;
         case RenderList::CMD_POP_ZWRITE:
             g_GfxInternal_OGL->EnableZWrite(entry.ints[0] != 0);
@@ -270,8 +297,7 @@ namespace
                 entry.floats[4], entry.floats[5], entry.floats[6]);
             break;
         case RenderList::CMD_POP_FILTER:
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, entry.ints[0]);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, entry.ints[1]);
+            g_GfxInternal_OGL->SetFilterMode(static_cast<unsigned int>(entry.ints[0]));
             break;
         case RenderList::CMD_POP_CULLMODE:
             if (entry.ints[0])
@@ -298,14 +324,17 @@ namespace
             glMatrixMode(GL_MODELVIEW);
             break;
         case RenderList::CMD_POP_MIPMAPBIAS:
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, entry.floats[0]);
+            g_GfxInternal_OGL->SetMipMapBias(entry.floats[0]);
             break;
         case RenderList::CMD_POP_MIPMAPPING:
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, entry.ints[0]);
+            g_GfxInternal_OGL->SetMipMapping(entry.ints[0] != 0);
             break;
         case RenderList::CMD_POP_TEXTUREADDRESSMODE:
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, entry.ints[0]);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, entry.ints[1]);
+            // Dx9 pops in reverse push order: stage 1 first, then stage 0.
+            g_GfxInternal_OGL->SetTextureAddressMode(
+                static_cast<unsigned int>(entry.ints[1]), 1);
+            g_GfxInternal_OGL->SetTextureAddressMode(
+                static_cast<unsigned int>(entry.ints[0]), 0);
             break;
         case RenderList::CMD_POP_ALPHACHANNEL:
             g_GfxInternal_OGL->EnableAlphaChannel(entry.ints[0] != 0);
@@ -324,11 +353,16 @@ namespace
             g_GfxInternal_OGL->m_ViewportResolution.y = static_cast<unsigned int>(entry.ints[6]);
             break;
         case RenderList::CMD_POP_ENVIRONMENTMAP:
+            g_GfxInternal_OGL->ToggleEnvironmentMap(entry.ints[0] != 0);
+            break;
         case RenderList::CMD_POP_ENVIRONMENTMAPCOEF:
+            g_GfxInternal_OGL->SetEnvironmentMapCoef(entry.floats[0]);
+            break;
         case RenderList::CMD_POP_BRIGHTNESS:
         case RenderList::CMD_POP_OPACITY:
         case RenderList::CMD_POP_PS2_SETGUARDBAND:
         default:
+            LogNoOpStateOnce(command);
             break;
         }
     }
@@ -652,26 +686,35 @@ namespace
                 {
                     const auto* texture = reinterpret_cast<const Texture*>(static_cast<intptr_t>(cursor.Int()));
                     const unsigned int stage = cursor.UInt();
-                    // The indexed mesh path currently uses the first UV set.
-                    if (stage != 0)
+                    if (stage > 1)
                         break;
                     const auto* nativeTexture = texture
                         ? static_cast<const Texture_OGL*>(texture->m_Texture) : nullptr;
-                    glActiveTexture(GL_TEXTURE0);
+                    glActiveTexture(GL_TEXTURE0 + stage);
                     if (nativeTexture && nativeTexture->Handle())
                     {
                         nativeTexture->Bind();
-                        glEnable(GL_TEXTURE_2D);
+                        // Stage 1 is the environment-map stage; it is enabled
+                        // only for the duration of the mesh draw.
+                        if (stage == 0)
+                            glEnable(GL_TEXTURE_2D);
                     }
                     else
                     {
                         glBindTexture(GL_TEXTURE_2D, 0);
-                        glDisable(GL_TEXTURE_2D);
+                        if (stage == 0)
+                            glDisable(GL_TEXTURE_2D);
                     }
+                    glActiveTexture(GL_TEXTURE0);
                 }
                 break;
             case RenderList::CMD_SETTEXTURESCROLL:
-                cursor.Skip(2);
+                {
+                    // FrameBuffer::SubmitSetTextureScrollCommand(float, int).
+                    const float scroll = cursor.Float();
+                    cursor.Int(); // texture/stage selector
+                    g_GfxInternal_OGL->SetTextureScroll(scroll);
+                }
                 break;
             case RenderList::CMD_ENABLEENVIRONMENTMAP:
                 g_GfxInternal_OGL->ToggleEnvironmentMap(cursor.Bool());
@@ -1024,7 +1067,14 @@ namespace
                 g_GfxInternal_OGL->SetMipMapping(cursor.Bool());
                 break;
             case RenderList::CMD_SETTEXTUREADDRESSMODE:
-                cursor.Skip(2);
+                {
+                    // SubmitSetTextureAddressModeCommand(a1, a2) pushes
+                    // (a2, a1); the Dx9 executor calls
+                    // SetTextureAddressMode(a2, a1) = (mode, stage index).
+                    const unsigned int mode = cursor.UInt();
+                    const unsigned int index = cursor.UInt();
+                    g_GfxInternal_OGL->SetTextureAddressMode(mode, index);
+                }
                 break;
             case RenderList::CMD_SETRENDERTARGET:
                 {

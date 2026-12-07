@@ -4046,3 +4046,24 @@ makes the pointer type available without pulling in `Camera.h`.
 - Next: recover the native built-in registration order (InitEntitiesDatabase
   is virtualised) or make the uncapped checksum allocation-safe; then diff and
   correct the canonical list. The mismatch is currently benign for gameplay.
+
+## 151. Texture-stage and lighting parity (M3, 2026-12-08)
+
+- OGL backend now has real sampler address-mode mapping (wrap/clamp/mirror/
+  border), stage-0 texture-coordinate scroll, an 8-entry scene-light registry
+  with `ToggleLight`/`GetLightStatus`/`RemoveLightFromScene`, and a real
+  reflection-map environment stage (GL_TEXTURE_GEN_S/T + GL_REFLECTION_MAP on
+  stage 1, scoped to the draw and restored).
+- Bridge: CMD_SETTEXTUREADDRESSMODE, CMD_SETTEXTURESCROLL and stage-1
+  CMD_SETCURRENTTEXTURE implemented; the §124 stack now captures/restores
+  FILTER, MIPMAPPING, MIPMAPBIAS, TEXTUREADDRESSMODE, ENVIRONMENTMAP,
+  ENVIRONMENTMAPCOEF and ENABLELIGHT (the pop re-applies ToggleLight with the
+  saved status instead of discarding the pointer).
+- Validated: build passes (191 objects), tod_smoke no crash, gfx_smoke FBO ok,
+  and a throwaway harness passed 16/16 checks for the new state APIs and the
+  light registry.
+- Unknown/not validated: rendered parity. The documented TOD_LIGHT capture
+  needs an Overdose.scene fixture that is not in the workspace; the Dx9
+  ToggleLight is itself a stub and m_SceneLights is never populated, so
+  ambient-vs-directional parity cannot be checked. The envmap stage is not
+  exercised because all compiled texture submits use stage 0.

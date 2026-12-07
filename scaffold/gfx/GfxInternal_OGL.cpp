@@ -379,63 +379,129 @@ void GfxInternal_OGL::ToggleLight(const Light_Properties* light, bool enabled)
         1.f
     };
 
-    // Native @0x45DBA0 folds ambient (type 0) and point (type 3) lights into
-    // the scene's ambient term; directional (type 2) lights get device slots.
-    static float ambient[4] = { 0.f, 0.f, 0.f, 1.f };
-    if (type == 0 || type == 3)
-    {
-        const float sign = enabled ? 1.f : -1.f;
-        for (unsigned int i = 0; i < 3; ++i)
+    unsigned int index = m_SceneLightCount;
+    for (unsigned int i = 0; i < m_SceneLightCount; ++i)
+        if (m_SceneLights[i].m_Properties == light)
         {
-            ambient[i] += sign * color[i];
-            ambient[i] = std::max(0.f, std::min(1.f, ambient[i]));
+            index = i;
+            break;
         }
-        const float zero[4] = { 0.f, 0.f, 0.f, 1.f };
-        glLightfv(GL_LIGHT0, GL_AMBIENT, ambient);
-        glLightfv(GL_LIGHT0, GL_DIFFUSE, zero);
-        glLightfv(GL_LIGHT0, GL_POSITION, zero);
-        glEnable(GL_LIGHT0);
+
+    if (!enabled)
+    {
+        if (index == m_SceneLightCount)
+            return;
+        if (m_SceneLights[index].m_Slot != 0)
+            glDisable(static_cast<GLenum>(GL_LIGHT0 + m_SceneLights[index].m_Slot));
+        m_SceneLights[index] = m_SceneLights[--m_SceneLightCount];
+        RecomputeAmbientLight();
         return;
     }
 
-    if (type != 2)
+    // Idempotent enable: an already-registered light keeps its slot.
+    if (index != m_SceneLightCount || m_SceneLightCount >= 8)
         return;
 
-    static std::map<const Light_Properties*, unsigned int> slots;
-    unsigned int slot = 1;
-    auto found = slots.find(light);
-    if (enabled)
+    SceneLight& entry = m_SceneLights[m_SceneLightCount];
+    entry.m_Properties = light;
+    entry.m_Enabled = true;
+    entry.m_Color[0] = color[0];
+    entry.m_Color[1] = color[1];
+    entry.m_Color[2] = color[2];
+
+    // Native @0x45DBA0 folds ambient (type 0) and point (type 3) lights into
+    // the scene's ambient term; directional (type 2) lights get device slots.
+    if (type == 0 || type == 3)
     {
-        if (found == slots.end())
+        entry.m_Slot = 0;
+    }
+    else if (type == 2)
+    {
+        unsigned int slot = 1;
+        for (; slot < 8; ++slot)
         {
-            for (slot = 1; slot < 8; ++slot)
-            {
-                bool taken = false;
-                for (const auto& entry : slots)
-                    if (entry.second == slot) { taken = true; break; }
-                if (!taken)
+            bool taken = false;
+            for (unsigned int i = 0; i < m_SceneLightCount; ++i)
+                if (m_SceneLights[i].m_Slot == slot)
+                {
+                    taken = true;
                     break;
-            }
-            if (slot >= 8)
-                return;
-            slots[light] = slot;
+                }
+            if (!taken)
+                break;
         }
-        else
-            slot = found->second;
+        if (slot >= 8)
+            return;
+        entry.m_Slot = slot;
 
         const GLenum glLight = static_cast<GLenum>(GL_LIGHT0 + slot);
         const float position[4] = {
             -props->m_Direction[0], -props->m_Direction[1], -props->m_Direction[2], 0.f
         };
+        // Preserve the previous port behaviour (ambient == diffuse == colour):
+        // the Dx9 ToggleLight is an empty TODO stub, so there is no reference
+        // to arbitrate between ambient-only and diffuse-only.
         glLightfv(glLight, GL_AMBIENT, color);
         glLightfv(glLight, GL_DIFFUSE, color);
         glLightfv(glLight, GL_POSITION, position);
         glEnable(glLight);
     }
-    else if (found != slots.end())
+    else
     {
-        glDisable(static_cast<GLenum>(GL_LIGHT0 + found->second));
-        slots.erase(found);
+        return;
+    }
+
+    ++m_SceneLightCount;
+    RecomputeAmbientLight();
+}
+
+void GfxInternal_OGL::RecomputeAmbientLight()
+{
+    if (!m_Context)
+        return;
+
+    float ambient[3] = { 0.f, 0.f, 0.f };
+    bool anyAmbient = false;
+    for (unsigned int i = 0; i < m_SceneLightCount; ++i)
+    {
+        if (m_SceneLights[i].m_Slot != 0 || !m_SceneLights[i].m_Enabled)
+            continue;
+        anyAmbient = true;
+        for (unsigned int c = 0; c < 3; ++c)
+            ambient[c] += m_SceneLights[i].m_Color[c];
+    }
+    for (float& value : ambient)
+        value = std::max(0.f, std::min(1.f, value));
+
+    const float ambient4[4] = { ambient[0], ambient[1], ambient[2], 1.f };
+    const float black[4] = { 0.f, 0.f, 0.f, 1.f };
+    glLightfv(GL_LIGHT0, GL_AMBIENT, ambient4);
+    glLightfv(GL_LIGHT0, GL_DIFFUSE, black);
+    glLightfv(GL_LIGHT0, GL_POSITION, black);
+    if (anyAmbient)
+        glEnable(GL_LIGHT0);
+    else
+        glDisable(GL_LIGHT0);
+}
+
+bool GfxInternal_OGL::GetLightStatus(const Light_Properties* light) const
+{
+    for (unsigned int i = 0; i < m_SceneLightCount; ++i)
+        if (m_SceneLights[i].m_Properties == light)
+            return m_SceneLights[i].m_Enabled;
+    return false;
+}
+
+void GfxInternal_OGL::RemoveLightFromScene(const Light_Properties* light)
+{
+    // ToggleLight(false) removes the entry by swapping in the last one, so
+    // re-check the same index instead of advancing.
+    for (unsigned int i = 0; i < m_SceneLightCount; )
+    {
+        if (m_SceneLights[i].m_Properties == light)
+            ToggleLight(light, false);
+        else
+            ++i;
     }
 }
 
@@ -675,6 +741,67 @@ void GfxInternal_OGL::ApplyTextureStageState(unsigned int stage)
     glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, state.mipMapBias);
 
     glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+void GfxInternal_OGL::SetTextureAddressMode(unsigned int mode, unsigned int index)
+{
+    if (index >= 8)
+        return;
+
+    m_TextureAddressModes[index] = mode;
+
+    GLenum wrap = GL_REPEAT;
+    switch (mode)
+    {
+    case 1: wrap = GL_CLAMP_TO_EDGE; break;
+    case 2: wrap = GL_MIRRORED_REPEAT; break;
+    case 3: wrap = GL_CLAMP_TO_BORDER; break;
+    default: break;
+    }
+
+    GLint previousActiveTexture = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0 + index);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, static_cast<GLint>(wrap));
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, static_cast<GLint>(wrap));
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+unsigned int GfxInternal_OGL::GetTextureAddressMode(unsigned int index) const
+{
+    return index < 8 ? m_TextureAddressModes[index] : 0;
+}
+
+void GfxInternal_OGL::SetTextureScroll(float scroll)
+{
+    if (!m_Context)
+        return;
+
+    GLint previousActiveTexture = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
+    // D3D9 COUNT2 texture transform: a translation in the V coordinate.
+    glMatrixMode(GL_TEXTURE);
+    glLoadIdentity();
+    if (scroll != 0.f)
+        glTranslatef(0.f, scroll, 0.f);
+    glMatrixMode(GL_MODELVIEW);
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+bool GfxInternal_OGL::GetMipMapping() const
+{
+    return m_TextureStageStates[ActiveTextureStage()].mipMapping;
+}
+
+unsigned int GfxInternal_OGL::GetFilterMode() const
+{
+    return m_TextureStageStates[ActiveTextureStage()].filterMode;
+}
+
+float GfxInternal_OGL::GetMipMapBias() const
+{
+    return m_TextureStageStates[ActiveTextureStage()].mipMapBias;
 }
 
 void GfxInternal_OGL::RenderLine2D(const Vector2f& start, const Vector2f& end,
@@ -1065,9 +1192,50 @@ void GfxInternal_OGL::DrawIndexedMesh(const void* vertexData, unsigned int strid
         glDisableClientState(GL_COLOR_ARRAY);
     glColor4f(tint, tint, tint, 1.f);
 
+    // Environment map: stage 1 samples the reflection vector generated in eye
+    // space (D3D9 uses TCI_CAMERASPACEREFLECTIONVECTOR with a texture matrix).
+    // The enable bits are not covered by CmdCall's glPushAttrib(GL_TEXTURE_BIT),
+    // so scope them to this draw and restore them afterwards.
+    bool stagedEnvMap = false;
+    bool texGenSWasEnabled = false;
+    bool texGenTWasEnabled = false;
+    bool stage1TextureWasEnabled = false;
+    if (m_EnvironmentMapEnabled)
+    {
+        GLint stage1Texture = 0;
+        glActiveTexture(GL_TEXTURE1);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &stage1Texture);
+        if (stage1Texture != 0)
+        {
+            stagedEnvMap = true;
+            texGenSWasEnabled = glIsEnabled(GL_TEXTURE_GEN_S) == GL_TRUE;
+            texGenTWasEnabled = glIsEnabled(GL_TEXTURE_GEN_T) == GL_TRUE;
+            stage1TextureWasEnabled = glIsEnabled(GL_TEXTURE_2D) == GL_TRUE;
+            glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+            glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_REFLECTION_MAP);
+            glTexGeni(GL_T, GL_TEXTURE_GEN_MODE, GL_REFLECTION_MAP);
+            glEnable(GL_TEXTURE_GEN_S);
+            glEnable(GL_TEXTURE_GEN_T);
+            glEnable(GL_TEXTURE_2D);
+        }
+        glActiveTexture(GL_TEXTURE0);
+    }
+
     glDrawElements(PrimitiveMode(primitiveTypeIndex), static_cast<GLsizei>(indexCount),
                    GL_UNSIGNED_SHORT, indices);
     UnbindMeshArrays(state);
+
+    if (stagedEnvMap)
+    {
+        glActiveTexture(GL_TEXTURE1);
+        if (!texGenTWasEnabled)
+            glDisable(GL_TEXTURE_GEN_T);
+        if (!texGenSWasEnabled)
+            glDisable(GL_TEXTURE_GEN_S);
+        if (!stage1TextureWasEnabled)
+            glDisable(GL_TEXTURE_2D);
+        glActiveTexture(GL_TEXTURE0);
+    }
 
 #ifdef PLATFORM_LINUX
     if (std::getenv("TOD_RENDER_DEBUG"))

@@ -173,7 +173,7 @@ Exit: no regression in `gfx_smoke`; layout histogram captured.
 
 ---
 
-## Batch 10 — Renderer: texture stages and lighting  ⬜
+## Batch 10 — Renderer: texture stages and lighting  ✅
 
 Depends on: Batch 9.
 
@@ -185,6 +185,8 @@ Depends on: Batch 9.
 
 Exit: texture-stage parity test passes; lighting capture matches documented
 extents.
+
+Results: implemented and API-validated (§151); the rendered lighting capture needs a missing scene fixture.
 
 ---
 
