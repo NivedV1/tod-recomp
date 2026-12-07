@@ -3551,3 +3551,20 @@ makes the pointer type available without pulling in `Camera.h`.
   `ClearScriptLists` (small, deviation; `CalculateSize` then runs twice).
 - Remaining must-check: whether the 399 header include order matches the
   binary's registration order (delegated analysis).
+
+## 126. VM-thunk report: GetSceneTime confirmed, EnqueueScriptMethod refactored (M6, 2026-12-07)
+
+- Correction to §68: the SecuROM stub pair decodes to `0xCB86D0`, not
+  `0xCC86D0` (delta `0x1B70C` from `0xCD3DDC`; `0x1540C` from `0xCCDADC` for
+  the other stub). Both stubs are call gates into the obfuscated dispatcher
+  `0xCB86D0`, which begins with `pusha`/`pushf` and is transparent to callers.
+- `GetSceneTime` is confirmed by the residual code at `0x48CD07`: bit 28
+  (`SceneTimeSynced`) selects `Scene::NextUpdateTime`, otherwise
+  `Scene::GameTimeMs`. `RealTimeMs` is only selected by `SetSleepTime` and the
+  sleeping path of `RunActiveThreadFunction`.
+- `EnqueueScriptMethod`: factored the pool recycling shared with
+  `PopFromCallstack` into `ScriptThread::RecycleSavedMethod()` and named the
+  `field_4` phases (0 pending, 1 ready, -1 deferred). Behaviour unchanged;
+  the promotions and flag clears remain the reconstruction's model because
+  the body is VM-obfuscated.
+- Still unknown: the VM instruction set/key meanings and the dispatcher exit.

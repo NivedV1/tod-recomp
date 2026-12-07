@@ -9476,7 +9476,7 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..7943fa2 100644
+index 3deffde..992f57c 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,11 +2,15 @@
@@ -9496,7 +9496,7 @@ index 3deffde..7943fa2 100644
  ScriptThread::NodeScriptDataInfo ScriptThread::ScriptDataCache[6];
  int ScriptThread::LatestScriptDataCacheIndex;
  int ScriptThread::CurrentLocalOffset;
-@@ -50,7 +54,10 @@ void ScriptThread::PopFromCallstack()
+@@ -50,26 +54,34 @@ void ScriptThread::PopFromCallstack()
  
      if (callstackSize)
      {
@@ -9508,7 +9508,43 @@ index 3deffde..7943fa2 100644
      }
      else
      {
-@@ -88,11 +95,15 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+         m_CurrentStackElement = nullptr;
+-        if (m_CallStackRef)
+-        {
+-            if (CallStackIndex == 4)
+-            {
+-                delete m_CallStackRef;
+-                m_CallStackRef = nullptr;
+-                return;
+-            }
+-
+-            CallStack[CallStackIndex++] = m_CallStackRef;
+-        }
+-        m_CallStackRef = nullptr;
++        RecycleSavedMethod();
+     }
+ }
+ 
++// Return the saved method record to the pool (or delete it when the pool is
++// full: four effective slots, "full at 4"). Observed in PopFromCallstack
++// (0x48E497-0x48E4C0) and StoreMethodInformation (0x48CD7A-0x48CDB3).
++void ScriptThread::RecycleSavedMethod()
++{
++    if (!m_CallStackRef)
++        return;
++
++    if (CallStackIndex == 4)
++        delete m_CallStackRef;
++    else
++        CallStack[CallStackIndex++] = m_CallStackRef;
++
++    m_CallStackRef = nullptr;
++}
++
+ const int ScriptThread::RestoreFromBuffer(int* buffer)
+ {
+     Reset();
+@@ -88,11 +100,15 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
              callStackElementRef.m_NodePtr = m_ScriptNode;
              callStackElementRef.m_FuncPtr = entityScript->GetParameterProcedure(buffDup[0]);
              callStackElementRef.m_Current = buffDup[1];
@@ -9527,7 +9563,7 @@ index 3deffde..7943fa2 100644
          }
      }
  
-@@ -123,8 +134,8 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -123,8 +139,8 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
          }
      }
  
@@ -9538,7 +9574,7 @@ index 3deffde..7943fa2 100644
  
      m_ThreadFlags.Sleeping = buffDup[2];
      m_ThreadFlags.SleepRealTime = buffDup[3];
-@@ -185,8 +196,8 @@ void ScriptThread::Reset()
+@@ -185,8 +201,8 @@ void ScriptThread::Reset()
      m_ThreadFlags.Priority = true;
  
      m_CurrentStackElement = nullptr;
@@ -9549,7 +9585,7 @@ index 3deffde..7943fa2 100644
  
      if (m_ScriptNode)
          m_ThreadFlags.HasScriptNode = true;
-@@ -208,18 +219,33 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -208,18 +224,33 @@ void ScriptThread::RunActiveThreadFunction()
              else
                  nextWakeTimeMs = Scene::GameTimeMs;
  
@@ -9586,7 +9622,7 @@ index 3deffde..7943fa2 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -230,19 +256,21 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -230,19 +261,21 @@ void ScriptThread::RunActiveThreadFunction()
      }
      else
      {
@@ -9612,7 +9648,7 @@ index 3deffde..7943fa2 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -255,13 +283,28 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -255,61 +288,75 @@ void ScriptThread::RunActiveThreadFunction()
  
  void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
  {
@@ -9643,34 +9679,82 @@ index 3deffde..7943fa2 100644
  }
  
  int ScriptThread::EnqueueScriptMethod()
-@@ -270,6 +313,8 @@ int ScriptThread::EnqueueScriptMethod()
+ {
++    // field_4 phases: 0 pending, 1 ready, -1 deferred. Callers store 0 or -1;
++    // only this function produces 1. The body is SecuROM-VM'd (0x48E770 ->
++    // 0xCB86D0), so the promotions below are the reconstruction's model.
++    constexpr int kPhasePending = 0;
++    constexpr int kPhaseReady = 1;
++    constexpr int kPhaseDeferred = -1;
++
+     if (!m_CallStackRef)
          return 0;
  
      m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
++    // The shipped binary writes through a null element here (0x48E916); the
++    // guard is a port deviation.
 +    if (!m_CurrentStackElement)
 +        return -1;
  
-     if (!m_CallStackRef->field_4 && m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
-         m_CallStackRef->field_4 = 1;
-@@ -279,7 +324,7 @@ int ScriptThread::EnqueueScriptMethod()
+-    if (!m_CallStackRef->field_4 && m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
+-        m_CallStackRef->field_4 = 1;
++    if (m_CallStackRef->field_4 == kPhasePending &&
++        m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
++        m_CallStackRef->field_4 = kPhaseReady;
+ 
+-    if (m_CallStackRef->field_4 == 1)
++    if (m_CallStackRef->field_4 == kPhaseReady)
+     {
          if (m_CallStackRef->field_8)
          {
              PushToCallStack(m_CallStackRef->field_8, 0, m_CallStackRef->field_C, m_CallStackRef->field_10);
 -            m_WaitForFrame = -1;
 +            m_SleepDeadlineMs = -1;
              m_ThreadFlags.Sleeping = false;
+-
+-            if (CallStackIndex == 4)
+-                delete m_CallStackRef;
+-            else
+-                CallStack[CallStackIndex++] = m_CallStackRef;
+-
+-            m_CallStackRef = nullptr;
++            RecycleSavedMethod();
+             return 1;
+         }
+-        else
+-        {
+-            if (CallStackIndex == 4)
+-                delete m_CallStackRef;
+-            else
+-                CallStack[CallStackIndex++] = m_CallStackRef;
  
-             if (CallStackIndex == 4)
-@@ -307,7 +352,7 @@ int ScriptThread::EnqueueScriptMethod()
-             m_CallStackRef->field_4 = 1;
- 
-         m_ThreadFlags.Sleeping = false;
--        m_WaitForFrame = -1;
-+        m_SleepDeadlineMs = -1;
-         return -1;
+-            m_CallStackRef = nullptr;
+-            return 0;
+-        }
++        // Ready with no next handler: recycled without touching sleep state.
++        RecycleSavedMethod();
++        return 0;
      }
+-    else
+-    {
+-        if (m_CallStackRef->field_4 == -1 && m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
+-            m_CallStackRef->field_4 = 1;
+ 
+-        m_ThreadFlags.Sleeping = false;
+-        m_WaitForFrame = -1;
+-        return -1;
+-    }
++    if (m_CallStackRef->field_4 == kPhaseDeferred &&
++        m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
++        m_CallStackRef->field_4 = kPhaseReady;
++
++    m_ThreadFlags.Sleeping = false;
++    m_SleepDeadlineMs = -1;
++    return -1;
  }
-@@ -334,17 +379,36 @@ void ScriptThread::ResetCallStack()
+ 
+ void ScriptThread::_48E8A0()
+@@ -334,17 +381,36 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -9712,7 +9796,7 @@ index 3deffde..7943fa2 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +443,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +445,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -9726,7 +9810,7 @@ index 3deffde..7943fa2 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -447,8 +516,8 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -447,8 +518,8 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
          }
      }
  
@@ -9737,7 +9821,7 @@ index 3deffde..7943fa2 100644
      *outInformation++ = m_ThreadFlags.SleepRealTime;
      *outInformation++ = m_ThreadFlags.Sleeping;
      *outInformation++ = m_ThreadFlags.Priority;
-@@ -483,7 +552,7 @@ void ScriptThread::RunRestAndReset()
+@@ -483,7 +554,7 @@ void ScriptThread::RunRestAndReset()
      while (m_CallStackRef)
      {
          m_ThreadFlags.Sleeping = false;
@@ -9746,7 +9830,7 @@ index 3deffde..7943fa2 100644
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +562,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +564,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -9790,7 +9874,7 @@ index 3deffde..7943fa2 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -575,4 +660,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +662,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -9808,7 +9892,7 @@ index 3deffde..7943fa2 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..fb9c2de 100644
+index eb29e05..d853d86 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -9952,7 +10036,15 @@ index eb29e05..fb9c2de 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -144,7 +190,10 @@ public:
+@@ -132,6 +178,7 @@ public:
+ 
+ private:
+     int                         EnqueueScriptMethod();  //  @48E770
++    void                        RecycleSavedMethod();
+     void                        _48E8A0();  //  @48E8A0
+ 
+ public:
+@@ -144,7 +191,10 @@ public:
      static bool                 WarnDelayedException;   //  @A3B770
      static int                  CallStackIndex;    //  @A3B76C
      static NodeScriptDataInfo   ScriptDataCache[6];    //  @A3B774
