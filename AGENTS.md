@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-05 (M1 at 117/118 neutral sources; current local build has 191 objects).
+Snapshot: 2026-12-07 (M1 at 117/118 neutral sources; current local build has 191 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -145,10 +145,16 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   loads the `OverdoseIntro` shared/localized `.main` blocks, the full fragment
   parses and its properties apply (signed local/global dispatch). The engine's
   built-in property checksum still differs from `0xE99606BA` (non-fatal).
-  `AssetManager::FindNodeById` is still a stub. Extracted assets must never be
-  committed.
-- M6 (game logic/TODOs): not started; the script compiler/`ScriptThread` tick is
-  unported, so script-driven commands (including movie `play`) do not run.
+  `AssetManager::FindNodeById` is implemented (block/index search matching
+  `AddEntity`); the fragment loader still does not link the scene tree.
+  Extracted assets must never be committed.
+- M6 (game logic/TODOs): in progress. `IntroMain`'s menu builder
+  (`FUN_00723E70`) is partially ported (prologue/exit, language selection and
+  textbox loops, node lookups, sprite layout), `ListType::PerformOperation`
+  implements operation 0xB, and `ScriptThread`'s restore/call-stack/pool logic
+  was corrected against the EXE. The script compiler/`ScriptThread` tick is
+  still unported, so script-driven commands (including movie `play`) do not
+  run.
 - Current local build: **191 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
