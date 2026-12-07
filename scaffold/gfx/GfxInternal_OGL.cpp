@@ -1,7 +1,11 @@
 #include "GfxInternal_OGL.h"
 
 #ifdef PLATFORM_LINUX
+#ifndef GL_GLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES
+#endif
 #include <GL/gl.h>
+#include <GL/glext.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -165,7 +169,7 @@ void GfxInternal_OGL::SetPlatformWindow(SDL_Window* window, SDL_GLContext contex
 GfxInternal_OGL::GfxInternal_OGL(const ScreenResolution& resolution,
                                  unsigned int, unsigned int,
                                  unsigned int FSAA, unsigned int)
-    : m_ViewportResolution(resolution), m_Windowed(true),
+    : m_ViewportResolution(resolution), m_DisplayResolution(resolution), m_Windowed(true),
       m_Window(nullptr), m_Context(nullptr), m_OwnsWindow(false), m_OwnsContext(false),
       m_ClearR(0.0f), m_ClearG(0.0f), m_ClearB(0.0f), m_ClearA(1.0f),
       m_WorldMatrix(DirectX::XMMatrixIdentity()),
@@ -264,10 +268,45 @@ bool GfxInternal_OGL::SetScreenResolution(unsigned int width, unsigned int heigh
     if (!m_Window || !width || !height)
         return false;
     SDL_SetWindowSize(m_Window, static_cast<int>(width), static_cast<int>(height));
+    m_DisplayResolution.x = width;
+    m_DisplayResolution.y = height;
     m_ViewportResolution.x = width;
     m_ViewportResolution.y = height;
     SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
     return true;
+}
+
+void GfxInternal_OGL::SetRenderTarget(void* textureObject)
+{
+    if (!m_Context)
+        return;
+
+    if (!textureObject)
+    {
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        m_ViewportResolution = m_DisplayResolution;
+        glViewport(0, 0, static_cast<GLsizei>(m_DisplayResolution.x),
+                   static_cast<GLsizei>(m_DisplayResolution.y));
+        return;
+    }
+
+    // TODO: GL textures are bottom-left origin while D3D render targets are
+    // top-left. Do not flip the projection/UVs until a render-target capture
+    // has been validated against the reference.
+    Texture_OGL* target = static_cast<Texture_OGL*>(textureObject);
+    if (target->BindAsRenderTarget())
+    {
+        m_ViewportResolution = { target->Width(), target->Height() };
+        glViewport(0, 0, static_cast<GLsizei>(target->Width()),
+                   static_cast<GLsizei>(target->Height()));
+    }
+    else
+    {
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        m_ViewportResolution = m_DisplayResolution;
+        glViewport(0, 0, static_cast<GLsizei>(m_DisplayResolution.x),
+                   static_cast<GLsizei>(m_DisplayResolution.y));
+    }
 }
 
 void GfxInternal_OGL::EnableZTest(bool enabled)

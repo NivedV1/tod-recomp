@@ -3942,3 +3942,35 @@ makes the pointer type available without pulling in `Camera.h`.
   bindings preserved), exit 0.
 - Not changed: Scriptbaked ownership/deletion (destructor contract unknown), so
   re-init leaks the old instances and dropped EntityTypes by design.
+
+## 146. FBO render targets implemented (M3, 2026-12-08)
+
+- Added `RenderTarget_OGL` (FBO + RGBA8 colour attachment + 24-bit depth
+  renderbuffer, completeness check, lazy creation) in gfx/Texture_OGL, plus
+  `Texture_OGL::BindAsRenderTarget/UnbindRenderTarget/FramebufferHandle`.
+- `GfxInternal_OGL::SetRenderTarget(void*)` binds the FBO or framebuffer 0 and
+  restores the display viewport; `m_DisplayResolution` is now separate from
+  `m_ViewportResolution`.
+- The bridge handles `CMD_SETRENDERTARGET` (lazily creating the Texture_OGL)
+  and saves/restores framebuffer binding, viewport and resolution for
+  `CMD_PUSH/POP_RENDERTARGET`.
+- Validated: build passes (191 objects); `gfx_smoke` reports
+  `FBO ok (handle=1, colour=2)` on Mesa software GL; tod_smoke runs.
+- Unknown: Y orientation (not flipped; GL bottom-left vs D3D top-left),
+  depth/stencil format, FBO recreation on texture size change, and render
+  target leaks when the owning engine Texture is destroyed.
+
+## 147. MenuBuilder slice verification (M6, 2026-12-08)
+
+- Independently re-derived all 17 ported MenuBuilder_* slices from the
+  assembly and .rdata. Three defects found and fixed:
+  1. `MenuBuilder_InputCtrlChildren` searched "InputCtrl"; the binary loads
+     `0x9C6108` = "Textboxes" (0x9C6114 "InputCtrl" belongs to slice 1).
+  2. `MenuBuilder_TriggerScripts` has five targets, not six: the binary has
+     five `TriggerScript` calls (0x725770-0x725828) over params
+     [0x20],[0x21],[0x22],[0x25],[0x26]; params[0x27] is the argument.
+  3. `MenuBuilder_FindXboxButtons` names were reversed: the binary order is
+     Xbox_A/0x20/0x8c, Xbox_B/0x21/0x90, Xbox_Continue/0x22/0x94,
+     Xbox_FreeBlocks/0x23/0x98.
+- All other slices PASS: parameter indices, method ids, script pairs, floats
+  and globals re-derived clean.

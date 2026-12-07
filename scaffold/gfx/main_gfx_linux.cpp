@@ -28,6 +28,26 @@ int main()
     Texture_OGL texture;
     texture.Create(4, 2, checker);
 
+    // Exercise the render-target path once: draw into an offscreen texture,
+    // then restore the display framebuffer/viewport.
+    Texture_OGL renderTarget;
+    renderTarget.Create(64, 64, nullptr);
+    if (renderTarget.BindAsRenderTarget())
+    {
+        glViewport(0, 0, 64, 64);
+        glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        renderTarget.UnbindRenderTarget();
+        std::fprintf(stderr, "[gfx_smoke] FBO ok (handle=%u, colour=%u)\n",
+                     renderTarget.FramebufferHandle(), renderTarget.Handle());
+    }
+    else
+    {
+        std::fprintf(stderr, "[gfx_smoke] FBO unavailable\n");
+    }
+    glViewport(0, 0, static_cast<GLsizei>(resolution.x),
+               static_cast<GLsizei>(resolution.y));
+
     // Interleaved pos(3)+UV(2) quad, drawn through the VBO wrapper.
     static const float vertices[] = {
         -0.6f, -0.4f, 0.0f, 0.0f, 0.0f,

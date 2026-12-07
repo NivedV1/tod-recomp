@@ -202,11 +202,16 @@ namespace
         case RenderList::CMD_PUSH_ENABLEALPHATEST:
             entry.ints[0] = glIsEnabled(GL_ALPHA_TEST) ? 1 : 0;
             break;
+        case RenderList::CMD_PUSH_RENDERTARGET:
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &entry.ints[0]);
+            glGetIntegerv(GL_VIEWPORT, &entry.ints[1]);
+            entry.ints[5] = static_cast<int>(g_GfxInternal_OGL->m_ViewportResolution.x);
+            entry.ints[6] = static_cast<int>(g_GfxInternal_OGL->m_ViewportResolution.y);
+            break;
         case RenderList::CMD_PUSH_ENVIRONMENTMAP:
         case RenderList::CMD_PUSH_ENVIRONMENTMAPCOEF:
         case RenderList::CMD_PUSH_BRIGHTNESS:
         case RenderList::CMD_PUSH_OPACITY:
-        case RenderList::CMD_PUSH_RENDERTARGET:
         case RenderList::CMD_PUSH_PS2_SETGUARDBAND:
         default:
             // No queryable OpenGL representation; the pop is a no-op.
@@ -311,11 +316,17 @@ namespace
         case RenderList::CMD_POP_ENABLEALPHATEST:
             g_GfxInternal_OGL->EnableAlphaTest(entry.ints[0] != 0);
             break;
+        case RenderList::CMD_POP_RENDERTARGET:
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, static_cast<GLuint>(entry.ints[0]));
+            g_GfxInternal_OGL->SetViewport(
+                entry.ints[1], entry.ints[2], entry.ints[3], entry.ints[4]);
+            g_GfxInternal_OGL->m_ViewportResolution.x = static_cast<unsigned int>(entry.ints[5]);
+            g_GfxInternal_OGL->m_ViewportResolution.y = static_cast<unsigned int>(entry.ints[6]);
+            break;
         case RenderList::CMD_POP_ENVIRONMENTMAP:
         case RenderList::CMD_POP_ENVIRONMENTMAPCOEF:
         case RenderList::CMD_POP_BRIGHTNESS:
         case RenderList::CMD_POP_OPACITY:
-        case RenderList::CMD_POP_RENDERTARGET:
         case RenderList::CMD_POP_PS2_SETGUARDBAND:
         default:
             break;
@@ -985,7 +996,24 @@ namespace
                 cursor.Skip(2);
                 break;
             case RenderList::CMD_SETRENDERTARGET:
-                cursor.Skip(1);
+                {
+                    Texture* texture =
+                        reinterpret_cast<Texture*>(static_cast<intptr_t>(cursor.Int()));
+                    // Engine textures have no GL object on Linux; create the
+                    // colour texture lazily the first time one is targeted.
+                    if (texture && !texture->m_Texture &&
+                        texture->m_SurfaceSize.x && texture->m_SurfaceSize.y)
+                    {
+                        auto* target = new Texture_OGL();
+                        if (target->Create(texture->m_SurfaceSize.x,
+                                           texture->m_SurfaceSize.y, nullptr))
+                            texture->m_Texture = target;
+                        else
+                            delete target;
+                    }
+                    g_GfxInternal_OGL->SetRenderTarget(
+                        texture ? texture->m_Texture : nullptr);
+                }
                 break;
             case RenderList::CMD_ENABLEALPHACHANNEL:
                 g_GfxInternal_OGL->EnableAlphaChannel(cursor.Bool());

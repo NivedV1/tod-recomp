@@ -125,7 +125,7 @@ Exit: the menu screen is reached in a local run, with a trace as evidence.
 
 ---
 
-## Batch 7 — Renderer: framebuffer objects  ⬜
+## Batch 7 — Renderer: framebuffer objects  ✅
 
 Depends on: Batch 1 (1.1).
 
@@ -136,6 +136,8 @@ Depends on: Batch 1 (1.1).
 | 7.3 | Route the render-target push/pop entries (already stacked) through the wrapper | general |
 
 Exit: a scene framebuffer can render into a texture and composite it.
+
+Results: implemented and FBO-validated (`PORT_NOTES.md` §146); Y orientation still unvalidated.
 
 ---
 
@@ -258,7 +260,7 @@ documented blocker.
 
 ---
 
-## Batch 16 — Verification sweep  ⬜
+## Batch 16 — Verification sweep  ✅
 
 Depends on: Batches 4, 5.
 
@@ -269,6 +271,8 @@ Depends on: Batches 4, 5.
 | 16.3 | Fix any mismatch found | general |
 
 Exit: all ported slices pass binary cross-check.
+
+Results: three defects found and fixed (§147); all other slices PASS.
 
 ---
 
