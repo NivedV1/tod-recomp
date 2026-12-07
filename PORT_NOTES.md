@@ -3054,3 +3054,24 @@ makes the pointer type available without pulling in `Camera.h`.
   scripts in the same scene (the scene data also names
   `/Fonts/Screenfont_ODmenutext.font` and `mainmenu_music_loop.wav`).
 - Verified: full run reaches `Game init complete` and exits 0.
+
+## 98. IntroMain method/state handlers ported (M6, 2026-12-07)
+
+- `Handler_723770` / `Handler_723890` (`FUN_00723770` "DeadlineIntro" and
+  `FUN_00723890` "GameIntro", `ev_1ebb1193…`, `ev_c15af03f…`) share one ported
+  helper `IntroMovieEntry`: state 0 finds the movie node, stores it in
+  `params[0x18]`, runs tail 1, triggers that node's `0x282` with
+  `{currentNode}`, then tails 2/4 and sleeps (`state = 3`,
+  `SetSleepTime(-1)`); states 1/2 enter at their tails, 3/4 at tail 4.
+- `Handler_7239B0` (`FUN_007239B0` "Attractmovie", `ev_d8c2266d…`) is ported
+  with its `params[0x2a]` branch
+  (`GetScriptEntityPropertyValue(0x945)` + `TriggerScript(0x53, 0xAB, {0})`),
+  its `0x282` trigger and tails 1/2/3/5.
+- Three state handlers are ported: `State_723B80`, `State_726410`,
+  `State_727260` (`FUN_00723B80`, `FUN_00726410`, `FUN_00727260`,
+  `ev_b0a832a2…`, `ev_5c38d1fb…`, `ev_688bc90a…`), each
+  `StoreMethodInformation(<method>, 0, <next>, CurrentScriptNode, DAT_00A3BD88)`
+  followed by `DecreaseStateMessageCount`.
+- Still unported in the IntroMain group: `FUN_00725980` (489 lines),
+  `FUN_007273E0` (208), `FUN_00726440` (348) and `FUN_00723E70` (777, the menu
+  construction).

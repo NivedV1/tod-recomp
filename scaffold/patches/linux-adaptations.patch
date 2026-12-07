@@ -13421,10 +13421,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..ae72cb9 100644
+index 4993749..955bbe9 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,300 @@
+@@ -1,16 +1,461 @@
 +// IntroMain script class.
 +//
 +// Constructor FUN_00727AD0 (disassembly 0x727ad0-0x728064):
@@ -13594,9 +13594,149 @@ index 4993749..ae72cb9 100644
 +        t->SetCurrentStackState(5);
 +        t->SetSleepTime(-1.0f, false);
 +    }
-+    static void Handler_7239B0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7239b0\n"); }
-+    static void Handler_723770(ScriptThread* t) { Body(t, "[IntroMain] handler 0x723770\n"); }
-+    static void Handler_723890(ScriptThread* t) { Body(t, "[IntroMain] handler 0x723890\n"); }
++    // FUN_007239B0 (ev_d8c2266d98b9bda7f4dba2a92f209f1df869c33ac2e6993d4b3620488f063a29):
++    //   state 0: find "Attractmovie", _86B4B0(0x15), params[0x18] = found;
++    //   tail 1; if params[0x2a] != 0: GetScriptEntityPropertyValue(0x945, ...)
++    //   and TriggerScript(0x53, 0xAB, {0}); tail 2;
++    //   node->TriggerGlobalScript(0x282, {currentNode}); tail 3; tail 5;
++    //   state = 4 and SetSleepTime(-1, false).
++    static void Handler_7239B0(ScriptThread* t)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        if (!currentNode || !currentNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        uint32_t* const params = currentNode->m_Parameters;
++
++        auto tailReturn = [&](int index) -> bool
++        {
++            if (!t->HasSavedCallStack())
++                return false;
++            const int result = t->PopFromStackAndSetCurrent(index);
++            if (result == -1)
++            {
++                t->PopFromCallstack();
++                return true;
++            }
++            return result == 1;
++        };
++
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 5)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++
++        if (state == 0)
++        {
++            Node* const scene = (Node*)currentNode->GetScene();
++            int findArgs[2] = { 0, (int)"Attractmovie" };
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            currentNode->_86B4B0(0x15);
++            params[0x18] = (uint32_t)(uintptr_t)findArgs[0];
++        }
++
++        if (state <= 1 && tailReturn(1))
++            return;
++
++        if (state <= 2)
++        {
++            if (params[0x2a])
++            {
++                int propertyValue = 0;
++                currentNode->GetScriptEntityPropertyValue(0x945, (uint8_t*)&propertyValue);
++                int zero = 0;
++                currentNode->TriggerScript(0x53, 0xab, (const uint8_t*)&zero);
++            }
++            if (tailReturn(2))
++                return;
++            int arg = (int)(uintptr_t)currentNode;
++            currentNode->TriggerGlobalScript(0x282, &arg);
++        }
++
++        if (tailReturn(3))
++            return;
++        if (tailReturn(5))
++            return;
++
++        t->SetCurrentStackState(4);
++        t->SetSleepTime(-1.0f, false);
++    }
++    // Shared shape of FUN_00723770 ("DeadlineIntro",
++    // ev_1ebb119304ba1d5fb1613c25140bf4dd89761e60b09cd2e6a652b1d1d0bd5bce)
++    // and FUN_00723890 ("GameIntro", ev_c15af03f...):
++    //   state 0: find <movieNode>, _86B4B0(0x15), params[0x18] = found;
++    //   tail 1; trigger found->0x282 with {currentNode}; tail 2; tail 4;
++    //   state = 3 and SetSleepTime(-1, false).
++    // States 1/2 enter at the corresponding tails, 3/4 at tail 4.
++    // The binary triggers without a null check; the port guards it.
++    static void IntroMovieEntry(ScriptThread* t, const char* movieNode)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        if (!currentNode || !currentNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        uint32_t* const params = currentNode->m_Parameters;
++
++        auto tailReturn = [&](int index) -> bool
++        {
++            if (!t->HasSavedCallStack())
++                return false;
++            const int result = t->PopFromStackAndSetCurrent(index);
++            if (result == -1)
++            {
++                t->PopFromCallstack();
++                return true;
++            }
++            return result == 1;
++        };
++
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 4)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++
++        if (state == 0)
++        {
++            Node* const scene = (Node*)currentNode->GetScene();
++            int findArgs[2] = { 0, (int)movieNode };
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            currentNode->_86B4B0(0x15);
++            params[0x18] = (uint32_t)(uintptr_t)findArgs[0];
++        }
++
++        if (state <= 1)
++        {
++            if (tailReturn(1))
++                return;
++            if (params[0x18])
++            {
++                int arg = (int)(uintptr_t)currentNode;
++                ((Node*)(uintptr_t)params[0x18])->TriggerGlobalScript(0x282, &arg);
++            }
++        }
++
++        if (state <= 2 && tailReturn(2))
++            return;
++
++        if (tailReturn(4))
++            return;
++
++        t->SetCurrentStackState(3);
++        t->SetSleepTime(-1.0f, false);
++    }
++
++    static void Handler_723770(ScriptThread* t) { IntroMovieEntry(t, "DeadlineIntro"); }
++    static void Handler_723890(ScriptThread* t) { IntroMovieEntry(t, "GameIntro"); }
 +    static void Handler_725980(ScriptThread* t) { Body(t, "[IntroMain] handler 0x725980\n"); }
 +    static void Handler_7273E0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7273e0\n"); }
 +    static void Handler_726440(ScriptThread* t) { Body(t, "[IntroMain] handler 0x726440\n"); }
@@ -13615,9 +13755,30 @@ index 4993749..ae72cb9 100644
 +                                  ScriptThread::CurrentScriptNode, nullptr);
 +        t->DecreaseStateMessageCount();
 +    }
-+    static void State_726410(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x726410\n"); }
-+    static void State_723B80(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b80\n"); }
-+    static void State_727260(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727260\n"); }
++    // FUN_00726410 (ev_5c38d1fb...): StoreMethodInformation(FUN_007239B0,
++    // FUN_00725980, CurrentScriptNode, DAT_00A3BD88) + DecreaseStateMessageCount.
++    static void State_726410(ScriptThread* t, void*)
++    {
++        t->StoreMethodInformation(&Handler_7239B0, 0, &Handler_725980,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++    }
++    // FUN_00723B80 (ev_b0a832a2...): StoreMethodInformation(FUN_00723770,
++    // FUN_00723890, CurrentScriptNode, DAT_00A3BD88) + DecreaseStateMessageCount.
++    static void State_723B80(ScriptThread* t, void*)
++    {
++        t->StoreMethodInformation(&Handler_723770, 0, &Handler_723890,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++    }
++    // FUN_00727260 (ev_688bc90a...): StoreMethodInformation(FUN_00723890,
++    // FUN_00725980, CurrentScriptNode, DAT_00A3BD88) + DecreaseStateMessageCount.
++    static void State_727260(ScriptThread* t, void*)
++    {
++        t->StoreMethodInformation(&Handler_723890, 0, &Handler_725980,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_723750(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723750\n"); }
 +    static void State_723B10(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b10\n"); }
 +    static void State_723870(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723870\n"); }
