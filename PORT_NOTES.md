@@ -3752,3 +3752,30 @@ makes the pointer type available without pulling in `Camera.h`.
 - Planned fix (12.2): pass the composite owner id, drop the hardcoded block,
   buffer `(child,parent)` during the walk and re-apply after it, with
   debug-only tree invariants (reachable == created, no cycles).
+
+## 136. Script-thread semantics batch: layout, buffer order, clocks (M6, 2026-12-07)
+
+- Call-stack layout confirmed against the EXE: count +0x20, capacity +0x24,
+  element data at [holder+4], element stride 0x14 with fields +0 node,
+  +4 func, +8 current, +0xC param offset, +0xE local offset, +0x10 on-param
+  offset. The std::vector model differs in ownership details, not element
+  semantics.
+- Serialization fixes (WriteScriptInformation/RestoreFromBuffer, native
+  `0x48D07A`/`0x48EBA7`): write/read `m_SleepDeadlineMs` (+0x2C) before
+  `m_FrameWaitUntil` (+0x30); write `Sleeping` before `SleepRealTime`;
+  initialize the size accumulator from `4*count + 3`; return the computed
+  consumed size from Restore; construct the parameter vector with reserve
+  instead of 100 null elements (also in IsReferenced, whose loop was
+  infinite without `++paramInd`).
+- `CopyTo` no longer memcpy's std::vector internals and then clears the
+  source (double free); it moves both containers before the raw copy, matching
+  the native ownership transfer at `0x48F220`.
+- Sleep gate fixed to the native UNSIGNED deadline comparison
+  (`cmp [esi+0x2c],eax; ja`), so the -1 sentinel parks the thread.
+- `EnqueueScriptMethod` (island `0x895CC0-0x895E26`) and `RunRestAndReset`
+  (`0x48EDB4`) reset `m_FrameWaitUntil` (+0x30), not `m_SleepDeadlineMs`.
+- Clocks: `Scene::Update` on Linux never advanced RealTimeMs/GameTimeMs/
+  NextUpdateTime. Added a documented port-side advance from the monotonic
+  timer (native `0x8974FD`/`0x897E41`); the faithful driver remains open.
+- Caller contract confirmed across 6,236 call sites: -1 pops the frame,
+  1 returns, 0 continues.

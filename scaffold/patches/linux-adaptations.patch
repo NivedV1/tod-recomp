@@ -7829,7 +7829,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..e240ca4 100644
+index 97ad82f..f91da87 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -7848,11 +7848,28 @@ index 97ad82f..e240ca4 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -244,6 +246,93 @@ void Scene::Destroy()
+@@ -244,6 +246,110 @@ void Scene::Destroy()
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::Update()
  {
 +#ifdef PLATFORM_LINUX
++    // PORT-SIDE FIX: the native clock advance (0x8974FD-0x897521 for
++    // RealTimeMs, 0x897E41-0x897E57 for GameTimeMs/NextUpdateTime) lives in
++    // the unreconstructed Scene::Update. Advance the clocks from a monotonic
++    // timer so ScriptThread sleep deadlines can expire. Replace with the
++    // faithful driver once recovered.
++    {
++        static int previousMs = Timer::GetMilliseconds();
++        const int nowMs = Timer::GetMilliseconds();
++        const float deltaSeconds = static_cast<float>(nowMs - previousMs) * 0.001f;
++        previousMs = nowMs;
++        RealTimePassed = deltaSeconds;
++        TimePassed = deltaSeconds;
++        RealTimeMs += static_cast<int>(RealTimePassed * 1000.0f);
++        GameTimeMs += static_cast<int>(TimePassed * 1000.0f);
++        NextUpdateTime = GameTimeMs;
++    }
++
 +    // Native per-frame tick. The full Scene::Update @0x897450 (script threads,
 +    // quadtree LOD, rewind buffer) is not reconstructed yet; this walks the
 +    // scene graph and dispatches each node's virtual Update(). That is enough
@@ -7942,7 +7959,7 @@ index 97ad82f..e240ca4 100644
  }
  
  void Scene::Render()
-@@ -280,11 +369,73 @@ void Scene::Render()
+@@ -280,11 +386,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -7963,7 +7980,9 @@ index 97ad82f..e240ca4 100644
 +
 +        m_ActiveCamera->UpdateCameraMatrix();
 +        Camera::StoreActiveCameraPosition();
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        DirectX::XMMATRIX cameraMatrix;
 +        m_ActiveCamera->GetMatrix(cameraMatrix);
 +
@@ -8011,16 +8030,14 @@ index 97ad82f..e240ca4 100644
 +                }
 +            }
 +        };
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        NodeRenderPass::Run(m_FirstChild);
 +    }
 +#endif
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +443,12 @@ void Scene::Render()
+@@ -292,10 +460,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -8035,7 +8052,7 @@ index 97ad82f..e240ca4 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +972,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +989,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -8129,7 +8146,7 @@ index 97ad82f..e240ca4 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -1101,7 +1336,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1353,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -8140,7 +8157,7 @@ index 97ad82f..e240ca4 100644
              }
          }
      }
-@@ -1172,20 +1409,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1426,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -8169,7 +8186,7 @@ index 97ad82f..e240ca4 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1475,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1492,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -8178,7 +8195,7 @@ index 97ad82f..e240ca4 100644
      }
  }
  
-@@ -1311,4 +1548,4 @@ void Scene::Register()
+@@ -1311,4 +1565,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -9586,7 +9603,7 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..992f57c 100644
+index 3deffde..4b91e74 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,11 +2,15 @@
@@ -9606,7 +9623,31 @@ index 3deffde..992f57c 100644
  ScriptThread::NodeScriptDataInfo ScriptThread::ScriptDataCache[6];
  int ScriptThread::LatestScriptDataCacheIndex;
  int ScriptThread::CurrentLocalOffset;
-@@ -50,26 +54,34 @@ void ScriptThread::PopFromCallstack()
+@@ -20,10 +24,21 @@ ScriptThread::~ScriptThread()
+ 
+ int ScriptThread::CopyTo(void* thread)
+ {
++    ScriptThread* const dest = static_cast<ScriptThread*>(thread);
++    if (dest == this)
++        return 0;
++
++    // Native @0x48F220 transfers the two container blocks to the destination
++    // and clears the source's ownership bits. Memcpy-ing std::vector internals
++    // and then clearing the source would leave both objects owning the same
++    // buffer (double free), so move the containers out first.
++    std::vector<StackElement> stack = std::move(m_Stack);
++    std::vector<CallStackElement> callStack = std::move(m_CallStack);
++
+     memcpy(thread, this, sizeof(ScriptThread));
+ 
+-    m_Stack.clear();
+-    m_CallStack.clear();
++    dest->m_Stack = std::move(stack);
++    dest->m_CallStack = std::move(callStack);
+     m_CallStackRef = nullptr;
+ 
+     return 0;
+@@ -50,26 +65,34 @@ void ScriptThread::PopFromCallstack()
  
      if (callstackSize)
      {
@@ -9654,7 +9695,7 @@ index 3deffde..992f57c 100644
  const int ScriptThread::RestoreFromBuffer(int* buffer)
  {
      Reset();
-@@ -88,11 +100,15 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -88,11 +111,15 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
              callStackElementRef.m_NodePtr = m_ScriptNode;
              callStackElementRef.m_FuncPtr = entityScript->GetParameterProcedure(buffDup[0]);
              callStackElementRef.m_Current = buffDup[1];
@@ -9673,18 +9714,30 @@ index 3deffde..992f57c 100644
          }
      }
  
-@@ -123,8 +139,8 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -123,8 +150,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
          }
      }
  
 -    m_SleepUntil = buffDup[0];
 -    m_WaitForFrame = buffDup[1];
-+    m_FrameWaitUntil = buffDup[0];
-+    m_SleepDeadlineMs = buffDup[1];
++    // Native @0x48EBA7 reads +0x2C (sleep deadline) first, then +0x30.
++    m_SleepDeadlineMs = buffDup[0];
++    m_FrameWaitUntil = buffDup[1];
  
      m_ThreadFlags.Sleeping = buffDup[2];
      m_ThreadFlags.SleepRealTime = buffDup[3];
-@@ -185,8 +201,8 @@ void ScriptThread::Reset()
+@@ -135,7 +163,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+ 
+     m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
+ 
+-    return *(buffDup + 6);
++    // Native returns the consumed dword count (0x48EC63): 4*count + 2 for the
++    // header, plus parameter payload, plus the six trailing fields.
++    return newCallStackSize + 6;
+ }
+ 
+ void ScriptThread::StoreMethodInformation(void(*a1)(ScriptThread*), int a2, void(*a3)(ScriptThread*), Node* a4, Scriptbaked* a5)
+@@ -185,8 +215,8 @@ void ScriptThread::Reset()
      m_ThreadFlags.Priority = true;
  
      m_CurrentStackElement = nullptr;
@@ -9695,7 +9748,7 @@ index 3deffde..992f57c 100644
  
      if (m_ScriptNode)
          m_ThreadFlags.HasScriptNode = true;
-@@ -208,18 +224,33 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -208,18 +238,35 @@ void ScriptThread::RunActiveThreadFunction()
              else
                  nextWakeTimeMs = Scene::GameTimeMs;
  
@@ -9703,7 +9756,9 @@ index 3deffde..992f57c 100644
 +        // Native FUN_0048E390 (disassembly 0x48e3a8-0x48e3ed) compares the
 +        // sleep deadline at +0x2c (written by SetSleepTime) against the
 +        // current scene time while the Sleeping bit is set.
-+        if (m_SleepDeadlineMs <= nextWakeTimeMs)
++        // Native `cmp [esi+0x2c],eax; ja` is an UNSIGNED comparison: the -1
++        // sentinel means "parked", not "already expired".
++        if ((uint32_t)m_SleepDeadlineMs <= (uint32_t)nextWakeTimeMs)
          {
              m_CurrentStackElement = &m_CallStack[m_CallStack.size() - 1];
              m_ScriptNode->StoreScriptData();
@@ -9732,7 +9787,7 @@ index 3deffde..992f57c 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -230,19 +261,21 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -230,19 +277,21 @@ void ScriptThread::RunActiveThreadFunction()
      }
      else
      {
@@ -9758,7 +9813,7 @@ index 3deffde..992f57c 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -255,61 +288,75 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -255,61 +304,77 @@ void ScriptThread::RunActiveThreadFunction()
  
  void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
  {
@@ -9819,7 +9874,8 @@ index 3deffde..992f57c 100644
          {
              PushToCallStack(m_CallStackRef->field_8, 0, m_CallStackRef->field_C, m_CallStackRef->field_10);
 -            m_WaitForFrame = -1;
-+            m_SleepDeadlineMs = -1;
++            // Native island 0x895D54 writes +0x30 (frame wait), not +0x2c.
++            m_FrameWaitUntil = -1;
              m_ThreadFlags.Sleeping = false;
 -
 -            if (CallStackIndex == 4)
@@ -9859,12 +9915,13 @@ index 3deffde..992f57c 100644
 +        m_CallStackRef->field_4 = kPhaseReady;
 +
 +    m_ThreadFlags.Sleeping = false;
-+    m_SleepDeadlineMs = -1;
++    // Native island 0x895E1B writes +0x30 (frame wait), not +0x2c.
++    m_FrameWaitUntil = -1;
 +    return -1;
  }
  
  void ScriptThread::_48E8A0()
-@@ -334,17 +381,36 @@ void ScriptThread::ResetCallStack()
+@@ -334,17 +399,36 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -9906,7 +9963,7 @@ index 3deffde..992f57c 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +445,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +463,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -9920,27 +9977,53 @@ index 3deffde..992f57c 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -447,8 +518,8 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -425,14 +514,16 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+ 
+     using DataTypesList = std::vector<DataType*>;
+ 
+-    //std::vector<DataType*> argumentsList(100);
+-    DataTypesList argumentsList(100);
++    DataTypesList argumentsList;
++    argumentsList.reserve(100);
+     unsigned int stackOffset = 0;
+-    unsigned int dataOffset = (m_CallStack.size() * 10) + 3;
++    // Native @0x48CFA0: four dwords per call-stack element, plus 3.
++    unsigned int dataOffset = (m_CallStack.size() * 4) + 3;
+     if (m_CallStack.size())
+     {
+         for (size_t i = 0; i < m_CallStack.size(); ++i)
+         {
++            argumentsList.clear();
+             script->GetMethodParams(m_CallStack[i].m_FuncPtr, argumentsList);
+             if (argumentsList.size())
+             {
+@@ -447,10 +538,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
          }
      }
  
 -    *outInformation++ = m_SleepUntil;
 -    *outInformation++ = m_WaitForFrame;
-+    *outInformation++ = m_FrameWaitUntil;
+-    *outInformation++ = m_ThreadFlags.SleepRealTime;
++    // Native @0x48D07A writes +0x2C then +0x30, then Sleeping, SleepRealTime,
++    // Priority, Suspended.
 +    *outInformation++ = m_SleepDeadlineMs;
-     *outInformation++ = m_ThreadFlags.SleepRealTime;
++    *outInformation++ = m_FrameWaitUntil;
      *outInformation++ = m_ThreadFlags.Sleeping;
++    *outInformation++ = m_ThreadFlags.SleepRealTime;
      *outInformation++ = m_ThreadFlags.Priority;
-@@ -483,7 +554,7 @@ void ScriptThread::RunRestAndReset()
+     *outInformation++ = m_ThreadFlags.Suspended;
+     dataOffset += 6;
+@@ -483,7 +576,8 @@ void ScriptThread::RunRestAndReset()
      while (m_CallStackRef)
      {
          m_ThreadFlags.Sleeping = false;
 -        m_WaitForFrame = -1;
-+        m_SleepDeadlineMs = -1;
++        // Native 0x48EDB4-0x48EDB9 resets +0x30 (frame wait), not the sleep deadline.
++        m_FrameWaitUntil = -1;
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +564,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +587,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -9984,7 +10067,25 @@ index 3deffde..992f57c 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -575,4 +662,14 @@ IScriptThread::~IScriptThread()
+@@ -523,7 +633,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+     while (true)
+     {
+         size_t paramInd = 0;
+-        std::vector<DataType*> params(100);
++        std::vector<DataType*> params;
++        params.reserve(100);
+         if (m_CallStack[i].m_OnParameterOffset < 0)
+         {
+             m_CallStack[i].m_NodePtr->m_ScriptEntity->Script->GetMethodParams(m_CallStack[i].m_FuncPtr, params);
+@@ -538,6 +649,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+                     }
+ 
+                     argOffset += params[paramInd]->Size;
++                    ++paramInd;
+                 } while (paramInd < params.size());
+             }
+         }
+@@ -575,4 +687,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -10002,7 +10103,7 @@ index 3deffde..992f57c 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..d853d86 100644
+index eb29e05..201d5cd 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -10015,7 +10116,7 @@ index eb29e05..d853d86 100644
 +    //   +0x04 stack allocator, +0x08 stack vector,
 +    //   +0x14 unknown word, +0x18 callstack allocator,
 +    //   +0x1c callstack vector, +0x28 unknown word,
-+    //   +0x2c wait frame, +0x30 sleep until,
++    //   +0x2c sleep deadline (ms), +0x30 frame wait,
 +    //   +0x34 stack size/state/flags, +0x38 script node,
 +    //   +0x3c saved callstack, +0x40 current stack element.
 +    Defragmentator             *m_StackListAllocator;

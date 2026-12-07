@@ -62,7 +62,9 @@ the SecuROM VM and which cannot.
 
 ---
 
-## Batch 3 — Script-thread semantics  ⬜
+## Batch 3 — Script-thread semantics  ✅
+
+Results: 3.1-3.3 integrated (`PORT_NOTES.md` §136).
 
 Depends on: Batch 2 (2.1).
 
