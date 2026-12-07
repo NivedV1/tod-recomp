@@ -13516,10 +13516,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..1e8e214 100644
+index 4993749..078baea 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,851 @@
+@@ -1,16 +1,867 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13917,6 +13917,22 @@ index 4993749..1e8e214 100644
 +        Vector4f position2(width * 0.8f, height * 0.15f, 0.0f, 0.0f);
 +        vinette2->SetPos(position2);
 +        vinette2->SetSpriteSize(size);
++    }
++
++    // FUN_00723E70 slice 13, 0x72528B-0x72534F: centre LanguageTB
++    // (params[0x0d]) horizontally using its own size.
++    //   Vector4f size; LanguageTB->GetSpriteSize(size);
++    //   LanguageTB->SetPos({w*0.5f - size.x*0.5f, h*0.2f, 0, 0});
++    static void MenuBuilder_PositionLanguageTB()
++    {
++        float width, height;
++        if (!MenuCommonSize(&width, &height))
++            return;
++        Sprite* const languageTB = (Sprite*)(uintptr_t)ScriptThread::CurrentScriptNode->m_Parameters[0x34 / 4];
++        Vector4f size;
++        languageTB->GetSpriteSize(size);
++        Vector4f position(width * 0.5f - size.x * 0.5f, height * 0.2f, 0.0f, 0.0f);
++        languageTB->SetPos(position);
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every

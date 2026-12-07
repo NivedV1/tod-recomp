@@ -3388,3 +3388,15 @@ makes the pointer type available without pulling in `Camera.h`.
 - Constants read from .rdata: 0.1f (`0x9B38F4`), 0.15f (`0x9BE2A4`), 0.2f
   (`0x9B3B90`), 0.8f (`0x9B3B80`).
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 116. FUN_00723E70 slice 13: LanguageTB centring (M6, 2026-12-07)
+
+- Slice 13 ports `0x72528B-0x72534F` as `MenuBuilder_PositionLanguageTB`:
+  `Vector4f size; LanguageTB->GetSpriteSize(size);`
+  `LanguageTB->SetPos({w*0.5f - size.x*0.5f, h*0.2f, 0, 0});`
+  where `LanguageTB = params[0x0d]`, `w/h` from IntroCommonScriptNode.
+- `0x5422D0` = `Sprite::GetSpriteSize`, `0x88D6C0` = `Node::SetPos`
+  (`source_binary_map.jsonl`). `0x9B37C8` = 0.5f, `0x9B3B90` = 0.2f.
+- The binary reads the size back through the call's `eax`; the port reads the
+  out-parameter it passed, which the callee filled.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
