@@ -2137,3 +2137,23 @@ makes the pointer type available without pulling in `Camera.h`.
   nil afterwards because the completed thread is detached and cached, as with
   `HUD_fade`. A first attempt spun on the stub second body and hit the engine
   timeout; draining that frame fixed it.
+
+## 66. Introcutscene_ctrl reconstructed
+
+- Observed constructor `FUN_00723040`
+  (`ev_8ba02deb914d855306f060d7b20acc121b394b755817ff305156dfc9a279c9aa`):
+  flags `(0,1)`, `field_60 = FUN_00722900`, nine members with three `"false"`
+  defaults (`0xe2f NotifyTrigger`, `0xe33 Playing_now`, `0xe37
+  waiting_for_allocation`) and six methods (`0xe4, 0xe5, 0x282, 0x3d9, 0x454,
+  0x455`). `0x282` is the only method whose thread handler (`FUN_00722900`)
+  matches `field_60`, so it is the entry method used by the fixture.
+- `FUN_00722900` (`ev_ca65098da95da33ba5b91be9609fa1c792c589ddf89c30941b0665e0fa9e824d`)
+  is again the ThreadOther state machine; the other five methods use
+  `FUN_00722970` (`ev_0b67ff345febc59a5a0b29a3b9ccc4bb039c82d08de215621c653…`),
+  the large cutscene state machine. The port carries the exact ids, members,
+  defaults and handler wiring; only the big cutscene body and the six method
+  thunks are stubbed.
+- Verification: `TOD_SCRIPT_CUTSCENE=1` skip-intro run exits **0**, logs
+  `method 0x282` and a thread, and the synthetic fixture still reports
+  `entry=1 body=1`, `ticks=2`. This class now exists on four real scene nodes,
+  but its cutscene logic is not yet ported.

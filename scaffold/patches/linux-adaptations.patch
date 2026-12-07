@@ -4148,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..3cf317e 100644
+index dd6b912..76d7dc0 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4163,7 +4163,7 @@ index dd6b912..3cf317e 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,180 @@
+@@ -77,12 +83,204 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4307,6 +4307,30 @@ index dd6b912..3cf317e 100644
 +            }
 +        }
 +
++        // Exercise the reconstructed cutscene controller (four real nodes).
++        if (std::getenv("TOD_SCRIPT_CUTSCENE"))
++        {
++            EntityType* const cutType = DataType::GetScriptEntityByName("Introcutscene_ctrl(Node)");
++            if (!cutType || !cutType->Script)
++                std::fprintf(stderr, "[script-cutscene] script entity missing\n");
++            else
++            {
++                Node* const cutNode = new Node(NODE_MASK_EMPTY);
++                cutNode->SetScript(cutType);
++                cutNode->TriggerGlobalScript(0x282, nullptr);
++                ScriptThread* const cutThread =
++                    cutNode->m_ScriptData ? cutNode->m_ScriptData->m_ScriptThread : nullptr;
++                std::fprintf(stderr, "[script-cutscene] scriptData=%p thread=%p\n",
++                             static_cast<void*>(cutNode->m_ScriptData),
++                             static_cast<void*>(cutThread));
++                if (cutThread)
++                    cutThread->RunRestAndReset();
++                delete cutNode->m_NodePosition;
++                cutNode->m_NodePosition = nullptr;
++                delete cutNode;
++            }
++        }
++
 +        ScriptFixture* script = new ScriptFixture();
 +        EntityType* const entityType = DataType::GetScriptEntityByName("TOD_M6Fixture(Node)");
 +        if (!entityType || entityType->Script != script)
@@ -4346,7 +4370,7 @@ index dd6b912..3cf317e 100644
  
  namespace Script
  {
-@@ -563,6 +737,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +761,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4367,7 +4391,7 @@ index dd6b912..3cf317e 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +820,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +844,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4382,7 +4406,7 @@ index dd6b912..3cf317e 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +861,94 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +885,94 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4477,7 +4501,7 @@ index dd6b912..3cf317e 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +957,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +981,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4491,7 +4515,7 @@ index dd6b912..3cf317e 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1030,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1054,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4537,7 +4561,7 @@ index dd6b912..3cf317e 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1112,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1136,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4549,7 +4573,7 @@ index dd6b912..3cf317e 100644
      return true;
  }
  
-@@ -862,7 +1196,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1220,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4655,7 +4679,7 @@ index dd6b912..3cf317e 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1319,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1343,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4671,7 +4695,7 @@ index dd6b912..3cf317e 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1344,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1368,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4679,7 +4703,7 @@ index dd6b912..3cf317e 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1352,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1376,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4688,7 +4712,7 @@ index dd6b912..3cf317e 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1853,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1877,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -12176,6 +12200,128 @@ index 03b8295..e4ee9be 100644
 -IntroInputCtrl::Create();
 \ No newline at end of file
 +IntroInputCtrl::Create();
+diff --git a/TOD1/scripts/Introcutscene_ctrl.h b/TOD1/scripts/Introcutscene_ctrl.h
+index fe2e863..24daed1 100644
+--- a/TOD1/scripts/Introcutscene_ctrl.h
++++ b/TOD1/scripts/Introcutscene_ctrl.h
+@@ -1,16 +1,105 @@
++// Introcutscene_ctrl script class.
++//
++// Constructor FUN_00723040
++// (REA ev_8ba02deb914d855306f060d7b20acc121b394b755817ff305156dfc9a279c9aa):
++//   Scriptbaked("Introcutscene_ctrl", "Node", 0, 1)
++//   field_60 = FUN_00722900
++//   nine members (three default "false") and six methods:
++//     0xe4  (FUN_00722970, 0x722e30)   0xe5  (FUN_00722970, 0x722e40)
++//     0x282 (FUN_00722900, 0x722ff0)   0x3d9 (FUN_00722970, 0x722f20)
++//     0x454 (FUN_00722970, 0x722e90)   0x455 (FUN_00722970, 0x722ee0)
++//   two AddLocal entries: (FUN_00722900, 0) and (FUN_00722970, DAT_00a3cec4)
++// Member ids map through database.bin (id - 711) to NotifyTrigger,
++// TriggerName, Call_trigger, Sound_entity, Playing_now, Sound_ready,
++// Video_ready, prev_cam and waiting_for_allocation.
+ class Introcutscene_ctrl : public Scriptbaked
+ {
++    static void Trace(const char* label)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++            LogDump::LogA((char*)label);
++    }
++
++    static void PopFrame(ScriptThread* t) { t->PopFromCallstack(); }
++
++    // FUN_00722900 (ev_ca65098da95da33ba5b91be9609fa1c792c589ddf89c30941b0665e0fa9e824d)
++    // is the same state machine as HUD_fade's ThreadOther / IntroInputCtrl's
++    // main handler. FUN_00722970 (ev_0b67ff345febc59a5a0b29a3b9ccc4bb039c82d08de215621c653...)
++    // is the large cutscene state machine; it stays a stub for now.
++    static bool TrySavedCallStack(ScriptThread* t)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(2);
++        if (result == -1) { PopFrame(t); return true; }
++        return result == 1;
++    }
++
++    static void ThreadMain(ScriptThread* t)
++    {
++        Trace("[Introcutscene_ctrl] thread main\n");
++        const int state = t->CurrentStackState();
++        if (state != 0)
++        {
++            if (state != 1 && state != 2) { PopFrame(t); return; }
++            if (TrySavedCallStack(t))
++                return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    static void ThreadCutscene(ScriptThread* t)
++    {
++        Trace("[Introcutscene_ctrl] thread cutscene (stub)\n");
++        PopFrame(t);
++    }
++
++    static void Body(ScriptThread* t, const char* label)
++    {
++        Trace(label);
++        t->PopFromCallstack();
++        t->AdjustAndPopStack();
++    }
++
++    static void Method_E4(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe4\n"); }
++    static void Method_E5(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe5\n"); }
++    static void Method_282(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x282\n"); }
++    static void Method_3D9(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x3d9\n"); }
++    static void Method_454(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x454\n"); }
++    static void Method_455(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x455\n"); }
++
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("Introcutscene_ctrl", "Node", false, false);
+-		
+-		//	TODO: add members and methods to Introcutscene_ctrl.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    Introcutscene_ctrl() : Scriptbaked("Introcutscene_ctrl", "Node", false, true)
++    {
++        field_60 = &ThreadMain;
++
++        AddMember(0xe2f, (char*)"false", 0);
++        AddMember(0xe30, 0, 0);
++        AddMember(0xe31, 0, 0);
++        AddMember(0xe32, 0, 0);
++        AddMember(0xe33, (char*)"false", 0);
++        AddMember(0xe34, 0, 0);
++        AddMember(0xe35, 0, 0);
++        AddMember(0xe36, 0, 0);
++        AddMember(0xe37, (char*)"false", 0);
++
++        AddMethod(0xe4,  &ThreadCutscene, &Method_E4);
++        AddMethod(0xe5,  &ThreadCutscene, &Method_E5);
++        AddMethod(0x282, &ThreadMain,     &Method_282);
++        AddMethod(0x3d9, &ThreadCutscene, &Method_3D9);
++        AddMethod(0x454, &ThreadCutscene, &Method_454);
++        AddMethod(0x455, &ThreadCutscene, &Method_455);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static Introcutscene_ctrl* inst = new Introcutscene_ctrl();
++        return inst;
++    }
+ };
+ 
+-Introcutscene_ctrl::Create();
+\ No newline at end of file
++Introcutscene_ctrl::Create();
 diff --git a/TOD1/stdafx.h b/TOD1/stdafx.h
 index c0b9dd7..ae3c891 100644
 --- a/TOD1/stdafx.h
