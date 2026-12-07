@@ -13578,10 +13578,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..014b347 100644
+index 4993749..b78b7ed 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1035 @@
+@@ -1,16 +1,1071 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -14163,6 +14163,42 @@ index 4993749..014b347 100644
 +            currentNode->_86B4B0(0x11);
 +        }
 +        while ((int)params[0xAC / 4] < MenuBuilder_LanguageList(params)->m_Length / stride);
++    }
++
++    // FUN_00723E70, 0x724BD8-0x724C97: pick the language row whose id matches
++    // the system language (params[0x12]); params[0x0a] = index, 0 if none.
++    static void MenuBuilder_SelectLanguage()
++    {
++        Node* const currentNode = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = currentNode->m_Parameters;
++
++        currentNode->_86B4B0(0x28);
++        params[0xAC / 4] = 0;
++        currentNode->_86B4B0(0x11);
++
++        const int stride = MenuBuilder_LanguageStride();
++        while ((int)params[0xAC / 4] <
++               MenuBuilder_LanguageList(params)->m_Length / stride)
++        {
++            currentNode->_86B4B0(0x11);
++            MenuLanguageRow* const row =
++                MenuBuilder_LanguageRow(params, stride * (int)params[0xAC / 4]);
++            if ((int)params[0x48 / 4] == row->m_Language)
++            {
++                currentNode->_86B4B0(7);
++                params[0x28 / 4] = params[0xAC / 4];
++                break;
++            }
++            currentNode->_86B4B0(0x28);
++            ++params[0xAC / 4];
++            currentNode->_86B4B0(0x11);
++        }
++
++        if (params[0x28 / 4] == 0xffffffff)
++        {
++            currentNode->_86B4B0(7);
++            params[0x28 / 4] = 0;
++        }
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every

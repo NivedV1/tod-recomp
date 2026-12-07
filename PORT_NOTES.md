@@ -3475,3 +3475,18 @@ makes the pointer type available without pulling in `Camera.h`.
   what the callee actually consumes; the extra push is dead.
 - Evidence: direct objdump of `0x4778D0` (`mov 0x4(%esp),%edx`,
   `mov 0x8(%esp),%al`, no `0xc(%esp)` access).
+
+## 122. FUN_00723E70 language selection loop ported (M6, 2026-12-07)
+
+- Ported `0x724BD8-0x724C97` as `MenuBuilder_SelectLanguage`, reusing the
+  `MenuBuilder_Language*` helpers: `_86B4B0(0x28)`, `params[0x2b]=0`,
+  `_86B4B0(0x11)`, then walk `stride*params[0x2b]` rows until
+  `row->m_Language == params[0x12]`; on a match `_86B4B0(7)` and
+  `params[0x0a] = params[0x2b]`; otherwise `_86B4B0(0x28)`, increment,
+  `_86B4B0(0x11)`. If `params[0x0a] == -1`, reset it to 0 with `_86B4B0(7)`.
+- Verified instruction-by-instruction against the assembly (0x724BD8-0x724C97).
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+- The six unrolled language-entry blocks (0x723FC8-0x724BD8) remain unported:
+  they call the unported `0x485E20` script-value formatter and, for
+  English/Italian/Spanish, a SecuROM-obfuscated stub whose target is only
+  decrypted at runtime (inferred to store the language code).
