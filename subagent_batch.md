@@ -192,7 +192,9 @@ is documented.
 
 ---
 
-## Batch 12 — Assets: fragment loader scene linking  ⬜
+## Batch 12 — Assets: fragment loader scene linking  🔄
+
+Results: 12.1 done (`PORT_NOTES.md` §135); 12.2 = implement composite owner id + buffered parent pass + invariants.
 
 Depends on: nothing.
 

@@ -3729,3 +3729,26 @@ makes the pointer type available without pulling in `Camera.h`.
   ported from the validated sibling commit 6c07fd6).
 - Direct intro-menu blockers remaining: `StringType` clone/serialize and the
   List/Dict container virtuals; `StructType` already has `_87AE70`/`_87AE10`.
+
+## 135. Fragment scene-tree linking trace (M5, 2026-12-07)
+
+- Correction: `AssetManager::FindNodeById` searches the flat `m_NodesList`;
+  linking the tree affects `Node::FindNode`/render instantiation walks, not it.
+- Parent links are applied inline per `parent:Entity` property record through
+  `CallPropertySetter` -> `Node::SetParent`; there is no separate link pass in
+  the binary. `Node::SetParent` (`0x88E9A0`) also stores the property, breaks
+  cycles, propagates position/quad-tree and inserts into the sibling list;
+  `Node::Destroy` calls `SetParent(0)`.
+- Identified defects in the port:
+  1. `Fragment::ApplyFragment` passes only the 15-bit `m_Id.Id`; the binary
+     passes `[owner+0x14] >> 8` (the block field is preserved).
+  2. `FragmentAsset::ApplyFragmentResource` hardcodes block 1 when mapping
+     owner id 0 (`(1 << 20)`), wrong for owners outside block 1.
+  3. No buffered post-walk parent pass, so records that cannot resolve during
+     the walk (nested fragments swap `m_EntityIdsMap`) are lost.
+- Data check on the intro fragment: 102 create records and 102 parent records,
+  parent-before-child ordering holds, all non-zero parents are themselves
+  children.
+- Planned fix (12.2): pass the composite owner id, drop the hardcoded block,
+  buffer `(child,parent)` during the walk and re-apply after it, with
+  debug-only tree invariants (reachable == created, no cycles).
