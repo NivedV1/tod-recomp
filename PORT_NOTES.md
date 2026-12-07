@@ -3358,3 +3358,21 @@ makes the pointer type available without pulling in `Camera.h`.
 - `.rdata`: `0x9C6064` = "LangArt", `0x9C6058` = "LanguageTB",
   `0x9C604C` = "Vinette1", `0x9C6040` = "Vinette2".
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 114. FUN_00723E70 slice 11: FlagSelectionSprite setup (M6, 2026-12-07)
+
+- Slice 11 ports `0x724FA9-0x725089` as `MenuBuilder_FlagSelectionSprite`:
+  find `FlagSelectionSprite` -> `_86B4B0(8)` -> `params[0x0b]`, gate; then
+  `Sprite* s = (Sprite*)params[0x0b];`
+  `s->SetSpriteSize({w*0.3f, asfloat(params[0x10])+10.0f, 1.0f, 0});`
+  `s->SetPos({w*0.35f-5.0f, h*0.3f-5.0f, 0, 0});`
+  with `w/h = IntroCommonScriptNode->m_Parameters[1]/[2]` (0x18 is
+  `Entity::m_Parameters`; [1]/[2] are width/height from init_IntroCommon).
+- Constants read from .rdata: 0.3f (`0x9B74EC`), 10.0f (`0x9B3BA8`), 1.0f
+  (`0x9B33EC`), 0.35f (`0x9BE2A0`), 5.0f (`0x9BBEC8`).
+- `0x88D6C0` = `Node::SetPos`, `0x8F3AA0` = `Sprite::SetSpriteSize`
+  (`source_binary_map.jsonl`).
+- `ScriptDatabase.cpp` now includes `Sprite.h` at file scope next to
+  `ControlSetup.h`: the script headers are expanded inside `LoadScripts()`,
+  where a class definition would become a local class.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
