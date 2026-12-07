@@ -3094,3 +3094,20 @@ makes the pointer type available without pulling in `Camera.h`.
   increment without first resolving those calls. The next session should
   decode `0x869E80` and `0x87AE70` first: they are used at the start of the
   menu/progress paths and are likely small property/scratchpad helpers.
+
+## 100. The two gating helpers decoded (M6, 2026-12-07)
+
+- `FUN_00869E80` (`ev_deadbee0…`) is a thin wrapper:
+  `FUN_00489E50(this, arg1, arg2)`. `0x489E50` is
+  `Scriptbaked::GetEntityPropertyValue(Entity*, propertyindex, int* out)`,
+  which the port already implements (`TOD1/ScriptDatabase.cpp`). The exact
+  argument mapping of the wrapper still needs a register-level check before it
+  is ported.
+- `FUN_0087AE70` (`ev_bc75f5bf…`) allocates `[this+0x40] << 2` bytes through the
+  engine allocator (`DAT_00A3AFC0` vtable), stores the pointer through its
+  `int*` argument, then iterates `[this+0x34]` records of stride `0x18`,
+  calling a virtual method with `*out + [records + i + 0x14] * 4`. The
+  containing object type (and therefore the meaning of the records) is not
+  identified yet.
+- Both are small but need one more register-level pass each before a faithful
+  port. They remain the immediate blockers for `FUN_00723E70`.
