@@ -2537,6 +2537,12 @@ makes the pointer type available without pulling in `Camera.h`.
   (Escape closes the window cleanly), and the trace shows the state-0xb sound
   trigger followed by `[sound] AllocateStream args=null` without a crash.
 - Side observation from the `-O1` debug build: fortify aborts in
-  `String::String("bmp")` (`TextureAsset::CreateInstance`, `strcpy_s` into a
-  small stack buffer). The release build does not trip it. Recorded as a
-  possible latent buffer issue; not investigated.
+  `String::String("bmp")` (`TextureAsset::CreateInstance`). `String` has
+  `m_Length`, `m_Str`, `m_Flags` and a one-byte `m_ShortStr` at offset 0xc,
+  used as a 4-byte inline buffer through the struct's tail padding
+  (`sizeof(String)=16`). Fortify sees only the declared one-byte member and
+  aborts on a 4-byte copy. The release build does not trip it and the write
+  stays inside the object, so this is treated as a fortify false positive /
+  fragile declaration, not a live overflow. No change made.
+- Verified after the fix: the `TOD_SCRIPT_INPUT` runner also reports
+  `reached Game init complete: 1` and `engine exit status: 0`.
