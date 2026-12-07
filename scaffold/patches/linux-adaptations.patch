@@ -13577,10 +13577,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..1f5b83a 100644
+index 4993749..4f46ebf 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,895 @@
+@@ -1,16 +1,908 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -14022,6 +14022,19 @@ index 4993749..1f5b83a 100644
 +            ((DataType*)GlobalScriptsArray[65])->PerformOperation(9, operationParams);
 +            child = child->m_NextSibling;
 +        }
++    }
++
++    // FUN_00723E70 slice 15, 0x725834-0x72586E: final lookup and flag write.
++    //   FindNode("TwoStickSetup"); _86B4B0(0x25); params[0x28] = found; gate;
++    //   *arg1 = 1;
++    // ebp holds 0x9C5F38 ("TwoStickSetup") from 0x7253FE and is not rewritten
++    // before this block, which is only reachable by fall-through.
++    static bool MenuBuilder_FinalTwoStickLookup(ScriptThread* t, int* outFlag)
++    {
++        if (MenuBuilder_FindAndStore(t, "TwoStickSetup", 0x25, 0xa0 / 4))
++            return true;
++        *outFlag = 1;
++        return false;
 +    }
 +
 +    // FUN_00723E70 slice 2, 0x723F20-0x723FC0: set up one ctrlbone for every

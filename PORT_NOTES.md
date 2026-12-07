@@ -3430,3 +3430,14 @@ makes the pointer type available without pulling in `Camera.h`.
   this also confirms `DataType::Clone(from, to)` argument order.
 - Layout: `DataType` is 32 bytes, so `m_ListElementsType`/`m_ListElementSize`/
   `m_ComplexType` are at +0x20/+0x24/+0x28 (matches `ASSERT_CLASS_SIZE(DataType,32)`).
+
+## 119. FUN_00723E70 slice 15: final TwoStickSetup lookup (M6, 2026-12-07)
+
+- Slice 15 ports `0x725834-0x72586E` as
+  `MenuBuilder_FinalTwoStickLookup(t, outFlag)`:
+  `FindNode("TwoStickSetup"); _86B4B0(0x25); params[0x28] = found;` gate,
+  then `*outFlag = 1` (the pointer is FUN_00723E70's second stack argument,
+  `[esp+0x7c]` after the 0x64-byte frame and four saved registers).
+- Derived: `ebp` = `0x9C5F38` ("TwoStickSetup") set at `0x7253FE` and never
+  rewritten before this block; no branch jumps directly to `0x725834`.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
