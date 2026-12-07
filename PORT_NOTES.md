@@ -2905,3 +2905,29 @@ makes the pointer type available without pulling in `Camera.h`.
 - The port still passes null for them: the EXE's table order is not the
   port's type order, so the indices cannot be mapped directly. Their exact
   type identities remain unknown.
+
+## 92. Correction: the `.main` carries node properties, not a method table (M6, 2026-12-07)
+
+- `overdoseintro.main` (shared, entry 694 of `blocks.naz`) stores the script
+  node names as plain C strings inline in binary records (e.g. `SCIIntro` at
+  0x8FF8, `MainCtrl` at 0x1940, `TwoStickSetup` at 0x9760, `menu_up` at
+  0x9A54/0xA3B8). The UK main does not contain them, which is why earlier
+  greps failed.
+- Around each name the records are property lists of the form
+  `<tag:4> <propertyId:4> <value:4>`, for example
+  - `MainCtrl`: `08 00 10 00 | 0a 0e 00 00 | 01 00 00 00` = tag 0x00100008,
+    property 0xE0A = 1;
+  - `SCIIntro`: `41 00 10 00 | 0f 00 00 00 | 03 00 00 00` = tag 0x00100041,
+    property 0xF = 3.
+  These are the same member ids the Scriptbaked constructors register
+  (IntroMain's `0xE0A..`), so the `.main` data is property values for the
+  native script classes.
+- No method table was observed in the block, and `Scriptbaked::m_MethodsList`
+  has a single writer in the port (`AddMethod`, called only from native
+  constructors). Strong indication: the intro's behaviour is implemented by
+  the native script class bodies, not by a separate compiled-script format.
+- Consequence for the plan: sections 88-90's "compiled-script loader" framing
+  is not supported. The next step is to port the native bodies (starting with
+  the methods the engine actually triggers on the intro nodes), not to build a
+  script-data reader. This does not change the fact that almost all bodies are
+  still stubs.
