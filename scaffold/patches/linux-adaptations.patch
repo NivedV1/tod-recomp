@@ -1568,6 +1568,20 @@ index 9b1fa3a..c7c9fd7 100644
  #include "EntityType.h"
  #include "BuiltinType.h"
  #include "NumberType.h"
+diff --git a/TOD1/ControlSetup.cpp b/TOD1/ControlSetup.cpp
+index b1cf726..26c31f3 100644
+--- a/TOD1/ControlSetup.cpp
++++ b/TOD1/ControlSetup.cpp
+@@ -254,6 +254,9 @@ void ControlSetup::Start(const int* args)
+ {
+     m_ControlsList.clear();
+     Start_Impl(this);
++    if (std::getenv("TOD_SCRIPT_TRACE"))
++        std::fprintf(stderr, "[controls] Start on '%s' -> %zu controls\n",
++                     m_Name ? m_Name : "", m_ControlsList.size());
+ }
+ 
+ void ControlSetup::Start_Impl(Node* node)
 diff --git a/TOD1/ControlSetup.h b/TOD1/ControlSetup.h
 index 4a3beb7..cdabef6 100644
 --- a/TOD1/ControlSetup.h
@@ -12666,10 +12680,10 @@ index 9a42fb3..d067745 100644
 \ No newline at end of file
 +HUD_root::Create();
 diff --git a/TOD1/scripts/IntroInputCtrl.h b/TOD1/scripts/IntroInputCtrl.h
-index 03b8295..71c724a 100644
+index 03b8295..8041970 100644
 --- a/TOD1/scripts/IntroInputCtrl.h
 +++ b/TOD1/scripts/IntroInputCtrl.h
-@@ -1,16 +1,233 @@
+@@ -1,16 +1,242 @@
 +// IntroInputCtrl script class.
 +//
 +// Constructor FUN_00723500 (REA ev_cb42b83010b85903c75e1ea06dd3da8e1b70053360847da14c149ce8187d280b):
@@ -12870,8 +12884,17 @@ index 03b8295..71c724a 100644
 +            t->StoreMethodInformation(&ThreadMain, 0, &SecondBody, node, nullptr);
 +
 +        if (std::getenv("TOD_SCRIPT_TRACE"))
++        {
 +            std::fprintf(stderr, "[IntroInputCtrl] setup=%p controls=%u,%u,%u,%u,%u\n",
 +                         (void*)setupNode, params[2], params[3], params[4], params[5], params[6]);
++            int childCount = 0;
++            for (Node* child = setupNode ? setupNode->m_FirstChild : nullptr; child && childCount < 24;
++                 child = child->m_NextSibling, ++childCount)
++                std::fprintf(stderr, "[IntroInputCtrl] setup child %d '%s' type='%s'\n", childCount,
++                             child->m_Name ? child->m_Name : "",
++                             child->m_ScriptEntity ? child->m_ScriptEntity->TypeName.m_Str : "(none)");
++            std::fprintf(stderr, "[IntroInputCtrl] setup children=%d\n", childCount);
++        }
 +
 +        t->DecreaseStateMessageCount();
 +    }

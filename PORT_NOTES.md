@@ -2455,3 +2455,32 @@ makes the pointer type available without pulling in `Camera.h`.
 - Limitation: whether the shipped `TwoStickSetup` really contains those five
   control names is unknown; the port's fragment property application does not
   populate that list yet, so the press path remains unexercised.
+
+## 73. Why IntroInputCtrl binds control id -1 (M6, 2026-12-07)
+
+- Diagnostics added (env-gated): `ControlSetup::Start` logs its node name and
+  resulting `m_ControlsList` size under `TOD_SCRIPT_TRACE`, and
+  `IntroInputCtrl::Method_13A` lists the direct children of the resolved
+  `TwoStickSetup` node.
+- Observed in one real-scene run:
+  - `TwoStickSetup` has exactly two direct children, `PS2 Controller` and
+    `Keyboard`, both of type `Folder`.
+  - The input fixture runs **before** `Scene::Start()`: the bind happens first
+    (`setup=... controls=-1,-1,-1,-1,-1`), and `[controls] Start on
+    'TwoStickSetup' -> 0 controls` is logged later. `Scene::Start` is what
+    triggers the "start" command on every node
+    (`Scene::TriggerScriptForAllChildren`), so at bind time the list is
+    necessarily empty.
+  - Even after the real `Scene::Start()`, `TwoStickSetup` ends with **0**
+    controls: no descendant of its subtree derives from `tControl`.
+  - `start` is nevertheless delivered to nodes named `menu_up`, `menu_down`,
+    `menu_select`, `cutscene_fast_fwd`, `menu_freeblocks` (several instances
+    each), i.e. those controls exist in the scene but are **not** under
+    `TwoStickSetup` in the port's loaded tree.
+- Conclusion (observed): the -1 ids are not a bug in the binding code; the
+  setup node simply has no control descendants at bind time. Whether the
+  shipped engine attaches those controls to `TwoStickSetup` by script at
+  runtime, or whether the port's block loading places them elsewhere, is
+  **unknown**. The press/trigger path of `FUN_00723280` therefore remains
+  unexercised.
+- No behaviour was changed in this step; only diagnostics and this record.
