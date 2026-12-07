@@ -23,7 +23,7 @@ Markers show milestone credit on a 20-cell scale. 🟩 done · 🟦 in progress 
 | Audio / input | Game-facing streams, file-backed effects and embedded PCM play through SDL with independent voices, pitch and positional stereo. Occlusion and Doppler remain open. SDL keyboard/mouse/gamepad. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Video | Engine MoviePlayer renders the archived intro with its authored music slot. Standalone --intro also plays its soundtrack. | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | Asset loader | 711 built-in property IDs match. The intro fragment applies and the opt-in Runaway Train probe loads shared and UK map and submap records. | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
-| Game logic / TODOs | ~778 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
+| Game logic / TODOs | ~777 TODOs in TOD_tools | ⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 | **Overall native port** | early implementation phase | 🟩🟦⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ |
 
 Module grid (same legend):

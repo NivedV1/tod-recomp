@@ -12962,6 +12962,172 @@ index 03b8295..8041970 100644
 -IntroInputCtrl::Create();
 \ No newline at end of file
 +IntroInputCtrl::Create();
+diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
+index 4993749..913de7f 100644
+--- a/TOD1/scripts/IntroMain.h
++++ b/TOD1/scripts/IntroMain.h
+@@ -1,16 +1,149 @@
++// IntroMain script class.
++//
++// Constructor FUN_00727AD0 (disassembly 0x727ad0-0x728064):
++//   Scriptbaked("IntroMain", "Node", 0, 1), field_60 = FUN_00723BB0,
++//   41 AddMember calls, 15 AddMethod calls and an AddLocal tail, then
++//   CalculateSize (0x48AA60).
++//
++// Members (AddMember @0x48AF10; id, default value):
++//   0xe0a..0xe0f, 0xbfb, 0xe10..0xe1e, 0xdd5, 0xe1f..0xe23, 0xbf2 ("720"),
++//   0xe24..0xe2d, 0x6c2, 0x84d  (all other defaults are null)
++// Methods (AddMethod @0x48A690; id, method handler, state handler):
++//   0x161 (0x723bb0, 0x727210)
++//   0x1e7 (0x723bb0, 0x7258a0)
++//   0x285 (0x7235f0, 0x723b50)
++//   0x285 (0x7239b0, 0x726410)
++//   0x285 (0x723770, 0x723b80)
++//   0x285 (0x723890, 0x727260)
++//   0x451 (0x7235f0, 0x723750)
++//   0x451 (0x7239b0, 0x723b10)
++//   0x451 (0x723770, 0x723870)
++//   0x451 (0x723890, 0x723990)
++//   0x451 (0x725980, 0x727290)
++//   0x452 (0x7273e0, 0x727930)
++//   0x452 (0x7239b0, 0x723b30)
++//   0x452 (0x726440, 0x726da0)
++//   0x453 (0x7273e0, 0x723e40)
++// AddLocal tail (0x48A700): 0x723bb0; (0, 0x725920); 0x723c30 x2;
++//   (0, 0x7235f0); (0, 0x723770); (0, 0x723890); 0x725980 x8; (0, 0x7239b0);
++//   0x7273e0 x4; 0x726440; 0x726e80. Several calls push a single stack
++//   argument, so the argument pairing is unresolved and AddLocal is not
++//   ported yet.
+ class IntroMain : public Scriptbaked
+ {
++    static void Trace(const char* label)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++            LogDump::LogA((char*)label);
++    }
++
++    // Shared placeholder for the not-yet-ported method bodies: drain the frame
++    // so the thread loop cannot spin on the same handler.
++    static void Body(ScriptThread* t, const char* label)
++    {
++        Trace(label);
++        t->PopFromCallstack();
++        t->AdjustAndPopStack();
++    }
++
++    // FUN_00723BB0 is field_60 and the method handler of 0x161/0x1e7.
++    static void ThreadMain(ScriptThread* t) { Body(t, "[IntroMain] thread main\n"); }
++    static void Handler_7235F0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7235f0\n"); }
++    static void Handler_7239B0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7239b0\n"); }
++    static void Handler_723770(ScriptThread* t) { Body(t, "[IntroMain] handler 0x723770\n"); }
++    static void Handler_723890(ScriptThread* t) { Body(t, "[IntroMain] handler 0x723890\n"); }
++    static void Handler_725980(ScriptThread* t) { Body(t, "[IntroMain] handler 0x725980\n"); }
++    static void Handler_7273E0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7273e0\n"); }
++    static void Handler_726440(ScriptThread* t) { Body(t, "[IntroMain] handler 0x726440\n"); }
++
++    static void State_727210(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727210\n"); }
++    static void State_7258A0(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x7258a0\n"); }
++    static void State_723B50(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b50\n"); }
++    static void State_726410(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x726410\n"); }
++    static void State_723B80(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b80\n"); }
++    static void State_727260(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727260\n"); }
++    static void State_723750(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723750\n"); }
++    static void State_723B10(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b10\n"); }
++    static void State_723870(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723870\n"); }
++    static void State_723990(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723990\n"); }
++    static void State_727290(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727290\n"); }
++    static void State_727930(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727930\n"); }
++    static void State_723B30(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b30\n"); }
++    static void State_726DA0(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x726da0\n"); }
++    static void State_723E40(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723e40\n"); }
++
+ public:
+-	static Scriptbaked* Create()
+-	{
+-		static Scriptbaked* inst = new Scriptbaked("IntroMain", "Node", false, false);
+-		
+-		//	TODO: add members and methods to IntroMain.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    IntroMain() : Scriptbaked("IntroMain", "Node", false, true)
++    {
++        field_60 = &ThreadMain;
++
++        AddMember(0xe0a, 0, 0);
++        AddMember(0xe0b, 0, 0);
++        AddMember(0xe0c, 0, 0);
++        AddMember(0xe0d, 0, 0);
++        AddMember(0xe0e, 0, 0);
++        AddMember(0xe0f, 0, 0);
++        AddMember(0xbfb, 0, 0);
++        AddMember(0xe10, 0, 0);
++        AddMember(0xe11, 0, 0);
++        AddMember(0xe12, 0, 0);
++        AddMember(0xe13, 0, 0);
++        AddMember(0xe14, 0, 0);
++        AddMember(0xe15, 0, 0);
++        AddMember(0xe16, 0, 0);
++        AddMember(0xe17, 0, 0);
++        AddMember(0xe18, 0, 0);
++        AddMember(0xe19, 0, 0);
++        AddMember(0xe1a, 0, 0);
++        AddMember(0xe1b, 0, 0);
++        AddMember(0xe1c, 0, 0);
++        AddMember(0xe1d, 0, 0);
++        AddMember(0xe1e, 0, 0);
++        AddMember(0xdd5, 0, 0);
++        AddMember(0xe1f, 0, 0);
++        AddMember(0xe20, 0, 0);
++        AddMember(0xe21, 0, 0);
++        AddMember(0xe22, 0, 0);
++        AddMember(0xe23, 0, 0);
++        AddMember(0xbf2, (char*)"720", 0);
++        AddMember(0xe24, 0, 0);
++        AddMember(0xe25, 0, 0);
++        AddMember(0xe26, 0, 0);
++        AddMember(0xe27, 0, 0);
++        AddMember(0xe28, 0, 0);
++        AddMember(0xe29, 0, 0);
++        AddMember(0xe2a, 0, 0);
++        AddMember(0xe2b, 0, 0);
++        AddMember(0xe2c, 0, 0);
++        AddMember(0xe2d, 0, 0);
++        AddMember(0x6c2, 0, 0);
++        AddMember(0x84d, 0, 0);
++
++        AddMethod(0x161, &ThreadMain, &State_727210);
++        AddMethod(0x1e7, &ThreadMain, &State_7258A0);
++        AddMethod(0x285, &Handler_7235F0, &State_723B50);
++        AddMethod(0x285, &Handler_7239B0, &State_726410);
++        AddMethod(0x285, &Handler_723770, &State_723B80);
++        AddMethod(0x285, &Handler_723890, &State_727260);
++        AddMethod(0x451, &Handler_7235F0, &State_723750);
++        AddMethod(0x451, &Handler_7239B0, &State_723B10);
++        AddMethod(0x451, &Handler_723770, &State_723870);
++        AddMethod(0x451, &Handler_723890, &State_723990);
++        AddMethod(0x451, &Handler_725980, &State_727290);
++        AddMethod(0x452, &Handler_7273E0, &State_727930);
++        AddMethod(0x452, &Handler_7239B0, &State_723B30);
++        AddMethod(0x452, &Handler_726440, &State_726DA0);
++        AddMethod(0x453, &Handler_7273E0, &State_723E40);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        static IntroMain* inst = new IntroMain();
++        return inst;
++    }
+ };
+ 
+-IntroMain::Create();
+\ No newline at end of file
++IntroMain::Create();
 diff --git a/TOD1/scripts/Introcutscene_ctrl.h b/TOD1/scripts/Introcutscene_ctrl.h
 index fe2e863..f1bcca6 100644
 --- a/TOD1/scripts/Introcutscene_ctrl.h

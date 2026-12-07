@@ -2546,3 +2546,35 @@ makes the pointer type available without pulling in `Camera.h`.
   fragile declaration, not a live overflow. No change made.
 - Verified after the fix: the `TOD_SCRIPT_INPUT` runner also reports
   `reached Game init complete: 1` and `engine exit status: 0`.
+
+## 76. Intro script census and IntroMain constructor data (M6, 2026-12-07)
+
+- Census of the loaded intro scene (`TOD_SCRIPT_NAMES=1`): 106 scripted nodes,
+  11 unique scripts: `IntroStringDB` 5, `Introcutscene_ctrl` 4, `IntroMain` 1,
+  `IntroInputCtrl` 1, `IntroCommon` 1, `init_IntroCommon` 1, `Demo_Node` 1,
+  `common_trigger` 1, `common_animslot` 1, `common` 1, `cache` 1. These are the
+  classes the vertical slice needs; `IntroMain` is the flow driver.
+- `IntroMain` constructor decoded from disassembly (0x727ad0-0x728064):
+  `Scriptbaked("IntroMain", "Node", 0, 1)`, `field_60 = FUN_00723BB0`,
+  41 `AddMember` calls (`0x48AF10`), 15 `AddMethod` calls (`0x48A690`) and an
+  `AddLocal` tail (`0x48A700`) before `CalculateSize` (`0x48AA60`).
+  - Members: `0xe0a..0xe0f, 0xbfb, 0xe10..0xe1e, 0xdd5, 0xe1f..0xe23, 0xbf2`
+    (default `"720"`), `0xe24..0xe2d, 0x6c2, 0x84d`; every other default is
+    null.
+  - Methods (id, method handler, state handler): `0x161 (0x723bb0, 0x727210)`,
+    `0x1e7 (0x723bb0, 0x7258a0)`, four `0x285` entries, five `0x451`, three
+    `0x452` and one `0x453`, with eight distinct method handlers
+    (`0x723bb0, 0x7235f0, 0x7239b0, 0x723770, 0x723890, 0x725980, 0x7273e0,
+    0x726440`) and 15 state handlers. The full list is in the header comment of
+    `TOD1/scripts/IntroMain.h`.
+  - The push order is `(stateHandler, methodHandler, id)`, so the port's
+    `AddMethod(id, methodHandler, stateHandler)` maps directly; `field_60`
+    equals the method handler of `0x161`/`0x1e7` (`0x723bb0`), matching
+    `Scriptbaked::_48A1B0`'s `m_ThreadHandler != field_60` test.
+- Ported: the member list, all 15 method registrations and `field_60` in
+  `IntroMain.h`. The method/state bodies are labelled stubs, and the `AddLocal`
+  tail is not ported (several calls push a single stack argument, so the
+  argument pairing is unresolved). The script size therefore differs from the
+  EXE's.
+- Verified: the project builds (191 objects) and the full cutscene runner still
+  reaches `Game init complete` and exits 0.
