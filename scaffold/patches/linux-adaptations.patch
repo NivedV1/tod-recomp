@@ -13515,10 +13515,10 @@ index 03b8295..8041970 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..f3c5379 100644
+index 4993749..ad2d429 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,686 @@
+@@ -1,16 +1,726 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -13750,6 +13750,46 @@ index 4993749..f3c5379 100644
 +        if (MenuBuilder_FindAndStore(t, "NoMemoryTB1", 0x1d, 0x80 / 4)) return true;
 +        if (MenuBuilder_FindAndStore(t, "NoMemoryTB2", 0x1e, 0x84 / 4)) return true;
 +        if (MenuBuilder_FindAndStore(t, "NoMemoryTB3", 0x1f, 0x88 / 4)) return true;
++        return false;
++    }
++
++    // FUN_00723E70 slice 7, 0x7254BD-0x725589: MemoryCardNode lookup and the
++    // StringDB child loop.
++    //   FindNode("MemoryCardNode"); _86B4B0(0x1b); params[0x1e] = found; gate;
++    //   _86B4B0(0x12); list(entity)->PerformOperation(3, {params[0x15]});
++    //   FindNode("StringDB"); gate;
++    //   for (child = found->m_FirstChild; child; child = child->m_NextSibling) {
++    //       _86B4B0(0x12);
++    //       list(entity)->PerformOperation(9, {child, params[0x15]});
++    //   }
++    static bool MenuBuilder_StringDBLoop(ScriptThread* t)
++    {
++        Node* const currentNode = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = currentNode->m_Parameters;
++
++        int findArgs[2] = { 0, (int)"MemoryCardNode" };
++        ((Node*)currentNode->GetScene())->FindNode_Impl(findArgs);
++        currentNode->_86B4B0(0x1b);
++        params[0x78 / 4] = (uint32_t)(uintptr_t)findArgs[0];
++        if (t->HasSavedCallStack())
++            return true;
++
++        currentNode->_86B4B0(0x12);
++        int operationValue = (int)params[0x54 / 4];
++        ((DataType*)GlobalScriptsArray[65])->PerformOperation(3, &operationValue); // list(entity)
++
++        findArgs[0] = 0;
++        findArgs[1] = (int)"StringDB";
++        ((Node*)currentNode->GetScene())->FindNode_Impl(findArgs);
++        if (t->HasSavedCallStack())
++            return true;
++
++        for (Node* child = ((Node*)findArgs[0])->m_FirstChild; child != nullptr; child = child->m_NextSibling)
++        {
++            currentNode->_86B4B0(0x12);
++            int operationParams[2] = { (int)(uintptr_t)child, (int)params[0x54 / 4] };
++            ((DataType*)GlobalScriptsArray[65])->PerformOperation(9, operationParams);
++        }
 +        return false;
 +    }
 +

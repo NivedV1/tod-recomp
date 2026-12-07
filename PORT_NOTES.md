@@ -3319,3 +3319,15 @@ makes the pointer type available without pulling in `Camera.h`.
   `NoMemoryTB3`/0x1f/params[0x22], gating after each.
 - Names read from .rdata at `0x9C5FF8/0x9C5FEC/0x9C5FE0/0x9C5FD4`.
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 110. FUN_00723E70 slice 7: StringDB loop ported (M6, 2026-12-07)
+
+- Slice 7 ports `0x7254BD-0x725589` as `MenuBuilder_StringDBLoop`:
+  find `MemoryCardNode`, `_86B4B0(0x1b)`, `params[0x1e] = found`, gate;
+  `_86B4B0(0x12)`, `list(entity)[0xA3B8A8]->PerformOperation(3,
+  {params[0x15]})`; find `StringDB`, gate; for each `m_FirstChild`/`m_NextSibling`
+  child: `_86B4B0(0x12)` and `list(entity)->PerformOperation(9,
+  {child, params[0x15]})`.
+- Names read from .rdata: `0x9C6014` = "MemoryCardNode", `0x9C6008` =
+  "StringDB". `GlobalScriptsArray[65]` = `list(entity)`.
+- Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
