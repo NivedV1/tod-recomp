@@ -461,3 +461,19 @@ semantics in the same change. Method `0x13a` now binds the `TwoStickSetup`
 `ControlSetup` and its five control ids (menu_up/down/select,
 cutscene_fast_fwd, menu_freeblocks) into parameters 1..6, as `FUN_007233e0`
 does (section 72).
+
+Recent work (sections 118–156 of `PORT_NOTES.md`): further `FUN_00723E70`
+slices (4–15) plus the language-textbox and language-selection loops were
+ported, and all seventeen ported `MenuBuilder_*` slices were independently
+re-derived against the EXE with three defects fixed (section 147).
+`ListType::PerformOperation` now covers operations 3, 9 and 0xB.
+`ScriptThread`'s call-stack layout, serialization buffer order and clock
+handling were corrected (sections 123, 136), script re-registration was fixed
+with `--script-selftest` passing (section 145), the 67 script parent types were
+corrected (section 137), `StringType`/`StructType` `Clone` bodies were
+reconstructed (section 153) and `FormatScriptValue` was implemented (section
+143). On the renderer side, FBO render targets (section 146), post-process
+overlays (section 148) and texture-stage/lighting parity (section 151) were
+added, and particle commands are now consumed instead of aborting the render
+list (section 156). The fragment loader now links the scene tree with verified
+invariants (section 144). The script tick itself remains unported.

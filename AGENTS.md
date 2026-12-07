@@ -3,7 +3,7 @@
 This file is the operating manual for any agent continuing the **native Linux
 port of Total Overdose (2005)**. Read it fully before making changes.
 
-Snapshot: 2026-12-07 (M1 at 117/118 neutral sources; current local build has 191 objects).
+Snapshot: 2026-12-08 (M1 at 117/118 neutral sources; current local build has 191 objects).
 
 ## 1. Scope and non-negotiables
 
@@ -124,15 +124,19 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   CRT/`WinMain` sequence using `Platform_Linux`; `FileBuffer::ExtractFilePath`
   is implemented for POSIX. `KapowEngineClass.cpp` is linked into `tod_native`
   and `--engine` runs `InitialiseGame`, loads the `OverdoseIntro` scene and
-  reaches `Game init complete!` (~110 s local). The renderer bridge links for
-  state, clear, viewport, present and 2D textured quads.
+  reaches `Game init complete!` (about 100 s local). The renderer bridge links
+  for state, clear, viewport, present and 2D textured quads.
 - M3 (OpenGL): `GfxInternal_OGL` has context/clear/swap/viewport, render states,
   fog/alpha-test/z-bias/filter methods, 2D primitives mapped from Dx9,
   `Texture_OGL`, `MeshBuffer_OGL`; `gfx_smoke` draws textured and primitive
-  geometry. `GfxInternal_Engine_Linux.cpp` bridges state, clear, viewport,
-  present and a subset of framebuffer commands (including textured 2D quads,
-  which render the movie); effects, shaders and scene/mesh geometry remain
-  stubs. `VirtualHud` now compiles against the OGL viewport.
+  geometry. `GfxInternal_Engine_Linux.cpp` bridges state (including a push/pop
+  state stack), clear, viewport, present and framebuffer commands: textured 2D
+  quads render the movie, FBO render targets and post-process
+  brightness/saturation overlays are implemented, texture-stage and light
+  registry parity exists, and particle commands consume their parameters as
+  no-ops instead of aborting the render list. Effects, shaders, scene/mesh
+  geometry and actual particle drawing remain stubs, and skinning is still
+  rigid-only. `VirtualHud` compiles against the OGL viewport.
 - M4 (audio/input/video): `Audio_Linux` mixes PCM voices; `AudioStream_Linux`
   decodes WAV/OGG with FFmpeg into panned voices. SDL2 keyboard/mouse/gamepad,
   `Video_Linux` and `MoviePlayer_Linux` exist. A native `BinkWrapper`
@@ -141,22 +145,32 @@ subdirectory. Paths below are relative to this repo unless prefixed with `../`.
   render layer 23 with music from the authored SoundSlot. Streamed slots and
   emitters use SDL for playback, pitch, pan and distance attenuation.
   File-backed effects and embedded 16-bit PCM also mix through SDL.
-  Occlusion and Doppler remain open.
+  Doppler pitch shift and low-pass occlusion filtering are implemented;
+  world-geometry raycast occlusion awaits
+  `CollisionProbe::IsLineColliding_Impl`.
 - M5 (assets): `.naz` fully mapped; `naz_extract.py` lists/extracts real
   archives (validated with OGG and Bink assets). `AssetManager::LoadResourceBlock`
   loads the `OverdoseIntro` shared/localized `.main` blocks, the full fragment
-  parses and its properties apply (signed local/global dispatch). The engine's
-  built-in property checksum still differs from `0xE99606BA` (non-fatal).
-  `AssetManager::FindNodeById` is implemented (block/index search matching
-  `AddEntity`); the fragment loader still does not link the scene tree.
-  Extracted assets must never be committed.
+  parses and its properties apply (signed local/global dispatch).
+  `AssetManager::FindNodeById` is implemented, and the fragment loader now
+  links the scene tree (composite owner ids plus a buffered post-walk parent
+  pass; `OverdoseIntro.scene` reports 102/102 reachable, 0 cycles). The
+  checksum algorithm is reconciled and `database.bin` validated, but the
+  engine's built-in property checksum still differs from `0xE99606BA`
+  (non-fatal); a second-block probe is still open. Extracted assets must never
+  be committed.
 - M6 (game logic/TODOs): in progress. `IntroMain`'s menu builder
-  (`FUN_00723E70`) is partially ported (prologue/exit, language selection and
-  textbox loops, node lookups, sprite layout), `ListType::PerformOperation`
-  implements operation 0xB, and `ScriptThread`'s restore/call-stack/pool logic
-  was corrected against the EXE. The script compiler/`ScriptThread` tick is
-  still unported, so script-driven commands (including movie `play`) do not
-  run.
+  (`FUN_00723E70`) is partially ported as separate `MenuBuilder_*` slices
+  (prologue/exit, language selection and textbox loops, node lookups, sprite
+  layout; all 17 ported slices were re-derived against the EXE).
+  `ListType::PerformOperation` implements operations 3, 9 and 0xB;
+  `ScriptThread`'s layout, serialization buffer order, call stack and clock
+  handling were corrected against the EXE. Script re-registration was fixed
+  (399 fresh `Create()` instances; `--script-selftest` passes), the 67
+  parent-type mismatches were corrected, `StringType`/`StructType` `Clone`
+  bodies were reconstructed and `FormatScriptValue` was implemented. The
+  script compiler/`ScriptThread` tick is still unported, so script-driven
+  commands (including movie `play`) do not run.
 - Current local build: **191 object files**. CI is active; check the latest run before reporting done.
 - GitHub auth has the `workflow` scope; CI can commit refreshed dashboards.
 
