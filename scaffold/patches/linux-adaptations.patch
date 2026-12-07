@@ -4932,6 +4932,67 @@ index bb71c14..1f2d4a1 100644
  }
  
  void Light_Properties::SetPosition(const Vector3f& position)
+diff --git a/TOD1/ListType.cpp b/TOD1/ListType.cpp
+index 604757f..2795821 100644
+--- a/TOD1/ListType.cpp
++++ b/TOD1/ListType.cpp
+@@ -89,8 +89,56 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
++// Only operation 0xB (set element) is ported; the rest of the switch in
++// FUN_008712F0 is still missing.
+ void ListType::PerformOperation(int operationId, void* params) const
+ {
++    switch (operationId)
++    {
++    case 0xb:
++    {
++        // params = { index, value, ..., list }, list at params[elementSize+1].
++        //   element = ((int*)((int*)(list+4)+4)) + index*elementSize
++        //   complex: elementsType->Delete(element);
++        //            elementsType->Clone(params+1, element);
++        //   else:    FUN_00870510(params+1, element)  (word-wise memmove)
++        int* const p = (int*)params;
++        const int elementSize = (int)m_ListElementSize;
++        char* const data =
++            (char*)(uintptr_t)*(int*)(*(int*)((char*)(uintptr_t)p[elementSize + 1] + 4) + 4);
++        char* const element = data + *p * elementSize * 4;
++
++        if (m_ComplexType)
++        {
++            m_ListElementsType->Delete(element);
++            m_ListElementsType->Clone(p + 1, (int*)element);
++        }
++        else
++        {
++            int* source = p + 1;
++            int* dest = (int*)element;
++            if (dest != source)
++            {
++                int count = elementSize;
++                if (dest < source)
++                {
++                    while (count-- > 0)
++                        *dest++ = *source++;
++                }
++                else
++                {
++                    dest += count - 1;
++                    source += count - 1;
++                    while (count-- > 0)
++                        *dest-- = *source--;
++                }
++            }
++        }
++        break;
++    }
++    default:
++        break;
++    }
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
 diff --git a/TOD1/LoadScreenInfo.cpp b/TOD1/LoadScreenInfo.cpp
 index 6396641..16d35c9 100644
 --- a/TOD1/LoadScreenInfo.cpp

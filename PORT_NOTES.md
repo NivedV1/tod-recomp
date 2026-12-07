@@ -3411,3 +3411,22 @@ makes the pointer type available without pulling in `Camera.h`.
 - Derived: `Node+0x34` = `m_NextSibling` and `Node+0x44` = `m_FirstChild`,
   matching the reconstruction's member order (Entity 0x24 bytes, Node 0x50).
 - Evidence: `ev_ae56044f852aff6f47cec725d2be011e507acab9dcb22e5fefa962f8d2e345ad`.
+
+## 118. ListType::PerformOperation operation 0xB ported (M6, 2026-12-07)
+
+- `ListType::PerformOperation` (`0x8712F0`, pseudocode
+  `ev_298f8e32baa54ca1718c5d727d727b7c6481b4775421960e09426f439339a3ee`)
+  now implements operation 0xB (set element); the other cases remain unported.
+- Behaviour (from pseudocode + disassembly at `0x871690-0x8716DB`):
+  `p = params; elementSize = m_ListElementSize;`
+  `data = *(int*)(*(int*)((char*)p[elementSize+1] + 4) + 4);`
+  `element = data + p[0]*elementSize*4;`
+  if `m_ComplexType`: `elementsType->Delete(element);`
+  `elementsType->Clone(p+1, element);`
+  else: `FUN_00870510(p+1, element)` (word-wise memmove), inlined.
+- Derived: `0x870510` is an unannotated memmove-like helper copying
+  `elementSize` dwords from its first argument to its second (pseudocode
+  `ev_0c7239b3544525673348eabca72b716a634e49b67afb70cc52093aefba3d7033`);
+  this also confirms `DataType::Clone(from, to)` argument order.
+- Layout: `DataType` is 32 bytes, so `m_ListElementsType`/`m_ListElementSize`/
+  `m_ComplexType` are at +0x20/+0x24/+0x28 (matches `ASSERT_CLASS_SIZE(DataType,32)`).
