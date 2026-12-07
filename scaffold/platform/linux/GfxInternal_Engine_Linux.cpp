@@ -82,6 +82,246 @@ namespace
         void Skip(unsigned int count) { index += count; }
     };
 
+    // ---- PUSH/POP render-state stack -------------------------------------
+    // Push commands carry no parameters (except ENABLELIGHT's light pointer):
+    // at replay time they snapshot live state and the matching pop restores
+    // it. The Windows stack (g_RenderBuffer) is global for the whole pass, so
+    // this one is too (CMD_CALL recursion must share it).
+    struct RenderStateEntry
+    {
+        unsigned int command;
+        int          ints[10];
+        float        floats[8];
+        float        matrix[16];
+    };
+
+    constexpr unsigned int kMaxRenderStateDepth = 128;
+    RenderStateEntry g_RenderStateStack[kMaxRenderStateDepth];
+    unsigned int g_RenderStateDepth = 0;
+
+    void ResetRenderStateStack()
+    {
+        g_RenderStateDepth = 0;
+    }
+
+    void CaptureRenderState(RenderList::RenderCommand command, RenderCursor& cursor)
+    {
+        if (g_RenderStateDepth >= kMaxRenderStateDepth)
+        {
+            std::fprintf(stderr, "[GfxInternal] render state stack overflow\n");
+            return;
+        }
+
+        RenderStateEntry& entry = g_RenderStateStack[g_RenderStateDepth++];
+        entry = RenderStateEntry{};
+        entry.command = static_cast<unsigned int>(command);
+
+        switch (command)
+        {
+        case RenderList::CMD_PUSH_MODELMATRIX:
+            glGetFloatv(GL_MODELVIEW_MATRIX, entry.matrix);
+            break;
+        case RenderList::CMD_PUSH_TEXTURE:
+            for (int stage = 0; stage < 2; ++stage)
+            {
+                glActiveTexture(GL_TEXTURE0 + stage);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D, &entry.ints[stage * 2]);
+                entry.ints[stage * 2 + 1] = glIsEnabled(GL_TEXTURE_2D) ? 1 : 0;
+            }
+            glActiveTexture(GL_TEXTURE0);
+            break;
+        case RenderList::CMD_PUSH_ENABLELIGHTING:
+            entry.ints[0] = glIsEnabled(GL_LIGHTING) ? 1 : 0;
+            break;
+        case RenderList::CMD_PUSH_ENABLELIGHT:
+            // Light pointer is a render-list parameter. The GL light-slot
+            // mapping is not invertible from here, so only consume it.
+            entry.ints[0] = cursor.Int();
+            break;
+        case RenderList::CMD_PUSH_ZWRITE:
+            {
+                GLboolean enabled = GL_TRUE;
+                glGetBooleanv(GL_DEPTH_WRITEMASK, &enabled);
+                entry.ints[0] = enabled;
+            }
+            break;
+        case RenderList::CMD_PUSH_ZTEST:
+            entry.ints[0] = glIsEnabled(GL_DEPTH_TEST) ? 1 : 0;
+            break;
+        case RenderList::CMD_PUSH_FOG:
+            entry.ints[0] = glIsEnabled(GL_FOG) ? 1 : 0;
+            break;
+        case RenderList::CMD_PUSH_FOGPROPERTIES:
+            glGetIntegerv(GL_FOG_MODE, &entry.ints[0]);
+            glGetFloatv(GL_FOG_COLOR, entry.floats);
+            glGetFloatv(GL_FOG_START, &entry.floats[4]);
+            glGetFloatv(GL_FOG_END, &entry.floats[5]);
+            glGetFloatv(GL_FOG_DENSITY, &entry.floats[6]);
+            break;
+        case RenderList::CMD_PUSH_FILTER:
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &entry.ints[0]);
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &entry.ints[1]);
+            break;
+        case RenderList::CMD_PUSH_CULLMODE:
+            entry.ints[0] = glIsEnabled(GL_CULL_FACE) ? 1 : 0;
+            glGetIntegerv(GL_CULL_FACE_MODE, &entry.ints[1]);
+            break;
+        case RenderList::CMD_PUSH_ZBIAS:
+            entry.ints[0] = glIsEnabled(GL_POLYGON_OFFSET_FILL) ? 1 : 0;
+            glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &entry.floats[0]);
+            glGetFloatv(GL_POLYGON_OFFSET_UNITS, &entry.floats[1]);
+            break;
+        case RenderList::CMD_PUSH_BLENDMODE:
+            glGetIntegerv(GL_BLEND_SRC_RGB, &entry.ints[0]);
+            glGetIntegerv(GL_BLEND_DST_RGB, &entry.ints[1]);
+            glGetIntegerv(GL_BLEND_SRC_ALPHA, &entry.ints[2]);
+            glGetIntegerv(GL_BLEND_DST_ALPHA, &entry.ints[3]);
+            break;
+        case RenderList::CMD_PUSH_VIEWPORT:
+            glGetIntegerv(GL_VIEWPORT, entry.ints);
+            break;
+        case RenderList::CMD_PUSH_PROJECTION:
+            glGetFloatv(GL_PROJECTION_MATRIX, entry.matrix);
+            break;
+        case RenderList::CMD_PUSH_MIPMAPBIAS:
+            glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, &entry.floats[0]);
+            break;
+        case RenderList::CMD_PUSH_MIPMAPPING:
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &entry.ints[0]);
+            break;
+        case RenderList::CMD_PUSH_TEXTUREADDRESSMODE:
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &entry.ints[0]);
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &entry.ints[1]);
+            break;
+        case RenderList::CMD_PUSH_ALPHACHANNEL:
+            entry.ints[0] = glIsEnabled(GL_BLEND) ? 1 : 0;
+            break;
+        case RenderList::CMD_PUSH_SETALPHATESTTHRESHHOLD:
+            glGetFloatv(GL_ALPHA_TEST_REF, &entry.floats[0]);
+            break;
+        case RenderList::CMD_PUSH_ENABLEALPHATEST:
+            entry.ints[0] = glIsEnabled(GL_ALPHA_TEST) ? 1 : 0;
+            break;
+        case RenderList::CMD_PUSH_ENVIRONMENTMAP:
+        case RenderList::CMD_PUSH_ENVIRONMENTMAPCOEF:
+        case RenderList::CMD_PUSH_BRIGHTNESS:
+        case RenderList::CMD_PUSH_OPACITY:
+        case RenderList::CMD_PUSH_RENDERTARGET:
+        case RenderList::CMD_PUSH_PS2_SETGUARDBAND:
+        default:
+            // No queryable OpenGL representation; the pop is a no-op.
+            break;
+        }
+    }
+
+    void ApplyRenderState(RenderList::RenderCommand command, RenderCursor& cursor)
+    {
+        if (g_RenderStateDepth == 0)
+        {
+            std::fprintf(stderr, "[GfxInternal] render state pop without push\n");
+            if (command == RenderList::CMD_POP_ENABLELIGHT)
+                cursor.Int();
+            return;
+        }
+
+        const RenderStateEntry& entry = g_RenderStateStack[--g_RenderStateDepth];
+        switch (command)
+        {
+        case RenderList::CMD_POP_MODELMATRIX:
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(entry.matrix);
+            break;
+        case RenderList::CMD_POP_TEXTURE:
+            for (int stage = 0; stage < 2; ++stage)
+            {
+                glActiveTexture(GL_TEXTURE0 + stage);
+                glBindTexture(GL_TEXTURE_2D, (GLuint)entry.ints[stage * 2]);
+                if (entry.ints[stage * 2 + 1])
+                    glEnable(GL_TEXTURE_2D);
+                else
+                    glDisable(GL_TEXTURE_2D);
+            }
+            glActiveTexture(GL_TEXTURE0);
+            break;
+        case RenderList::CMD_POP_ENABLELIGHTING:
+            g_GfxInternal_OGL->EnableLighting(entry.ints[0] != 0);
+            break;
+        case RenderList::CMD_POP_ENABLELIGHT:
+            cursor.Int(); // consume the light pointer
+            break;
+        case RenderList::CMD_POP_ZWRITE:
+            g_GfxInternal_OGL->EnableZWrite(entry.ints[0] != 0);
+            break;
+        case RenderList::CMD_POP_ZTEST:
+            g_GfxInternal_OGL->EnableZTest(entry.ints[0] != 0);
+            break;
+        case RenderList::CMD_POP_FOG:
+            g_GfxInternal_OGL->EnableFog(entry.ints[0] != 0);
+            break;
+        case RenderList::CMD_POP_FOGPROPERTIES:
+            g_GfxInternal_OGL->SetFogProperties(
+                (unsigned int)entry.ints[0],
+                ColorRGB(entry.floats[0], entry.floats[1], entry.floats[2], entry.floats[3]),
+                entry.floats[4], entry.floats[5], entry.floats[6]);
+            break;
+        case RenderList::CMD_POP_FILTER:
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, entry.ints[0]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, entry.ints[1]);
+            break;
+        case RenderList::CMD_POP_CULLMODE:
+            if (entry.ints[0])
+                g_GfxInternal_OGL->SetCullMode(entry.ints[1] == GL_FRONT ? 2 : 1);
+            else
+                g_GfxInternal_OGL->SetCullMode(0);
+            break;
+        case RenderList::CMD_POP_ZBIAS:
+            g_GfxInternal_OGL->SetZBias(
+                entry.ints[0] ? (unsigned int)(-entry.floats[1]) : 0);
+            break;
+        case RenderList::CMD_POP_BLENDMODE:
+            // glBlendFuncSeparate is not declared by this GL shim; the RGB
+            // factors are the ones the backend's SetBlendMode sets.
+            glBlendFunc((GLenum)entry.ints[0], (GLenum)entry.ints[1]);
+            break;
+        case RenderList::CMD_POP_VIEWPORT:
+            g_GfxInternal_OGL->SetViewport(
+                entry.ints[0], entry.ints[1], entry.ints[2], entry.ints[3]);
+            break;
+        case RenderList::CMD_POP_PROJECTION:
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(entry.matrix);
+            glMatrixMode(GL_MODELVIEW);
+            break;
+        case RenderList::CMD_POP_MIPMAPBIAS:
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, entry.floats[0]);
+            break;
+        case RenderList::CMD_POP_MIPMAPPING:
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, entry.ints[0]);
+            break;
+        case RenderList::CMD_POP_TEXTUREADDRESSMODE:
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, entry.ints[0]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, entry.ints[1]);
+            break;
+        case RenderList::CMD_POP_ALPHACHANNEL:
+            g_GfxInternal_OGL->EnableAlphaChannel(entry.ints[0] != 0);
+            break;
+        case RenderList::CMD_POP_SETALPHATESTTHRESHHOLD:
+            g_GfxInternal_OGL->SetAlphaTestThreshold(entry.floats[0]);
+            break;
+        case RenderList::CMD_POP_ENABLEALPHATEST:
+            g_GfxInternal_OGL->EnableAlphaTest(entry.ints[0] != 0);
+            break;
+        case RenderList::CMD_POP_ENVIRONMENTMAP:
+        case RenderList::CMD_POP_ENVIRONMENTMAPCOEF:
+        case RenderList::CMD_POP_BRIGHTNESS:
+        case RenderList::CMD_POP_OPACITY:
+        case RenderList::CMD_POP_RENDERTARGET:
+        case RenderList::CMD_POP_PS2_SETGUARDBAND:
+        default:
+            break;
+        }
+    }
+
     DirectX::XMMATRIX ReadModelMatrix(RenderCursor& cursor)
     {
         // RenderList::PushModelMatrix writes 4 rows x 3 columns; reconstruct
@@ -213,6 +453,7 @@ void GfxInternal::Render(Surface*, const bool shouldRender, int first, int last)
     g_GfxInternal_OGL->BeginScene();
     if (shouldRender && m_RenderBufferTotal != 0)
     {
+        ResetRenderStateStack();
         const int begin = first < 0 ? 0 : first;
         const int end = last < 0 ? static_cast<int>(m_RenderBufferTotal) - 1 : last;
         ExecuteRenderBuffer(begin, end, 0);
@@ -377,6 +618,19 @@ namespace
             const unsigned int commandIndex = cursor.index;
             const RenderList::RenderCommand command =
                 static_cast<RenderList::RenderCommand>(cursor.Int());
+
+            if (command >= RenderList::CMD_PUSH_MODELMATRIX &&
+                command <= RenderList::CMD_PUSH_PS2_SETGUARDBAND)
+            {
+                CaptureRenderState(command, cursor);
+                continue;
+            }
+            if (command >= RenderList::CMD_POP_MODELMATRIX &&
+                command <= RenderList::CMD_POP_PS2_SETGUARDBAND)
+            {
+                ApplyRenderState(command, cursor);
+                continue;
+            }
 
             switch (command)
             {
