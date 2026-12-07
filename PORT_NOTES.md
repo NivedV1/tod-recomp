@@ -3871,3 +3871,22 @@ makes the pointer type available without pulling in `Camera.h`.
   list(s_language) may shallow-copy the struct and double-free; the real
   `StringType::Clone` body is a SecuROM VM thunk (0x1312880); the
   English/Italian/Spanish code strings are inferred from the .rdata table.
+
+## 142. Script-value formatter 0x485E20 (M6, 2026-12-07)
+
+- 0x485E20 is the real formatter (not a thunk), 0x485E20-0x4861CE, cdecl
+  variadic: `char* fmt(const char* format, ...)` returning a heap string that
+  the caller frees with ReleaseMemory(ptr,0). Inline SecuROM stub at
+  0x485E2D obscures only the prologue.
+- Grammar: literals copied; `%%` emits "%%" (observed quirk); `%[width][.prec]`
+  packs `(width<<16)|precision`; each conversion consumes a `(DataType*, value)`
+  pair. Value sizes: i/t/s/z/e/l/d = 4, n = 8 (double->float), v = 12, q = 16,
+  x = 4 (sprintf "%x"). The DataType performs the text via
+  `PrintFormattedValue(out, &value, packed)` at vtable+0x14 (single-destructor
+  MSVC layout).
+- `%i` -> IntegerType::PrintFormattedValue (0x8643B0, "%d" or "%%%dd"); `%s` ->
+  StringType::PrintFormattedValue (0x87A810, not declared in the port header,
+  internals not fully reversed).
+- Result ownership: the accumulator String is duplicated to the heap by
+  0x488290(..., allocator 0).
+- A C++ sketch is in the analysis; implementation belongs to Batch 4.3.
