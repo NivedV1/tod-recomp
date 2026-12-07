@@ -428,4 +428,6 @@ env-gated `TOD_SCRIPT_FADE=1` / `TOD_SCRIPT_ROOT=1` fixtures exercise both
 classes. `ScriptThread`'s fields are now laid out at the EXE's offsets and
 `HUD_fade`'s three thread handlers and its saved-`MethodStruct` registration
 (`FUN_0048ce10`) are ported, and a cache-index bug in `_48A1B0` is fixed; two
-EXE thunks and the other method bodies remain open (section 62).
+EXE thunks and the other method bodies remain open. `HUD_root`'s three thread
+handlers and its entry-body `DecreaseStateMessageCount` path are now ported too
+(section 63).

@@ -8766,7 +8766,7 @@ index 3deffde..fc8ac8e 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..f7edf6f 100644
+index eb29e05..4e82ecf 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -8848,7 +8848,7 @@ index eb29e05..f7edf6f 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,24 @@ public:
+@@ -113,10 +109,29 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -8862,6 +8862,11 @@ index eb29e05..f7edf6f 100644
 +        m_ThreadFlags.Sleeping = 1;
 +        m_ThreadFlags.SleepRealTime = 0;
 +        m_WaitForFrame = -1;
++    }
++    void                        DropStackSlots(unsigned int slots)
++    {
++        m_StackSize -= slots; // FUN_006fae20 decrements the word at +0x34 by 2
++        PopFromCallstack();
 +    }
      const int                   RestoreFromBuffer(int* buffer); //  @48E9E0
      void                        StoreMethodInformation(void (*a1)(ScriptThread*), int a2, void (*a3)(ScriptThread*), Node* a4, Scriptbaked* a5);   //  @48CD70
@@ -11789,10 +11794,10 @@ index c08030e..1e5004c 100644
 \ No newline at end of file
 +HUD_fade::Create();
 diff --git a/TOD1/scripts/HUD_root.h b/TOD1/scripts/HUD_root.h
-index 9a42fb3..b2d9a6a 100644
+index 9a42fb3..2307501 100644
 --- a/TOD1/scripts/HUD_root.h
 +++ b/TOD1/scripts/HUD_root.h
-@@ -1,16 +1,111 @@
+@@ -1,16 +1,158 @@
 +// HUD_root script class.
 +//
 +// Constructor data read from the shipped EXE at 0x6fb4d0 (local objdump
@@ -11825,10 +11830,51 @@ index 9a42fb3..b2d9a6a 100644
 +
 +    static void PopFrame(ScriptThread* thread) { thread->PopFromCallstack(); }
 +
-+    // Three distinct thread handlers from the constructor.
-+    static void ThreadMain(ScriptThread* t)  { Trace("[HUD_root] thread main\n");  PopFrame(t); }
-+    static void ThreadAlt1(ScriptThread* t)  { Trace("[HUD_root] thread alt1\n");  PopFrame(t); }
-+    static void ThreadAlt2(ScriptThread* t)  { Trace("[HUD_root] thread alt2\n");  PopFrame(t); }
++    // Thread handlers ported from FUN_006fae20 (ev_d180316b…),
++    // FUN_006fa1e0 (ev_9a03222b…) and FUN_006fa290 (ev_af79a5c1…).
++    // The main handler reserves two stack slots (the class has two AddLocal
++    // entries); the two alternates are the same state-0 "sleep forever"
++    // handler used by HUD_fade.
++    static bool TrySavedCallStack(ScriptThread* t)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(2);
++        if (result == -1) { PopFrame(t); return true; }
++        return result == 1;
++    }
++
++    static void ThreadMain(ScriptThread* t)
++    {
++        Trace("[HUD_root] thread main\n");
++        const int state = t->CurrentStackState();
++        if (state == 0)
++            t->AdjustStackSize(2);
++        else if (state != 1 && state != 2) { t->DropStackSlots(2); return; }
++        else if (TrySavedCallStack(t))
++            return;
++
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    static void ThreadAlt(ScriptThread* t, const char* label)
++    {
++        Trace(label);
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            t->SetCurrentStackState(1);
++            t->SetSleepTime(-1.0f, false);
++            return;
++        }
++        if (TrySavedCallStack(t))
++            return;
++        PopFrame(t);
++    }
++
++    static void ThreadAlt1(ScriptThread* t) { ThreadAlt(t, "[HUD_root] thread alt1\n"); }
++    static void ThreadAlt2(ScriptThread* t) { ThreadAlt(t, "[HUD_root] thread alt2\n"); }
 +
 +    static void IdleTick(ScriptThread* thread)
 +    {
@@ -11844,7 +11890,13 @@ index 9a42fb3..b2d9a6a 100644
 +        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
 +    }
 +
-+    static void Method_13A(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x13a (6faed0)\n"); }
++    static void Method_13A(ScriptThread* t, void*)
++    {
++        // FUN_006faed0 (ev_9899aec2…) only calls thunk_FUN_013151c0 and
++        // FUN_0048cd50; the thunk is unresolved, so reproduce the latter.
++        t->DecreaseStateMessageCount();
++        StartBody(t, "[HUD_root] method 0x13a (6faed0)\n");
++    }
 +    static void Method_161(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x161 (6faef0)\n"); }
 +    static void Method_1E7(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x1e7 (6faec0)\n"); }
 +    static void Method_280_A(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x280/a (6fa230)\n"); }

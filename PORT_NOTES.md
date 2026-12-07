@@ -2060,5 +2060,31 @@ makes the pointer type available without pulling in `Camera.h`.
   successfully reuses that cache entry.
 - Still open: the two small EXE thunks (`thunk_FUN_012f85d0`,
   `thunk_FUN_01319ab0`) are unresolved, and the fixture still supplies two idle
-  frames so the thread remains observable. `HUD_root`'s handlers and all other
-  method bodies remain stubs.
+  frames so the thread remains observable. All method bodies beyond the
+  reconstructed entry/registration paths remain stubs.
+
+## 63. HUD_root thread handlers ported
+
+- Observed in the shipped EXE:
+  - `FUN_006fae20`
+    (`ev_d180316b42f0d4d9cae31982cbef74ce6785afbe52877ba4d8cea4243fd7f9b8`)
+    is the `HUD_root` main thread handler. It is the same state machine as
+    `HUD_fade`'s main handler, but reserves **two** stack slots
+    (`FUN_0048e6a0(2)`) and subtracts two from the stack-size word at `+0x34`
+    on the failure path (the class has two `AddLocal` entries).
+  - `FUN_006fa1e0` (`ev_9a03222b207d39dfa7217fa33fac3904e990a3a8fb4f6c5943132091c233abf5`)
+    and `FUN_006fa290`
+    (`ev_af79a5c15853eee22875ad7129b461f511f1c55305fc85f828a99f61d29cbd59`)
+    are byte-equivalent state-0 handlers: set state 1, sleep forever via
+    `FUN_0048f2e0(-1.0f, 0)`, otherwise pop the frame.
+  - Entry body `FUN_006faed0`
+    (`ev_9899aec246e222dea93146df099f24de5f2a5c545be77b592dbe72a49aa16c8f`)
+    calls `thunk_FUN_013151c0` and `FUN_0048cd50`; the thunk is unresolved, so
+    only `DecreaseStateMessageCount` is reproduced.
+- The port now carries those handlers for `HUD_root` with a
+  `DropStackSlots(2)` accessor for the failure path. The skip-intro root
+  fixture run exits **0** and logs `script-root scriptData=… thread=…`;
+  the synthetic fixture still reports `entry=1 body=1`, `ticks=2`.
+- The remaining nine `HUD_root` method bodies are compiled thunks/large
+  functions (`0x6faef0`, `0x6faec0`, `0x6fa230`, `0x6faa90`, `0x6fa670`,
+  `0x6fafe0`, `0x6faea0`, `0x6fa260`, `0x6fa2e0`) and are still stubs.
