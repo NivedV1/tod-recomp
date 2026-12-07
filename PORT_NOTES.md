@@ -2889,3 +2889,19 @@ makes the pointer type available without pulling in `Camera.h`.
 - The loader's data format (entry header, method table, native handler
   references) is the next thing to decode; the port's `m_MethodsList` stays
   native-only until then.
+
+## 91. The unidentified StoreMethodInformation arguments (M6, 2026-12-07)
+
+- `DAT_00A3B8E0` (init_IntroCommon::FUN_00722410 and FUN_00722320),
+  `DAT_00A3BCCC` (IntroMain) and `DAT_00A3BD7C` (Introcutscene_ctrl::Method_282)
+  are all entries of the same table: `FUN_0048C580(i)` returns
+  `((void**)DAT_00A0B424)[i]`, and the script-database initialiser stores
+  `FUN_0048C580(0x9C)`, `(0x9D)` and `(0x9E)` into those globals
+  (disassembly 0x7A7502, 0x7A7511, 0x7A7520).
+- The same table is walked by `Scriptbaked::InstantiateGlobalScripts`
+  (`DAT_00A0B424`, count `DAT_00A0B428`), where each element is treated as a
+  script/type record (flags byte at +0x5C). So the three arguments are
+  type-table records, not nodes.
+- The port still passes null for them: the EXE's table order is not the
+  port's type order, so the indices cannot be mapped directly. Their exact
+  type identities remain unknown.
