@@ -4148,7 +4148,7 @@ index e544623..69fb440 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..76d7dc0 100644
+index dd6b912..ee2311e 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -4163,7 +4163,7 @@ index dd6b912..76d7dc0 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,204 @@
+@@ -77,12 +83,213 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -4324,7 +4324,16 @@ index dd6b912..76d7dc0 100644
 +                             static_cast<void*>(cutNode->m_ScriptData),
 +                             static_cast<void*>(cutThread));
 +                if (cutThread)
++                {
++                    // Drive a bounded number of simulated frames: the
++                    // reconstructed FUN_00722970 sleeps in states 4/5 and 8/9,
++                    // so a single RunRestAndReset pass stops at the first
++                    // sleep. Tick() wakes it on the next frame, like
++                    // Scene::Update would.
++                    for (int frame = 0; frame < 16; ++frame)
++                        cutThread->Tick();
 +                    cutThread->RunRestAndReset();
++                }
 +                delete cutNode->m_NodePosition;
 +                cutNode->m_NodePosition = nullptr;
 +                delete cutNode;
@@ -4370,7 +4379,7 @@ index dd6b912..76d7dc0 100644
  
  namespace Script
  {
-@@ -563,6 +761,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +770,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -4391,7 +4400,7 @@ index dd6b912..76d7dc0 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +844,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +853,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -4406,7 +4415,7 @@ index dd6b912..76d7dc0 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +885,94 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +894,94 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -4501,7 +4510,7 @@ index dd6b912..76d7dc0 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +981,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +990,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -4515,7 +4524,7 @@ index dd6b912..76d7dc0 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1054,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1063,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -4561,7 +4570,7 @@ index dd6b912..76d7dc0 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1136,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,6 +1145,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -4573,7 +4582,7 @@ index dd6b912..76d7dc0 100644
      return true;
  }
  
-@@ -862,7 +1220,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1229,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -4679,7 +4688,7 @@ index dd6b912..76d7dc0 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1343,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1352,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -4695,7 +4704,7 @@ index dd6b912..76d7dc0 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1368,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1377,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -4703,7 +4712,7 @@ index dd6b912..76d7dc0 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1376,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1385,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -4712,7 +4721,7 @@ index dd6b912..76d7dc0 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +1877,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +1886,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -6443,7 +6452,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..f75f524 100644
+index 5cb12f7..8f195e1 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -6569,7 +6578,45 @@ index 5cb12f7..f75f524 100644
          m_GlobalIdInSceneList = -1;
      }
  
-@@ -327,9 +397,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -213,17 +283,33 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+ 
+ void Node::TriggerScript(const uint16_t scriptId, const uint16_t scriptIdA, const uint8_t* scriptParams) const
+ {
++    //  Native @86A2B0 does NOT look the id up directly: it treats the first
++    //  argument as an INDEX into the script table and validates that the entry
++    //  stored there carries the expected command id. That table is built by
++    //  FUN_0086FC50 (REA ev_924345c3c17af5cf7775cfad5578b35144d57d5fa9e2d37179932a747c0d189a),
++    //  which walks the registration map in key order and copies the ids and the
++    //  parallel ScriptInfo records into two flat arrays. The index is therefore
++    //  the RANK of the command id, i.e. the std::map iteration order.
++    //
++    //  Verified against three shipped call sites:
++    //    Scene        TriggerScript(0x45, 0x4a) -> rank 69 == setwindpause(74)
++    //    MoviePlayer  TriggerScript(0x4a, 0xf2) -> rank 74 == playwithstopevent_allocated(242)
++    //    MoviePlayer  TriggerScript(0x49, 0xf1) -> rank 73 == playwithstopevent(241)
++    //  (Introcutscene_ctrl runs on a MoviePlayer node; see PORT_NOTES section 67.)
+     const bool isBaseEntity = m_ScriptEntity->IsBaseEntity;
+     const EntityType* entity = isBaseEntity ? m_ScriptEntity->Parent : m_ScriptEntity;
+-    const size_t scriptsListSize = entity->ScriptsList.size();
+ 
+-    if (scriptId >= scriptsListSize)
++    if (!entity || scriptId >= entity->ScriptsList.size())
+         return;
+ 
+-    if (entity->ScriptsList.find(scriptId)->first != scriptIdA)
++    auto scriptIt = entity->ScriptsList.begin();
++    for (uint16_t i = 0; i < scriptId; ++i)
++        ++scriptIt;
++
++    if (scriptIt->first != scriptIdA)
+         return;
+ 
+-    const EntityType::ScriptInfo* scriptInfo = entity->ScriptsList.at(scriptId);
++    const EntityType::ScriptInfo* scriptInfo = scriptIt->second;
+ #ifdef INCLUDE_FIXES
+     //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
+     ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
+@@ -327,9 +413,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -6582,7 +6629,7 @@ index 5cb12f7..f75f524 100644
          (inPos.a)
      };
  }
-@@ -340,16 +410,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +426,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -6606,7 +6653,7 @@ index 5cb12f7..f75f524 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -470,9 +540,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +556,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -6619,7 +6666,7 @@ index 5cb12f7..f75f524 100644
              inPos.a
          };
      }
-@@ -693,10 +763,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +779,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -6637,7 +6684,7 @@ index 5cb12f7..f75f524 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +841,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +857,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -6646,7 +6693,7 @@ index 5cb12f7..f75f524 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -1088,6 +1165,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1181,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -6654,7 +6701,7 @@ index 5cb12f7..f75f524 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1421,56 +1499,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1515,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -6752,7 +6799,7 @@ index 5cb12f7..f75f524 100644
 +        if (offset < 0 || offset >= (int)script->GlobalPropertiesList.size())
 +            return;
 +        scriptpropertyinfo = &script->GlobalPropertiesList[offset];
-+    }
+     }
 +
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
@@ -6764,7 +6811,7 @@ index 5cb12f7..f75f524 100644
 +                          scriptpropertyinfo ? (void*)(scriptpropertyinfo->Setter) : nullptr,
 +                          scriptpropertyinfo && scriptpropertyinfo->ReturnType ? scriptpropertyinfo->ReturnType->TypeName.m_Str : "?",
 +                          script ? (int)(scriptpropertyinfo ? 0 : 0) : -1);
-     }
++    }
 +#endif
 +    if (scriptpropertyinfo && scriptpropertyinfo->Setter)
 +        scriptpropertyinfo->ReturnType->CallSetterFunction(
@@ -6777,7 +6824,7 @@ index 5cb12f7..f75f524 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1571,13 +1674,13 @@ void Node::SetOrientation(const Orientation& orient)
+@@ -1571,13 +1690,13 @@ void Node::SetOrientation(const Orientation& orient)
      Orientation currentOrientation = BuiltinType::Orient;
  
      if (m_Position)
@@ -6796,7 +6843,7 @@ index 5cb12f7..f75f524 100644
  
      if (m_Position)
          currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1789,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1805,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -6809,7 +6856,7 @@ index 5cb12f7..f75f524 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1809,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +1825,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -6822,7 +6869,7 @@ index 5cb12f7..f75f524 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1792,8 +1895,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +1911,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -6837,7 +6884,7 @@ index 5cb12f7..f75f524 100644
  }
  
  void Node::Instantiate()
-@@ -1904,9 +2011,11 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1904,9 +2027,11 @@ Node::Node(unsigned char allocationBitmask)
      if (allocationBitmask & NODE_MASK_FRAGMENT)
          m_Fragment = new Fragment(this);
  
@@ -6850,7 +6897,7 @@ index 5cb12f7..f75f524 100644
  }
  
  Node::~Node()
-@@ -2000,7 +2109,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2125,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -6859,7 +6906,7 @@ index 5cb12f7..f75f524 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2124,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2140,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -6867,7 +6914,7 @@ index 5cb12f7..f75f524 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2131,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2147,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -6878,7 +6925,7 @@ index 5cb12f7..f75f524 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2182,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2198,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -6908,7 +6955,7 @@ index 5cb12f7..f75f524 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2222,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2238,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -6938,7 +6985,7 @@ index 5cb12f7..f75f524 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2301,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2317,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -6946,7 +6993,19 @@ index 5cb12f7..f75f524 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2332,6 +2475,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2262,7 +2421,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+ {
+     if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
+     {
+-        EntityType::ScriptInfo* scriptinfo = m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent->ScriptsList[scriptId] : m_ScriptEntity->ScriptsList[scriptId];
++        const std::map<unsigned short, EntityType::ScriptInfo*>& scripts =
++            m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent->ScriptsList : m_ScriptEntity->ScriptsList;
++        const auto scriptIt = scripts.find((unsigned short)scriptId);
++        EntityType::ScriptInfo* scriptinfo = scriptIt != scripts.end() ? scriptIt->second : nullptr;
+         if (scriptinfo)
+ #ifdef INCLUDE_FIXES
+             //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
+@@ -2332,6 +2494,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -6954,7 +7013,7 @@ index 5cb12f7..f75f524 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2489,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2508,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -6963,7 +7022,7 @@ index 5cb12f7..f75f524 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2674,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2693,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -8724,7 +8783,7 @@ index bc9fc0a..c974dc7 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..fc8ac8e 100644
+index 3deffde..ecbdae6 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,6 +2,8 @@
@@ -8736,7 +8795,33 @@ index 3deffde..fc8ac8e 100644
  int ScriptThread::CurrentThread;
  ScriptThread* ScriptThread::Threads[100];
  bool ScriptThread::WarnDelayedException;
-@@ -270,6 +272,8 @@ int ScriptThread::EnqueueScriptMethod()
+@@ -50,7 +52,10 @@ void ScriptThread::PopFromCallstack()
+ 
+     if (callstackSize)
+     {
+-        m_CurrentStackElement = &m_CallStack[m_CallStack.size()];
++        // Native FUN_0048E470 @0x48e4cf recomputes the current element as
++        // elements[count - 1] after the pop (0x20 is a count in the shipped
++        // container). The old &m_CallStack[size()] addressed one past the end.
++        m_CurrentStackElement = &m_CallStack[m_CallStack.size() - 1];
+     }
+     else
+     {
+@@ -255,7 +260,13 @@ void ScriptThread::RunActiveThreadFunction()
+ 
+ void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
+ {
++    // Native FUN_0048F2E0: update the real-time bit, always set the Sleeping
++    // bit (0x1000000) and either schedule a wake time or use -1 (wake on the
++    // next update). The old code omitted the Sleeping bit, so a state machine
++    // that called SetSleepTime(-1) and returned kept being re-run by
++    // RunActiveThreadFunction in the same frame.
+     m_ThreadFlags.SleepRealTime = sleepRealTime;
++    m_ThreadFlags.Sleeping = 1;
+     const int sceneTime = sleepRealTime ? Scene::RealTimeMs : GetSceneTime();
+ 
+     if ((sleepfor * 1000.0f) >= 0.f)
+@@ -270,6 +281,8 @@ int ScriptThread::EnqueueScriptMethod()
          return 0;
  
      m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
@@ -8745,7 +8830,7 @@ index 3deffde..fc8ac8e 100644
  
      if (!m_CallStackRef->field_4 && m_CallStackRef->field_0 == m_CurrentStackElement->m_FuncPtr)
          m_CallStackRef->field_4 = 1;
-@@ -334,17 +338,34 @@ void ScriptThread::ResetCallStack()
+@@ -334,17 +347,34 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -8784,7 +8869,7 @@ index 3deffde..fc8ac8e 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +400,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +409,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -8798,7 +8883,7 @@ index 3deffde..fc8ac8e 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -493,21 +519,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +528,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -8842,7 +8927,7 @@ index 3deffde..fc8ac8e 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -575,4 +617,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +626,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -8860,7 +8945,7 @@ index 3deffde..fc8ac8e 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..4e82ecf 100644
+index eb29e05..18bae80 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -8942,7 +9027,7 @@ index eb29e05..4e82ecf 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,29 @@ public:
+@@ -113,10 +109,51 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -8950,7 +9035,29 @@ index eb29e05..4e82ecf 100644
 +    // Small binary-faithful accessors used by reconstructed script handlers.
 +    int                         CurrentStackState() const { return m_CurrentStackElement ? m_CurrentStackElement->m_Current : -1; }
 +    void                        SetCurrentStackState(int state) { if (m_CurrentStackElement) m_CurrentStackElement->m_Current = state; }
++    // Local variable slot for the current frame. Native state machines address
++    // it as m_Stack[element->m_LocalOffset].m_Contents[0]; the port models the
++    // stack vector's in-place int storage as StackElement::field_0 (see
++    // ScriptThread::AdjustStackSize, which zeroes exactly that word).
++    int                         CurrentFrameLocalOffset() const { return m_CurrentStackElement ? m_CurrentStackElement->m_LocalOffset : 0; }
++    int&                        StackLocalSlot()
++    {
++        const unsigned int offset = CurrentFrameLocalOffset();
++        if (offset >= m_Stack.size())
++            m_Stack.resize(offset + 1);
++        return *reinterpret_cast<int*>(&m_Stack[offset].field_0);
++    }
 +    bool                        HasSavedCallStack() const { return m_CallStackRef != nullptr; }
++    // Node stored in the active callstack frame (native [thread+0x40]->[0]).
++    // Reconstructed state machines use it as 'this' for TriggerScript.
++    Node*                       CurrentCallStackNode() const { return m_CurrentStackElement ? m_CurrentStackElement->m_NodePtr : nullptr; }
++    // Native state-machine epilogue (FUN_00722970 @0x722dd7): release the
++    // local slot allocated by AdjustStackSize and pop the frame.
++    void                        FinishStateMachineFrame()
++    {
++        m_ThreadFlags.StackSize -= 1;
++        PopFromCallstack();
++    }
 +    void                        MarkSleepingNoFrameWait()
 +    {
 +        m_ThreadFlags.Sleeping = 1;
@@ -12201,10 +12308,10 @@ index 03b8295..e4ee9be 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/Introcutscene_ctrl.h b/TOD1/scripts/Introcutscene_ctrl.h
-index fe2e863..d1fbd7c 100644
+index fe2e863..f1bcca6 100644
 --- a/TOD1/scripts/Introcutscene_ctrl.h
 +++ b/TOD1/scripts/Introcutscene_ctrl.h
-@@ -1,16 +1,223 @@
+@@ -1,16 +1,373 @@
 +// Introcutscene_ctrl script class.
 +//
 +// Constructor FUN_00723040
@@ -12231,9 +12338,10 @@ index fe2e863..d1fbd7c 100644
 +    static void PopFrame(ScriptThread* t) { t->PopFromCallstack(); }
 +
 +    // FUN_00722900 (ev_ca65098da95da33ba5b91be9609fa1c792c589ddf89c30941b0665e0fa9e824d)
-+    // is the same state machine as HUD_fade's ThreadOther / IntroInputCtrl's
-+    // main handler. FUN_00722970 (ev_0b67ff345febc59a5a0b29a3b9ccc4bb039c82d08de215621c653...)
-+    // is the large cutscene state machine; it stays a stub for now.
++    // is the field_60 prelude: state 0 -> state 1 + sleeping, states 1/2 wait
++    // for the saved callstack, anything else pops. FUN_00722970
++    // (ev_0b67ff345febc59a5a0b29a3b9ccc4bb039c82d08de215621c653...) is the
++    // cutscene state machine and is ported in full below.
 +    static bool TrySavedCallStack(ScriptThread* t)
 +    {
 +        if (!t->HasSavedCallStack())
@@ -12268,100 +12376,244 @@ index fe2e863..d1fbd7c 100644
 +        }
 +    }
 +
-+    // FUN_00722970 (ev_0b67ff34…) state-machine skeleton. The engine helpers
-+    // FUN_0086b4b0 / FUN_0086a2b0 / FUN_0088c570 / FUN_0088eb60 that create
-+    // the sound entity and drive the movie are not ported; this reproduces
-+    // the state transitions, the two command-name lookups and the final
-+    // global-script dispatches, all observable in the trace.
-+    static bool SavedStep(ScriptThread* t, int state)
++    static void TraceState(int state)
++    {
++        static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++        if (enabled)
++        {
++            char buf[96];
++            std::snprintf(buf, sizeof(buf), "[Introcutscene_ctrl] state 0x%x\n", state);
++            LogDump::LogA(buf);
++        }
++    }
++
++    // One state-machine step: native FUN_00722970 calls
++    // PopFromStackAndSetCurrent(state) at the top of every state when a saved
++    // method struct exists. -1 goes to the epilogue, 1 returns to the caller,
++    // 0 keeps executing the state body.
++    static bool WaitState(ScriptThread* t, int state)
 +    {
 +        if (!t->HasSavedCallStack())
 +            return false;
 +        const int result = t->PopFromStackAndSetCurrent(state);
-+        if (result == -1) { PopFrame(t); return true; }
++        if (result == -1) { t->FinishStateMachineFrame(); return true; }
 +        return result == 1;
 +    }
 +
++    static void TriggerNodeScript(Node* receiver, int rank, int expectedId, const void* args)
++    {
++        if (receiver)
++            receiver->TriggerScript((uint16_t)rank, (uint16_t)expectedId,
++                                    (const uint8_t*)args);
++    }
++
++    // FUN_00722970 (ev_0b67ff345febc59a5a0b29a3b9ccc4bb039c82d08de215621c653...),
++    // fully decoded from the shipped disassembly. Labels mirror the native
++    // basic blocks (state 0 at 0x7229a3 ... epilogue at 0x722dd7) so the
++    // shared tails (0x722ae9, 0x722be0, 0x722cfe) are expressed exactly.
++    //
++    // The machine is the handler of script methods 0xe4/0xe5/0x3d9/0x454/0x455
++    // and is installed as the second body of method 0x282 by 0x722ff0.
 +    static void ThreadCutscene(ScriptThread* t)
 +    {
-+        const int state = t->CurrentStackState();
-+        int videoFinished = 0;
-+        int cutFinished = 0;
-+        Trace("[Introcutscene_ctrl] thread cutscene state\n");
-+        switch (state)
++        Node* const node = t->CurrentCallStackNode();
++        if (!node)
 +        {
-+        case 0:
-+            t->AdjustStackSize(1);
-+            // The EXE creates a "%s_Sound" entity here; that helper is absent.
-+            t->SetCurrentStackState(3);
-+            return;
-+        case 3:
-+            if (SavedStep(t, 3))
-+                return;
-+            videoFinished = GetCommandByName("video_allocate_finished");
-+            TraceCommand("video_allocate_finished", videoFinished);
-+            if (ScriptThread::CurrentScriptNode)
-+                ScriptThread::CurrentScriptNode->TriggerGlobalScript(videoFinished, nullptr);
-+            t->SetCurrentStackState(4);
-+            return;
-+        case 4:
-+            // The EXE branches to state 5 (sleep) or 7 depending on the
-+            // video/sound helpers, which are not ported. To keep this slice
-+            // bounded, resolve the second authored command here and drain the
-+            // frame instead of oscillating between 4 and 5.
-+            cutFinished = GetCommandByName("cutscene_finished");
-+            TraceCommand("cutscene_finished", cutFinished);
-+            if (ScriptThread::CurrentScriptNode)
-+                ScriptThread::CurrentScriptNode->TriggerGlobalScript(cutFinished, nullptr);
-+            PopFrame(t);
-+            return;
-+        case 5:
-+        case 6:
-+            if (SavedStep(t, 6))
-+                return;
-+            t->SetCurrentStackState(4);
-+            return;
-+        case 7:
-+            if (SavedStep(t, 7))
-+                return;
-+            t->SetCurrentStackState(9);
-+            t->SetSleepTime(-1.0f, false);
-+            t->MarkSleepingNoFrameWait();
-+            return;
-+        case 9:
-+        case 10:
-+            if (SavedStep(t, 10))
-+                return;
-+            t->SetCurrentStackState(0xb);
-+            return;
-+        case 0xb:
-+            if (SavedStep(t, 0xb))
-+                return;
-+            if (ScriptThread::CurrentScriptNode)
-+                ScriptThread::CurrentScriptNode->TriggerGlobalScript(0xdf, nullptr);
-+            t->SetCurrentStackState(0xc);
-+            return;
-+        case 0xc:
-+            if (SavedStep(t, 0xc))
-+                return;
-+            if (ScriptThread::CurrentScriptNode)
-+                ScriptThread::CurrentScriptNode->TriggerGlobalScript(0x285, nullptr);
-+            t->SetCurrentStackState(0xd);
-+            return;
-+        case 0xd:
-+            if (SavedStep(t, 0xd))
-+                return;
-+            t->SetCurrentStackState(0xe);
-+            return;
-+        case 0xe:
-+            if (SavedStep(t, 0xe))
-+                return;
-+            PopFrame(t);
-+            return;
-+        default:
-+            t->DropStackSlots(1);
++            Trace("[Introcutscene_ctrl] no callstack node\n");
++            t->FinishStateMachineFrame();
 +            return;
 +        }
++
++        uint32_t* const params = node->m_Parameters; // member k == params[k + 1]
++
++        const int state = t->CurrentStackState();
++        TraceState(state);
++
++        switch (state)
++        {
++        case 0:             goto state0;
++        case 1:             goto state1;
++        case 2:             goto state2;
++        case 3:             goto state3;
++        case 4:             goto state4;
++        case 5: case 6:     goto state56;
++        case 7:             goto state7;
++        case 8:             goto state8;
++        case 9: case 0xa:   goto state9a;
++        case 0xb:           goto state0b;
++        case 0xc:           goto state0c;
++        case 0xd:           goto state0d;
++        case 0xe:           goto state0e;
++        default:            goto epilogue;
++        }
++
++    state0:
++        // 0x7229a3: allocate the single local, clear it, mark
++        // waiting_for_allocation and find "<name>_Sound" in the scene.
++        t->AdjustStackSize(1);
++        t->StackLocalSlot() = 0;
++        node->_86B4B0(8);
++        params[9] = 0; // waiting_for_allocation
++
++        {
++            const char* const name = node->GetName();
++            char soundName[256] = {};
++            std::snprintf(soundName, sizeof(soundName), "%s_Sound", name ? name : "");
++
++            Node* soundEntity = nullptr;
++            if (Scene::SceneInstance)
++                soundEntity = Scene::SceneInstance->FindNode(soundName);
++
++            node->_86B4B0(3);
++            params[4] = (uint32_t)(uintptr_t)soundEntity; // Sound_entity
++            TraceCommand("sound_entity_lookup", soundEntity ? 1 : 0);
++        }
++
++    state1:
++        if (WaitState(t, 1))
++            return;
++        if (Scene::SceneInstance)
++            Scene::SceneInstance->TriggerScript(0x45, 0x4a,
++                                                (const uint8_t*)&t->StackLocalSlot());
++
++    state2:
++        if (WaitState(t, 2))
++            return;
++        node->_86B4B0(5);
++        params[6] = 0; // Sound_ready
++        node->_86B4B0(6);
++        params[7] = 0; // Video_ready
++
++        if (params[4] != 0)
++        {
++            struct { Node* m_Node; int m_One; } soundArgs = { node, 1 };
++            TriggerNodeScript((Node*)(uintptr_t)params[4], 0x4d, 0xde, &soundArgs);
++        }
++        else
++        {
++            // 0x722b99: no sound entity, mark Sound_ready and skip wait 3.
++            node->_86B4B0(5);
++            params[6] = 1;
++            goto state3_body;
++        }
++
++    state3:
++        if (WaitState(t, 3))
++            return;
++    state3_body:
++        // 0x722ae9: publish video_allocate_finished into the cache node and
++        // ask the node for playwithstopevent_allocated(id).
++        {
++            const int id = GetCommandByName("video_allocate_finished");
++            TraceCommand("video_allocate_finished", id);
++            if (CacheScriptNode)
++            {
++                CacheScriptNode->_86B4B0(0x74);
++                CacheScriptNode->m_Parameters[148] = (uint32_t)id;
++            }
++            TriggerNodeScript(node, 0x4a, 0xf2, &id);
++        }
++
++    state4:
++        if (WaitState(t, 4))
++            return;
++        if (params[6] != 0 && params[7] != 0)
++            goto state4_ready; // 0x722be0
++        // 0x722b69: not both streams ready, wait for allocation.
++        node->_86B4B0(8);
++        params[9] = 1;
++        t->SetCurrentStackState(5);
++        t->SetSleepTime(-1.0f, false);
++        return;
++
++    state56:
++        if (WaitState(t, 6))
++            return;
++        node->_86B4B0(8);
++        params[9] = 0;
++
++    state4_ready:
++        // 0x722be0: cutscene is running; publish cutscene_finished and ask the
++        // node for playwithstopevent(id).
++        node->_86B4B0(4);
++        params[5] = 1; // Playing_now
++        {
++            const int id = GetCommandByName("cutscene_finished");
++            TraceCommand("cutscene_finished", id);
++            if (CacheScriptNode)
++            {
++                CacheScriptNode->_86B4B0(0x73);
++                CacheScriptNode->m_Parameters[147] = (uint32_t)id;
++            }
++            TriggerNodeScript(node, 0x49, 0xf1, &id);
++        }
++
++    state7:
++        if (WaitState(t, 7))
++            return;
++        if (params[4] != 0)
++        {
++            TriggerNodeScript((Node*)(uintptr_t)params[4], 0x45, 0x7c, nullptr);
++        }
++        else
++        {
++            goto state8_body; // 0x722cb6, skip wait 8
++        }
++
++    state8:
++        if (WaitState(t, 8))
++            return;
++    state8_body:
++        if (t->StackLocalSlot() == 0)
++        {
++            t->SetCurrentStackState(9);
++            t->SetSleepTime(-1.0f, false);
++            return;
++        }
++        goto state8_cont;
++
++    state9a:
++        if (WaitState(t, 0xa))
++            return;
++
++    state8_cont:
++        // 0x722cfe: playing stopped.
++        node->_86B4B0(4);
++        params[5] = 0; // Playing_now
++        node->TriggerGlobalScript(0xdf, nullptr);
++
++    state0b:
++        if (WaitState(t, 0xb))
++            return;
++        if (params[4] != 0)
++            ((Node*)(uintptr_t)params[4])->TriggerGlobalScript(0xdf, nullptr);
++
++    state0c:
++        if (WaitState(t, 0xc))
++            return;
++        // 0x722d6b dereferences the Call_trigger entity without a guard in
++        // the shipped code; it is expected to be set by the 0x282 entry
++        // argument. Keep the null check so a missing entity is a no-op.
++        if (params[3] != 0)
++            ((Node*)(uintptr_t)params[3])->TriggerGlobalScript(0x285, nullptr);
++
++    state0d:
++        if (WaitState(t, 0xd))
++            return;
++        node->_86B4B0(2);
++        params[3] = 0; // Call_trigger
++        if (Scene::SceneInstance)
++        {
++            int zero = 0;
++            Scene::SceneInstance->TriggerScript(0x45, 0x4a, (const uint8_t*)&zero);
++        }
++
++    state0e:
++        if (WaitState(t, 0xe))
++            return;
++
++    epilogue:
++        t->FinishStateMachineFrame();
 +    }
 +
 +    static void IdleTick(ScriptThread* t)
@@ -12380,16 +12632,21 @@ index fe2e863..d1fbd7c 100644
 +
 +    static void Method_E4(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe4\n"); }
 +    static void Method_E5(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe5\n"); }
-+    static void Method_282(ScriptThread* t, void*)
++    static void Method_282(ScriptThread* t, void* args)
 +    {
-+        // LAB_00722ff0: FUN_0048ce10(FUN_00722900, FUN_00722970, ...) then
-+        // FUN_0048cd50 - install the cutscene state machine as the next body.
++        // 0x722ff0 (body of method 0x282): mark member 2 (Call_trigger), copy
++        // the entry argument into params[3], then install FUN_00722900 as the
++        // MethodStruct's field_0 and FUN_00722970 as field_8 (FUN_0048ce10)
++        // and decrement the state count (FUN_0048cd50).
 +        Trace("[Introcutscene_ctrl] method 0x282\n");
-+        t->StoreMethodInformation(&ThreadMain, 0, &ThreadCutscene,
-+                                  ScriptThread::CurrentScriptNode, nullptr);
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (node)
++        {
++            node->_86B4B0(2);
++            node->m_Parameters[3] = args ? *(const uint32_t*)args : 0;
++        }
++        t->StoreMethodInformation(&ThreadMain, 0, &ThreadCutscene, node, nullptr);
 +        t->DecreaseStateMessageCount();
-+        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
-+        t->PushToCallStack(&IdleTick, 0, ScriptThread::CurrentScriptNode, nullptr);
 +    }
 +    static void Method_3D9(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x3d9\n"); }
 +    static void Method_454(ScriptThread* t, void*) { Body(t, "[Introcutscene_ctrl] method 0x454\n"); }

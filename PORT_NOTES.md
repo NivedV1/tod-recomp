@@ -2172,3 +2172,91 @@ makes the pointer type available without pulling in `Camera.h`.
   the state now calls `Node::TriggerGlobalScript` with those ids instead of
   only logging them. The re-run exits **0** with both dispatches. No movie is
   played by this slice: the EXE's sound/movie helpers are still absent.
+
+## 67. Cutscene state machine FUN_00722970 fully decoded and ported
+
+- Observed `FUN_00722900` (`ev_ca65098da95da33ba5b91be9609fa1c792c589ddf89c30941b0665e0fa9e824d`),
+  the `field_60` prelude / method `0x282` handler: state 0 sets the frame state
+  to 1, clears `SleepRealTime`, sets `Sleeping` and `m_WaitForFrame = -1`;
+  states 1/2 first call `PopFromStackAndSetCurrent(2)` when a saved `MethodStruct`
+  exists (`-1` pops the frame, `1` returns, `0` continues) and then fall into the
+  same sleep path; any other state pops. Method `0x282`'s *body* is a separate
+  function at `0x722ff0`: `_86B4B0(2)`, `m_Parameters[3] = arg[0]`,
+  `FUN_0048ce10(FUN_00722900, FUN_00722970, node, DAT_00a3bd7c)` and
+  `FUN_0048cd50`. The port's `Method_282` now matches this body.
+- Observed `FUN_00722970` (`ev_0b67ff345febc59a5a0b29a3b9ccc4bb039c82d08de215621c653…`)
+  is a jump-table machine (table at `0x722dec`, states 0..0xe). Decoded flow:
+  - 0: `AdjustStackSize(1)`, local = 0, `_86B4B0(8)`, `waiting_for_allocation =
+    0`, build `"%s_Sound"` (String format helper `FUN_00485e20`), resolve it in
+    the scene (`FUN_0088c570` returns `Scene::SceneInstance`, `FUN_0088eb60` is
+    the name find, `FUN_004014b0` frees the temporary), `_86B4B0(3)`,
+    `Sound_entity = params[4]`; falls into 1.
+  - 1: wait 1, then `SceneInstance->TriggerScript(0x45, 0x4a, &local)`.
+  - 2: wait 2, `_86B4B0(5)/params[6]=0`, `_86B4B0(6)/params[7]=0`; if
+    `Sound_entity` is non-null call `Sound_entity->TriggerScript(0x4d, 0xde,
+    {node,1})` and fall into wait 3; otherwise mark `Sound_ready=1` and skip
+    wait 3.
+  - 3: wait 3, `GetCommandByName("video_allocate_finished")`, publish through
+    `CacheScriptNode->_86B4B0(0x74)` + `m_Parameters[148]`, then
+    `node->TriggerScript(0x4a, 0xf2, {id})`.
+  - 4: wait 4; if `Sound_ready && Video_ready` jump to the ready tail, else
+    `_86B4B0(8)`, `waiting_for_allocation=1`, state 5, `SetSleepTime(-1)`.
+  - 5/6: wait 6, `_86B4B0(8)`, `waiting_for_allocation=0`, then the ready tail:
+    `_86B4B0(4)`, `Playing_now=1`, `GetCommandByName("cutscene_finished")`,
+    publish through `CacheScriptNode->_86B4B0(0x73)` + `m_Parameters[147]`,
+    `node->TriggerScript(0x49, 0xf1, {id})`.
+  - 7: wait 7; if `Sound_entity` is non-null
+    `Sound_entity->TriggerScript(0x45, 0x7c, 0)` and go through wait 8, else
+    jump straight to the local check.
+  - 8: wait 8; if local == 0 set state 9 and `SetSleepTime(-1)`, otherwise
+    `_86B4B0(4)`, `Playing_now=0`, `TriggerGlobalScript(0xdf)`.
+  - 9/0xa: wait 0xa then the same `Playing_now=0` / `0xdf` tail.
+  - 0xb: wait 0xb; if `Sound_entity` non-null `Sound_entity->TriggerGlobalScript(0xdf)`.
+  - 0xc: wait 0xc; `Call_trigger->TriggerGlobalScript(0x285)`.
+  - 0xd: wait 0xd; `_86B4B0(2)`, `Call_trigger=0`,
+    `SceneInstance->TriggerScript(0x45, 0x4a, {0})`.
+  - 0xe: wait 0xe; epilogue: `StackSize -= 1` and `PopFromCallstack()`
+    (`0x722dd7`).
+- `TriggerScript` (`FUN_0086A2B0`, `ev_68fc8918…`) was re-checked against
+  `FUN_0086FC50` (`ev_924345c3…`), which rebuilds two flat arrays by walking
+  the registration `std::map` in key order. The first argument is therefore the
+  **rank** of the command id in sorted order, validated against the stored id
+  before dispatch; the port now walks `EntityType::ScriptsList` by rank and
+  compares the key, matching `Scene`'s `0x45 -> setwindpause(74)` and
+  `MoviePlayer`'s `0x4a -> playwithstopevent_allocated(242)` /
+  `0x49 -> playwithstopevent(241)` call sites. `TriggerGlobalScript` continues
+  to look the id up directly.
+- Two framework bugs surfaced by the state machine and fixed:
+  - `ScriptThread::SetSleepTime` never set the `Sleeping` bit, unlike
+    `FUN_0048F2E0` (which ORs `0x1000000`); a state that called
+    `SetSleepTime(-1)` and returned was therefore re-entered immediately by the
+    `RunActiveThreadFunction` loop.
+  - `PopFromCallstack` set the current element to `&m_CallStack[size()]`
+    (one past the end). `FUN_0048E470` recomputes `elements[count - 1]` after
+    the decrement; the port now does the same, which lets the machine return to
+    its parent frame safely.
+- Verification: `TOD_SCRIPT_CUTSCENE=1` under the cutscene runner exits **0**.
+  With `TOD_SCRIPT_TRACE` the control thread trace shows
+  `state 0x0` (sound lookup, both streams cleared), the fall-through to state 3
+  (`video_allocate_finished=1112`), `state 0x5` (sleep: `Sound_ready=1` because
+  there is no `_Sound` node, `Video_ready=0` because no receiver accepts the
+  ranked `playwithstopevent_allocated` call), then `cutscene_finished=1113`,
+  `state 0x9` and the 0xb→0xe/`setwindpause`/epilogue tail in the next tick.
+  The prelude then sleeps once per tick: no spin and no crash. The fixture
+  ticks the thread 16 times so it can cross the two sleep points (the native
+  scheduler ticks it once per frame).
+- Limitations / unknowns:
+  - In the synthetic fixture the ScriptEntity is `Introcutscene_ctrl(Node)`,
+    whose table is `Node`'s 68 scripts, so rank 74/73 `TriggerScript` calls are
+    correctly rejected as out of range. On the real `SCIIntro` node the table
+    presumably comes from a `MoviePlayer` parent; that node type has not been
+    confirmed from scene data yet, so whether `PlayWithStopEventAllocated`
+    actually runs there remains inferred.
+  - The scene has no `_Sound` node in the fixture, so the `0x4d/0xde` and
+    `0x45/0x7c` sound calls are not exercised. The earlier `SoundSlot` rank
+    discrepancy (slot 77 resolving to 223 `allocate_stream` instead of 222
+    `unload_resource`) is unchanged and needs a real sound node.
+  - `Call_trigger` (`params[3]`) is null unless the 0x282 entry argument sets
+    it; the shipped 0xc tail dereferences it unguarded, the port guards it.
+  - No movie is started by this path in the fixture: the `playwithstopevent*`
+    dispatch is a no-op there for the reason above.

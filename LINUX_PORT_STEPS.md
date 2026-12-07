@@ -435,6 +435,14 @@ dispatches a global script through the script parameter at `+0x30` (section 64).
 A real-scene census found 106 scripted nodes using 11 intro scripts (not
 `HUD_root`), and `IntroInputCtrl` is now reconstructed from its constructor and
 handler (section 65). `Introcutscene_ctrl`, present on four real nodes, is now
-reconstructed with its nine members and six method ids; its cutscene state
-machine is ported as a bounded slice: it resolves `video_allocate_finished`
-and `cutscene_finished`, but the movie/sound helper calls remain stubs (section 66).
+reconstructed with its nine members and six method ids, and its cutscene state
+machine `FUN_00722970` is ported in full: the `"%s_Sound"` lookup, the
+`TriggerScript` rank calls, the `CacheScriptNode` command-id publication and all
+states 0..0xe including the two sleep points. `TriggerScript`'s first argument
+is the sorted-table rank (validated against the stored id), matching `Scene`
+and `MoviePlayer` call sites. Two shared script-thread fixes were required:
+`SetSleepTime` now sets the `Sleeping` bit and `PopFromCallstack` restores the
+last valid frame. Remaining: the real intro node's declared type (and therefore
+whether `playwithstopevent_allocated` actually fires), the `SoundSlot` rank
+mismatch for the `_Sound` path, and `Call_trigger` (section 67 of
+`PORT_NOTES.md`).

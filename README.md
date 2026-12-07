@@ -114,9 +114,11 @@ Highlights:
   members, `field_60` and method ids. `ScriptThread`'s field layout now matches
   the EXE, and `HUD_fade`/`HUD_root`/`IntroInputCtrl`/`Introcutscene_ctrl` carry
   real thread handlers and entry registration paths (`HUD_root` 0x480 is a real
-  method body; `Introcutscene_ctrl` resolves both cutscene command names); the
-  remaining method bodies and two EXE thunks are still stubs. Script ids come from scene data;
-  the command-table translation remains open (`PORT_NOTES.md` §§58–62).
+  method body; `Introcutscene_ctrl`'s cutscene machine is ported in full,
+  states 0..0xe, including its `"%s_Sound"` lookup, validated rank-based
+  `TriggerScript` calls and cache-node command publication); the remaining
+  method bodies and two EXE thunks are still stubs. Script ids come from scene data;
+  the command-table translation remains open (`PORT_NOTES.md` §§58–67).
 - Streamed sounds requested by `SoundSlot` and `SoundEmitter` play through
   the SDL mixer. FFmpeg decodes mounted WAV/Ogg assets. Voices support
   gain, pitch, looping, pause/resume and listener-relative stereo placement.
