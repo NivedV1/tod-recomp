@@ -7900,7 +7900,7 @@ index 97ad82f..323c437 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..e4ead4a 100644
+index e2b4fec..09edf7b 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,9 @@
@@ -8971,7 +8971,7 @@ index e2b4fec..e4ead4a 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2821,106 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2020,65 +2821,126 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -8992,12 +8992,31 @@ index e2b4fec..e4ead4a 100644
 +        thread = node->m_ScriptData->m_ScriptThread;
  
 -    if (!node->m_ScriptData->m_ScriptThread)
--        return false;
--
--    ScriptThread* scriptThread = node->m_ScriptData->m_ScriptThread;
--    if (scriptThread->m_ThreadFlags.Suspended)
 +    if (thread && thread->m_ThreadFlags.Suspended)
          return false;
+ 
+-    ScriptThread* scriptThread = node->m_ScriptData->m_ScriptThread;
+-    if (scriptThread->m_ThreadFlags.Suspended)
+-        return false;
++#ifdef PLATFORM_LINUX
++    // Diagnostic: which script ids the engine dispatches (bounded).
++    static const bool traceDispatch = std::getenv("TOD_SCRIPT_DISPATCH") != nullptr;
++    if (traceDispatch)
++    {
++        static int traceCount = 0;
++        if (traceCount < 400)
++        {
++            ++traceCount;
++            String signature;
++            if (scriptId >= 0 && static_cast<size_t>(scriptId) < GlobalCommandsList.size())
++                GlobalCommandsList[scriptId].GetReturnTypeString(signature);
++            std::fprintf(stderr, "[dispatch] node='%s' type='%s' id=%d sig='%s' thread=%d\n",
++                         node->m_Name ? node->m_Name : "",
++                         node->m_ScriptEntity ? node->m_ScriptEntity->TypeName.m_Str : "(none)",
++                         scriptId, signature.m_Str ? signature.m_Str : "", thread ? 1 : 0);
++        }
++    }
++#endif
  
 +    size_t first = 0;
      if (scriptId < 0)
@@ -9045,23 +9064,23 @@ index e2b4fec..e4ead4a 100644
 -        return _48A1B0(node, scriptId, (uint8_t*)args);
 +    if (first >= m_MethodsList.size())
 +        return false;
-+
+ 
+-    if (!scriptThread->m_CallStack.size())
 +    // FUN_0048a7e0 calls FUN_0048a1b0 when the node has no live thread; that
 +    // creates the thread, pushes field_60 and dispatches the method body.
 +    if (!thread)
 +        return _48A1B0(node, static_cast<int32_t>(first), static_cast<uint8_t*>(args));
 +
 +    if (thread->m_CallStack.empty())
-+        return false;
- 
--    if (!scriptThread->m_CallStack.size())
-+    const short length = m_MethodsList[first].m_PropertyBlockId;
-+    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
-+        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
          return false;
  
 -    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
 -    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
++    const short length = m_MethodsList[first].m_PropertyBlockId;
++    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
++        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
++        return false;
++
 +    const auto groupBegin = m_MethodsList.begin() + first;
 +    const auto groupEnd = groupBegin + length;
 +    const int previousParameterOffset = ScriptThread::CurrentParameterOffset;
@@ -9111,7 +9130,7 @@ index e2b4fec..e4ead4a 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3050,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3070,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -9128,7 +9147,7 @@ index e2b4fec..e4ead4a 100644
      }
      else
      {
-@@ -2266,7 +3113,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3133,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -9137,7 +9156,7 @@ index e2b4fec..e4ead4a 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2348,48 +3195,38 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2348,48 +3215,38 @@ void Scriptbaked::InstantiateGlobalScripts()
          if (!script->m_Flags.IsCompiled)
              continue;
  
@@ -9213,7 +9232,7 @@ index e2b4fec..e4ead4a 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,8 +3243,11 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,8 +3263,11 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -9227,7 +9246,7 @@ index e2b4fec..e4ead4a 100644
              }
          }
      }
-@@ -2477,4 +3317,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3337,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;

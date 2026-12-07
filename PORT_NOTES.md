@@ -2818,3 +2818,29 @@ makes the pointer type available without pulling in `Camera.h`.
   with a trace instead of being dereferenced.
 - Verified: the full cutscene runner again reaches `Game init complete` and
   exits 0, with no `[scripts]` warnings.
+
+## 88. Intro script flow cannot run yet: compiled methods are not loaded (M6, 2026-12-07)
+
+- A bounded `TOD_SCRIPT_DISPATCH` trace was added to `Scriptbaked::_48A7E0`
+  (node name, type, id, command signature, thread presence).
+- Observed in a real run:
+  - `Scene::Start` triggers the `start` command (id 173) on roughly 160 scene
+    nodes, including `MainCtrl` (`IntroMain(NodeLogical)`),
+    `InputCtrl` (`IntroInputCtrl(NodeLogical)`), the `StringDB_*` nodes and
+    the four cutscene/`MoviePlayer` nodes. Every dispatch reports
+    `thread=0`.
+  - The only nodes that actually execute a `start` body in the port are those
+    whose native script class registered one (e.g. `ControlSetup::Start`).
+    `IntroMain`, `IntroInputCtrl`, `IntroStringDB`, `IntroCommon` and
+    `Demo_Node` do not register `start`; their method ids (0xe0a.., 0x13a,
+    0xdf4.., 0x3a8.., 0x1331..) are never dispatched.
+  - `m_MethodsList` is populated **only** by `Scriptbaked::AddMethod` calls
+    made in the native script constructors. The method table stored in the
+    shipped `.main` for each script is not loaded by the port, so the baked
+    intro script has no executable methods.
+- Derived: porting further intro method bodies cannot change runtime
+  behaviour until the compiled script method table is loaded and its native
+  handler references are resolved. This is the "script compiler / ScriptThread
+  tick" gap listed for M6 in `AGENTS.md`.
+- No behaviour change: the trace is env-gated, and the full cutscene runner
+  still reaches `Game init complete` and exits 0.
