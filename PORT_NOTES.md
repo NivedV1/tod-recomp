@@ -4414,3 +4414,20 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
 - Open observation: the first text pass sets `TextBox2..6` all to `'Danish'`
   (the last row) before a later pass sets them correctly. That looks like row
   aliasing during the first pass; not yet diagnosed.
+
+## 170. The language-selection menu renders (M6, 2026-12-08)
+
+- Added an env-gated `TOD_RENDER_TRACE` in the Linux render bridge
+  (`ExecuteRenderList`) that counts every consumed render command and the
+  `CMD_RENDERTEXTUREDQUAD2D_3` texture outcomes, printed at exit.
+- In a 340 s capture run: BEGINTEXT 1.47M, RENDERTEXT2 22.9M, ENDTEXT 1.47M,
+  RENDERTEXTUREDQUAD2D_3 1.26M, plus state commands (lighting, z-test, cull,
+  blend, alpha). No mesh, vertex-buffer or fullscreen-texture commands.
+  All 1,258,974 textured quads had both a texture object and texture data.
+- The captured 800x600 frame is sparse but real: a title box, the
+  "Please Select Language" line, and six language rows. 2.21% of pixels are
+  coloured (yellow/red/cyan flag colours) and the rest is text on black.
+- Conclusion: the language-selection menu is built and rendered; the black
+  background is the missing background/decoration art, not a menu failure
+  (this layer submits no fullscreen or mesh draw). The text trace (§169) names
+  the six rows as English/French/Italien/German/Spanish/Danish.
