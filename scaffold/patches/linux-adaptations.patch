@@ -9361,7 +9361,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..bc350bd 100644
+index 97ad82f..0f74cf1 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -9547,7 +9547,9 @@ index 97ad82f..bc350bd 100644
 +        }
 +#endif
 +    }
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +#ifdef PLATFORM_LINUX
 +    // The original per-node render submission pass is not reconstructed. Walk
 +    // the graph and dispatch virtual Render() so renderable nodes can submit
@@ -9565,9 +9567,7 @@ index 97ad82f..bc350bd 100644
 +                }
 +            }
 +        };
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        NodeRenderPass::Run(m_FirstChild);
 +    }
 +#endif
@@ -9745,7 +9745,7 @@ index 97ad82f..bc350bd 100644
      }
  }
  
-@@ -1248,6 +1511,162 @@ void Scene::ResetRewindBuffer(bool)
+@@ -1248,6 +1511,176 @@ void Scene::ResetRewindBuffer(bool)
  {
  }
  
@@ -9760,6 +9760,21 @@ index 97ad82f..bc350bd 100644
 +
 +    const int written = (int)(reinterpret_cast<const uint32_t*>(dataPtr) - buffer->BufferData);
 +    return buffer->_f20 ? written + buffer->_f20 : written - (int)buffer->Size;
++}
++
++// The literal reset @0x897FCA/@0x89801A is BufferData + Size*4. The clamp is a
++// port safety guard only: the VM commit's behaviour exactly at the capacity
++// boundary is unknown, and writing through a one-past-the-end pointer would be
++// invalid. Within the buffer this is exactly the native expression.
++int* Scene::GetRewindBufferNextWritePtr(const TransactionBuffer* const buffer)
++{
++    if (!buffer)
++        return nullptr;
++
++    if (buffer->Size >= buffer->ChunksTotal)
++        return (int*)buffer->BufferData;
++
++    return (int*)buffer->BufferData + buffer->Size;
 +}
 +
 +// @0x893A50: called from Scene::Update before each rewind collection interval
@@ -9866,12 +9881,11 @@ index 97ad82f..bc350bd 100644
 +
 +// @0x897F38..@0x89805D: rewind journal collection inside Scene::Update.
 +// Reads the two rewind TransactionBuffers and the staged data pointers, writes
-+// the collection timestamps and (natively) commits each chunk through
-+// @0x8AAE20. That helper is a SecuROM-VM entry ('jmp *0x12B0080', a pointer
-+// into the .securom section), so the commit and the subsequent data-pointer
-+// reset cannot be reconstructed statically. The pointer reset is therefore
-+// deferred: resetting without the commit would let the next journal write
-+// overwrite the staged chunk.
++// the collection timestamps and commits each chunk. The native commit
++// @0x8AAE20 is a SecuROM-VM entry ('jmp *0x12B0080', a pointer into the
++// .securom section); its observable contract is modelled by
++// TransactionBuffer::CommitChunk and the pointer reset @0x897FCA/@0x89801A is
++// applied afterwards. See PORT_NOTES.md section 175.
 +void Scene::UpdateRewindBuffers()
 +{
 +    if (m_PlayMode != MODE_INGAME || !RewindBuffer1DataPtr || !m_RewindBuffer1)
@@ -9883,19 +9897,19 @@ index 97ad82f..bc350bd 100644
 +    const bool collectSecondBuffer = GameTimeMs >= m_NextRewindUpdateTime;
 +    ResetRewindJournalMarks(collectSecondBuffer);
 +
-+    // TODO(save/rewind): native calls @0x8AAE20(offset1, 0, field_BC,
-+    // GameTimeMs) at @0x897FB8, then sets RewindBuffer1DataPtr =
-+    // m_RewindBuffer1->BufferData + Size (@0x897FCA). The callee is
-+    // VM-protected; see PORT_NOTES.md section 175.
++    // @0x897FB8: commit the staged chunk through the port model of the
++    // VM-protected @0x8AAE20 (TransactionBuffer::CommitChunk), then perform
++    // the native pointer reset @0x897FCA. See PORT_NOTES.md section 175.
 +    const int rewind1Offset = GetRewindBufferWriteOffset(m_RewindBuffer1, RewindBuffer1DataPtr);
-+    (void)rewind1Offset;
++    m_RewindBuffer1->CommitChunk(rewind1Offset, 0, field_BC, GameTimeMs);
++    RewindBuffer1DataPtr = GetRewindBufferNextWritePtr(m_RewindBuffer1);
 +
 +    if (collectSecondBuffer && RewindBuffer2DataPtr && m_RewindBuffer2)
 +    {
-+        // TODO(save/rewind): same for @0x8AAE20(offset2, 0, field_C0,
-+        // GameTimeMs) at @0x898007 and the RewindBuffer2DataPtr reset.
++        // @0x898007/@0x89801A: the same commit and reset for buffer 2.
 +        const int rewind2Offset = GetRewindBufferWriteOffset(m_RewindBuffer2, RewindBuffer2DataPtr);
-+        (void)rewind2Offset;
++        m_RewindBuffer2->CommitChunk(rewind2Offset, 0, field_C0, GameTimeMs);
++        RewindBuffer2DataPtr = GetRewindBufferNextWritePtr(m_RewindBuffer2);
 +
 +        field_C0 = GameTimeMs;
 +        m_NextRewindUpdateTime = GameTimeMs + RewindCollectInterval;
@@ -9908,7 +9922,7 @@ index 97ad82f..bc350bd 100644
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::_896BA0()
  {
-@@ -1311,4 +1730,4 @@ void Scene::Register()
+@@ -1311,4 +1744,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -9916,16 +9930,17 @@ index 97ad82f..bc350bd 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Scene.h b/TOD1/Scene.h
-index 937d200..4a29615 100644
+index 937d200..217ee8e 100644
 --- a/TOD1/Scene.h
 +++ b/TOD1/Scene.h
-@@ -132,6 +132,13 @@ public:
+@@ -132,6 +132,14 @@ public:
      void            BuildSceneTree(); // @896BA0
      void            FreeRewindBuffer(); // @896CD0
      void            ResetRewindBuffer(bool); // @894A80
 +    //  Scene::Update @0x897450 slices reconstructed against the unpacked EXE.
 +    void            UpdateRewindBuffers();  //  @897F38..@89805D
 +    static int      GetRewindBufferWriteOffset(const class TransactionBuffer* buffer, const int* dataPtr); // @897F82/@897FD4
++    static int*     GetRewindBufferNextWritePtr(const class TransactionBuffer* buffer); // @897FCA/@0x89801A reset
 +    static void     ResetRewindJournalMarks(const bool clearSavePointMarks);   //  @893A50
 +    static void     ClearJournalMarks(uint32_t* parameters, const int blockCount);  //  @893B00
 +    static void     ClearCollisionCacheFlag(Node* scene);   //  @89805F..@8980A4
@@ -9934,7 +9949,7 @@ index 937d200..4a29615 100644
      void            ReleaseQuadTreeAndRenderlist(); // @896C30
      void            LoadResourceBlockIntoSceneBuffer(const char* assetname, AssetInfo::ActualAssetInfo* assetinfo); // @892E40
 diff --git a/TOD1/SceneSaveLoad.cpp b/TOD1/SceneSaveLoad.cpp
-index bb46bc6..693633d 100644
+index bb46bc6..13dda3b 100644
 --- a/TOD1/SceneSaveLoad.cpp
 +++ b/TOD1/SceneSaveLoad.cpp
 @@ -4,8 +4,13 @@
@@ -10004,7 +10019,7 @@ index bb46bc6..693633d 100644
              return (int*)&m_SaveInfo_1.m_TransactionBuffer->BufferData[m_SaveInfo_1.m_TransactionBuffer->Size + m_TransactionBufferSize];
          }
      }
-@@ -375,4 +402,243 @@ bool SceneSaveLoad::WriteSavePointFileData(class SavePoint* savepoint, SaveInfo*
+@@ -375,4 +402,291 @@ bool SceneSaveLoad::WriteSavePointFileData(class SavePoint* savepoint, SaveInfo*
  void SceneSaveLoad::Create()
  {
      g_SceneSaveLoad = new SceneSaveLoad;
@@ -10160,6 +10175,54 @@ index bb46bc6..693633d 100644
 +        Scene::ClearJournalMarks(parameterBlocks, 2);
 +        SaveTestAssert(parameterBlocks[0] == 0xAAAAAAAAu && parameterBlocks[1] == 0x00000002u,
 +            "read-back clears the rewind mark and keeps the save-point mark");
++    }
++
++    // --- Chunk commit (@0x8AAE20 port model) ----------------------------
++    {
++        // _f20 == 0 branch: the pending chunk starts at Size and ends at the
++        // staged write pointer.
++        TransactionBuffer plain(64); // 16 dwords
++        int* write = (int*)plain.BufferData;
++        for (int i = 0; i < 5; ++i)
++            *write++ = i;
++
++        const int plainOffset = Scene::GetRewindBufferWriteOffset(&plain, write);
++        plain.CommitChunk(plainOffset, 0, 100, 200);
++        SaveTestAssert(plainOffset == 5, "non-wrapped commit offset is written - Size");
++        SaveTestAssert(plain.Size == 5, "non-wrapped commit advances Size to the write position");
++        SaveTestAssert(plain._f20 == 0, "non-wrapped commit leaves _f20 clear");
++        SaveTestAssert(Scene::GetRewindBufferNextWritePtr(&plain) == write,
++            "non-wrapped next chunk starts at the committed write position");
++        const auto& plainEntry = plain.List_1.back();
++        SaveTestAssert(plainEntry.DataBufferSize == 0 && plainEntry._f4 == 5 &&
++                       plainEntry.GameTimeMs == 100 && plainEntry.RealTimeMs == 200,
++            "non-wrapped commit records the pending span and timestamps");
++
++        // _f20 != 0 branch: _8AA1F0 wrote the sentinel and reset the pointer;
++        // the commit consumes the wrapped length and returns Size to the
++        // post-wrap write position.
++        TransactionBuffer wrapped(64); // 16 dwords
++        int* localPtr = (int*)wrapped.BufferData;
++        for (int i = 0; i < 6; ++i)
++            *localPtr++ = i;
++
++        wrapped._8AA1F0(&localPtr); // sentinel at 6; _f20 = 6 + 1 - 0
++        for (int i = 0; i < 2; ++i)
++            *localPtr++ = 0x100 + i;
++
++        const int wrappedOffset = Scene::GetRewindBufferWriteOffset(&wrapped, localPtr);
++        SaveTestAssert(wrapped._f20 == 7, "_8AA1F0 records the wrapped distance in _f20");
++        SaveTestAssert(wrappedOffset == 9, "wrapped commit offset is written + _f20");
++        wrapped.CommitChunk(wrappedOffset, 0, 300, 400);
++        SaveTestAssert(wrapped.Size == 2, "wrapped commit returns Size to the post-wrap write position");
++        SaveTestAssert(wrapped._f20 == 0, "wrapped commit consumes _f20");
++        SaveTestAssert(Scene::GetRewindBufferNextWritePtr(&wrapped) == localPtr,
++            "wrapped next chunk starts at the post-wrap write position");
++        SaveTestAssert(wrapped.BufferData[6] == 0x80000000u, "wrapped chunk keeps its sentinel");
++        const auto& wrappedEntry = wrapped.List_1.back();
++        SaveTestAssert(wrappedEntry.DataBufferSize == 0 && wrappedEntry._f4 == 9 &&
++                       wrappedEntry.GameTimeMs == 300 && wrappedEntry.RealTimeMs == 400,
++            "wrapped commit records the full span and timestamps");
 +    }
 +
 +    // --- Journal bookkeeping reset (@0x893A50) -------------------------
@@ -15243,6 +15306,68 @@ index 4788020..7bac3db 100644
      Vector4f            LatestPos;
      Orientation         LatestOrient;
  };
+diff --git a/TOD1/TransactionBuffer.cpp b/TOD1/TransactionBuffer.cpp
+index d3d9444..86b0b41 100644
+--- a/TOD1/TransactionBuffer.cpp
++++ b/TOD1/TransactionBuffer.cpp
+@@ -34,6 +34,45 @@ void TransactionBuffer::_8AA1F0(int** a1)
+     *a1 = (int*)BufferData;
+ }
+ 
++// Port-side model of the SecuROM-VM commit @0x8AAE20 (a thunk to 0x13163A0).
++// The VM body is not reproduced. What the call sites make observable:
++//   - it is a TransactionBuffer method: ecx is the buffer (all four callers
++//     load ecx from the buffer before calling: @0x897FB8, @0x898007,
++//     @0x8748BE, @0x874BE5, @0x874DDB);
++//   - the stack arguments are (pendingLength, extraLength, gameTimeMs,
++//     realTimeMs);
++//   - every caller afterwards treats Size as the staged pointer's position
++//     (Scene::Update resets to BufferData + Size*4 @0x897FCA/@0x89801A);
++//   - the journal consumer @0x8AAB70/@0x8AAC02 walks List_1 entries of
++//     {DataBufferSize, _f4, TransactionBufferSize, ScriptEntity,
++//     GameTimeMs, RealTimeMs} and, after applying one, sets Size to
++//     DataBufferSize + _f4 + TransactionBufferSize.
++// Derived: Size must end at the next *physical* write position or the next
++// collection's offset arithmetic double-counts. Without a wrap that is
++// Size + pendingLength; after _8AA1F0 (_f20 != 0) it is pendingLength - _f20,
++// because _f20 = positionBeforeSentinel + 1 - Size and pendingLength =
++// writtenAfterWrap + _f20.
++void TransactionBuffer::CommitChunk(const int pendingLength, const int extraLength, const int gameTimeMs, const int realTimeMs)
++{
++    BufferList entry;
++    entry.DataBufferSize = (int)Size;
++    entry._f4 = pendingLength;
++    entry.TransactionBufferSize = extraLength;
++    entry.ScriptEntity = nullptr;
++    entry.GameTimeMs = gameTimeMs;
++    entry.RealTimeMs = realTimeMs;
++    List_1.push_back(entry);
++
++    if (_f20)
++        Size = (size_t)(pendingLength - _f20 + extraLength);
++    else
++        Size += (size_t)pendingLength + (size_t)extraLength;
++
++    // The wrapped span has been committed; the next offset must not add it
++    // again. _8AA1F0 recomputes it on the next wrap.
++    _f20 = 0;
++}
++
+ #pragma message(TODO_IMPLEMENTATION)
+ int TransactionBuffer::DeleteChangesInBlocks(const int index, const int oldSize, const int blockMask)
+ {
+diff --git a/TOD1/TransactionBuffer.h b/TOD1/TransactionBuffer.h
+index d2744d3..ee0edb9 100644
+--- a/TOD1/TransactionBuffer.h
++++ b/TOD1/TransactionBuffer.h
+@@ -41,6 +41,7 @@ public:
+     }
+ 
+     void            _8AA1F0(int** a1); // @8AA1F0
++    void            CommitChunk(const int pendingLength, const int extraLength, const int gameTimeMs, const int realTimeMs); // port model of @8AAE20
+     int             DeleteChangesInBlocks(const int index, const int oldSize, const int blockMask); //  @8AA350
+ 
+     static float    _A11C90;    //  @A11C90
 diff --git a/TOD1/Types.h b/TOD1/Types.h
 index 7cfde4a..c8e4fbb 100644
 --- a/TOD1/Types.h
