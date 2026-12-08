@@ -5191,3 +5191,40 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   full second viewing, but they do restart the same stream/audio.
 - After `intro_vignette`, `Handler_725980` is a stub; the first-mission video
   and mission entry are not driven yet. `0x725980` is the next unported body.
+
+## 205. Handler_725980 (StartScreen) ported; property-map crash fixed (M6, 2026-12-09)
+
+- `FUN_00725980` (`ev_f177a7a4ead8ee9f74d2b1f240577de040eb94229458366b54592f65f8e4c1fd`)
+  is now ported in `IntroMain.h`: state 0 allocates 7 locals, finds
+  `StartScreen`/`StartScreenSound`, clones the sound path into local 5 and
+  starts the global streamed sound (`mono=false, loop=true`); states 3-5 find
+  the three remaining start textboxes into locals 1-3; states 6-9 trigger
+  script `0x48/0xD3` on locals 0-3 with `params[0x27]`; state 10 fills text
+  slot indices from `list(entity)[params[0x17]]` properties 8/0x14; state 14
+  sets property `0x28=1.0` on locals 0/1; state 15 sets the 90 s countdown;
+  states 16/17 fade the sound volume; states 19/20 pulse property `0x28`
+  between 0.20 and 1.0. When the countdown expires it stops/deallocates the
+  sound and stores `Handler_7239B0` (Attractmovie) as the continuation.
+- The `0x7227F0` VM thunk calls in that handler are documented no-ops for now;
+  their receiver order (local2, local3, local0, local1, StartScreen) is kept.
+  An independent assembly review found no provable defects in the ported
+  state machine, sound arguments or epilogue.
+- `Handler_7239B0` receiver bugs fixed against the assembly: property `0x945`
+  is read on `params[0x2a]`, script `(0x53,0xAB)` is sent to the returned node,
+  and `0x282` is triggered on the found `Attractmovie` node (previously on
+  `MainCtrl`).
+- The first traced run then segfaulted in `Handler_7239B0`. The core stack is
+  `GetMappedPropertyValue <- EntityType::GetPropertyValue <-
+  Node::GetScriptEntityPropertyValue <- Handler_7239B0`. Root cause was a
+  pre-existing bug in `Scriptbaked::GetMappedPropertyValue`: it indexed
+  `m_PropertiesList` with the global property id (`it->first`) instead of the
+  mapped local index (`it->second`), and its copy loop incremented the index
+  twice per iteration. Both are fixed, with bounds/null checks. (The same
+  first/second confusion was already fixed in `AddPropertyByReference`.)
+- Verification: build passes; `--script-selftest` (14/14),
+  `--save-selftest` (42) pass. A 700 s traced run then completed without
+  crashing (timeout only): `sci_vignette` -> `deadline_vignette` ->
+  `intro_vignette` -> StartScreen -> `attractmode` (1895 frames), after which
+  the idle attract loop repeats StartScreen <-> Attractmovie. Pressing select
+  or fast-forward is not yet wired to leave that loop, so the jungle mission
+  is still not entered.

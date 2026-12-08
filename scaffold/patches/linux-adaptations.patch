@@ -15855,7 +15855,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..10d14b3 100644
+index e2b4fec..073f68d 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -15869,7 +15869,7 @@ index e2b4fec..10d14b3 100644
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -9,6 +15,13 @@
+@@ -9,6 +15,14 @@
  #include "Entity.h"
  #include "Scene.h"
  #include "ScriptThread.h"
@@ -15880,10 +15880,11 @@ index e2b4fec..10d14b3 100644
 +#include "Sprite.h"
 +#include "StringType.h"
 +#include "TextBox.h"
++#include "SoundSlot.h"
  
  //  NOTE: actual source path "/data_baked/tnt/production/_c++_/scriptresource.cpp".
  std::vector<GlobalProperty>  GlobalPropertiesList;
-@@ -18,6 +31,37 @@ std::map<String, unsigned int> GlobalCommandsMap;
+@@ -18,6 +32,37 @@ std::map<String, unsigned int> GlobalCommandsMap;
  std::vector<Scriptbaked*> Scriptbaked::ScriptsList;
  std::vector<Node*> Scriptbaked::SceneScriptEntitiesList;
  
@@ -15921,7 +15922,7 @@ index e2b4fec..10d14b3 100644
  unsigned int GlobalPropertyListChecksum;
  bool   GlobalPropertyListChecksumObtained;
  unsigned int GlobalCommandListChecksum;
-@@ -34,21 +78,37 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +79,37 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -15971,7 +15972,7 @@ index e2b4fec..10d14b3 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +118,37 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +119,37 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -16019,7 +16020,7 @@ index e2b4fec..10d14b3 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +163,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +164,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -16772,7 +16773,7 @@ index e2b4fec..10d14b3 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -272,6 +1091,103 @@ bool FindScript(const char* const scriptname, String& zipname)
+@@ -272,6 +1092,103 @@ bool FindScript(const char* const scriptname, String& zipname)
      return false;
  }
  
@@ -16876,7 +16877,7 @@ index e2b4fec..10d14b3 100644
  #pragma message(TODO_IMPLEMENTATION)
  void LoadScripts()
  {
-@@ -740,7 +1656,7 @@ void LoadScripts()
+@@ -740,7 +1657,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -16885,7 +16886,7 @@ index e2b4fec..10d14b3 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1676,7 @@ void LoadScripts()
+@@ -760,7 +1677,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -16894,7 +16895,7 @@ index e2b4fec..10d14b3 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2505,28 @@ void LoadScripts()
+@@ -1589,13 +2506,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -16928,7 +16929,7 @@ index e2b4fec..10d14b3 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2582,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2583,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -16940,7 +16941,7 @@ index e2b4fec..10d14b3 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2597,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2598,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -16954,7 +16955,7 @@ index e2b4fec..10d14b3 100644
      }
  }
  
-@@ -1699,6 +2630,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2631,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -16968,7 +16969,7 @@ index e2b4fec..10d14b3 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2673,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2674,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -16977,7 +16978,7 @@ index e2b4fec..10d14b3 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1809,19 +2745,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2746,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -17007,7 +17008,7 @@ index e2b4fec..10d14b3 100644
      }
  }
  
-@@ -1834,6 +2768,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2769,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -17017,7 +17018,7 @@ index e2b4fec..10d14b3 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2784,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2785,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -17026,7 +17027,7 @@ index e2b4fec..10d14b3 100644
              return false;
      }
  
-@@ -1865,31 +2802,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2803,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -17073,7 +17074,30 @@ index e2b4fec..10d14b3 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2954,146 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2947,165 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+     if (it == m_PropertiesValues.end())
+         return false;
+ 
+-    const Property& scriptPropertyRef = m_PropertiesList[it->first];
+-    size_t j = 0;
+-    for (size_t i = scriptPropertyRef.m_Info->m_PropertyType->Size; i; --i)
+-        outPropertyValue[j++] = nodeParameters[scriptPropertyRef.m_Offset + j++];
++    // m_PropertiesValues maps the global property id to the local index in
++    // m_PropertiesList (see AddPropertyByReference); indexing the vector with
++    // the global id reads out of bounds for ids above the member count.
++    if (it->second < 0 || static_cast<size_t>(it->second) >= m_PropertiesList.size())
++        return false;
++
++    const Property& scriptPropertyRef = m_PropertiesList[it->second];
++    if (!nodeParameters || !outPropertyValue || !scriptPropertyRef.m_Info ||
++        !scriptPropertyRef.m_Info->m_PropertyType)
++        return false;
++
++    const size_t size = scriptPropertyRef.m_Info->m_PropertyType->Size;
++    for (size_t j = 0; j < size; ++j)
++        std::memcpy(outPropertyValue + j * sizeof(uint32_t),
++                    &nodeParameters[scriptPropertyRef.m_Offset + j], sizeof(uint32_t));
+ 
      return true;
  }
  
@@ -17170,8 +17194,7 @@ index e2b4fec..10d14b3 100644
 -        return _48A1B0(node, scriptId, (uint8_t*)args);
 +    if (first >= m_MethodsList.size())
 +        return false;
- 
--    if (!scriptThread->m_CallStack.size())
++
 +    // FUN_0048a7e0 calls FUN_0048a1b0 when the node has no live thread; that
 +    // creates the thread, pushes field_60 and dispatches the method body.
 +    if (!thread)
@@ -17179,7 +17202,8 @@ index e2b4fec..10d14b3 100644
 +
 +    if (thread->m_CallStack.empty())
 +        return false;
-+
+ 
+-    if (!scriptThread->m_CallStack.size())
 +    const short length = m_MethodsList[first].m_PropertyBlockId;
 +    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
 +        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
@@ -17251,7 +17275,7 @@ index e2b4fec..10d14b3 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3223,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3235,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -17268,7 +17292,7 @@ index e2b4fec..10d14b3 100644
      }
      else
      {
-@@ -2266,7 +3286,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3298,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -17277,7 +17301,7 @@ index e2b4fec..10d14b3 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3362,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3374,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -17372,7 +17396,7 @@ index e2b4fec..10d14b3 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3429,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3441,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -17403,7 +17427,7 @@ index e2b4fec..10d14b3 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3516,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3528,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -18020,7 +18044,7 @@ index 3deffde..f7d7a93 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..28524a8 100644
+index eb29e05..d4ae71d 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -18103,7 +18127,7 @@ index eb29e05..28524a8 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,86 @@ public:
+@@ -113,10 +109,96 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -18139,6 +18163,16 @@ index eb29e05..28524a8 100644
 +        if (offset >= m_Stack.size())
 +            m_Stack.resize(offset + 1);
 +        return *reinterpret_cast<int*>(&m_Stack[offset].field_0);
++    }
++    // Local slot of the current frame, native
++    // m_Stack[element->m_LocalOffset + index].
++    int&                        LocalSlot(const unsigned int index)
++    {
++        return ParameterSlotAt((unsigned int)CurrentFrameLocalOffset(), index);
++    }
++    int&                        LocalSlotAt(const unsigned int localOffset, const unsigned int index)
++    {
++        return ParameterSlotAt(localOffset, index);
 +    }
 +    bool                        HasSavedCallStack() const { return m_CallStackRef != nullptr; }
 +    // Diagnostics only.
@@ -18190,7 +18224,7 @@ index eb29e05..28524a8 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -128,10 +200,14 @@ public:
+@@ -128,10 +210,14 @@ public:
      int                         WriteScriptInformation(int* outInformation) const;  //  @48CF00
      int                         PopFromStackAndSetCurrent(const int stackIndex);  //  @48E8F0
      void                        RunRestAndReset();  //  @48EDA0
@@ -18205,7 +18239,7 @@ index eb29e05..28524a8 100644
      void                        _48E8A0();  //  @48E8A0
  
  public:
-@@ -144,7 +220,10 @@ public:
+@@ -144,7 +230,10 @@ public:
      static bool                 WarnDelayedException;   //  @A3B770
      static int                  CallStackIndex;    //  @A3B76C
      static NodeScriptDataInfo   ScriptDataCache[6];    //  @A3B774
@@ -24688,10 +24722,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..0675227 100644
+index 4993749..391218c 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1400 @@
+@@ -1,16 +1,1724 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -25579,9 +25613,9 @@ index 4993749..0675227 100644
 +    }
 +    // FUN_007239B0 (ev_d8c2266d98b9bda7f4dba2a92f209f1df869c33ac2e6993d4b3620488f063a29):
 +    //   state 0: find "Attractmovie", _86B4B0(0x15), params[0x18] = found;
-+    //   tail 1; if params[0x2a] != 0: GetScriptEntityPropertyValue(0x945, ...)
-+    //   and TriggerScript(0x53, 0xAB, {0}); tail 2;
-+    //   node->TriggerGlobalScript(0x282, {currentNode}); tail 3; tail 5;
++    //   tail 1; if params[0x2a] != 0: that node's property 0x945 is read and
++    //   TriggerScript(0x53, 0xAB, {0}) is sent to the returned node; tail 2;
++    //   found->TriggerGlobalScript(0x282, {currentNode}); tail 3; tail 5;
 +    //   state = 4 and SetSleepTime(-1, false).
 +    static void Handler_7239B0(ScriptThread* t)
 +    {
@@ -25631,15 +25665,21 @@ index 4993749..0675227 100644
 +        {
 +            if (params[0x2a])
 +            {
++                Node* const propertyNode = (Node*)(uintptr_t)params[0xa8 / 4];
 +                int propertyValue = 0;
-+                currentNode->GetScriptEntityPropertyValue(0x945, (uint8_t*)&propertyValue);
++                if (propertyNode)
++                    propertyNode->GetScriptEntityPropertyValue(0x945, (uint8_t*)&propertyValue);
 +                int zero = 0;
-+                currentNode->TriggerScript(0x53, 0xab, (const uint8_t*)&zero);
++                if (Node* const receiver = (Node*)(uintptr_t)propertyValue)
++                    receiver->TriggerScript(0x53, 0xab, (const uint8_t*)&zero);
++                if (tailReturn(2))
++                    return;
 +            }
-+            if (tailReturn(2))
-+                return;
-+            int arg = (int)(uintptr_t)currentNode;
-+            currentNode->TriggerGlobalScript(0x282, &arg);
++            if (params[0x18])
++            {
++                int arg = (int)(uintptr_t)currentNode;
++                ((Node*)(uintptr_t)params[0x18])->TriggerGlobalScript(0x282, &arg);
++            }
 +        }
 +
 +        if (tailReturn(3))
@@ -25729,7 +25769,325 @@ index 4993749..0675227 100644
 +        Trace("[IntroMain] handler 0x723890 (GameIntro)\n");
 +        IntroMovieEntry(t, "GameIntro");
 +    }
-+    static void Handler_725980(ScriptThread* t) { Body(t, "[IntroMain] handler 0x725980\n"); }
++    // FUN_00725980 (ev_f177a7a4ead8ee9f74d2b1f240577de040eb94229458366b54592f65f8e4c1fd):
++    // start-screen sequence after GameIntro. It locates StartScreen /
++    // StartScreenSound, starts the streamed sound, fills the four start
++    // textboxes from list(entity)[params[0x17]], fades property 0x28 and, when
++    // the countdown expires, stores Handler_7239B0 (Attractmovie) as the
++    // continuation. Locals: 0..3 = the four textboxes, 5 = owned sound path,
++    // 6 = fade-out volume countdown. The 0x7227F0 VM thunk is not reconstructed;
++    // it is called as a no-op (it only ever receives a textbox/StartScreen node).
++    static void Handler_725980(ScriptThread* t)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        if (!currentNode || !currentNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        uint32_t* const params = currentNode->m_Parameters;
++        const unsigned int localOffset = (unsigned int)t->CurrentFrameLocalOffset();
++
++        auto localSlot = [&](const unsigned int index) -> int& {
++            return t->LocalSlotAt(localOffset, index);
++        };
++        auto finishDefault = [&]() {
++            const int owned = localSlot(5);
++            if (owned)
++                MemoryManager::ReleaseMemory((void*)(uintptr_t)owned, 0);
++            t->DropStackSlots(7);
++        };
++        auto gate = [&](const int index) -> bool {
++            if (!t->HasSavedCallStack())
++                return false;
++            const int result = t->PopFromStackAndSetCurrent(index);
++            if (result == -1)
++            {
++                finishDefault();
++                return true;
++            }
++            return result == 1;
++        };
++        auto findNode = [&](const char* name) -> Node* {
++            int findArgs[2] = { 0, (int)(uintptr_t)name };
++            Node* const scene = (Node*)currentNode->GetScene();
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            return (Node*)(uintptr_t)findArgs[0];
++        };
++        auto startScreenThunk = [&](Node* receiver) { (void)receiver; };
++
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 20)
++        {
++            finishDefault();
++            return;
++        }
++        switch (state)
++        {
++        case 0: goto state0;
++        case 1: goto state1;
++        case 2: goto state2;
++        case 3: goto state3;
++        case 4: goto state4;
++        case 5: goto state5;
++        case 6: goto state6;
++        case 7: goto state7;
++        case 8: goto state8;
++        case 9: goto state9;
++        case 10: goto state10;
++        case 11: goto state11;
++        case 12: goto state12;
++        case 13: goto state13;
++        case 14: goto state14;
++        case 15: goto state15;
++        case 16: case 17: goto state16_17;
++        case 18: goto state18;
++        case 19: case 20: goto state19_20;
++        default: finishDefault(); return;
++        }
++
++    state0:
++        t->AdjustStackSize(7);
++        localSlot(5) = 0;
++        {
++            Node* const found = findNode("StartScreen");
++            currentNode->_86B4B0(0x18);
++            params[0x6c / 4] = (uint32_t)(uintptr_t)found;
++        }
++    state1:
++        if (gate(1)) return;
++        {
++            Node* const found = findNode("StartScreenSound");
++            currentNode->_86B4B0(0x19);
++            params[0x70 / 4] = (uint32_t)(uintptr_t)found;
++        }
++    state2:
++        if (gate(2)) return;
++        {
++            Node* const soundNode = (Node*)(uintptr_t)params[0x70 / 4];
++            const char* path = soundNode
++                ? ((SoundSlot*)soundNode)->GetStreamingSoundFullPathDirect() : nullptr;
++            char* owned = nullptr;
++            if (path)
++                tSTRING->Clone((const int*)&path, (int*)&owned);
++
++            const int old = localSlot(5);
++            if (old)
++                MemoryManager::ReleaseMemory((void*)(uintptr_t)old, 0);
++            localSlot(5) = (int)(uintptr_t)owned;
++
++            if (owned && tBuiltin)
++            {
++                int allocArgs[4] = { 0, (int)(uintptr_t)owned, 0, 1 };
++                tBuiltin->AllocateGlobalStreamedSound(allocArgs);
++                if (allocArgs[0] != 0)
++                {
++                    SoundSlot::SetVolumePitchGlobalStreamedSound(1.0f, 1.0f);
++                    int playArg = allocArgs[0];
++                    tBuiltin->PlayGlobalStreamedSound(&playArg);
++                }
++            }
++        }
++        localSlot(0) = (int)(uintptr_t)findNode("StartScreenTB");
++    state3:
++        if (gate(3)) return;
++        localSlot(1) = (int)(uintptr_t)findNode("StartScreenTB_BG");
++    state4:
++        if (gate(4)) return;
++        localSlot(2) = (int)(uintptr_t)findNode("StartLicenseTB");
++    state5:
++        if (gate(5)) return;
++        localSlot(3) = (int)(uintptr_t)findNode("StartLicenseTB_BG");
++    state6:
++        if (gate(6)) return;
++        if (Node* const receiver = (Node*)(uintptr_t)localSlot(0))
++        {
++            int arg = (int)params[0x9c / 4];
++            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++        }
++    state7:
++        if (gate(7)) return;
++        if (Node* const receiver = (Node*)(uintptr_t)localSlot(1))
++        {
++            int arg = (int)params[0x9c / 4];
++            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++        }
++    state8:
++        if (gate(8)) return;
++        if (Node* const receiver = (Node*)(uintptr_t)localSlot(2))
++        {
++            int arg = (int)params[0x9c / 4];
++            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++        }
++    state9:
++        if (gate(9)) return;
++        if (Node* const receiver = (Node*)(uintptr_t)localSlot(3))
++        {
++            int arg = (int)params[0x9c / 4];
++            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++        }
++    state10:
++        if (gate(10)) return;
++        {
++            const int stride = *(const int*)((const char*)GlobalScriptsArray[65] + 0x24);
++            Node* element = nullptr;
++            if (auto* const list = (MenuLanguageList*)(uintptr_t)params[0x54 / 4])
++            {
++                if (list->m_Holder && list->m_Holder[1])
++                {
++                    int* const data = (int*)(uintptr_t)list->m_Holder[1];
++                    element = (Node*)(uintptr_t)data[stride * (int)params[0x5c / 4]];
++                }
++            }
++
++            auto readSlot = [&](const int propertyId, const int slot) {
++                currentNode->_86B4B0(0x12);
++                int value = 0;
++                if (element)
++                    element->_869E80((unsigned int)propertyId, &value);
++                if (Node* const receiver = (Node*)(uintptr_t)localSlot((unsigned int)slot))
++                    ((TextBox*)receiver)->SetTextSlotIndex(value);
++            };
++            readSlot(8, 0);
++            readSlot(8, 1);
++            readSlot(0x14, 2);
++            readSlot(0x14, 3);
++        }
++        startScreenThunk((Node*)(uintptr_t)localSlot(2));
++    state11:
++        if (gate(11)) return;
++        startScreenThunk((Node*)(uintptr_t)localSlot(3));
++    state12:
++        if (gate(12)) return;
++        startScreenThunk((Node*)(uintptr_t)localSlot(0));
++    state13:
++        if (gate(13)) return;
++        startScreenThunk((Node*)(uintptr_t)localSlot(1));
++    state14:
++        if (gate(14)) return;
++        {
++            float one = 1.0f;
++            if (Node* const receiver = (Node*)(uintptr_t)localSlot(0))
++                receiver->CallPropertySetter(0x28, &one);
++            if (Node* const receiver = (Node*)(uintptr_t)localSlot(1))
++                receiver->CallPropertySetter(0x28, &one);
++            currentNode->_86B4B0(0x26);
++            params[0xa4 / 4] = 0;
++            startScreenThunk((Node*)(uintptr_t)params[0x6c / 4]);
++        }
++    state15:
++        if (gate(15)) return;
++        currentNode->_86B4B0(0x1a);
++        params[0x74 / 4] = MenuFloatToBits(90.0f);
++        goto sharedTail;
++    state16_17:
++        if (gate(17)) return;
++        {
++            float value = MenuBitsToFloat((uint32_t)localSlot(6));
++            value -= Scene::TimePassed;
++            localSlot(6) = (int)MenuFloatToBits(value);
++        }
++        goto checkS6;
++    state18:
++        if (gate(18)) return;
++        goto epilogueWait;
++    state19_20:
++        if (gate(20)) return;
++        {
++            Node* const first = (Node*)(uintptr_t)localSlot(0);
++            Node* const second = (Node*)(uintptr_t)localSlot(1);
++            auto getOpacity = [&](Node* node) -> float {
++                float value = 0.0f;
++                if (node)
++                    node->GetScriptEntityPropertyValue(0x28, (uint8_t*)&value);
++                return value;
++            };
++            auto setOpacity = [&](Node* node, float value) {
++                if (node)
++                    node->CallPropertySetter(0x28, &value);
++            };
++
++            if ((int)params[0xa4 / 4] == 1)
++            {
++                const float value = getOpacity(first);
++                if (value > 0.94f)
++                {
++                    setOpacity(first, 1.0f);
++                    setOpacity(second, 1.0f);
++                }
++                else
++                {
++                    setOpacity(first, value + 0.06f);
++                    setOpacity(second, getOpacity(second) + 0.06f);
++                }
++                if (getOpacity(first) == 1.0f)
++                {
++                    currentNode->_86B4B0(0x26);
++                    params[0xa4 / 4] = 0;
++                }
++            }
++            else
++            {
++                const float value = getOpacity(first);
++                if (value < 0.26f)
++                {
++                    setOpacity(first, 0.20f);
++                    setOpacity(second, 0.20f);
++                }
++                else
++                {
++                    setOpacity(first, value - 0.06f);
++                    setOpacity(second, getOpacity(second) - 0.06f);
++                }
++                if (getOpacity(first) <= 0.21f)
++                {
++                    currentNode->_86B4B0(0x26);
++                    params[0xa4 / 4] = 1;
++                }
++            }
++        }
++        goto sharedTail;
++    sharedTail:
++        {
++            currentNode->_86B4B0(0x1a);
++            float countdown = MenuBitsToFloat(params[0x74 / 4]);
++            countdown -= Scene::TimePassed;
++            params[0x74 / 4] = MenuFloatToBits(countdown);
++            if (countdown > 0.0f)
++                goto epilogueWait;
++            localSlot(6) = (int)MenuFloatToBits(1.0f - Scene::TimePassed);
++        }
++        goto checkS6;
++    checkS6:
++        {
++            const float volume = MenuBitsToFloat((uint32_t)localSlot(6));
++            if (volume > 0.0f)
++            {
++                SoundSlot::SetVolumePitchGlobalStreamedSound(volume, 1.0f);
++                t->SetCurrentStackState(16);
++                t->WaitOneFrame();
++                return;
++            }
++
++            if (tBuiltin)
++            {
++                int stopArg = 0;
++                tBuiltin->StopGlobalStreamedSound(&stopArg);
++                int deallocateArg = 0;
++                tBuiltin->DeallocateGlobalStreamedSound(&deallocateArg);
++            }
++            t->StoreMethodInformation(&Handler_725980, -1, &Handler_7239B0,
++                                      currentNode,
++                                      Scriptbaked::GetGlobalScriptById(0x9a));
++            if (gate(18))
++                return;
++        }
++    epilogueWait:
++        t->SetCurrentStackState(19);
++        t->WaitOneFrame();
++        return;
++    }
 +    static void Handler_7273E0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7273e0\n"); }
 +    static void Handler_726440(ScriptThread* t) { Body(t, "[IntroMain] handler 0x726440\n"); }
 +
