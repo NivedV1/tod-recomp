@@ -4399,3 +4399,18 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   the language-selection menu is on screen: the captured state is not yet
   identified. Next step is to log the render/text draws or force a known
   script state at capture time.
+
+## 169. Language-selection menu text is built and drawn (M6, 2026-12-08)
+
+- Added an env-gated `TOD_TEXT_TRACE` in `TextBox::SetText` and ran the engine
+  with it. The trace shows the language menu being populated:
+  `LanguageTB = 'Please Select Language'` and
+  `TextBox1..6 = English, French, Italien, German, Spanish, Danish`.
+- The captured 800x600 frame is text-only: 1.25% non-black, identical at
+  frames 60 and 300. That matches the trace: the menu text is submitted but
+  the background/art paths are still renderer stubs.
+- The earlier 18.19% frame (§168) is a different intro screen; which screen is
+  reached by a given frame depends on run timing.
+- Open observation: the first text pass sets `TextBox2..6` all to `'Danish'`
+  (the last row) before a later pass sets them correctly. That looks like row
+  aliasing during the first pass; not yet diagnosed.

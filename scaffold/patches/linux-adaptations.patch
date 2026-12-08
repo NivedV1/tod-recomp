@@ -13428,7 +13428,7 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..c405dfa 100644
+index 9a2c0fd..70fc0eb 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
 @@ -9,6 +9,11 @@
@@ -13463,7 +13463,17 @@ index 9a2c0fd..c405dfa 100644
              *linescale = scaleActual;
  
              if (scaleActual > 4.f)
-@@ -772,4 +780,93 @@ void TextBox::Register()
+@@ -331,6 +339,9 @@ void TextBox::SetText(const char* const text)
+     if (!m_Text)
+         return;
+ 
++    if (std::getenv("TOD_TEXT_TRACE"))
++        std::fprintf(stderr, "[text] %s = '%s'\n", m_Name ? m_Name : "?", text ? text : "(null)");
++
+     m_Id._3 = 1;
+     *m_Text = text;
+ 
+@@ -772,4 +783,93 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;

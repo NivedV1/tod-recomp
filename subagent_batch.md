@@ -128,8 +128,10 @@ fixed (`init_IntroCommon` method registration, list value construction,
 `String` short buffer, in-place `StringType::Clone`, `StructType::_87AE10`
 slot semantics) - see `PORT_NOTES.md` §166. A 230 s dummy-driver run reaches
 200+ frames of the IntroInputCtrl state machine with no crash, and the
-`--script`/`--save` self-tests pass. Remaining: verify the menu pixels once the
-OpenGL path and the headless GL driver allow it.
+`--script`/`--save` self-tests pass. `TOD_TEXT_TRACE` confirms the language
+menu is populated ("Please Select Language", English/French/Italien/German/
+Spanish/Danish) and a 800x600 frame is captured; it is text-only because the
+background/art renderer paths are still stubs (`PORT_NOTES.md` §169).
 
 ---
 
