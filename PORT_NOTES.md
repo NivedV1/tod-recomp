@@ -4446,3 +4446,16 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   list, it comes from another layer (movie/FBO) that this TOD_NO_MOVIE run
   does not exercise. Row positions still need to be verified against the
   original.
+
+## 172. Background art comes from the intro movie (M6, 2026-12-08)
+
+- Follow-up to §171. With TOD_NO_MOVIE=1 the backdrop is the loaded
+  16x16 `/Textures/Black.bmp` (average 0,0,0,255) and the frame is 0.87%
+  non-black: text plus flag quads only.
+- The same capture with the movie enabled (no TOD_NO_MOVIE) is 33.33%
+  non-black - the intro movie frame is the background art behind the UI.
+  So the black background in the earlier captures is expected, not a
+  missing asset.
+- The movie-enabled run segfaulted after writing the frame (it had just
+  created a Sprite). Not diagnosed; could be the intermittent Mesa/EGL issue
+  (§163) or a movie-path bug. The frame itself was written before the crash.
