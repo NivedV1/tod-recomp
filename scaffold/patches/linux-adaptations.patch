@@ -8241,7 +8241,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..8235cb4 100644
+index 5cb12f7..26133b4 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -8465,14 +8465,14 @@ index 5cb12f7..8235cb4 100644
 -            {
 -                if (ffindNode->m_NodeNameCRC != nodeNameCrc)
 -                    break;
-+        if (child->m_Name && !_stricmp(child->m_Name, nodeName))
-+            return child;
- 
+-
 -                if (ffindNode->m_Node)
 -                {
 -                    //  ...
 -                }
--
++        if (child->m_Name && !_stricmp(child->m_Name, nodeName))
++            return child;
+ 
 -                ffindNode++;
 -            }while(ffindNode != g_AssetManager->m_FastFindNodeVector.end());
 -        }
@@ -8966,7 +8966,7 @@ index 5cb12f7..8235cb4 100644
          if (entityDataBuffer)
          {
              *entityDataBuffer++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
-@@ -1972,7 +2148,7 @@ void Node::StoreScriptData()
+@@ -1972,15 +2148,36 @@ void Node::StoreScriptData()
                  entityDataBuffer += m_ScriptData->m_ScriptThread->WriteScriptInformation(entityDataBuffer);
              }
  
@@ -8975,7 +8975,36 @@ index 5cb12f7..8235cb4 100644
          }
  
          m_PropertiesSlots[0] |= 1;
-@@ -2000,7 +2176,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+     }
+ }
+ 
++void Node::AddToBlockingList()
++{
++    if (m_GlobalIdInBlockigList >= 0)
++        return;
++
++    // Native 0x47D570 stores the node pointer and a 16-bit flag word built as
++    // ((m_Flags & 0xffff) | ((m_Flags >> 16) & 1)) & 0xfff.
++    NodeInfo info = {};
++    info.m_Node = this;
++    const uint32_t flags = m_Flags.m_Flags;
++    info.m_Flags.m_Id = ((flags & 0xffff) | ((flags >> 16) & 1)) & 0xfff;
++    m_GlobalIdInBlockigList = static_cast<short>(NodesWithUpdateOrBlockingScripts.size());
++    NodesWithUpdateOrBlockingScripts.push_back(info);
++}
++
+ void Node::SetScriptData(Defragmentator* defrag, EntityScriptData* data)
+ {
++    // The native body is SecuROM-VM'd (0x48B700 -> 0x1318CE0); the blocking-list
++    // enrollment helper it reaches is 0x47D570. Enroll the first time a live
++    // script thread is attached.
++    if (data && data->m_ScriptThread)
++        AddToBlockingList();
++
+     const int blockinglistid = m_GlobalIdInBlockigList;
+     if (blockinglistid >= 0)
+     {
+@@ -2000,7 +2197,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -8984,7 +9013,7 @@ index 5cb12f7..8235cb4 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2191,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2212,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -8992,7 +9021,7 @@ index 5cb12f7..8235cb4 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2198,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2219,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -9003,7 +9032,7 @@ index 5cb12f7..8235cb4 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2249,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2270,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -9033,7 +9062,7 @@ index 5cb12f7..8235cb4 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2289,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2310,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -9063,7 +9092,7 @@ index 5cb12f7..8235cb4 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2368,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2389,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -9071,7 +9100,7 @@ index 5cb12f7..8235cb4 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2246,12 +2456,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2246,12 +2477,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -9086,7 +9115,7 @@ index 5cb12f7..8235cb4 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2262,7 +2472,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2262,7 +2493,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
  {
      if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
      {
@@ -9098,7 +9127,7 @@ index 5cb12f7..8235cb4 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2332,6 +2545,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2566,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -9106,7 +9135,7 @@ index 5cb12f7..8235cb4 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2559,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2580,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -9115,7 +9144,7 @@ index 5cb12f7..8235cb4 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2744,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2765,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -9123,7 +9152,7 @@ index 5cb12f7..8235cb4 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Node.h b/TOD1/Node.h
-index 367c42d..199b394 100644
+index 367c42d..b842242 100644
 --- a/TOD1/Node.h
 +++ b/TOD1/Node.h
 @@ -2,7 +2,7 @@
@@ -9143,7 +9172,17 @@ index 367c42d..199b394 100644
          };
          unsigned int    m_Flags;
      }                   m_Flags;
-@@ -285,6 +286,7 @@ public:
+@@ -170,6 +171,9 @@ public:
+     void                InstantiateAllChildren();   //  @88C2B0
+     void                DestroyChildren();  //  @8752A0
+     void                ClearFromBlockingList();    //  @88E950
++    // Reconstructed from 0x47D570: append this node to the blocking list and
++    // remember its index in m_GlobalIdInBlockigList.
++    void                AddToBlockingList();
+     void                ClearFromSceneList();   //  @88E980
+     void                SetFragment(const char* const fragmentpath);    //  @88F8A0
+     void                TryInstantiate(); //   @88C2D0
+@@ -285,6 +289,7 @@ public:
      Node*               FindNodeSlowRecursive(const char* const nodeName); //  @88DFF0
      void                StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType);   //  @86A020
      void                GetScriptEntityPropertyValue(const int propertyId, uint8_t* outPropertyValue) const;  //  @86A6A0
@@ -12613,7 +12652,7 @@ index 3deffde..4e5792d 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..3592cfc 100644
+index eb29e05..9a7ad9e 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -12764,7 +12803,14 @@ index eb29e05..3592cfc 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -132,6 +185,7 @@ public:
+@@ -128,10 +181,14 @@ public:
+     int                         WriteScriptInformation(int* outInformation) const;  //  @48CF00
+     int                         PopFromStackAndSetCurrent(const int stackIndex);  //  @48E8F0
+     void                        RunRestAndReset();  //  @48EDA0
++    // Port helper for unmodelled state machines: drop the saved MethodStruct
++    // without popping the call stack, so the thread stays attached to its node.
++    void                        ClearSavedMethod() { RecycleSavedMethod(); }
+     const bool                  IsReferenced(const bool fixDangling) const; //  @48DFF0
  
  private:
      int                         EnqueueScriptMethod();  //  @48E770
@@ -12772,7 +12818,7 @@ index eb29e05..3592cfc 100644
      void                        _48E8A0();  //  @48E8A0
  
  public:
-@@ -144,7 +198,10 @@ public:
+@@ -144,7 +201,10 @@ public:
      static bool                 WarnDelayedException;   //  @A3B770
      static int                  CallStackIndex;    //  @A3B76C
      static NodeScriptDataInfo   ScriptDataCache[6];    //  @A3B774
@@ -22682,10 +22728,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..65213b8 100644
+index c9ef5cc..ee4fb1e 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,120 @@
+@@ -1,16 +1,122 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -22735,15 +22781,17 @@ index c9ef5cc..65213b8 100644
 +        t->DecreaseStateMessageCount();
 +    }
 +
-+    // Native 0x721820: 14-state machine, not ported. Unwind the state frame
-+    // and the method frame so the thread does not spin on an unmodelled state.
++    // Native 0x721820: 14-state machine, not ported. Drop the saved method
++    // without unwinding the thread, and leave the shared method frame on the
++    // call stack (the native machine keeps a frame too) so RunRestAndReset does
++    // not detach the thread from its node. The per-frame driver then keeps
++    // ticking it; Proc_70EEB0 parks for one frame on each wake.
 +    static void State_721820(ScriptThread* t, void*)
 +    {
 +        TodScriptStub(t, "init_cache", 0x721820, false);
-+        if (t->CallStackDepth() > 0)
-+            t->PopFromCallstack();
-+        if (t->CallStackDepth() > 0)
-+            t->PopFromCallstack();
++        if (t->CallStackDepth() <= 1)
++            t->PushToCallStack(&Proc_70EEB0, 0, ScriptThread::CurrentScriptNode, nullptr);
++        t->ClearSavedMethod();
 +    }
 +
 +    static void State_70EF20(ScriptThread* t, void*)

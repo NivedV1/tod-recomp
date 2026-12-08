@@ -4775,3 +4775,22 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   NodesWithUpdateOrBlockingScripts (`threads=0 ticked=0`), so it never ticks.
 - Next: model enough of the init_cache state machine 0x721820 to keep the
   thread alive and get it scheduled, then repeat for the other controllers.
+
+## 188. InitCache thread is scheduled and ticked (M6, 2026-12-08)
+
+- Native blocking-list append recovered from 0x47D570: stores Node* + a flag
+  word at 0xA11CC0, increments the count at 0xA11CC4 and records the index in
+  Node+0x2C. Ported as Node::AddToBlockingList and called from SetScriptData
+  when a live EntityScriptData thread is attached (the native call site is
+  VM-protected, so the placement is inferred).
+- At runtime Scene::Reset clears the list immediately afterwards, so the
+  effective scheduler is the port-side per-frame tree collector in
+  Scene::Update. The main scene now reports threads=1 ticked=1
+  (frameWait=1) across 82k frames - the InitCache thread persists and ticks.
+- init_cache state 0x721B90 is fully ported; the 14-state machine 0x721820,
+  the shared body 0x70EEB0 and the other handlers remain trace stubs that
+  keep the thread attached. master_control / master_mission_ctrl /
+  master_game_time_ctrl registrations are ported but not reachable until the
+  init_cache machine sends commands.
+- Next: port 0x721820's reachable states and 0x70EEB0 so the entry controller
+  drives the master_* controllers.
