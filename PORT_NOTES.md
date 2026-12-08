@@ -4640,3 +4640,25 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   attract mode, deadline/sci vignettes and the two uk_mm010 movies - all of
   which silently fell back to the intro). The run reaches the timeout with no
   crash and the self-tests still pass.
+
+## 180. Render command protocol audit (M3, 2026-12-08)
+
+- Enumerated every compiled producer (`platform/linux/FrameBuffer_Linux.cpp`
+  is the only compiled producer; `TOD1/FrameBuffer.cpp` is in no CMake source
+  list) against every consumer read in `ExecuteRenderList`. All compiled
+  commands match word-for-word; no desync exists in the current build.
+- Hardened the executor: it now stops (with a message) if a command reads past
+  the end of its list instead of silently consuming the next buffer's words.
+- Added parameter-consuming no-op cases for `CMD_DRAWLIGHTBLEEDING` (1 word)
+  and `CMD_DRAWVIGNETTE` (7 words, EXE-verified at 0x4340E0 / 0x434080), so
+  effect commands cannot abort the rest of a frame.
+- `RenderList::push_back` now clears the destination word before the typed
+  store; a `bool`/`unsigned short` used to leave stale high bytes that the
+  executor's 32-bit `Bool()` would read.
+- Reference-only mismatches (in the uncompiled `TOD1/FrameBuffer.cpp`): the
+  3-colour `CMD_RENDERTRIANGLE` overload pushes 21 words but the consumer reads
+  13 (the EXE itself is inconsistent at 0x43183D), and the vignette producer
+  pushes 6 where the EXE pushes 7. Fix producers before ever compiling that
+  file.
+- Verified: build passes, `gfx_smoke` reaches its event loop with the FBO OK,
+  `tod_smoke` does not crash, the three self-test suites pass.
