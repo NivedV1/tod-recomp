@@ -4384,3 +4384,18 @@ Notably the reference has NOT ported `init_IntroCommon`'s constructor
 registration (its file still says "unported 1 method handler(s) ... field_60
 handler"), so our §166 fix is ahead of it. The reference also still has the
 1-byte `String` short buffer and the old `StructType::_87AE10` shape.
+
+## 168. Intro frame capture after the script fixes (M6, 2026-12-08)
+
+- With the §166 fixes, the engine runs to timeout under both the dummy and the
+  offscreen/software-GL drivers, and `TOD_SCREENSHOT` writes 800x600 frames.
+- Two captures of the same build differ between runs: one frame 60 was 18.19%
+  non-black (a left text column, a large artwork region and a bottom text
+  block), another run's frames 60 and 300 were identical and only 0.94%
+  non-black (a sparse outline). Frames 60 and 300 are identical within a run,
+  so the captured screen is static; which intro screen is reached by frame 60
+  depends on run timing (the init took 122 s vs 129 s).
+- This is evidence that the intro UI now renders real content, not proof that
+  the language-selection menu is on screen: the captured state is not yet
+  identified. Next step is to log the render/text draws or force a known
+  script state at capture time.
