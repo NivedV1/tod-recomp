@@ -10473,7 +10473,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..d4f7034 100644
+index e2b4fec..8e82d2b 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -10501,7 +10501,45 @@ index e2b4fec..d4f7034 100644
  
  //  NOTE: actual source path "/data_baked/tnt/production/_c++_/scriptresource.cpp".
  std::vector<GlobalProperty>  GlobalPropertiesList;
-@@ -34,21 +47,37 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -18,6 +31,37 @@ std::map<String, unsigned int> GlobalCommandsMap;
+ std::vector<Scriptbaked*> Scriptbaked::ScriptsList;
+ std::vector<Node*> Scriptbaked::SceneScriptEntitiesList;
+ 
++// Diagnostic sink for reconstructed script registrations whose native handler
++// bodies are not ported yet. Keeps dispatch observable without flooding the log.
++static int s_TodScriptStubLogged = 0;
++
++void TodScriptStub(ScriptThread* thread, const char* script, unsigned int method, bool state)
++{
++    static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++    if (enabled && s_TodScriptStubLogged < 400)
++    {
++        ++s_TodScriptStubLogged;
++        LogDump::LogA("[script-stub] %s method=0x%x %s node='%s'\n",
++                      script, method, state ? "state" : "thread",
++                      thread && thread->CurrentCallStackNode() && thread->CurrentCallStackNode()->m_Name
++                          ? thread->CurrentCallStackNode()->m_Name : "");
++    }
++    if (!thread)
++        return;
++    if (state)
++    {
++        // Unwind the stub frames completely; emptying the call stack also
++        // recycles any saved method so the scheduler does not spin.
++        while (thread->CallStackDepth() > 0)
++            thread->PopFromCallstack();
++    }
++    else
++    {
++        // Break RunActiveThreadFunction's while loop for an unmodelled body.
++        thread->WaitOneFrame();
++    }
++}
++
+ unsigned int GlobalPropertyListChecksum;
+ bool   GlobalPropertyListChecksumObtained;
+ unsigned int GlobalCommandListChecksum;
+@@ -34,21 +78,37 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -10551,7 +10589,7 @@ index e2b4fec..d4f7034 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +87,37 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +118,37 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -10599,7 +10637,7 @@ index e2b4fec..d4f7034 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +132,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +163,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -11352,7 +11390,7 @@ index e2b4fec..d4f7034 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -272,6 +1060,103 @@ bool FindScript(const char* const scriptname, String& zipname)
+@@ -272,6 +1091,103 @@ bool FindScript(const char* const scriptname, String& zipname)
      return false;
  }
  
@@ -11456,7 +11494,7 @@ index e2b4fec..d4f7034 100644
  #pragma message(TODO_IMPLEMENTATION)
  void LoadScripts()
  {
-@@ -740,7 +1625,7 @@ void LoadScripts()
+@@ -740,7 +1656,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -11465,7 +11503,7 @@ index e2b4fec..d4f7034 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1645,7 @@ void LoadScripts()
+@@ -760,7 +1676,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -11474,7 +11512,7 @@ index e2b4fec..d4f7034 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2474,28 @@ void LoadScripts()
+@@ -1589,13 +2505,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -11508,7 +11546,7 @@ index e2b4fec..d4f7034 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2551,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2582,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -11520,7 +11558,7 @@ index e2b4fec..d4f7034 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2566,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2597,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -11534,7 +11572,7 @@ index e2b4fec..d4f7034 100644
      }
  }
  
-@@ -1699,6 +2599,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2630,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -11548,7 +11586,7 @@ index e2b4fec..d4f7034 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2642,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2673,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -11557,7 +11595,7 @@ index e2b4fec..d4f7034 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1809,19 +2714,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2745,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -11587,7 +11625,7 @@ index e2b4fec..d4f7034 100644
      }
  }
  
-@@ -1834,6 +2737,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2768,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -11597,7 +11635,7 @@ index e2b4fec..d4f7034 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2753,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2784,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -11606,7 +11644,7 @@ index e2b4fec..d4f7034 100644
              return false;
      }
  
-@@ -1865,31 +2771,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2802,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -11653,7 +11691,7 @@ index e2b4fec..d4f7034 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2923,142 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2020,65 +2954,142 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -11746,7 +11784,8 @@ index e2b4fec..d4f7034 100644
 -        return _48A1B0(node, scriptId, (uint8_t*)args);
 +    if (first >= m_MethodsList.size())
 +        return false;
-+
+ 
+-    if (!scriptThread->m_CallStack.size())
 +    // FUN_0048a7e0 calls FUN_0048a1b0 when the node has no live thread; that
 +    // creates the thread, pushes field_60 and dispatches the method body.
 +    if (!thread)
@@ -11754,8 +11793,7 @@ index e2b4fec..d4f7034 100644
 +
 +    if (thread->m_CallStack.empty())
 +        return false;
- 
--    if (!scriptThread->m_CallStack.size())
++
 +    const short length = m_MethodsList[first].m_PropertyBlockId;
 +    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
 +        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
@@ -11827,7 +11865,7 @@ index e2b4fec..d4f7034 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3188,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3219,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -11844,7 +11882,7 @@ index e2b4fec..d4f7034 100644
      }
      else
      {
-@@ -2266,7 +3251,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3282,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -11853,7 +11891,7 @@ index e2b4fec..d4f7034 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3327,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3358,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -11948,7 +11986,7 @@ index e2b4fec..d4f7034 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3394,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3425,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -11979,7 +12017,7 @@ index e2b4fec..d4f7034 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3481,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3512,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -22644,18 +22682,142 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..42f0ead 100644
+index c9ef5cc..65213b8 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -3,7 +3,7 @@ class init_cache : public Scriptbaked
+@@ -1,16 +1,120 @@
++// init_cache script class.
++//
++// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
++// unpacked reference EXE:
++//   Scriptbaked("init_cache", "Node", 0, 1), field_60 = 0x70EEB0,
++//   AddMethod(0xAD,  0x70EEB0, 0x721B90),
++//   AddMethod(0x1E7, 0x70EEB0, 0x70EF20),
++//   AddMethod(0x3BF, 0x713BF0, 0x713EE0),
++//   AddMethod(0x49C, 0x713BF0, 0x713E20),
++//   AddMethod(0x509, 0x70EEB0, 0x7217A0),
++//   AddLocal(0x70EEB0, 0), AddLocal(0x721820, 0),
++//   AddLocal(0x713440, ecx/edx/eax), AddLocal(0x713BF0, ecx/edx),
++//   CalculateSize().
++//
++// 0xAD is the runtime id of the "start" command (observed in a
++// TOD_SCRIPT_DISPATCH run of the main scene: id=173 sig='start'). init_cache is
++// the only script present in Overdose.scene that registers a 0xAD method, so it
++// is the main-scene entry controller.
++//
++// FUN_00721B90 (state handler for 0xAD) is small and fully decoded:
++//   StoreMethodInformation(0x70EEB0, 0, 0x721820,
++//                          ScriptThread::CurrentScriptNode, DAT_00A3BC7C);
++//   DecreaseStateMessageCount();
++// DAT_00A3BC7C has no reconstructed symbol; the port passes null (as
++// init_IntroCommon does for the same kind of global script-type pointer).
++// FUN_00721820 (the state machine it installs, 14 states) is NOT ported; the
++// stub unwinds the frames so the thread does not spin on an unmodelled state.
+ class init_cache : public Scriptbaked
+ {
++    // Shared method handler for 0xAD / 0x1E7 / 0x509 (native 0x70EEB0).
++    // Only the dispatch frame is modelled: it leaves the frame in place so the
++    // installed state handler can run, and the state stub unwinds it.
++    static void Proc_70EEB0(ScriptThread* t)
++    {
++        TodScriptStub(t, "init_cache", 0x70eeb0, false);
++    }
++
++    // Native 0x721B90, the 0xAD ("start") state handler.
++    static void State_721B90(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "init_cache", 0x721b90, false);
++        t->StoreMethodInformation(&Proc_70EEB0, 0, &State_721820,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        // The native scheduler promotes the saved state through
++        // EnqueueScriptMethod (private in the port); run the stub directly.
++        State_721820(t, nullptr);
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x721820: 14-state machine, not ported. Unwind the state frame
++    // and the method frame so the thread does not spin on an unmodelled state.
++    static void State_721820(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "init_cache", 0x721820, false);
++        if (t->CallStackDepth() > 0)
++            t->PopFromCallstack();
++        if (t->CallStackDepth() > 0)
++            t->PopFromCallstack();
++    }
++
++    static void State_70EF20(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "init_cache", 0x70ef20, true);
++    }
++
++    // Shared method handler for 0x3BF / 0x49C (native 0x713BF0).
++    static void Proc_713BF0(ScriptThread* t)
++    {
++        TodScriptStub(t, "init_cache", 0x713bf0, false);
++    }
++
++    static void State_713EE0(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "init_cache", 0x713ee0, true);
++    }
++
++    static void State_713E20(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "init_cache", 0x713e20, true);
++    }
++
++    static void State_7217A0(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "init_cache", 0x7217a0, true);
++    }
++
++    static void Proc_713440(ScriptThread* t)
++    {
++        TodScriptStub(t, "init_cache", 0x713440, false);
++    }
++
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("init_cache", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("init_cache", "Node", false, false);
- 		
- 		//	TODO: add members and methods to init_cache.
- 		
+-		
+-		//	TODO: add members and methods to init_cache.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    init_cache() : Scriptbaked("init_cache", "Node", false, true)
++    {
++        field_60 = &Proc_70EEB0;
++
++        AddMethod(0xad,  &Proc_70EEB0, &State_721B90);
++        AddMethod(0x1e7, &Proc_70EEB0, &State_70EF20);
++        AddMethod(0x3bf, &Proc_713BF0, &State_713EE0);
++        AddMethod(0x49c, &Proc_713BF0, &State_713E20);
++        AddMethod(0x509, &Proc_70EEB0, &State_7217A0);
++
++        AddLocal(&Proc_70EEB0, nullptr);
++        AddLocal((void (*)(ScriptThread*))&State_721820, nullptr);
++        AddLocal(&Proc_713440, nullptr);
++        AddLocal(&Proc_713440, nullptr);
++        AddLocal(&Proc_713440, nullptr);
++        AddLocal(&Proc_713BF0, nullptr);
++        AddLocal(&Proc_713BF0, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new init_cache();
++    }
+ };
+ 
+-init_cache::Create();
+\ No newline at end of file
++init_cache::Create();
 diff --git a/TOD1/scripts/interest_point.h b/TOD1/scripts/interest_point.h
 index 0d3c904..ee08f70 100644
 --- a/TOD1/scripts/interest_point.h
@@ -22683,18 +22845,139 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..76f7236 100644
+index a3bc365..6cc10bd 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -3,7 +3,7 @@ class master_control : public Scriptbaked
+@@ -1,16 +1,117 @@
++// master_control script class.
++//
++// Constructor call 0x72EEA2 in the unpacked reference EXE:
++//   Scriptbaked("master_control", "Node", false, true), field_60 = 0x72BCE0,
++//   37 AddMethod call(s) and 13 AddLocal call(s), then CalculateSize().
++// Method/state handler bodies are NOT ported: each registration points at an
++// env-gated TOD_SCRIPT_TRACE stub so dispatch is observable. AddLocal types are
++// passed as null (the native DataType* globals are not reconstructed).
+ class master_control : public Scriptbaked
+ {
++    static void Proc_72C650(ScriptThread* t) { TodScriptStub(t, "master_control", 0x72c650, false); }
++    static void Proc_72BCE0(ScriptThread* t) { TodScriptStub(t, "master_control", 0x72bce0, false); }
++    static void State_72D7D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d7d0, true); }
++    static void State_72C580(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c580, true); }
++    static void State_72BEC0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bec0, true); }
++    static void State_72C410(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c410, true); }
++    static void State_72C5A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c5a0, true); }
++    static void State_72D5D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d5d0, true); }
++    static void State_72D560(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d560, true); }
++    static void State_72DFE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72dfe0, true); }
++    static void State_72C160(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c160, true); }
++    static void State_72EDE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72ede0, true); }
++    static void State_72BD60(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bd60, true); }
++    static void State_72D870(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d870, true); }
++    static void State_72D580(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d580, true); }
++    static void State_72DD20(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72dd20, true); }
++    static void State_72E020(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72e020, true); }
++    static void State_72D4D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d4d0, true); }
++    static void State_72D910(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d910, true); }
++    static void State_72C250(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c250, true); }
++    static void State_72EE10(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72ee10, true); }
++    static void State_72D690(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d690, true); }
++    static void State_72D5F0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d5f0, true); }
++    static void State_72DBE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72dbe0, true); }
++    static void State_72DB30(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72db30, true); }
++    static void State_72D540(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d540, true); }
++    static void State_72BD70(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bd70, true); }
++    static void State_72BDE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bde0, true); }
++    static void State_72BE50(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72be50, true); }
++    static void State_72C100(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c100, true); }
++    static void State_72C630(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c630, true); }
++    static void State_72D500(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d500, true); }
++    static void State_72D520(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d520, true); }
++    static void State_72EE40(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72ee40, true); }
++    static void State_72D730(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d730, true); }
++    static void State_72D9E0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d9e0, true); }
++    static void State_72DA90(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72da90, true); }
++    static void State_72DC80(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72dc80, true); }
++    static void State_72E070(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72e070, true); }
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("master_control", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("master_control", "Node", false, false);
- 		
- 		//	TODO: add members and methods to master_control.
- 		
+-		
+-		//	TODO: add members and methods to master_control.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    master_control() : Scriptbaked("master_control", "Node", false, true)
++    {
++        field_60 = &Proc_72BCE0;
++
++        AddMethod(0x125, &Proc_72C650, &State_72D7D0);
++        AddMethod(0x13a, &Proc_72BCE0, &State_72C580);
++        AddMethod(0x13c, &Proc_72BCE0, &State_72BEC0);
++        AddMethod(0x13d, &Proc_72BCE0, &State_72C410);
++        AddMethod(0x161, &Proc_72BCE0, &State_72C5A0);
++        AddMethod(0x183, &Proc_72C650, &State_72D5D0);
++        AddMethod(0x194, &Proc_72C650, &State_72D560);
++        AddMethod(0x1a0, &Proc_72C650, &State_72DFE0);
++        AddMethod(0x1d6, &Proc_72BCE0, &State_72C160);
++        AddMethod(0x1da, &Proc_72BCE0, &State_72EDE0);
++        AddMethod(0x1e7, &Proc_72BCE0, &State_72BD60);
++        AddMethod(0x1ef, &Proc_72C650, &State_72D870);
++        AddMethod(0x21b, &Proc_72C650, &State_72D580);
++        AddMethod(0x24e, &Proc_72C650, &State_72DD20);
++        AddMethod(0x268, &Proc_72C650, &State_72E020);
++        AddMethod(0x28f, &Proc_72C650, &State_72D4D0);
++        AddMethod(0x290, &Proc_72C650, &State_72D910);
++        AddMethod(0x2be, &Proc_72BCE0, &State_72C250);
++        AddMethod(0x304, &Proc_72C650, &State_72EE10);
++        AddMethod(0x3a1, &Proc_72C650, &State_72D690);
++        AddMethod(0x3a4, &Proc_72C650, &State_72D5F0);
++        AddMethod(0x3d0, &Proc_72C650, &State_72DBE0);
++        AddMethod(0x3e1, &Proc_72C650, &State_72DB30);
++        AddMethod(0x40a, &Proc_72C650, &State_72D540);
++        AddMethod(0x444, &Proc_72BCE0, &State_72BD70);
++        AddMethod(0x445, &Proc_72BCE0, &State_72BDE0);
++        AddMethod(0x446, &Proc_72BCE0, &State_72BE50);
++        AddMethod(0x447, &Proc_72BCE0, &State_72C100);
++        AddMethod(0x448, &Proc_72BCE0, &State_72C630);
++        AddMethod(0x449, &Proc_72C650, &State_72D500);
++        AddMethod(0x44a, &Proc_72C650, &State_72D520);
++        AddMethod(0x44b, &Proc_72C650, &State_72EE40);
++        AddMethod(0x44c, &Proc_72C650, &State_72D730);
++        AddMethod(0x44d, &Proc_72C650, &State_72D9E0);
++        AddMethod(0x44e, &Proc_72C650, &State_72DA90);
++        AddMethod(0x44f, &Proc_72C650, &State_72DC80);
++        AddMethod(0x450, &Proc_72C650, &State_72E070);
++
++        AddLocal(&Proc_72BCE0, nullptr);
++        AddLocal(&Proc_72BCE0, nullptr);
++        AddLocal(&Proc_72BCE0, nullptr);
++        AddLocal(&Proc_72BCE0, nullptr);
++        AddLocal(&Proc_72BCE0, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++        AddLocal(&Proc_72C650, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new master_control();
++    }
+ };
+ 
+-master_control::Create();
+\ No newline at end of file
++master_control::Create();
++
 diff --git a/TOD1/scripts/master_control_Bleed_Ctrl.h b/TOD1/scripts/master_control_Bleed_Ctrl.h
 index b1f4b26..5059f02 100644
 --- a/TOD1/scripts/master_control_Bleed_Ctrl.h
@@ -23125,31 +23408,197 @@ index 374b65b..930058d 100644
  		//	TODO: add members and methods to master_game_pulse_ctrl.
  		
 diff --git a/TOD1/scripts/master_game_time_ctrl.h b/TOD1/scripts/master_game_time_ctrl.h
-index 8cef96c..76f10c0 100644
+index 8cef96c..487a91c 100644
 --- a/TOD1/scripts/master_game_time_ctrl.h
 +++ b/TOD1/scripts/master_game_time_ctrl.h
-@@ -3,7 +3,7 @@ class master_game_time_ctrl : public Scriptbaked
+@@ -1,16 +1,32 @@
++// master_game_time_ctrl script class.
++//
++// Constructor call 0x788482 in the unpacked reference EXE:
++//   Scriptbaked("master_game_time_ctrl", "Node", false, false), field_60 = 0x7883B0,
++//   1 AddMethod call(s) and 1 AddLocal call(s), then CalculateSize().
++// Method/state handler bodies are NOT ported: each registration points at an
++// env-gated TOD_SCRIPT_TRACE stub so dispatch is observable. AddLocal types are
++// passed as null (the native DataType* globals are not reconstructed).
+ class master_game_time_ctrl : public Scriptbaked
+ {
++    static void Proc_7883B0(ScriptThread* t) { TodScriptStub(t, "master_game_time_ctrl", 0x7883b0, false); }
++    static void State_788420(ScriptThread* t, void*) { TodScriptStub(t, "master_game_time_ctrl", 0x788420, true); }
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("master_game_time_ctrl", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("master_game_time_ctrl", "Node", false, false);
- 		
- 		//	TODO: add members and methods to master_game_time_ctrl.
- 		
+-		
+-		//	TODO: add members and methods to master_game_time_ctrl.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    master_game_time_ctrl() : Scriptbaked("master_game_time_ctrl", "Node", false, false)
++    {
++        field_60 = &Proc_7883B0;
++
++        AddMethod(0x356, &Proc_7883B0, &State_788420);
++
++        AddLocal(&Proc_7883B0, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new master_game_time_ctrl();
++    }
+ };
+ 
+-master_game_time_ctrl::Create();
+\ No newline at end of file
++master_game_time_ctrl::Create();
++
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..1dc1ae9 100644
+index 075ea3c..be6f8db 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -3,7 +3,7 @@ class master_mission_ctrl : public Scriptbaked
+@@ -1,16 +1,126 @@
++// master_mission_ctrl script class.
++//
++// Constructor call 0x790AA2 in the unpacked reference EXE:
++//   Scriptbaked("master_mission_ctrl", "Node", false, true), field_60 = 0x789900,
++//   26 AddMethod call(s) and 33 AddLocal call(s), then CalculateSize().
++// Method/state handler bodies are NOT ported: each registration points at an
++// env-gated TOD_SCRIPT_TRACE stub so dispatch is observable. AddLocal types are
++// passed as null (the native DataType* globals are not reconstructed).
+ class master_mission_ctrl : public Scriptbaked
+ {
++    static void Proc_789900(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x789900, false); }
++    static void Proc_789E20(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x789e20, false); }
++    static void Proc_78ED80(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78ed80, false); }
++    static void Proc_788520(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x788520, false); }
++    static void Proc_790180(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x790180, false); }
++    static void Proc_7886A0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x7886a0, false); }
++    static void Proc_78D0E0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78d0e0, false); }
++    static void Proc_78A7C0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78a7c0, false); }
++    static void Proc_788590(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x788590, false); }
++    static void Proc_78D3F0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78d3f0, false); }
++    static void Proc_78A540(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78a540, false); }
++    static void State_78CDA0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78cda0, true); }
++    static void State_789B70(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x789b70, true); }
++    static void State_78CE00(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78ce00, true); }
++    static void State_790010(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x790010, true); }
++    static void State_78FED0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78fed0, true); }
++    static void State_78EBD0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78ebd0, true); }
++    static void State_7908E0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x7908e0, true); }
++    static void State_789B20(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x789b20, true); }
++    static void State_790A20(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x790a20, true); }
++    static void State_78EAB0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78eab0, true); }
++    static void State_78D010(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78d010, true); }
++    static void State_790120(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x790120, true); }
++    static void State_789D10(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x789d10, true); }
++    static void State_78E930(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78e930, true); }
++    static void State_7899C0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x7899c0, true); }
++    static void State_7899D0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x7899d0, true); }
++    static void State_789C10(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x789c10, true); }
++    static void State_78ED50(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78ed50, true); }
++    static void State_788670(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x788670, true); }
++    static void State_790730(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x790730, true); }
++    static void State_790770(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x790770, true); }
++    static void State_7907D0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x7907d0, true); }
++    static void State_78FFE0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78ffe0, true); }
++    static void State_78FE50(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78fe50, true); }
++    static void State_78E8B0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78e8b0, true); }
++    static void State_78E900(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78e900, true); }
++    static void Local_78A3C0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78a3c0, false); }
++    static void Local_78B410(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78b410, false); }
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("master_mission_ctrl", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("master_mission_ctrl", "Node", false, false);
- 		
- 		//	TODO: add members and methods to master_mission_ctrl.
- 		
+-		
+-		//	TODO: add members and methods to master_mission_ctrl.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    master_mission_ctrl() : Scriptbaked("master_mission_ctrl", "Node", false, true)
++    {
++        field_60 = &Proc_789900;
++
++        AddMethod(0x13b, &Proc_789900, &State_78CDA0);
++        AddMethod(0x1a0, &Proc_789900, &State_789B70);
++        AddMethod(0x206, &Proc_789900, &State_78CE00);
++        AddMethod(0x208, &Proc_789E20, &State_790010);
++        AddMethod(0x208, &Proc_78ED80, &State_78FED0);
++        AddMethod(0x208, &Proc_788520, &State_78EBD0);
++        AddMethod(0x208, &Proc_790180, &State_7908E0);
++        AddMethod(0x223, &Proc_789900, &State_789B20);
++        AddMethod(0x26a, &Proc_788520, &State_790A20);
++        AddMethod(0x285, &Proc_7886A0, &State_78EAB0);
++        AddMethod(0x2be, &Proc_789900, &State_78D010);
++        AddMethod(0x2ed, &Proc_78D0E0, &State_790120);
++        AddMethod(0x2ed, &Proc_788520, &State_789D10);
++        AddMethod(0x35e, &Proc_78A7C0, &State_78E930);
++        AddMethod(0x360, &Proc_789900, &State_7899C0);
++        AddMethod(0x361, &Proc_789900, &State_7899D0);
++        AddMethod(0x362, &Proc_788520, &State_789C10);
++        AddMethod(0x363, &Proc_788590, &State_78ED50);
++        AddMethod(0x364, &Proc_788590, &State_788670);
++        AddMethod(0x365, &Proc_790180, &State_790730);
++        AddMethod(0x366, &Proc_790180, &State_790770);
++        AddMethod(0x367, &Proc_790180, &State_7907D0);
++        AddMethod(0x368, &Proc_789E20, &State_78FFE0);
++        AddMethod(0x368, &Proc_78ED80, &State_78FE50);
++        AddMethod(0x369, &Proc_78D3F0, &State_78E8B0);
++        AddMethod(0x36a, &Proc_78A540, &State_78E900);
++
++        AddLocal(&Proc_789900, nullptr);
++        AddLocal(&Proc_789900, nullptr);
++        AddLocal(&Proc_789900, nullptr);
++        AddLocal(&Proc_789900, nullptr);
++        AddLocal(&Proc_789900, nullptr);
++        AddLocal(&Proc_788520, nullptr);
++        AddLocal(&Proc_788590, nullptr);
++        AddLocal(&Proc_790180, nullptr);
++        AddLocal(&Proc_790180, nullptr);
++        AddLocal(&Proc_78ED80, nullptr);
++        AddLocal(&Proc_78ED80, nullptr);
++        AddLocal(&Proc_78ED80, nullptr);
++        AddLocal(&Proc_78ED80, nullptr);
++        AddLocal(&Proc_78ED80, nullptr);
++        AddLocal(&Proc_789E20, nullptr);
++        AddLocal(&Proc_789E20, nullptr);
++        AddLocal(&Local_78A3C0, nullptr);
++        AddLocal(&Proc_78D0E0, nullptr);
++        AddLocal(&Proc_78D3F0, nullptr);
++        AddLocal(&Proc_78D3F0, nullptr);
++        AddLocal(&Proc_78D3F0, nullptr);
++        AddLocal(&Proc_78D3F0, nullptr);
++        AddLocal(&Proc_78A540, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_78A7C0, nullptr);
++        AddLocal(&Proc_7886A0, nullptr);
++        AddLocal(&Local_78B410, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new master_mission_ctrl();
++    }
+ };
+ 
+-master_mission_ctrl::Create();
+\ No newline at end of file
++master_mission_ctrl::Create();
++
 diff --git a/TOD1/scripts/node_collision_damage.h b/TOD1/scripts/node_collision_damage.h
 index d1bd3b0..cbf1b27 100644
 --- a/TOD1/scripts/node_collision_damage.h

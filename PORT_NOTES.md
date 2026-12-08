@@ -4756,3 +4756,22 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   ignore input. The Linux input pump itself (Process/Reset) is wired (§184).
 - Inconclusive: needs a script known to read a specific input bit, or an
   injection that sets the edge bits too.
+
+## 187. Entry controller registrations: init_cache starts a thread (M6, 2026-12-08)
+
+- `start` is runtime id 0xAD. Among the main-scene scripts only `init_cache`
+  (and cutscene scripts not present in Overdose.scene) registers a 0xAD
+  method, so `init_cache` is the scene's start entry controller - not the
+  master_* controllers.
+- Ported registrations: `init_cache` (0xAD -> 0x70EEB0/0x721B90, 0x1E7,
+  0x3BF, 0x49C, 0x509, field_60 = 0x70EEB0) with the small 0x721B90 state
+  handler; `master_control` (37 AddMethod), `master_mission_ctrl` (26),
+  `master_game_time_ctrl` (1). `master_game_pulse_ctrl`'s constructor was not
+  located.
+- Unported handlers are registered to trace-stub handlers (bounded
+  `TodScriptStub` sink in ScriptDatabase.cpp) so dispatch is observable.
+- Main scene after the change: `liveThreads=1 madeThreads=1` across 80k frames
+  - a ScriptThread now exists for InitCache - but it is not in
+  NodesWithUpdateOrBlockingScripts (`threads=0 ticked=0`), so it never ticks.
+- Next: model enough of the init_cache state machine 0x721820 to keep the
+  thread alive and get it scheduled, then repeat for the other controllers.
