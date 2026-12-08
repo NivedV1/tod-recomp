@@ -4615,3 +4615,16 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   before a later pass corrects TextBox2..5; TextBox6 is legitimately Danish.
   This looks like row aliasing/use-after-free in the first pass and is still
   undiagnosed (see §169).
+
+## 178. The "first pass" language text is not the menu list (M6, 2026-12-08)
+
+- Follow-up to §169/§177. Instrumented the language textbox loop and list
+  push (op 9). The first six `[text]` lines (TextBox1='English', TextBox2..6=
+  'Danish') are emitted BEFORE the textbox loop runs (there are no matching
+  `[menu-pos]` lines) and before the six list elements are appended.
+- The list inspected at the textbox loop entry holds six DISTINCT structs with
+  DISTINCT string fields, so there is no row aliasing in the list itself; the
+  earlier "rows alias" reading was wrong.
+- The remaining question is which earlier slice/script sets TextBox2..6 to
+  'Danish'. It is superseded by the correct pass a moment later, so the final
+  menu is correct. Not chased further.
