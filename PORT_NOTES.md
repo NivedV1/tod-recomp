@@ -4743,3 +4743,16 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   not ported, not because of a scene/asset/update bug. Making gameplay run
   requires porting the script classes' constructors/methods (the 402-script
   "team-scale" M6 work), starting with the entry controllers.
+
+## 186. Input injection reaches the state, but the intro does not react (M6, 2026-12-08)
+
+- The TOD_INJECT_KEY hook used the update-trace frame counter, which only
+  advances when TOD_UPDATE_TRACE is set; it now has its own counter.
+- With the fix, the intro run logs `[inject] frame=300 set DIK 0x1c for 5
+  frames` / `cleared DIK 0x1c`, but no text or state change follows: the intro
+  scripts do not observably consume Return in this state.
+- The injection writes 0x80 (current state) only; some script paths read the
+  edge bits (m_ButtonStates & 1 / & 2), so this does not yet prove the scripts
+  ignore input. The Linux input pump itself (Process/Reset) is wired (§184).
+- Inconclusive: needs a script known to read a specific input bit, or an
+  injection that sets the edge bits too.

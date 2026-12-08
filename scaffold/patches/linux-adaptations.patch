@@ -9379,7 +9379,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..dc0d0eb 100644
+index 97ad82f..d4e78bc 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -9406,7 +9406,7 @@ index 97ad82f..dc0d0eb 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -244,6 +247,205 @@ void Scene::Destroy()
+@@ -244,6 +247,209 @@ void Scene::Destroy()
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::Update()
  {
@@ -9453,27 +9453,31 @@ index 97ad82f..dc0d0eb 100644
 +            const char* f = std::getenv("TOD_INJECT_KEY_FRAMES");
 +            return f ? std::atoi(f) : 5;
 +        }();
++        // Own counter: the update-trace counter only advances when
++        // TOD_UPDATE_TRACE is enabled.
++        static unsigned long injectUpdateFrames = 0;
 +        if (g_InputKeyboard && injectKey >= 0 && injectKey < 256)
 +        {
-+            if (updateFrames >= (unsigned long)injectFrame &&
-+                updateFrames < (unsigned long)(injectFrame + injectFrames))
++            if (injectUpdateFrames >= (unsigned long)injectFrame &&
++                injectUpdateFrames < (unsigned long)(injectFrame + injectFrames))
 +            {
 +                g_InputKeyboard->m_Acquired = true;
 +                g_InputKeyboard->m_ButtonStates[injectKey] = 0x80;
 +                g_InputKeyboard->m_ButtonStates_1[injectKey] = 0x80;
-+                if (updateFrames == (unsigned long)injectFrame)
++                if (injectUpdateFrames == (unsigned long)injectFrame)
 +                    std::fprintf(stderr, "[inject] frame=%lu set DIK 0x%02x for %d frames\n",
-+                                 updateFrames, injectKey, injectFrames);
++                                 injectUpdateFrames, injectKey, injectFrames);
 +            }
-+            else if (updateFrames == (unsigned long)(injectFrame + injectFrames))
++            else if (injectUpdateFrames == (unsigned long)(injectFrame + injectFrames))
 +            {
 +                // Keep m_Acquired so later script frames still read input.
 +                g_InputKeyboard->m_ButtonStates[injectKey] = 0;
 +                g_InputKeyboard->m_ButtonStates_1[injectKey] = 0;
 +                std::fprintf(stderr, "[inject] frame=%lu cleared DIK 0x%02x\n",
-+                             updateFrames, injectKey);
++                             injectUpdateFrames, injectKey);
 +            }
 +        }
++        ++injectUpdateFrames;
 +    }
 +
 +    // Native per-frame tick. The full Scene::Update @0x897450 (script threads,
@@ -9612,7 +9616,7 @@ index 97ad82f..dc0d0eb 100644
  }
  
  void Scene::Render()
-@@ -280,11 +482,73 @@ void Scene::Render()
+@@ -280,11 +486,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -9690,7 +9694,7 @@ index 97ad82f..dc0d0eb 100644
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +556,12 @@ void Scene::Render()
+@@ -292,10 +560,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -9705,7 +9709,7 @@ index 97ad82f..dc0d0eb 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +1085,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +1089,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -9799,7 +9803,7 @@ index 97ad82f..dc0d0eb 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -873,7 +1221,11 @@ void Scene::Reset()
+@@ -873,7 +1225,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -9812,7 +9816,7 @@ index 97ad82f..dc0d0eb 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1453,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1457,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -9823,7 +9827,7 @@ index 97ad82f..dc0d0eb 100644
              }
          }
      }
-@@ -1172,20 +1526,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1530,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -9852,7 +9856,7 @@ index 97ad82f..dc0d0eb 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1592,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1596,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -9861,7 +9865,7 @@ index 97ad82f..dc0d0eb 100644
      }
  }
  
-@@ -1248,6 +1602,176 @@ void Scene::ResetRewindBuffer(bool)
+@@ -1248,6 +1606,176 @@ void Scene::ResetRewindBuffer(bool)
  {
  }
  
@@ -10038,7 +10042,7 @@ index 97ad82f..dc0d0eb 100644
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::_896BA0()
  {
-@@ -1311,4 +1835,4 @@ void Scene::Register()
+@@ -1311,4 +1839,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
