@@ -5044,3 +5044,30 @@ scopes; the parent integrated. objdump-validated (REA still times out):
   (@920FD9-@92102D) is not ported.
 Result: full build links, --script-selftest passes, --engine reaches
 Game init complete!.
+
+## 200. Parallel batch 4: 8 more reference commits + a String fix (2026-12-08)
+
+Eight subagents ported NivedV1/tod_tools (linux-port) commits into disjoint
+scopes; the parent integrated and debugged a runtime regression:
+- 573a04e6 Scene Update/LoadMap/BuildSceneTree/_895F50; 8725019a Node
+  matrix/position ops; e424c207 PhysSystem passes (adds m_UseNormals, bit 17 of
+  +0x74); 54bc897c AuxQuadTree contact ops (4 documented binary corrections);
+  08ea6bb3 Model ctor/dtor/pivot (partial: field_F8 skipped, our Model.h has the
+  old m_PivotHideList layout); 8c382025 SurroundGeometry; ecc25fa1
+  ParticleSystem; 7a2e4f12 Font baked creation/drawing (non-Linux branches).
+- Runtime regression found and fixed: after batch 4, `--engine` crashed in
+  Node::SetPos with a null node. Root cause: `String::EqualIgnoreCase` was a
+  case-SENSITIVE `strncmp`, but the native @4177C0 folds ASCII case
+  ((c1^c2)&~0x20, stops at null terminators). Node::FindNode lowercases the
+  query for its CRC, so mixed-case node names (e.g. the language textbox)
+  never matched, leaving MenuLanguageRow::m_TextB null. Fixed StringsPool.cpp
+  to the native semantics. A PORT guard was added to Scene::_894810 (bounds +
+  null check on the collision-list index, which is derived from an uncertain
+  field reinterpretation).
+- Known issue (open): after reaching `Game init complete`, a later SIGSEGV
+  occurs in Scene::Render during the game loop (backtrace: Scene::Render <-
+  KapowEngineClass::UpdateGame). Whether it is new in batch 4 or pre-existing
+  is UNKNOWN, because earlier runs were cut off by the timeout shortly after
+  init. Not yet fixed; needs a focused investigation.
+- Build links, --script-selftest passes, --engine reaches Game init complete!
+  before the later crash.

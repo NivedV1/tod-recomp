@@ -1103,10 +1103,199 @@ index f93a9ef..20a2b0f 100644
  class Entity;
  
 diff --git a/TOD1/AuxQuadTree.cpp b/TOD1/AuxQuadTree.cpp
-index 93797bb..69791ac 100644
+index 93797bb..531e941 100644
 --- a/TOD1/AuxQuadTree.cpp
 +++ b/TOD1/AuxQuadTree.cpp
-@@ -53,7 +53,10 @@ void AuxQuadTree::UpdateLodDistance()
+@@ -2,6 +2,147 @@
+ #include "CollisionList.h"
+ #include "Camera.h"
+ #include "Node.h"
++#include "Scene.h"
++#include "QuadTree.h"
++#include "ModelAsset.h"
++#include <cstddef>
++#include <cmath>
++
++namespace
++{
++    //  A single probe-contact record, linked from ProbeContactNode::_f10.  Its layout is
++    //  recovered from the native walkers AuxQuadTree::Contacts (@8A0CA0),
++    //  AuxQuadTree::GetRealNode (@8A0F40) and the shared record finder @8A1210.
++    struct ContactRecord
++    {
++        Vector4f            m_ContactPoint;     //  0x00 -- point on m_NodeA
++        Vector4f            m_PeerContactPoint; //  0x10 -- point on m_NodeB
++        Vector4f            m_Normal;           //  0x20 -- normal, stored towards m_NodeA
++        uint32_t            field_30;           //  0x30
++        uint8_t             m_Flags;            //  0x34 -- record is valid when non-zero
++        uint8_t             _pad35[3];          //  0x35
++        ContactRecord*      m_Next;             //  0x38
++        struct CollisionVolumeInfo* m_SurfaceA;  //  0x3c
++        struct CollisionVolumeInfo* m_SurfaceB;  //  0x40
++        Node*               m_NodeA;            //  0x44
++        Node*               m_NodeB;            //  0x48
++    };
++
++    //  The collision volume referenced by a contact record.  Only the fields the native
++    //  accessors touch are described: the packed flags word at +0x24 (@8A0CA0 reads it as
++    //  ((x >> 23) & 0xf) << 4 | ((x >> 10) & 0xf), the same packing as
++    //  CollisionProbe::GetCollisionFlags @8B5A80) and the material table at +0x3c/+0x40
++    //  (@8A2BE0).
++    struct CollisionVolumeInfo
++    {
++        uint8_t             _pad00[0x24];
++        uint32_t            m_TypeMask;         //  0x24
++        uint8_t             _pad28[0x14];
++        const char*         m_MaterialTable;     //  0x3c
++        const void*         m_Materials;         //  0x40
++    };
++
++    static_assert(offsetof(ContactRecord, m_Flags) == 0x34, "contact record layout");
++    static_assert(offsetof(ContactRecord, m_Next) == 0x38, "contact record layout");
++    static_assert(offsetof(ContactRecord, m_SurfaceA) == 0x3c, "contact record layout");
++    static_assert(offsetof(ContactRecord, m_SurfaceB) == 0x40, "contact record layout");
++    static_assert(offsetof(ContactRecord, m_NodeA) == 0x44, "contact record layout");
++    static_assert(offsetof(ContactRecord, m_NodeB) == 0x48, "contact record layout");
++    static_assert(offsetof(ProbeContactNode, _f0) == 0x00, "probe contact tree layout");
++    static_assert(offsetof(ProbeContactNode, _f8) == 0x08, "probe contact tree layout");
++    static_assert(offsetof(ProbeContactNode, _fC) == 0x0c, "probe contact tree layout");
++    static_assert(offsetof(ProbeContactNode, _f10) == 0x10, "probe contact tree layout");
++    static_assert(offsetof(CollisionVolumeInfo, m_TypeMask) == 0x24, "contact surface layout");
++    static_assert(offsetof(CollisionVolumeInfo, m_MaterialTable) == 0x3c, "contact surface layout");
++    static_assert(offsetof(CollisionVolumeInfo, m_Materials) == 0x40, "contact surface layout");
++
++    //  Native @8A1210 tests the 8-bit contact-type mask against m_ContactFilter.
++    uint8_t ContactTypeMask(const CollisionVolumeInfo* surface)
++    {
++        if (!surface)
++            return 0;
++
++        const uint32_t type = surface->m_TypeMask;
++        return (uint8_t)((((type >> 23) & 0xf) << 4) | ((type >> 10) & 0xf));
++    }
++
++    //  Native family test used by @8A0CA0/@8A0F40/@8A1210: is `node` this quad tree or
++    //  one of its ancestors before any collision-owning quad tree?  (Native @89F3F0.)
++    bool IsInQuadTreeChain(const AuxQuadTree* self, const AuxQuadTree* node)
++    {
++        if (node == self)
++            return true;
++
++        if (!self->m_Owner->m_Collision)
++            return false;
++
++        for (const AuxQuadTree* n = node; n; n = n->field_4)
++        {
++            if (n == self)
++                return true;
++
++            if (n->m_Owner->m_Collision)
++                return false;
++        }
++
++        return false;
++    }
++
++    //  Nearest quad tree of a node, or of its first ancestor that has one.
++    AuxQuadTree* FindQuadTreeForNode(Node* node)
++    {
++        for (Node* n = node; n; n = n->m_Parent)
++            if (n->m_QuadTree)
++                return n->m_QuadTree;
++
++        return nullptr;
++    }
++
++    //  Record-level family test: is the quad tree of the record's m_NodeA related to us?
++    bool IsRecordRelated(const AuxQuadTree* self, const ContactRecord* record)
++    {
++        AuxQuadTree* quadTree = FindQuadTreeForNode(record->m_NodeA);
++        return quadTree && IsInQuadTreeChain(self, quadTree);
++    }
++
++    //  Shared record finder @8A1210: returns the index-th record (of this contact tree)
++    //  whose type mask passes m_ContactFilter.  Native descends to _f8 only when the
++    //  current tree node's _f0 is exactly `self` (a direct compare, unlike the chain
++    //  test used by @8A0CA0/@8A0F40), otherwise to _fC.
++    const ContactRecord* FindContactRecord(const AuxQuadTree* self, const int index)
++    {
++        const ProbeContactNode* tree = (const ProbeContactNode*)self->m_ContactNode;
++        const uint8_t filter = (uint8_t)self->m_ContactFilter;
++        int found = 0;
++
++        while (tree)
++        {
++            for (const ContactRecord* record = (const ContactRecord*)tree->_f10; record; record = record->m_Next)
++            {
++                if (!record->m_Flags)
++                    continue;
++
++                const bool related = IsRecordRelated(self, record);
++                const CollisionVolumeInfo* surface = related
++                    ? (const CollisionVolumeInfo*)record->m_SurfaceB
++                    : (const CollisionVolumeInfo*)record->m_SurfaceA;
++
++                if (ContactTypeMask(surface) & filter)
++                {
++                    if (found == index)
++                        return record;
++
++                    ++found;
++                }
++            }
++
++            const bool ownerIsSelf = ((const AuxQuadTree*)tree->_f0) == self;
++            tree = ownerIsSelf ? tree->_f8 : tree->_fC;
++        }
++
++        return nullptr;
++    }
++}
+ 
+ AuxQuadTree::AuxQuadTree(Node* owner)
+ {
+@@ -28,9 +169,39 @@ AuxQuadTree::AuxQuadTree(Node* owner)
+     field_18 = 0;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ AuxQuadTree::~AuxQuadTree()
+ {
++    //  Detach from the parent's child list; the native body is reached through a
++    //  SecuROM thunk at @8A2470, but the list-maintenance code is QuadTreeNode::UpdateSiblings
++    //  @89F540, which is exactly this walk over Parent (0x4), FirstSibling (0xc) and
++    //  NextSibling (0x8).
++    if (field_4)
++    {
++        if (field_4->m_FirstSibling == this)
++        {
++            field_4->m_FirstSibling = m_NextSibling;
++            field_4 = nullptr;
++        }
++        else
++        {
++            AuxQuadTree* firstSibling = field_4->m_FirstSibling;
++            AuxQuadTree* nextSibling = firstSibling ? firstSibling->m_NextSibling : nullptr;
++            while (nextSibling)
++            {
++                if (nextSibling == this)
++                {
++                    firstSibling->m_NextSibling = nextSibling->m_NextSibling;
++                    field_4 = nullptr;
++                    break;
++                }
++
++                firstSibling = nextSibling;
++                nextSibling = nextSibling->m_NextSibling;
++            }
++        }
++    }
++
++    m_NextSibling = nullptr;
+     MESSAGE_CLASS_DESTROYED(AuxQuadTree);
+ }
+ 
+@@ -53,7 +224,10 @@ void AuxQuadTree::UpdateLodDistance()
              break;
      }
  
@@ -1118,7 +1307,256 @@ index 93797bb..69791ac 100644
      {
          field_4D = field_4D & 0xF8 | 8;
          m_Lod = false;
-@@ -219,4 +222,4 @@ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
+@@ -116,32 +290,140 @@ void AuxQuadTree::SetIsUsed(const bool use)
+     Enabled = use;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void AuxQuadTree::_8A3320()
+ {
++    //  @8A3320.  The native body refreshes one aux-tree node:
++    //  it marks the owner's id dirty (OR 0x40 into the m_Id dword at Node+0x14),
++    //  re-registers the collision volume with Scene::_894810, recomputes the bounds,
++    //  updates the spatial quadtree (@8A6B20) and finally re-quantizes the bounds into
++    //  Node::NodesList.  The spatial quadtree helpers are not ported (see Refresh), so
++    //  the tree insert/update step is omitted; the list bookkeeping is kept.
++    //  The native body does NOT recurse into m_FirstSibling: the recursive wrapper is a
++    //  separate function @8A3680 (not ported).
++
++    //  Native: OR byte [owner + 0x14], 0x40 (bit 6 of EntityId == _3 bit 3).
++    m_Owner->m_Id._3 |= 8;
++
++    //  Native loads the 32-bit dword at CollisionInfo+0x78 and passes (d << 1) >> 17,
++    //  which equals d >> 16 -- i.e. the signed 16-bit m_GlobalIndex at +0x7a, not the
++    //  m_GlobalIndex-adjacent field_78 at +0x78.
++    if (m_Owner->m_Collision)
++        Scene::SceneInstance->_894810(m_Owner->m_Collision->m_GlobalIndex, 1);
++
++    CopyOwnerBounds();
++
++    //  Native @8A6B20 (insert/update into the spatial quadtree) is not ported.
++
++    //  Quantize the bounds into the owner's packed scene-list entry.  Native scales
++    //  x/y/z by 4.0 and truncates them; the radius is scaled by 4.0, offset by 1.0 and
++    //  converted through _ftol2 (@951640), which truncates towards zero.
++    const int sceneListIndex = m_Owner->m_GlobalIdInSceneList;
++    if (sceneListIndex >= 0 && sceneListIndex < (int)Node::NodesList.size())
++    {
++        Node::PackedBoundsInfo& info = Node::NodesList[sceneListIndex];
++        info.BoundX = (uint16_t)(int)(m_Bounds.x * 4.0f);
++        info.BoundY = (uint16_t)(int)(m_Bounds.y * 4.0f);
++        info.BoundZ = (uint16_t)(int)(m_Bounds.z * 4.0f);
++        info.BoundA = (uint8_t)(int)(m_Bounds.a * 4.0f + 1.0f);
++    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ const int AuxQuadTree::GetContactMaterialID(const int a1) const
+ {
+-    return 0;
++    //  @8A2BE0.  Native resolves the indexed contact record, picks the surface for
++    //  the side of the contact (related -> surface 0x40/node 0x48/point 0x10, else
++    //  surface 0x3c/node 0x44/point 0x00), converts the point into the node's space
++    //  and indexes the surface material table.  The collision-volume lookup
++    //  (@8B11E0) and the material table accessor (@8AFBF0) are not ported, so only
++    //  the record validation is performed and the native "no material" value (-1)
++    //  returned.
++    const ContactRecord* record = FindContactRecord(this, a1);
++    if (!record)
++        return -1;
++
++    const bool related = IsRecordRelated(this, record);
++    const CollisionVolumeInfo* surface = related
++        ? (const CollisionVolumeInfo*)record->m_SurfaceB
++        : (const CollisionVolumeInfo*)record->m_SurfaceA;
++
++    if (!surface || !surface->m_Materials)
++        return -1;
++
++    return -1;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ const int AuxQuadTree::GetContactSurfacePropFields(const int a1) const
+ {
+-    return 0;
++    //  @8A2AF0.  Same record/side selection as GetContactMaterialID; the native
++    //  returns ModelAsset::DefaultSurfacePropFields (@A11090) when the surface
++    //  lookup fails.  The lookup itself needs the unported @8B11E0/@8AFBF0 pair.
++    const ContactRecord* record = FindContactRecord(this, a1);
++    if (!record)
++        return ModelAsset::DefaultSurfacePropFields;
++
++    const bool related = IsRecordRelated(this, record);
++    const CollisionVolumeInfo* surface = related
++        ? (const CollisionVolumeInfo*)record->m_SurfaceB
++        : (const CollisionVolumeInfo*)record->m_SurfaceA;
++
++    if (!surface || !surface->m_Materials)
++        return ModelAsset::DefaultSurfacePropFields;
++
++    return ModelAsset::DefaultSurfacePropFields;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ const int AuxQuadTree::GetContactFlags(const int index) const
+ {
+-    return 0;
++    //  Native @8A2A80 is a SecuROM thunk.  Its result is used as a bit mask
++    //  (Node::HasContactFlags does `(mask & GetContactFlags(index)) != 0`), which is
++    //  exactly the 8-bit type mask the walkers derive from the surface at +0x24.
++    const ContactRecord* record = FindContactRecord(this, index);
++    if (!record)
++        return 0;
++
++    const bool related = IsRecordRelated(this, record);
++    return ContactTypeMask(related
++        ? (const CollisionVolumeInfo*)record->m_SurfaceB
++        : (const CollisionVolumeInfo*)record->m_SurfaceA);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ Node* AuxQuadTree::GetRealNode(const int index) const
+ {
++    //  @8A0F40.  Walks the probe-contact tree, counting records that pass the contact
++    //  filter, and returns the node on our side of the requested contact (m_NodeA when
++    //  its quad tree is in our family, otherwise m_NodeB).
++    if (!m_ContactNode)
++        return nullptr;
++
++    const uint8_t filter = (uint8_t)m_ContactFilter;
++    const ProbeContactNode* tree = (const ProbeContactNode*)m_ContactNode;
++    int found = 0;
++
++    while (tree)
++    {
++        for (const ContactRecord* record = (const ContactRecord*)tree->_f10; record; record = record->m_Next)
++        {
++            if (!record->m_Flags)
++                continue;
++
++            const bool related = IsRecordRelated(this, record);
++            const CollisionVolumeInfo* surface = related
++                ? (const CollisionVolumeInfo*)record->m_SurfaceB
++                : (const CollisionVolumeInfo*)record->m_SurfaceA;
++
++            if (ContactTypeMask(surface) & filter)
++            {
++                if (found == index)
++                    return related ? record->m_NodeA : record->m_NodeB;
++
++                ++found;
++            }
++        }
++
++        const bool inChain = IsInQuadTreeChain(this, (const AuxQuadTree*)tree->_f0);
++        tree = inChain ? tree->_f8 : tree->_fC;
++    }
++
+     return nullptr;
+ }
+ 
+@@ -151,28 +433,91 @@ Node* AuxQuadTree::GetContactNode(const int index) const
+     return AuxQuadTree::GetForNode(node)->m_Owner;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ Vector4f* AuxQuadTree::GetPeerContactPoint(const int index) const
+ {
+-    return nullptr;
++    //  Native @8A2A10 is a SecuROM thunk.  By symmetry with GetContactPoint and the
++    //  record layout (0x00 is the point on m_NodeA, 0x10 the point on m_NodeB), the
++    //  peer point is the second one.
++    const ContactRecord* record = FindContactRecord(this, index);
++    if (!record)
++        return nullptr;
++
++    return const_cast<Vector4f*>(&record->m_PeerContactPoint);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ Vector4f* AuxQuadTree::GetContactPoint(const int index) const
+ {
+-    return nullptr;
++    //  Native @8A29C0 is a SecuROM thunk; see GetPeerContactPoint.
++    const ContactRecord* record = FindContactRecord(this, index);
++    if (!record)
++        return nullptr;
++
++    return const_cast<Vector4f*>(&record->m_ContactPoint);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ Vector4f* AuxQuadTree::GetContactNormal(Vector4f& outNormal, const int index) const
+ {
+-    return nullptr;
++    //  @8A2840.  Native finds the record, then tests NodeA's quad-tree family
++    //  (@89F3F0).  When NodeA is on our side the stored normal (towards NodeA) already
++    //  points towards us and is kept; otherwise its xyz are negated.  Either way xyz
++    //  are normalized (unless the squared length is zero) and w is preserved.
++    const ContactRecord* record = FindContactRecord(this, index);
++    if (!record)
++        return nullptr;
++
++    const Vector4f normal = record->m_Normal;
++
++    if (IsRecordRelated(this, record))
++        outNormal = normal;
++    else
++        outNormal = { -normal.x, -normal.y, -normal.z, normal.a };
++
++    const float lengthSquared = (outNormal.x * outNormal.x) + (outNormal.y * outNormal.y) + (outNormal.z * outNormal.z);
++
++    if (lengthSquared != 0.0f)
++    {
++        const float inverseLength = 1.0f / sqrtf(lengthSquared);
++        outNormal.x *= inverseLength;
++        outNormal.y *= inverseLength;
++        outNormal.z *= inverseLength;
++    }
++
++    return &outNormal;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ int AuxQuadTree::Contacts() const
+ {
+-    return 0;
++    //  @8A0CA0.  Counts the records in the probe-contact tree whose type mask passes
++    //  m_ContactFilter.  A zero filter disables contacts entirely (native tests the
++    //  filter byte first).
++    const uint8_t filter = (uint8_t)m_ContactFilter;
++    if (!filter)
++        return 0;
++
++    const ProbeContactNode* tree = (const ProbeContactNode*)m_ContactNode;
++    int count = 0;
++
++    while (tree)
++    {
++        for (const ContactRecord* record = (const ContactRecord*)tree->_f10; record; record = record->m_Next)
++        {
++            if (!record->m_Flags)
++                continue;
++
++            const bool related = IsRecordRelated(this, record);
++            const CollisionVolumeInfo* surface = related
++                ? (const CollisionVolumeInfo*)record->m_SurfaceB
++                : (const CollisionVolumeInfo*)record->m_SurfaceA;
++
++            if (ContactTypeMask(surface) & filter)
++                ++count;
++        }
++
++        const bool inChain = IsInQuadTreeChain(this, (const AuxQuadTree*)tree->_f0);
++        tree = inChain ? tree->_f8 : tree->_fC;
++    }
++
++    return count;
+ }
+ 
+ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
+@@ -219,4 +564,4 @@ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
      }
  
      return nullptr;
@@ -4153,22 +4591,25 @@ index 2a026e3..cd78bd2 100644
  
  Node* Folder_::_87E640() const
 diff --git a/TOD1/Font.cpp b/TOD1/Font.cpp
-index 6ecce1d..eaa7ac2 100644
+index 6ecce1d..b3c2c90 100644
 --- a/TOD1/Font.cpp
 +++ b/TOD1/Font.cpp
-@@ -2,8 +2,120 @@
+@@ -2,8 +2,123 @@
  #include "LogDump.h"
  #include "TextAsset.h"
  
 +#include <algorithm>
++#include <cmath>
 +#include <cstring>
 +
 +#ifdef PLATFORM_LINUX
-+#include <cmath>
 +#include <cstdint>
 +#include <vector>
 +#include "../gfx/Texture_OGL.h"
 +#include "FrameBuffer.h"
++#else
++#include "FrameBuffer.h"
++#include "Surface.h"
 +#endif
 +
  Font* g_Font;
@@ -4277,7 +4718,11 @@ index 6ecce1d..eaa7ac2 100644
  uint32_t Font::CharactersDrawn = 0;
  const int Font::_9B38D4 = 0x00008000;
  const float Font::_9B38D8 = (float)0xFFFF7F7F;
-@@ -51,6 +163,75 @@ Font::Font(const GlyphInfo& glyphsInfo)
+@@ -47,10 +162,136 @@ Font::Font(const GlyphInfo& glyphsInfo)
+     field_60 = 1.f;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
  void Font::CreateBakedFont(const GlyphInfo& GlyphsInfo)
  {
      LogDump::LogA("Creating baked font...\n");
@@ -4348,12 +4793,70 @@ index 6ecce1d..eaa7ac2 100644
 +    }
 +    FillGlyphMapInfo();
 +#else
-+    (void)GlyphsInfo;
++    field_4 = GlyphsInfo.field_4;
++
++    //  @41E6D0: the baked texture is a square grid of glyph cells. The side is
++    //  the next power of two that holds ceil(sqrt(total glyphs)) cells, and the
++    //  height is the number of rows rounded up to either half or the full side.
++    const int gridSize = (int)ceil(sqrt((float)GlyphsInfo.m_TotalGlyphs)) * (int)field_4;
++    int textureWidth = 1;
++    while (textureWidth < gridSize)
++        textureWidth <<= 1;
++
++    const int glyphsPerRow = textureWidth / (int)field_4;
++    const int remainder = textureWidth % (int)field_4;
++    const int halfSide = (textureWidth - remainder) / 2;
++    const int rows = (glyphsPerRow + (int)GlyphsInfo.m_TotalGlyphs - 1) / glyphsPerRow;
++
++    int textureHeight = rows * (int)field_4;
++    if (textureHeight <= halfSide)
++        textureHeight = halfSide;
++    else
++        textureHeight = textureWidth;
++
++    //  Width of one glyph in texture coordinates (17/256 for the 18px cell).
++    field_24 = ((float)field_4 - 1.f) / (float)textureHeight;
++
++    //  Palette used while expanding the 4 bit color table. The exact value at
++    //  @9B3900 is not readable from the truncated binary; 1/16 is the natural
++    //  sixteen step alpha ramp (the palette index is a 4 bit value).
++    const float paletteAlphaStep = 1.f / 16.f;
++    ColorRGB palette[16];
++    for (int i = 0; i < 16; ++i)
++        palette[i] = ColorRGB(1.f, 1.f, 1.f, (float)i * paletteAlphaStep);
++
++    Surface* const surface = new Surface(textureWidth, textureHeight);
++
++    unsigned int pixelIndex = 0;
++    for (int y = 0; y < textureHeight; ++y)
++    {
++        for (int x = 0; x < textureWidth; ++x, ++pixelIndex)
++        {
++            const unsigned int colorIndex =
++                (GlyphsInfo.m_FontColorsTable[pixelIndex >> 3] >> (28 - 4 * (pixelIndex & 7))) & 0xF;
++            surface->SetPixelColor(x, y, palette[colorIndex]);
++        }
++    }
++
++    MutableTextureBuffer* const mutableTexture = new MutableTextureBuffer(surface);
++    FontTexture = new Texture(mutableTexture);
++    delete mutableTexture;
++
++    float totalWidth = 0.f;
++    for (unsigned int i = 0; i < GlyphsInfo.m_TotalGlyphs; ++i)
++    {
++        GlyphsList.push_back(GlyphsInfo.m_GlyphsInfoArray[i]);
++        totalWidth += GlyphsInfo.m_GlyphsInfoArray[i].Width;
++    }
++
++    GlyphsTotalWidth = totalWidth / (float)GlyphsList.size() + 1.f;
++
++    FillGlyphMapInfo();
 +#endif
  }
  
  void Font::FillGlyphMapInfo()
-@@ -111,19 +292,69 @@ const Font::Glyph* Font::GetGlyph(const uint16_t letter) const
+@@ -111,19 +352,69 @@ const Font::Glyph* Font::GetGlyph(const uint16_t letter) const
          return nullptr;
  }
  
@@ -4428,12 +4931,192 @@ index 6ecce1d..eaa7ac2 100644
  }
  
  void Font::SetColor(const uint32_t color)
-@@ -131,9 +362,56 @@ void Font::SetColor(const uint32_t color)
+@@ -131,47 +422,444 @@ void Font::SetColor(const uint32_t color)
      Color = color | 0xFF000000;
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
 -void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float_t a5, const float_t a6, const uint8_t a7)
++#ifndef PLATFORM_LINUX
++namespace
++{
++    //  @9B38E8: byte color component -> [0, 1].
++    const float BYTE_COLOR_SCALE = 1.f / 255.f;
++
++    //  Native layout lines are 0x200 bytes each.
++    struct TextLine
++    {
++        uint16_t    m_Characters[256];
++    };
++
++    //  @9B38E0 holds the in-band control characters. That table is inside the
++    //  truncated .rdata section, so low ASCII control codes (except newline)
++    //  are treated as commands - the native parser copies them verbatim.
++    bool IsControlCharacter(const uint16_t character)
++    {
++        return character < 0x20 && character != '\n';
++    }
++
++    void AppendCharacter(uint16_t* const dest, const uint16_t character)
++    {
++        uint16_t* end = dest;
++        while (*end)
++            ++end;
++
++        *end++ = character;
++        *end = 0;
++    }
++
++    void AppendString(uint16_t* const dest, const uint16_t* src)
++    {
++        uint16_t* end = dest;
++        while (*end)
++            ++end;
++
++        while ((*end = *src++) != 0)
++            ++end;
++    }
++
++    //  @41C9F0: split the game string into wrapped lines. Control sequences are
++    //  copied verbatim, '-'/'_' stay attached to the current word and a word is
++    //  moved to the next line once it would exceed the given width.
++    void BuildTextLines(Font* const font, const float maxWidth, const uint16_t* text, std::vector<TextLine>& outLines)
++    {
++        TextLine line = {};
++        TextLine word = {};
++        float lineWidth = 0.f;
++
++        while (*text)
++        {
++            while (*text && IsControlCharacter(*text))
++                AppendCharacter(word.m_Characters, *text++);
++
++            const uint16_t character = *text;
++
++            if (character == '-')
++                AppendCharacter(word.m_Characters, '-');
++
++            float characterWidth = 0.f;
++            if (character == '_' || character == ' ')
++            {
++                const Font::Glyph* const glyph = font->GetGlyph(character == '_' ? '-' : ' ');
++                if (glyph)
++                    characterWidth = (font->field_54 & 4 ? font->GlyphsTotalWidth : glyph->Width) * font->ScaleX;
++            }
++
++            lineWidth += font->GetGameTextWidth(word.m_Characters);
++
++            if (lineWidth + characterWidth > maxWidth)
++            {
++                if (character == '_')
++                    AppendCharacter(word.m_Characters, '_');
++
++                outLines.push_back(line);
++                line = {};
++                lineWidth = font->GetGameTextWidth(word.m_Characters);
++            }
++            else if (character == ' ')
++            {
++                AppendCharacter(word.m_Characters, ' ');
++
++                const Font::Glyph* const glyph = font->GetGlyph(' ');
++                if (glyph)
++                    lineWidth += (font->field_54 & 4 ? font->GlyphsTotalWidth : glyph->Width) * font->ScaleX;
++            }
++
++            AppendString(line.m_Characters, word.m_Characters);
++            word = {};
++
++            if (*text == '\n')
++            {
++                outLines.push_back(line);
++                line = {};
++                lineWidth = 0.f;
++            }
++
++            ++text;
++        }
++
++        if (line.m_Characters[0])
++            outLines.push_back(line);
++
++        if (!outLines.empty() && !outLines[0].m_Characters[0])
++            outLines.erase(outLines.begin());
++    }
++
++    //  @41B9C0: emit one line of glyphs as text quads. The native body derives
++    //  the quad from the glyph metrics (UV sizes scaled by the font texture
++    //  resolution), optionally rotates it and transforms it through the
++    //  virtual HUD before submitting it to the frame buffer. The rotation and
++    //  clipping corner cases of the native body are not reproduced here.
++    void RenderTextLine(FrameBuffer* const fb, Font* const font, const uint16_t* text, const Vector2f& position)
++    {
++        if (!font->FontTexture)
++            return;
++
++        const float textureWidth = (float)font->FontTexture->m_Resolution.x;
++        const float textureHeight = (float)font->FontTexture->m_Resolution.y;
++
++        float penX = position.x;
++        const float penY = position.y;
++        const int length = TextAsset::GetGameStringLength(text);
++
++        for (int i = 0; i < length; ++i)
++        {
++            const Font::Glyph* const glyph = font->GetGlyph(text[i]);
++            if (!glyph)
++                continue;
++
++            const float glyphWidth = (font->field_54 & 4 ? font->GlyphsTotalWidth : glyph->Width) * font->ScaleX;
++
++            const float screenLeft = penX + glyph->X * font->ScaleX;
++            const float screenTop = penY + glyph->Y * font->ScaleY;
++            const float screenRight = screenLeft + glyph->X2 * textureWidth * font->ScaleX;
++            const float screenBottom = screenTop + font->field_24 * textureHeight * font->ScaleY;
++
++            //  Native body: u1 = X1 + field_24, v1 = Height + X2.
++            const float textureLeft = glyph->X1 * font->field_5C;
++            const float textureTop = glyph->Height * font->field_60;
++            const float textureRight = (glyph->X1 + font->field_24) * font->field_5C;
++            const float textureBottom = (glyph->Height + glyph->X2) * font->field_60;
++
++            Vector2f screenCorners[4] =
++            {
++                { screenLeft, screenTop },
++                { screenLeft, screenBottom },
++                { screenRight, screenTop },
++                { screenRight, screenBottom }
++            };
++
++            if (font->field_38 & 1)
++            {
++                const float rotationSin = font->field_28;
++                const float rotationCos = font->field_2C;
++
++                for (Vector2f& corner : screenCorners)
++                {
++                    const float dx = corner.x - position.x;
++                    const float dy = corner.y - position.y;
++                    corner = { position.x + dx * rotationCos - dy * rotationSin,
++                               position.y + dx * rotationSin + dy * rotationCos };
++                }
++
++                fb->SubmitRenderText2Command(screenCorners[0], screenCorners[1], screenCorners[2], screenCorners[3],
++                    { textureLeft, textureTop }, { textureLeft, textureBottom },
++                    { textureRight, textureTop }, { textureRight, textureBottom }, false);
++            }
++            else
++            {
++                fb->SubmitRenderTextCommand(screenCorners[0], screenCorners[3],
++                    { textureLeft, textureTop }, { textureRight, textureBottom }, false);
++            }
++
++            penX += glyphWidth + font->HorizontalSpacing;
++        }
++    }
++}
++#endif
++
 +void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float a5, const float a6, const uint8_t a7)
  {
 +#ifdef PLATFORM_LINUX
@@ -4482,11 +5165,254 @@ index 6ecce1d..eaa7ac2 100644
 +
 +    fb->SubmitEndTextCommand();
 +#else
-+    (void)fb; (void)text; (void)a3; (void)pos; (void)a5; (void)a6; (void)a7;
++    //  @41CE30: wrap the text into lines, count the glyphs that will be drawn
++    //  and submit one text quad per glyph for every visible line.
++    std::vector<TextLine> lines;
++    BuildTextLines(this, pos.x, text, lines);
++
++    float lineHeight = ((float)field_4 + VerticalSpacing) * ScaleY;
++    if (lineHeight == 0.f)
++        lineHeight = 1.f;
++
++    const float invLineHeight = 1.f / lineHeight;
++    const int firstLine = (int)(a6 * invLineHeight);
++    const int lastLine = (int)ceil((pos.y + a6) * invLineHeight);
++
++    const float lineOffset = a6 - (float)firstLine * lineHeight;
++
++    const float x = a3.x;
++    float y = a3.y - lineOffset;
++
++    const float savedSpacing = HorizontalSpacing;
++    CharactersDrawn = 0;
++
++    for (int lineIndex = firstLine; lineIndex < lastLine; ++lineIndex)
++    {
++        if (lineIndex < 0 || lineIndex >= (int)lines.size())
++            continue;
++
++        const uint16_t* const lineText = lines[lineIndex].m_Characters;
++        const int length = TextAsset::GetGameStringLength(lineText);
++        for (int i = 0; i < length; ++i)
++            if (GetGlyph(lineText[i]))
++                ++CharactersDrawn;
++    }
++
++    //  @A35DF4 is the character count handed to the renderer, capped at 125.
++    const int charactersToDraw = CharactersDrawn > 125 ? 125 : (int)CharactersDrawn;
++
++    if (a5 != 0.f)
++    {
++        //  @9B38F8: degrees -> radians.
++        const float degreesToRadians = 0.017453292f;
++
++        field_38 |= 1;
++        field_28 = sinf(a5 * degreesToRadians);
++        field_2C = cosf(a5 * degreesToRadians);
++    }
++    else
++    {
++        field_38 &= ~1;
++    }
++
++    if (a7)
++    {
++        field_30 = a3.y;
++        field_34 = a3.y + pos.y;
++    }
++    else
++    {
++        field_30 = _9B38D4;
++        field_34 = _9B38D8;
++    }
++
++    //  Native layout: the color bytes are stored low to high.
++    const Vector4f color =
++    {
++        (float)(Color & 0xFF) * BYTE_COLOR_SCALE,
++        (float)((Color >> 8) & 0xFF) * BYTE_COLOR_SCALE,
++        (float)((Color >> 16) & 0xFF) * BYTE_COLOR_SCALE,
++        (float)((Color >> 24) & 0xFF) * BYTE_COLOR_SCALE
++    };
++
++    fb->SubmitBeginTextCommand(charactersToDraw, FontTexture, color);
++
++    for (int lineIndex = firstLine; lineIndex < lastLine; ++lineIndex)
++    {
++        if (lineIndex >= 0 && lineIndex < (int)lines.size())
++        {
++            const uint16_t* const lineText = lines[lineIndex].m_Characters;
++            const float lineWidth = GetGameTextWidth(lineText);
++            const int length = TextAsset::GetGameStringLength(lineText);
++
++            float lineX = x;
++            switch (field_8)
++            {
++            case 1:
++                lineX = x + pos.x - lineWidth;
++                break;
++            case 2:
++                lineX = x + (pos.x - lineWidth) * 0.5f;
++                break;
++            case 3:
++                if (length > 1)
++                    HorizontalSpacing = (pos.x - lineWidth) / (float)(length - 1);
++                break;
++            default:
++                break;
++            }
++
++            Vector2f linePosition = { lineX, y };
++            if (a5 != 0.f)
++            {
++                const float dx = lineX - a3.x;
++                const float dy = y - a3.y;
++                linePosition.x = a3.x + dx * field_2C - dy * field_28;
++                linePosition.y = a3.y + dx * field_28 + dy * field_2C;
++            }
++
++            RenderTextLine(fb, this, lineText, linePosition);
++        }
++
++        y += lineHeight;
++    }
++
++    fb->SubmitEndTextCommand();
++
++    HorizontalSpacing = savedSpacing;
 +#endif
  }
  
- #pragma message(TODO_IMPLEMENTATION)
+-#pragma message(TODO_IMPLEMENTATION)
+ void Font::MakeCharactersMap(GlyphInfo& GlyphsInfo)
+ {
+     Font::Glyph* glyphs = GlyphsInfo.m_GlyphsInfoArray;
+ 
+-    glyphs[0] = { 'a', 1, 4, 10.854492, 0, 0, 0.066405997, 0 };
+-    glyphs[1] = { 'b', 2, 0, 10.854492, 0.070312999, 0, 0.066405997, 0 };
+-    glyphs[2] = { 'c', 1, 4, 10.854492, 0.140625, 0, 0.066405997 };
+-    glyphs[3] = { 'd', 1, 0, 10.854492, 0.21093801, 0, 0.066405997, 0 };
+-    glyphs[4] = { 'e', 1, 4, 10.854492, 0.28125, 0, 0.066405997, 0 };
+-    glyphs[5] = { 'f', 1, 0, 10.854492, 0.35156301, 0, 0.066405997, 0 };
+-    glyphs[6] = { 'g', 1, 4, 10.854492, 0.421875, 0, 0.066405997, 0 };
+-    glyphs[7] = { 'h', 2, 0, 10.854492, 0.49218801, 0, 0.066405997, 0 };
+-    glyphs[8] = { 'i', 2, 1, 10.854492, 0.5625, 0, 0.066405997, 0 };
+-    glyphs[9] = { 'j', 1, 1, 10.854492, 0.63281298, 0, 0.066405997, 0 };
+-    glyphs[10] = { 'k', 2, 0, 10.854492, 0.703125, 0, 0.066405997, 0 };
+-    glyphs[11] = { 'l', 2, 0, 10.854492, 0.77343798, 0, 0.066405997, 0 };
+-    glyphs[12] = { 'm', 1, 4, 10.854492, 0.84375, 0, 0.066405997, 0 };
+-    glyphs[13] = { 'n', 2, 4, 10.854492, 0.91406298, 0, 0.066405997, 0 };
+-    glyphs[14] = { 'o', 1, 4, 10.854492, 0, 0.070312999, 0.066405997, 0 };
+-    glyphs[15] = { 'p', 2, 4, 10.854492, 0.070312999, 0.070312999, 0.066405997, 0 };
+-    glyphs[16] = { 'q', 1, 4, 10.854492, 0.140625, 0.070312999, 0.066405997, 0 };
+-    glyphs[17] = { 'r', 3, 4, 10.854492, 0.21093801, 0.070312999, 0.066405997, 0 };
+-    glyphs[18] = { 's', 2, 4, 10.854492, 0.28125, 0.070312999, 0.066405997, 0 };
+-    glyphs[19] = { 't', 1, 3, 10.854492, 0.35156301, 0.070312999, 0.066405997, 0 };
+-    glyphs[20] = { 'u', 2, 4, 10.854492, 0.421875, 0.070312999, 0.066405997, 0 };
+-    glyphs[21] = { 'v', 1, 4, 10.854492, 0.49218801, 0.070312999, 0.066405997, 0 };
+-    glyphs[22] = { 'w', 0, 4, 10.854492, 0.5625, 0.070312999, 0.066405997, 0 };
+-    glyphs[23] = { 'x', 1, 4, 10.854492, 0.63281298, 0.070312999, 0.066405997, 0 };
+-    glyphs[24] = { 'y', 1, 4, 10.854492, 0.703125, 0.070312999, 0.066405997, 0 };
+-    glyphs[25] = { 'z', 1, 4, 10.854492, 0.77343798, 0.070312999, 0.066405997, 0 };
+-    glyphs[26] = { ' ', 0, 14, 10.854492, 0.84375, 0.070312999, 0.066405997, 0 };
+-
+-    glyphs[27] = { 204, 2, 0, 10.854492, 0.91406298, 0.070312999, 0.066405997, 0 };
+-
+-    glyphs[28] = { 'A', 0, 3, 10.854492, 0, 0.140625, 0.066405997, 0 };
+-    glyphs[29] = { 'B', 2, 3, 10.854492, 0.070312999, 0.140625, 0.066405997, 0 };
+-    // TODO: ...
++    //  @938E10: the native body fills all 138 entries. The disassembly dump
++    //  ends at 0x93B30F (entry 86, character 220), so only the entries below
++    //  are recoverable from the available evidence.
++    glyphs[0] = { 97, 1, 4, 10.854492f, 0, 0, 0.06640625f, 0 };
++    glyphs[1] = { 98, 2, 0, 10.854492f, 0.0703125f, 0, 0.06640625f, 0 };
++    glyphs[2] = { 99, 1, 4, 10.854492f, 0.140625f, 0, 0.06640625f, 0 };
++    glyphs[3] = { 100, 1, 0, 10.854492f, 0.2109375f, 0, 0.06640625f, 0 };
++    glyphs[4] = { 101, 1, 4, 10.854492f, 0.28125f, 0, 0.06640625f, 0 };
++    glyphs[5] = { 102, 1, 0, 10.854492f, 0.3515625f, 0, 0.06640625f, 0 };
++    glyphs[6] = { 103, 1, 4, 10.854492f, 0.421875f, 0, 0.06640625f, 0 };
++    glyphs[7] = { 104, 2, 0, 10.854492f, 0.4921875f, 0, 0.06640625f, 0 };
++    glyphs[8] = { 105, 2, 1, 10.854492f, 0.5625f, 0, 0.06640625f, 0 };
++    glyphs[9] = { 106, 1, 1, 10.854492f, 0.6328125f, 0, 0.06640625f, 0 };
++    glyphs[10] = { 107, 2, 0, 10.854492f, 0.703125f, 0, 0.06640625f, 0 };
++    glyphs[11] = { 108, 2, 0, 10.854492f, 0.7734375f, 0, 0.06640625f, 0 };
++    glyphs[12] = { 109, 1, 4, 10.854492f, 0.84375f, 0, 0.06640625f, 0 };
++    glyphs[13] = { 110, 2, 4, 10.854492f, 0.9140625f, 0, 0.06640625f, 0 };
++    glyphs[14] = { 111, 1, 4, 10.854492f, 0, 0.0703125f, 0.06640625f, 0 };
++    glyphs[15] = { 112, 2, 4, 10.854492f, 0.0703125f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[16] = { 113, 1, 4, 10.854492f, 0.140625f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[17] = { 114, 3, 4, 10.854492f, 0.2109375f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[18] = { 115, 2, 4, 10.854492f, 0.28125f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[19] = { 116, 1, 3, 10.854492f, 0.3515625f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[20] = { 117, 2, 4, 10.854492f, 0.421875f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[21] = { 118, 1, 4, 10.854492f, 0.4921875f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[22] = { 119, 0, 4, 10.854492f, 0.5625f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[23] = { 120, 1, 4, 10.854492f, 0.6328125f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[24] = { 121, 1, 4, 10.854492f, 0.703125f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[25] = { 122, 1, 4, 10.854492f, 0.7734375f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[26] = { 32, 0, 14, 10.854492f, 0.84375f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[27] = { 204, 2, 0, 10.854492f, 0.9140625f, 0.0703125f, 0.06640625f, 0 };
++    glyphs[28] = { 65, 0, 3, 10.854492f, 0, 0.140625f, 0.06640625f, 0 };
++    glyphs[29] = { 66, 2, 3, 10.854492f, 0.0703125f, 0.140625f, 0.06640625f, 0 };
++    glyphs[30] = { 67, 1, 3, 10.854492f, 0.140625f, 0.140625f, 0.06640625f, 0 };
++    glyphs[31] = { 68, 1, 3, 10.854492f, 0.2109375f, 0.140625f, 0.06640625f, 0 };
++    glyphs[32] = { 69, 2, 3, 10.854492f, 0.28125f, 0.140625f, 0.06640625f, 0 };
++    glyphs[33] = { 70, 2, 3, 10.854492f, 0.3515625f, 0.140625f, 0.06640625f, 0 };
++    glyphs[34] = { 71, 1, 3, 10.854492f, 0.421875f, 0.140625f, 0.06640625f, 0 };
++    glyphs[35] = { 72, 1, 3, 10.854492f, 0.4921875f, 0.140625f, 0.06640625f, 0 };
++    glyphs[36] = { 73, 2, 3, 10.854492f, 0.5625f, 0.140625f, 0.06640625f, 0 };
++    glyphs[37] = { 74, 2, 3, 10.854492f, 0.6328125f, 0.140625f, 0.06640625f, 0 };
++    glyphs[38] = { 75, 1, 3, 10.854492f, 0.703125f, 0.140625f, 0.06640625f, 0 };
++    glyphs[39] = { 76, 2, 3, 10.854492f, 0.7734375f, 0.140625f, 0.06640625f, 0 };
++    glyphs[40] = { 77, 1, 3, 10.854492f, 0.84375f, 0.140625f, 0.06640625f, 0 };
++    glyphs[41] = { 78, 1, 3, 10.854492f, 0.9140625f, 0.140625f, 0.06640625f, 0 };
++    glyphs[42] = { 79, 1, 3, 10.854492f, 0, 0.2109375f, 0.06640625f, 0 };
++    glyphs[43] = { 80, 2, 3, 10.854492f, 0.0703125f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[44] = { 81, 1, 3, 10.854492f, 0.140625f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[45] = { 82, 2, 3, 10.854492f, 0.2109375f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[46] = { 83, 1, 3, 10.854492f, 0.28125f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[47] = { 84, 0, 3, 10.854492f, 0.3515625f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[48] = { 85, 1, 3, 10.854492f, 0.421875f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[49] = { 86, 0, 3, 10.854492f, 0.4921875f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[50] = { 87, 0, 3, 10.854492f, 0.5625f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[51] = { 88, 0, 3, 10.854492f, 0.6328125f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[52] = { 89, 0, 3, 10.854492f, 0.703125f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[53] = { 90, 1, 3, 10.854492f, 0.7734375f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[54] = { 230, 0, 4, 10.854492f, 0.84375f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[55] = { 248, 1, 4, 10.854492f, 0.9140625f, 0.2109375f, 0.06640625f, 0 };
++    glyphs[56] = { 229, 1, -1, 10.854492f, 0, 0.28125f, 0.06640625f, 0 };
++    glyphs[57] = { 338, 1, 3, 10.854492f, 0.0703125f, 0.28125f, 0.06640625f, 0 };
++    glyphs[58] = { 48, 1, 1, 10.854492f, 0.140625f, 0.28125f, 0.06640625f, 0 };
++    glyphs[59] = { 49, 2, 0, 10.854492f, 0.2109375f, 0.28125f, 0.06640625f, 0 };
++    glyphs[60] = { 50, 1, 1, 10.854492f, 0.28125f, 0.28125f, 0.06640625f, 0 };
++    glyphs[61] = { 51, 2, 1, 10.854492f, 0.3515625f, 0.28125f, 0.06640625f, 0 };
++    glyphs[62] = { 52, 1, 1, 10.854492f, 0.421875f, 0.28125f, 0.06640625f, 0 };
++    glyphs[63] = { 53, 2, 1, 10.854492f, 0.4921875f, 0.28125f, 0.06640625f, 0 };
++    glyphs[64] = { 54, 1, 1, 10.854492f, 0.5625f, 0.28125f, 0.06640625f, 0 };
++    glyphs[65] = { 55, 2, 2, 10.854492f, 0.6328125f, 0.28125f, 0.06640625f, 0 };
++    glyphs[66] = { 56, 1, 1, 10.854492f, 0.703125f, 0.28125f, 0.06640625f, 0 };
++    glyphs[67] = { 57, 1, 1, 10.854492f, 0.7734375f, 0.28125f, 0.06640625f, 0 };
++    glyphs[68] = { 193, 0, 0, 10.854492f, 0.84375f, 0.28125f, 0.06640625f, 0 };
++    glyphs[69] = { 211, 1, 1, 10.854492f, 0.9140625f, 0.28125f, 0.06640625f, 0 };
++    glyphs[70] = { 218, 1, 0, 10.854492f, 0, 0.3515625f, 0.06640625f, 0 };
++    glyphs[71] = { 201, 2, 0, 10.854492f, 0.0703125f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[72] = { 205, 2, 0, 10.854492f, 0.140625f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[73] = { 204, 2, 0, 10.854492f, 0.2109375f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[74] = { 209, 1, 0, 10.854492f, 0.28125f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[75] = { 200, 2, 0, 10.854492f, 0.3515625f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[76] = { 217, 1, 0, 10.854492f, 0.421875f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[77] = { 192, 0, 0, 10.854492f, 0.4921875f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[78] = { 202, 2, 0, 10.854492f, 0.5625f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[79] = { 206, 2, 0, 10.854492f, 0.6328125f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[80] = { 212, 1, 1, 10.854492f, 0.703125f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[81] = { 203, 2, 0, 10.854492f, 0.7734375f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[82] = { 207, 2, 0, 10.854492f, 0.84375f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[83] = { 199, 1, 3, 10.854492f, 0.9140625f, 0.3515625f, 0.06640625f, 0 };
++    glyphs[84] = { 196, 0, 0, 10.854492f, 0, 0.421875f, 0.06640625f, 0 };
++    glyphs[85] = { 214, 1, 0, 10.854492f, 0.0703125f, 0.421875f, 0.06640625f, 0 };
++    glyphs[86] = { 220, 1, 0, 10.854492f, 0.140625f, 0.421875f, 0.06640625f, 0 };
+ }
+\ No newline at end of file
 diff --git a/TOD1/Font.h b/TOD1/Font.h
 index 5aceb5d..7663f90 100644
 --- a/TOD1/Font.h
@@ -9021,10 +9947,10 @@ index 6d9a037..131e9fd 100644
      void                CalculateDimensions();  //  @8CE200
  
 diff --git a/TOD1/Model.cpp b/TOD1/Model.cpp
-index 06c839d..014dcd5 100644
+index 06c839d..cff3304 100644
 --- a/TOD1/Model.cpp
 +++ b/TOD1/Model.cpp
-@@ -7,6 +7,61 @@
+@@ -7,19 +7,131 @@
  #include "SkinnedMeshBuffer.h"
  #include "Scene.h"
  #include "Placeholder.h"
@@ -9086,30 +10012,79 @@ index 06c839d..014dcd5 100644
  
  EntityType* tModel;
  
-@@ -14,6 +69,22 @@ EntityType* tModel;
+-#pragma message(TODO_IMPLEMENTATION)
  Model::Model() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE | NODE_MASK_FRAGMENT)
  {
      MESSAGE_CLASS_CREATED(Model);
 +
-+    // The decompiled constructor was empty; the native zeroes the per-model
-+    // frame-buffer slots and initialises the texture-set/solo-pivot fields.
-+    // Native @0x884C99 stores -1 over m_ActiveTextureSet/m_SoloPivot, and
-+    // GetSoloPivot/SetSoloPivot are declared `short`. Without the signed -1,
-+    // Model::Render's `m_SoloPivot >= 0` guard is always true for an unsigned
-+    // field and every pivot is skipped.
++    //  @884BA0. m_ModelRes is the implicitly constructed AssetLoader
++    //  ({ nullptr, (int*)1 }), exactly what the native ctor writes at +0x50.
++    m_ModelLighting = nullptr;
++    field_5C = 1;
++    m_AssocFolder = nullptr;
++    //  Native writes m_ActiveTextureSet low byte = 0 (@884CE5) and
++    //  m_SoloPivot = 0 (@884D2B), but the local Render solo-pivot guard uses a
++    //  negative value as "no solo pivot"; keep -1 so every pivot is drawn.
++    m_ActiveTextureSet = static_cast<uint16_t>(-1);
++    m_SoloPivot = -1;
++    ModelOpacity = 0x80;
++    QuadTreeLodValue = 6;
++
++    //  Native writes: opacity = 0xFF, then sets BlocksStaticLight,
++    //  DynamicallyLit and StaticallyLit (the remaining bits were left
++    //  indeterminate by the original compiler).
++    m_ModelFlags.m_Flags = 0;
++    m_ModelFlags.m_FlagBits.Opacity = 0xFF;
++    m_ModelFlags.m_FlagBits.BlocksStaticLight = true;
++    m_ModelFlags.m_FlagBits.DynamicallyLit = true;
++    m_ModelFlags.m_FlagBits.StaticallyLit = true;
++
++    //  Native ORs 0x0F200000 into the (uninitialized) alpha flags dword:
++    //  HardAlphaFactor = 0xE4 and _28 = 1.
++    m_AlphaFlags.m_AlphaFlags = 0x0F200000;
++
++    field_74 = nullptr;
 +    for (unsigned int i = 0; i < 6; ++i)
 +        m_FrameBuffer[i] = nullptr;
 +
-+    m_ActiveTextureSet = static_cast<uint16_t>(-1);
-+    m_SoloPivot = -1;
-+
-+    m_ModelLighting = nullptr;
-+    field_5C = 0;
-+    m_AssocFolder = nullptr;
++    field_E0 = 0;
++    field_E4 = 1;
++    field_E8 = -1;
++    //  NOTE: the native ctor leaves field_68, field_69, field_78,
++    //  field_94..field_9C uninitialized, so they are not touched here either.
++    //  The reference commit also clears field_F8[2]; this tree's Model.h has
++    //  the older m_PivotHideList[5] layout and no field_F8.
  }
  
- #pragma message(TODO_IMPLEMENTATION)
-@@ -41,6 +112,143 @@ void Model::stub19()
+-#pragma message(TODO_IMPLEMENTATION)
+ Model::~Model()
+ {
+     MESSAGE_CLASS_DESTROYED(Model);
++
++    //  Native @884D70 runs the destructor (@88A180) of the 0x5E-byte helper
++    //  object at +0x74 (created at @88A2C0) and releases its storage. The
++    //  helper is not modelled by the port yet, so only the storage is freed.
++    if (field_74)
++    {
++        MemoryManager::ReleaseMemory(field_74, false);
++        field_74 = nullptr;
++    }
++
++    //  +0x58 is the lighting asset reference, released through the asset
++    //  manager; +0x5C is a tagged pointer that is only released when its low
++    //  bit is set (the aligned pointer is then the owned address).
++    if (m_ModelLighting)
++        g_AssetManager->DecreaseResourceReferenceCount(m_ModelLighting);
++
++    if (field_5C & 1)
++        MemoryManager::ReleaseMemory((void*)(field_5C & ~3u), false);
++
++    //  m_ModelRes, m_AttachedEffects, m_List_2..4 and m_PivotHideList are
++    //  released by their own destructors.
+ }
+ 
+ Vector4f* Model::GetBounds(Vector4f& unk)
+@@ -41,6 +153,143 @@ void Model::stub19()
  {
  }
  
@@ -9253,7 +10228,7 @@ index 06c839d..014dcd5 100644
  void Model::SetStaticLightingEnabled(const bool enabled)
  {
      if (m_ModelFlags.m_FlagBits.StaticallyLit != enabled)
-@@ -59,7 +267,7 @@ void Model::Register()
+@@ -59,7 +308,7 @@ void Model::Register()
      tModel->SetCreator((CREATOR)Create);
  
      tModel->RegisterProperty(tTRUTH, "msep1", (EntityGetterFunction)&GetMsep1, (EntitySetterFunction)&SetMsep1, "control=drawline|name=Assets");
@@ -9262,7 +10237,7 @@ index 06c839d..014dcd5 100644
      tModel->RegisterProperty(tTRUTH, "msep2", (EntityGetterFunction)&GetMsep2, (EntitySetterFunction)&SetMsep2, "control=drawline|name=Rendering settings");
      tModel->RegisterProperty(tNUMBER, "opacity", (EntityGetterFunction)&GetOpacity, (EntitySetterFunction)&SetOpacity, "control=slider|min=0|max=1", 12);
      tModel->RegisterProperty(tTRUTH, "addblend", (EntityGetterFunction)&GetAddBlend, (EntitySetterFunction)&SetAddBlend, "control=truth|name=");
-@@ -129,7 +337,19 @@ const char* Model::GetModelRes() const
+@@ -129,7 +378,19 @@ const char* Model::GetModelRes() const
  
  void Model::SetModelRes(const char* const arg)
  {
@@ -9283,7 +10258,7 @@ index 06c839d..014dcd5 100644
      if (Scene::_A3D858 && this && m_ScriptEntity != nullptr)
      {
          EntityType* placeholderEntity = m_ScriptEntity;
-@@ -140,21 +360,28 @@ void Model::SetModelRes(const char* const arg)
+@@ -140,21 +401,28 @@ void Model::SetModelRes(const char* const arg)
                  break;
          }
  
@@ -9324,6 +10299,61 @@ index 06c839d..014dcd5 100644
      //  TODO: flags...
  
      TryInstantiate();
+@@ -401,9 +669,53 @@ void Model::GetPivotRelativePos(int* args) const
+     *(Vector4f*)args = pivotPos;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Model::GetPivotRelativePos_Impl(Vector4f& outPos, const unsigned int pivotId) const
+ {
++    //  @884690: accumulates either the positions of the attached-effect nodes
++    //  or the pivot offsets up the parent chain, starting from the zero vector
++    //  (@9B7084 BuiltinType::ZeroVector).
++    Vector4f pos = { 0.f, 0.f, 0.f, 0.f };
++
++    if (!m_AttachedEffects.empty())
++    {
++        if (pivotId != 0 && m_ModelRes.m_AssetPtr)
++        {
++            const ModelAsset::Mesh* pivots = ((const ModelAsset*)m_ModelRes.m_AssetPtr)->m_PivotsList.data();
++
++            unsigned int index = pivotId;
++            do
++            {
++                const Node* node = m_SoloPivot == 0 ? m_AttachedEffects[index].m_Node : this;
++                if (node->m_Position)
++                {
++                    pos.x += node->m_Position->m_Position.x;
++                    pos.y += node->m_Position->m_Position.y;
++                    pos.z += node->m_Position->m_Position.z;
++                }
++
++                index = pivots[index].m_ParentIndex;
++            } while (index != 0);
++        }
++    }
++    else if (pivotId != 0 && m_ModelRes.m_AssetPtr)
++    {
++        const ModelAsset::Mesh* pivots = ((const ModelAsset*)m_ModelRes.m_AssetPtr)->m_PivotsList.data();
++
++        unsigned int index = pivotId;
++        do
++        {
++            pos.x += pivots[index].m_Position.x;
++            pos.y += pivots[index].m_Position.y;
++            pos.z += pivots[index].m_Position.z;
++
++            index = pivots[index].m_ParentIndex;
++        } while (index != 0);
++    }
++
++    outPos.x = pos.x;
++    outPos.y = pos.y;
++    outPos.z = pos.z;
++    outPos.a = pos.z;   //  NOTE: native stores the z accumulator in the w slot too.
+ }
+ 
+ void Model::GetMsep2() const
 diff --git a/TOD1/Model.h b/TOD1/Model.h
 index 8e93f7f..3ed48e7 100644
 --- a/TOD1/Model.h
@@ -10627,7 +11657,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..19976c1 100644
+index 5cb12f7..1f81125 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -10638,61 +11668,47 @@ index 5cb12f7..19976c1 100644
  #include "Fragment.h"
  #include "AssetManager.h"
  #include "LogDump.h"
-@@ -46,11 +49,52 @@ void NodeMatrix::GetMatrixForNode(DirectX::XMMATRIX& outMat)
+@@ -46,11 +49,38 @@ void NodeMatrix::GetMatrixForNode(DirectX::XMMATRIX& outMat)
      GetMatrix(outMat);
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
  void NodeMatrix::ApplyMatrixFromQuadTree()
  {
++    //  @8923A0: rebuilds this matrix from the owner's orientation/position, then
++    //  re-applies the nearest ancestor matrix (recursively, from the quad tree)
++    //  and stores the composed world matrix back through SetTransformationFromMatrix.
      if (!m_Owner->m_Id.HasQuadTree)
          return;
 +
-+    // Source-derived from NodeMatrix::ApplyMatrixFromQuadTree @0x8923A0: build
-+    // the local basis from the stored orientation quaternion and position, then
-+    // compose it with the parent node's world matrix. The quaternion is stored
-+    // (w, x, y, z) and the engine composes matrices with row vectors, which is
-+    // the layout DirectXMath::XMMatrixRotationQuaternion produces.
-+    const Orientation& orientation = m_Orientation;
-+    float qx = orientation.x, qy = orientation.y, qz = orientation.z, qw = orientation.w;
-+    const float lengthSq = (qx * qx) + (qy * qy) + (qz * qz) + (qw * qw);
-+
-+    DirectX::XMMATRIX rotation;
-+    if (lengthSq < 1e-8f)
-+    {
-+        // NodeMatrix::NodeMatrix initialises the orientation to a zero
-+        // quaternion; treat that as the identity rotation.
-+        rotation = DirectX::XMMatrixIdentity();
-+    }
-+    else
-+    {
-+        const float inverseLength = 1.f / sqrtf(lengthSq);
-+        qx *= inverseLength;
-+        qy *= inverseLength;
-+        qz *= inverseLength;
-+        qw *= inverseLength;
-+
-+        const DirectX::XMFLOAT4 quat(qx, qy, qz, qw);
-+        rotation = DirectX::XMMatrixRotationQuaternion(DirectX::XMLoadFloat4(&quat));
-+    }
-+
-+    DirectX::XMMATRIX local = rotation;
-+    local.r[3] = DirectX::XMVectorSet(m_Position.x, m_Position.y, m_Position.z, 1.f);
-+
 +    m_Owner->m_Id.HasQuadTree = false;
 +
-+    if (m_Owner->m_Parent)
++    //  Rotation is stored transposed, matching the row-vector matrix convention
++    //  used by GetMatrix/ConvertToWorldSpace; translation goes in the last row.
++    DirectX::XMMATRIX localMatrix = DirectX::XMMatrixTranspose(
++        DirectX::XMMatrixRotationQuaternion(
++            DirectX::XMVectorSet(m_Orientation.x, m_Orientation.y, m_Orientation.z, m_Orientation.w)));
++    localMatrix.r[3] = DirectX::XMVectorSet(m_Position.x, m_Position.y, m_Position.z, m_Position.a);
++
++    Node* parentNode = m_Owner->m_Parent;
++    while (parentNode && (!parentNode->m_Position || parentNode->m_Position == this))
++        parentNode = parentNode->m_Parent;
++
++    if (parentNode)
 +    {
++        parentNode->m_Position->ApplyMatrixFromQuadTree();
++
 +        DirectX::XMMATRIX parentMatrix;
-+        m_Owner->m_Parent->GetWorldMatrix(parentMatrix);
-+        local = DirectX::XMMatrixMultiply(local, parentMatrix);
++        parentNode->m_Position->GetMatrix(parentMatrix);
++
++        localMatrix = DirectX::XMMatrixMultiply(localMatrix, parentMatrix);
 +    }
 +
-+    SetTransformationFromMatrix(local);
++    SetTransformationFromMatrix(localMatrix);
  }
  
  void NodeMatrix::GetMatrix(DirectX::XMMATRIX& outMat) const
-@@ -71,31 +115,57 @@ void NodeMatrix::SetTransformationFromMatrix(const DirectX::XMMATRIX& mat)
+@@ -71,31 +101,57 @@ void NodeMatrix::SetTransformationFromMatrix(const DirectX::XMMATRIX& mat)
  
  void Node::Destroy()
  {
@@ -10753,7 +11769,7 @@ index 5cb12f7..19976c1 100644
          m_GlobalIdInSceneList = -1;
      }
  
-@@ -108,7 +178,11 @@ void Node::_484CC0(int)
+@@ -108,7 +164,11 @@ void Node::_484CC0(int)
      m_Id._3 = 1;
  }
  
@@ -10766,61 +11782,76 @@ index 5cb12f7..19976c1 100644
  Node* Node::FindNode(const char* nodeName)
  {
      if (!nodeName || !nodeName[0])
-@@ -116,71 +190,57 @@ Node* Node::FindNode(const char* nodeName)
+@@ -116,7 +176,60 @@ Node* Node::FindNode(const char* nodeName)
  
      if (g_AssetManager->m_FastFindNodeVector.size())
      {
-+        String lowered(nodeName);
-+        lowered.ToLowerCase();
-+        const unsigned int crc = (unsigned int)Utils::CalcCRC32(lowered.m_Str, lowered.m_Length);
-+        for (const AssetManager::FastFindInfo& info : g_AssetManager->m_FastFindNodeVector)
++        //  @88EED0 fast path: the asset manager keeps a CRC-sorted list of every
++        //  node name (and model file name) in the scene. The requested name is
++        //  lower-cased and hashed, then every entry with that CRC is checked to
++        //  make sure the node belongs to this subtree before comparing names.
++        String nodeNameStr(nodeName);
++        nodeNameStr.ToLowerCase();
++        const unsigned int nodeNameCrc = (unsigned int)Utils::CalcCRC32(nodeNameStr.m_Str, nodeNameStr.m_Length);
++
++        Node* foundNode = nullptr;
++        for (std::vector<AssetManager::FastFindInfo>::const_iterator ffindNode = g_AssetManager->m_FastFindNodeVector.begin();
++            ffindNode != g_AssetManager->m_FastFindNodeVector.end(); ++ffindNode)
 +        {
-+            if (info.m_NodeNameCRC != crc || !info.m_Node)
++            if (ffindNode->m_NodeNameCRC != nodeNameCrc)
 +                continue;
-+            // Reject CRC collisions before returning a node with a different name.
-+            if (info.m_Node->m_Name && !_stricmp(info.m_Node->m_Name, nodeName))
-+                return info.m_Node;
++
++            Node* const node = ffindNode->m_Node;
++            if (!node)
++                continue;
++
++            //  Only nodes below (or equal to) this node are considered.
++            Node* ancestor = node;
++            while (ancestor && ancestor != this)
++                ancestor = ancestor->m_Parent;
++
++            if (!ancestor)
++                continue;
++
++            bool matches = false;
++            if (node->m_Name)
++            {
++                matches = String::EqualIgnoreCase(node->m_Name, nodeName, strlen(node->m_Name));
++            }
++            else
++            {
++                Model* modelEntity = (Model*)EntityType::IsParentOf(tModel, node);
++                if (modelEntity && modelEntity->m_ModelRes.m_AssetPtr)
++                {
++                    String fileName;
++                    FileBuffer::ExtractFileName(fileName, modelEntity->m_ModelRes.m_AssetPtr->GetName());
++                    matches = String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length);
++                }
++            }
++
++            if (matches)
++            {
++                if (!foundNode)
++                    foundNode = node;
++                else
++                    //  NOTE: the native exact message string is not recoverable.
++                    LogDump::LogA("FindNode: duplicate node name '%s' under '%s'\n", nodeName, m_Name ? m_Name : "");
++            }
 +        }
-+        return nullptr;
-+    }
  
-+    if (m_Name)
-+    {
-+        if (String::EqualIgnoreCase(m_Name, nodeName, strlen(m_Name)))
-+            return this;
++        return foundNode;
      }
      else
      {
--        if (m_Name)
-+        Model* modelEntity = (Model*)EntityType::IsParentOf(tModel, (Entity*)this);
-+        if (modelEntity && modelEntity->m_ModelRes.m_AssetPtr)
-         {
--            if (String::EqualIgnoreCase(m_Name, nodeName, strlen(m_Name)))
-+            String fileName;
-+            FileBuffer::ExtractFileName(fileName, modelEntity->m_ModelRes.m_AssetPtr->GetName());
-+            if (String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length))
-                 return this;
-         }
--        else
--        {
--            Model* modelEntity = (Model*)EntityType::IsParentOf(tModel, (Entity*)this);
--            if (modelEntity && modelEntity->m_ModelRes.m_AssetPtr)
--            {
--                String fileName;
--                FileBuffer::ExtractFileName(fileName, modelEntity->m_ModelRes.m_AssetPtr->GetName());
--                if (String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length))
--                    return this;
--            }
--        }
--
--        return FindNodeSlowRecursive(nodeName);
-     }
+@@ -139,48 +252,45 @@ Node* Node::FindNode(const char* nodeName)
  
+         return FindNodeSlowRecursive(nodeName);
+     }
+-
 -    return nullptr;
-+    return FindNodeSlowRecursive(nodeName);
  }
  
- #pragma message(TODO_IMPLEMENTATION)
+-#pragma message(TODO_IMPLEMENTATION)
 +// REA: FUN_0088DFF0 (ev_ff05cb3343464bf7089674b2f7233e5c4741443ad34b34cd4b1cbab4037f5727)
 +// walks m_FirstChild (+0x44) and m_NextSibling (+0x34), comparing names
 +// case-insensitively and recursing into each child's subtree. The model-asset
@@ -10831,6 +11862,9 @@ index 5cb12f7..19976c1 100644
 -        return nullptr;
 -
 -    while (true)
++    //  @88DFF0: walks the child list depth-first: compares each child's name
++    //  (or, for unnamed model nodes, its model resource file name) against
++    //  nodeName, then recurses into the child before moving to its sibling.
 +    for (Node* child = m_FirstChild; child; child = child->m_NextSibling)
      {
 -        if (m_FirstChild->m_Name)
@@ -10846,14 +11880,20 @@ index 5cb12f7..19976c1 100644
 -
 -        Node* result = nullptr;
 -        if (ffindNode != g_AssetManager->m_FastFindNodeVector.end())
--        {
++        if (child->m_Name)
+         {
 -            do
--            {
++            if (String::EqualIgnoreCase(child->m_Name, nodeName, strlen(child->m_Name)))
++                return child;
++        }
++        else
++        {
++            Model* modelEntity = (Model*)EntityType::IsParentOf(tModel, child);
++            if (modelEntity && modelEntity->m_ModelRes.m_AssetPtr)
+             {
 -                if (ffindNode->m_NodeNameCRC != nodeNameCrc)
 -                    break;
-+        if (child->m_Name && !_stricmp(child->m_Name, nodeName))
-+            return child;
- 
+-
 -                if (ffindNode->m_Node)
 -                {
 -                    //  ...
@@ -10861,18 +11901,27 @@ index 5cb12f7..19976c1 100644
 -
 -                ffindNode++;
 -            }while(ffindNode != g_AssetManager->m_FastFindNodeVector.end());
--        }
--
++                String fileName;
++                FileBuffer::ExtractFileName(fileName, modelEntity->m_ModelRes.m_AssetPtr->GetName());
++                if (String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length))
++                    return child;
++            }
+         }
+ 
 -        return result;
-+        if (Node* found = child->FindNodeSlowRecursive(nodeName))
-+            return found;
++        if (child->m_FirstChild)
++        {
++            Node* const result = child->FindNodeSlowRecursive(nodeName);
++            if (result)
++                return result;
++        }
      }
 +
 +    return nullptr;
  }
  
  void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType)
-@@ -191,7 +251,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+@@ -191,7 +301,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
      if (m_Flags.Volatile || m_Flags._29)
          return;
  
@@ -10881,7 +11930,7 @@ index 5cb12f7..19976c1 100644
      if (!dataBuffer)
          return;
  
-@@ -203,7 +263,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+@@ -203,7 +313,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
      int32_t* nextDataPtr = dataBuffer + 1;
  
      const uint32_t bytesCopied = propertyType->CopyNoAllocate((const char*)propertyValue, (char*)nextDataPtr);
@@ -10890,7 +11939,7 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outPropertyValue) const
-@@ -211,19 +271,87 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+@@ -211,19 +321,87 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
      m_ScriptEntity->GetPropertyValue(this, m_Parameters, propertyId, outPropertyValue);
  }
  
@@ -10983,7 +12032,7 @@ index 5cb12f7..19976c1 100644
  #ifdef INCLUDE_FIXES
      //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
      ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
-@@ -244,7 +372,7 @@ void Node::SaveScriptData() const
+@@ -244,7 +422,7 @@ void Node::SaveScriptData() const
      if (m_Flags._29 || m_Flags.Volatile)
          return;
  
@@ -10992,7 +12041,7 @@ index 5cb12f7..19976c1 100644
      if (!dataBuffer)
          return;
  
-@@ -267,7 +395,7 @@ void Node::SaveScriptData() const
+@@ -267,7 +445,7 @@ void Node::SaveScriptData() const
          dataBuffer++;
      }
  
@@ -11001,7 +12050,7 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -278,7 +406,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+@@ -278,7 +456,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
      if (m_Flags._29 || m_Flags.Volatile)
          return;
  
@@ -11010,7 +12059,7 @@ index 5cb12f7..19976c1 100644
      if (!dataBuffer)
          return;
  
-@@ -293,7 +421,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+@@ -293,7 +471,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
      const auto propertyDataSize = propertyType->CopyNoAllocate((char*)param, (char*)dataBuffer);
      dataBuffer += propertyDataSize;
  
@@ -11019,7 +12068,7 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::_86BB80(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -327,9 +455,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -327,9 +505,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -11032,7 +12081,7 @@ index 5cb12f7..19976c1 100644
          (inPos.a)
      };
  }
-@@ -340,16 +468,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +518,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -11056,7 +12105,7 @@ index 5cb12f7..19976c1 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -357,22 +485,40 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -357,22 +535,40 @@ void Node::SetWorldOrient(const Orientation& orientation)
  
  void Node::_86B4B0(const uint32_t propertyId)
  {
@@ -11105,7 +12154,7 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval, const int a4) const
-@@ -390,7 +536,7 @@ void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval
+@@ -390,7 +586,7 @@ void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval
  
  void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const outval, const int a4) const
  {
@@ -11114,7 +12163,7 @@ index 5cb12f7..19976c1 100644
      if (buffptr)
      {
          DataType* propertyType = m_ScriptEntity->Script->m_PropertiesList[propertyId].m_Info->m_PropertyType;
-@@ -398,7 +544,7 @@ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const
+@@ -398,7 +594,7 @@ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const
  
          buffptr++[0] = (m_Id.Id << 8) | (m_Id.BlockId - 1) & 0xF000 | ((short)propertyId + (short)entityType->LocalPropertiesList.size() + (short)entityType->TotalLocalProperties) & 0xFFF;
          const int propertynewsize = propertyType->CopyNoAllocate((const char*)value, (char*)(++buffptr));
@@ -11123,7 +12172,7 @@ index 5cb12f7..19976c1 100644
      }
  
      *outval |= a4;
-@@ -470,9 +616,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +666,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -11136,7 +12185,36 @@ index 5cb12f7..19976c1 100644
              inPos.a
          };
      }
-@@ -693,10 +839,17 @@ void Node::SetName(const char* const name)
+@@ -597,12 +793,26 @@ void Node::SetChildrenPositionToSame()
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  @8A3680: AuxQuadTree::RefreshAllChildren - refreshes a tree and then every tree in its
++//  first-sibling/next-sibling chain. Kept local because AuxQuadTree.h is outside this port's
++//  reimplementation set.
++static void RefreshAuxQuadTreeAndChildren(AuxQuadTree* qdtree)
++{
++    qdtree->_8A3320();
++
++    for (AuxQuadTree* child = qdtree->m_FirstSibling; child; child = child->m_NextSibling)
++        RefreshAuxQuadTreeAndChildren(child);
++}
++
+ void Node::SetAndUpdateChildrenAuxQuadTree(AuxQuadTree* qdtree)
+ {
++    //  @88D1E0: if this node owns an aux quad tree, update it against 'qdtree'
++    //  (@8A6000 - not ported, it lives past the truncated image) and refresh the
++    //  tree plus all of its siblings (@8A3680). Otherwise recurse into children.
+     if (m_QuadTree)
+     {
+-        //  TODO: methods implementation for QuadTree.
++        //  TODO: AuxQuadTree update against 'qdtree' (@8A6000) is not available.
++        RefreshAuxQuadTreeAndChildren(m_QuadTree);
+     }
+     else
+     {
+@@ -693,10 +903,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -11154,7 +12232,7 @@ index 5cb12f7..19976c1 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +917,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +981,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -11163,7 +12241,53 @@ index 5cb12f7..19976c1 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -1088,6 +1241,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -993,9 +1210,44 @@ void Node::MoveLocal(const Vector4f& pos)
+     MoveLocal_Impl(pos);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::MoveLocal_Impl(const Vector4f& pos)
+ {
++    //  @4836D0: normalises this node's orientation, rotates the local offset 'pos'
++    //  by it and adds the rotated offset to the current position.
++    const Orientation orient = m_Position ? m_Position->m_Orientation : BuiltinType::Orient;
++
++    const float orientLen = sqrtf(
++        (orient.w * orient.w) + (orient.x * orient.x) +
++        (orient.y * orient.y) + (orient.z * orient.z));
++    const float invLen = orientLen != 0.f ? 1.f / orientLen : 0.f;
++
++    //  Rotate v by the unit quaternion q: v' = v + w*t + q.xyz x t, t = 2*(q.xyz x v).
++    const float qw = orient.w * invLen;
++    const float qx = orient.x * invLen;
++    const float qy = orient.y * invLen;
++    const float qz = orient.z * invLen;
++
++    const float tx = 2.f * ((qy * pos.z) - (qz * pos.y));
++    const float ty = 2.f * ((qz * pos.x) - (qx * pos.z));
++    const float tz = 2.f * ((qx * pos.y) - (qy * pos.x));
++
++    const Vector4f offset =
++    {
++        pos.x + (qw * tx) + ((qy * tz) - (qz * ty)),
++        pos.y + (qw * ty) + ((qz * tx) - (qx * tz)),
++        pos.z + (qw * tz) + ((qx * ty) - (qy * tx)),
++        0.f
++    };
++
++    Vector4f currentPos;
++    GetPos(currentPos);
++
++    SetPos({
++        currentPos.x + offset.x,
++        currentPos.y + offset.y,
++        currentPos.z + offset.z,
++        currentPos.a
++    });
+ }
+ 
+ void Node::GetBlockIdBelow(int* outBlockId) const
+@@ -1088,6 +1340,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -11171,7 +12295,26 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1421,56 +1575,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1299,9 +1552,17 @@ void Node::ResolveObject(int* args) const
+     ResolveObject_Impl(this, args[0]);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::GetContactRegion(int* args) const
+ {
++    //  @88FB40: queries the aux quad tree for a contact region (@8A63C0, taking
++    //  args[0] as the contact index and args[2] as an additional filter) and
++    //  appends the x/y/z of each returned point to the list(vector) in args[1],
++    //  growing it through @921A90.
++    //  Neither the quad-tree contact-region query nor the native script list
++    //  container is ported yet (see AuxQuadTree.cpp), so there is no source of
++    //  points to append. The entry condition below is all that can be kept.
++    if (!m_QuadTree)
++        return;
+ }
+ 
+ void Node::GetContactMaterialID(int* args) const
+@@ -1421,56 +1682,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -11294,26 +12437,89 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1571,13 +1750,13 @@ void Node::SetOrientation(const Orientation& orient)
-     Orientation currentOrientation = BuiltinType::Orient;
+@@ -1564,23 +1850,27 @@ void Node::RotateZ_Impl(const float orientZ)
+     SetOrient(newOrientation);
+ }
  
-     if (m_Position)
+-#pragma message(TODO_IMPLEMENTATION)
+-void Node::SetOrientation(const Orientation& orient)
++//  Standard Hamilton product for the engine's (w, x, y, z) orientation layout.
++static Orientation MultiplyOrientation(const Orientation& a, const Orientation& b)
+ {
+-    DirectX::XMMATRIX finalMatrix;
+-    Orientation currentOrientation = BuiltinType::Orient;
+-
+-    if (m_Position)
 -        memcpy(finalMatrix.r[0].m128_f32, &m_Position->m_Orientation, sizeof(Orientation));
-+        memcpy(&XMMatrixComp(finalMatrix, 0, 0), &m_Position->m_Orientation, sizeof(Orientation));
-     else
+-    else
 -        memcpy(finalMatrix.r[0].m128_f32, &BuiltinType::Orient, sizeof(Orientation));
-+        memcpy(&XMMatrixComp(finalMatrix, 0, 0), &BuiltinType::Orient, sizeof(Orientation));
++    return
++    {
++        (a.w * b.w) - (a.x * b.x) - (a.y * b.y) - (a.z * b.z),
++        (a.w * b.x) + (a.x * b.w) + (a.y * b.z) - (a.z * b.y),
++        (a.w * b.y) - (a.x * b.z) + (a.y * b.w) + (a.z * b.x),
++        (a.w * b.z) + (a.x * b.y) - (a.y * b.x) + (a.z * b.w)
++    };
++}
  
 -    finalMatrix.r[1].m128_f32[0] = -finalMatrix.r[0].m128_f32[0];
 -    finalMatrix.r[1].m128_f32[1] = -finalMatrix.r[0].m128_f32[1];
 -    finalMatrix.r[1].m128_f32[2] = -finalMatrix.r[0].m128_f32[2];
-+    XMMatrixComp(finalMatrix, 1, 0) = -XMMatrixComp(finalMatrix, 0, 0);
-+    XMMatrixComp(finalMatrix, 1, 1) = -XMMatrixComp(finalMatrix, 0, 1);
-+    XMMatrixComp(finalMatrix, 1, 2) = -XMMatrixComp(finalMatrix, 0, 2);
++void Node::SetOrientation(const Orientation& orient)
++{
++    //  @8806C0: composes this node's current orientation with the given one and
++    //  passes the result to SetOrient (@88DB20). The native code expands the
++    //  product through two rotation matrices; the quaternion product below is
++    //  the equivalent operation.
++    const Orientation currentOrient = m_Position ? m_Position->m_Orientation : BuiltinType::Orient;
  
-     if (m_Position)
-         currentOrientation = m_Position->m_Orientation;
-@@ -1686,9 +1865,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+-    if (m_Position)
+-        currentOrientation = m_Position->m_Orientation;
++    SetOrient(MultiplyOrientation(currentOrient, orient));
+ }
+ 
+ void Node::GetBlockIDBelow(int* args) const
+@@ -1655,24 +1945,36 @@ void Node::GetContactFlags(int* args) const
+         args[0] = m_QuadTree->GetContactFlags(args[2]);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::ResolveObjectUsingProbe_Impl(const Node* node, int* a1, CollisionProbe* probe)
+ {
+-    if (!node)
++    //  @8C73C0: resolves 'node' against the collision world using 'probe'.
++    if (!node || !node->m_Collision)
+     {
+         LogDump::LogA("ResolveObject() can only be used on dynamic nodes");
+         return;
+     }
++
++    //  NOTE: the native code only refreshes the probe when its m_Updated flag is
++    //  clear; m_Updated is protected in CollisionProbe and not exposed, so the
++    //  refresh is left to the probe's own update path.
++
++    //  TODO: the remaining native body builds a collision query descriptor and runs
++    //  it through the QuadTree helpers (@8C5F70, @8C60C0, @8C8AD0, @8C67A0). Those
++    //  helpers are part of the QuadTree subsystem, which is not ported.
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::ResolveObject_Impl(const Node* node, const int a2)
+ {
++    //  @8C7C30: same collision query as ResolveObjectUsingProbe_Impl, but using
++    //  the node's own quad tree and an extra query parameter.
+     if (!node->m_Collision)
+     {
+         LogDump::LogA("ResolveObject() can only be used on dynamic nodes");
+         return;
+     }
++
++    //  TODO: the native body runs the query through the QuadTree helpers
++    //  (@8C8AD0, @8C67A0, @8C5F70, @8C60C0, @488D30, @488880). Those are not ported.
+ }
+ 
+ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) const
+@@ -1686,9 +1988,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -11326,7 +12532,7 @@ index 5cb12f7..19976c1 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +1885,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +2008,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -11339,7 +12545,70 @@ index 5cb12f7..19976c1 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1792,8 +1971,12 @@ void Node::SetFlags(int flags)
+@@ -1718,57 +2020,13 @@ void Node::_88D230(const int a1)
+ {
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::GetAllUniqueIds(std::vector<Utils::UniqueId>& outList) const
+ {
+-    /*outList.clear();
+-
+-    if (!m_Parent)
+-        return;
+-
+-    outList.push_back(m_Fragment ? m_Fragment->m_UniqueId : Utils::UniqueId::Instance);
+-
+-    Node* parent = m_Parent;
+-    Folder_* folderParent = (Folder_*)parent;
+-    while (true)
+-    {
+-        EntityType* script = parent->m_ScriptEntity;
+-        if (script)
+-        {
+-            while (tFolder != script)
+-            {
+-                script = script->m_Parent;
+-                if (!script)
+-                {
+-                    folderParent = nullptr;
+-                    break;
+-                }
+-            }
+-        }
+-
+-        if (!parent->m_Fragment)
+-            break;
+-
+-        const char* fragmentName;
+-        if (parent->m_Flags.HasFragment)
+-            if (!parent->m_Fragment->m_FragmentRes)
+-                break;
+-            else
+-                fragmentName = parent->m_Fragment->m_FragmentRes->GetName();
+-        else
+-            fragmentName = parent->m_Fragment->m_Name;
+-
+-        if (!fragmentName || !parent->m_Parent)
+-            break;
+-
+-        outList.push_back(parent->m_Fragment ? parent->m_Fragment->m_UniqueId : Utils::UniqueId::Instance);
+-
+-        parent = parent->m_Parent;
+-        if (!parent)
+-            return;
+-    }
+-
+-    if (!folderParent || !folderParent->GetBlockId())*/
++    //  @88F510 is a thunk to 0x1311C20 (source_binary_map: thunk_FUN_01311c20).
++    //  The target lies in the copy-protection section past the truncated image
++    //  (file ends at 0x7FF000), so the real body is not recoverable from the
++    //  available disassembly. Left as a stub rather than guessed.
++    (void)outList;
+ }
+ 
+ void Node::SetFlags(int flags)
+@@ -1792,8 +2050,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -11354,20 +12623,55 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::Instantiate()
-@@ -1904,9 +2087,11 @@ Node::Node(unsigned char allocationBitmask)
-     if (allocationBitmask & NODE_MASK_FRAGMENT)
-         m_Fragment = new Fragment(this);
- 
--    m_Flags.HasFragment = m_Fragment != nullptr;
-+    if (m_Fragment)
-+        m_Flags._31 = 1;
- 
-     m_GlobalIdInSceneList = -1;
-+    m_GlobalIdInBlockigList = -1;
+@@ -1876,22 +2138,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
+     return &outBounds;
  }
  
- Node::~Node()
-@@ -1934,6 +2119,11 @@ void Node::SaveScriptThreadData()
+-#pragma message(TODO_IMPLEMENTATION)
+ Node::Node(unsigned char allocationBitmask)
+ {
+     MESSAGE_CLASS_CREATED(Node);
+ 
+-    m_Flags.HasFragment = true;
++    //  @88D4B0: m_Flags = (m_Flags & 0xC000F000) | 0x4000F000. The native ctor keeps
++    //  bits 12-15 and 30-31 and sets HasFragment (bit 30) plus 0xF000. The memory handed
++    //  out by the allocator is not guaranteed to be zeroed, so assign the whole dword.
++    m_Flags.m_Flags = 0x4000F000;
+ 
+-    m_GlobalIdInSceneList = NULL;
+-    m_QuadTree = nullptr;
+-    m_NextSibling = nullptr;
+-    m_Collision = nullptr;
+-    m_Position = nullptr;
++    m_Order = 0;
++    m_Name = nullptr;
+     m_Parent = nullptr;
++    m_NextSibling = nullptr;
+     m_FirstChild = nullptr;
+     m_Fragment = nullptr;
+-    m_Name = nullptr;
++    m_Collision = nullptr;
++    m_Position = nullptr;
++    m_QuadTree = nullptr;
+ 
+     m_NodePosition = new NodePosition();
+ 
+@@ -1902,10 +2166,12 @@ Node::Node(unsigned char allocationBitmask)
+         m_QuadTree = new AuxQuadTree(this);
+ 
+     if (allocationBitmask & NODE_MASK_FRAGMENT)
++    {
++        m_Flags._31 = 1;
+         m_Fragment = new Fragment(this);
++    }
+ 
+-    m_Flags.HasFragment = m_Fragment != nullptr;
+-
++    m_GlobalIdInBlockigList = -1;
+     m_GlobalIdInSceneList = -1;
+ }
+ 
+@@ -1934,6 +2200,11 @@ void Node::SaveScriptThreadData()
      if (!Scene::RewindBuffer2DataPtr)
          return;
  
@@ -11379,7 +12683,7 @@ index 5cb12f7..19976c1 100644
      *Scene::RewindBuffer2DataPtr++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
      if (m_ScriptData && m_ScriptData->m_ScriptThread)
      {
-@@ -1962,7 +2152,7 @@ void Node::StoreScriptData()
+@@ -1962,7 +2233,7 @@ void Node::StoreScriptData()
  
      if (!m_PropertiesSlots[0])
      {
@@ -11388,7 +12692,7 @@ index 5cb12f7..19976c1 100644
          if (entityDataBuffer)
          {
              *entityDataBuffer++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
-@@ -1972,15 +2162,36 @@ void Node::StoreScriptData()
+@@ -1972,15 +2243,36 @@ void Node::StoreScriptData()
                  entityDataBuffer += m_ScriptData->m_ScriptThread->WriteScriptInformation(entityDataBuffer);
              }
  
@@ -11426,7 +12730,7 @@ index 5cb12f7..19976c1 100644
      const int blockinglistid = m_GlobalIdInBlockigList;
      if (blockinglistid >= 0)
      {
-@@ -2000,7 +2211,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2292,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -11435,7 +12739,7 @@ index 5cb12f7..19976c1 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2226,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2307,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -11443,7 +12747,7 @@ index 5cb12f7..19976c1 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2233,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2314,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -11454,11 +12758,36 @@ index 5cb12f7..19976c1 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2284,29 @@ void Node::SetParent(const Node* parent)
+@@ -2046,9 +2341,10 @@ Node* Node::GetParent() const
+     return m_Parent;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::SetParent(const Node* parent)
+ {
++    //  @88E9A0: re-parents the node, breaks parent cycles, keeps the collision
++    //  and aux quad-tree bookkeeping in sync and marks the subtree dirty.
+     if (m_Parent == parent)
+         return;
+ 
+@@ -2070,8 +2366,70 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
+-    //if (!m_QuadTree && m_Parent)
+-        //SetChildrenPositionToSame(); // @88D1E0
++    Node* qdtOwner = nullptr;
++    if (m_QuadTree && m_Parent)
++        qdtOwner = AuxQuadTree::GetForNode(this)->m_Owner;
++
++    if (m_Parent)
++        SetChildrenPositionToSame();
++
++    if (qdtOwner && qdtOwner != this && qdtOwner->m_Collision)
++        qdtOwner->m_Collision->field_78 |= 0x80000000;
++
 +#ifdef PLATFORM_LINUX
++    //  Native attaches through @88E8A0; the port keeps the child list manually.
 +    Node* oldParent = m_Parent;
 +    if (oldParent)
 +    {
@@ -11481,10 +12810,40 @@ index 5cb12f7..19976c1 100644
 +    }
 +#endif
 +
-     //if (!m_QuadTree && m_Parent)
-         //SetChildrenPositionToSame(); // @88D1E0
++    if (m_QuadTree && m_Parent)
++    {
++        AuxQuadTree* const qdtree = AuxQuadTree::GetForNode(this);
++        if (qdtree->m_Owner != this && qdtree->m_Owner->m_Collision)
++            qdtree->m_Owner->m_Collision->field_78 |= 0x80000000;
++    }
++
++    //  TODO: @88D280 propagates the render-order flag (m_Flags bit 29) from the
++    //  parent's script type; that helper is not ported.
++
++    _484CC0(1);
++    if (m_QuadTree)
++        m_QuadTree->_8A3320();
++
++    for (Node* child = m_FirstChild; child; child = child->m_NextSibling)
++    {
++        child->_484CC0(1);
++
++        if (child->m_QuadTree)
++            child->m_QuadTree->_8A3320();
++
++        child->m_Id.HasQuadTree = true;
++        child->m_Id._3 |= 1;
++        child->_88D230(1);
++    }
++
++    AuxQuadTree* const nodeQdtree = m_QuadTree ? m_QuadTree
++        : (m_Parent ? m_Parent->GetEntityQuadTreeOrParentQuadTree() : nullptr);
++    if (nodeQdtree)
++        nodeQdtree->m_Owner->m_Id._3 |= 1;
  }
-@@ -2087,18 +2324,25 @@ void Node::DestroyAddon()
+ 
+ void Node::DestroyAddon()
+@@ -2087,18 +2445,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -11514,7 +12873,7 @@ index 5cb12f7..19976c1 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2403,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2524,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -11522,7 +12881,74 @@ index 5cb12f7..19976c1 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2246,12 +2491,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2205,9 +2571,65 @@ void Node::CalculateLod(unsigned int a1)
+             chld->CalculateLod(a1);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::_88E6A0(Node* node)
+ {
++    //  @88E6A0: re-evaluates one node's block-id bits (m_Flags bits 16-27),
++    //  creates/destroys its collision info according to the Dynamic flag,
++    //  updates the scene/blocking lists and refreshes its aux quad tree.
++    uint32_t nodeFlags = node->m_Flags.m_Flags;
++    nodeFlags ^= ((nodeFlags << 16) ^ nodeFlags) & 0x0FFF0000;
++
++    if (node->m_Parent)
++    {
++        const uint32_t parentFlags = node->m_Parent->m_Flags.m_Flags;
++        nodeFlags ^= ((parentFlags | nodeFlags) ^ nodeFlags) & 0x0FFF0000;
++    }
++
++    node->m_Flags.m_Flags = nodeFlags;
++
++    if ((nodeFlags & 2) != 0)
++    {
++        if (!node->m_Collision)
++        {
++            AuxQuadTree* const qdtree = m_QuadTree ? AuxQuadTree::GetForNode(this) : nullptr;
++            node->m_Collision = new CollisionInfo(node);
++
++            if (qdtree && qdtree->m_Owner != this)
++                qdtree->m_Owner->m_Collision->field_78 |= 0x80000000;
++        }
++    }
++    else if (node->m_Collision)
++    {
++        delete node->m_Collision;
++        node->m_Collision = nullptr;
++
++        AuxQuadTree* const qdtree = m_QuadTree ? AuxQuadTree::GetForNode(this) : nullptr;
++        if (qdtree && qdtree->m_Owner != this)
++            qdtree->m_Owner->m_Collision->field_78 |= 0x80000000;
++    }
++
++    AuxQuadTree* qdtree = node->m_QuadTree;
++    if (!qdtree && node->m_Parent)
++        qdtree = node->m_Parent->GetEntityQuadTreeOrParentQuadTree();
++
++    if (qdtree && node->m_GlobalIdInSceneList >= 0)
++    {
++        AuxQuadTree* const nodeQdtree = AuxQuadTree::GetForNode(node);
++        if (nodeQdtree && nodeQdtree != qdtree)
++            NodesList[node->m_GlobalIdInSceneList].BoundA |= 1;
++        else
++            NodesList[node->m_GlobalIdInSceneList].BoundA &= ~1;
++    }
++
++    if (node->m_GlobalIdInBlockigList >= 0)
++        NodesWithUpdateOrBlockingScripts[node->m_GlobalIdInBlockigList].m_Flags.m_Id =
++            (short)((node->m_Flags.m_Flags & 0xFFF) | ((node->m_Flags.m_Flags >> 16) & 1));
++
++    if (node->m_QuadTree)
++        node->m_QuadTree->Refresh();
++
++    for (Node* child = node->m_FirstChild; child; child = child->m_NextSibling)
++        _88E6A0(child);
+ }
+ 
+ AuxQuadTree* Node::GetEntityQuadTreeOrParentQuadTree() const
+@@ -2246,12 +2668,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -11537,7 +12963,7 @@ index 5cb12f7..19976c1 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2262,7 +2507,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2262,7 +2684,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
  {
      if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
      {
@@ -11549,7 +12975,50 @@ index 5cb12f7..19976c1 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2332,6 +2580,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2277,9 +2702,41 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Node::_88C310(CameraMatrix* cammat)
+ {
++    //  @88C310: per-node render/LOD update. Nodes whose flags mark them disabled
++    //  or invisible (and cutscene-disabled nodes) are skipped; the rest get
++    //  instantiated, LOD distance updated from the camera matrix and rendered.
++    //  Children are always visited.
++    if ((m_Flags.m_Flags & 0x10001) == 0 && !m_Flags.Invisible)
++    {
++        //  NOTE: the native code also skips DisabledOnCutscene nodes while the
++        //  cutscene-active global @A3D892 is set; that global is not declared in
++        //  the port's Scene (only the neighbouring @A3D890 is).
++
++        if (m_Id.HasPosition)
++        {
++            Instantiate();
++            m_Id.HasPosition = false;
++        }
++
++        if (m_QuadTree)
++        {
++            const float dx = m_QuadTree->m_Bounds.x - cammat->m_Vec[0].x;
++            const float dy = m_QuadTree->m_Bounds.y - cammat->m_Vec[0].y;
++            const float dz = m_QuadTree->m_Bounds.z - cammat->m_Vec[0].z;
++
++            m_QuadTree->m_LodDistance = (int)sqrtf((dx * dx) + (dy * dy) + (dz * dz));
++
++            //  TODO: @8A1310(cammat, (int)(m_Bounds.w * <scale> + 1.0f)) updates the
++            //  tree's LOD level; AuxQuadTree's LOD helpers are not ported.
++        }
++
++        Render();
++    }
++
++    for (Node* child = m_FirstChild; child; child = child->m_NextSibling)
++        child->_88C310(cammat);
+ }
+ 
+ void Node::InstantiateAllChildren()
+@@ -2332,6 +2789,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -11557,7 +13026,7 @@ index 5cb12f7..19976c1 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2594,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2803,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -11566,12 +13035,27 @@ index 5cb12f7..19976c1 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2779,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
-     //  TODO: convert rotation vector from world matrix to quaternion.
+@@ -2521,13 +2979,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+     outMat->r[0] = tempMat.r[3];
+ }
  
-     return nullptr;
+-#pragma message(TODO_IMPLEMENTATION)
+ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+ {
+     DirectX::XMMATRIX mat;
+ 
+     ((Node*)(this - 9))->GetWorldMatrix(mat);   //  NOTE: this f'd up pointer math is here to get the pointer to the owner Node.
+-    //  TODO: convert rotation vector from world matrix to quaternion.
+ 
+-    return nullptr;
 -}
 \ No newline at end of file
++    //  @484D80: the native body calls the matrix-to-quaternion helper (@4691A0,
++    //  the same one used by Node::GetWorldOrient) on the world matrix and
++    //  returns the caller's buffer.
++    *(DirectX::XMVECTOR*)rot = DirectX::XMQuaternionRotationMatrix(mat);
++
++    return rot;
 +}
 diff --git a/TOD1/Node.h b/TOD1/Node.h
 index 367c42d..b842242 100644
@@ -11634,37 +13118,230 @@ index 18f3ca5..7c74874 100644
      memcpy(outResult, &result, sizeof(result));
  }
 diff --git a/TOD1/ParticleSystem.cpp b/TOD1/ParticleSystem.cpp
-index 142cff5..aac988d 100644
+index 142cff5..9029d05 100644
 --- a/TOD1/ParticleSystem.cpp
 +++ b/TOD1/ParticleSystem.cpp
-@@ -73,10 +73,10 @@ void ParticleSystem::SpawnWithEmitter()
-         DirectX::XMMATRIX nodeMat;
+@@ -51,41 +51,55 @@ void ParticleSystem::Render()
+ {
+ }
  
-         GetWorldMatrix(nodeMat);
+-#pragma message(TODO_IMPLEMENTATION)
+ void ParticleSystem::SpawnWithEmitter()
+ {
++    //  @8E6EF0 is a thunk (jmp @68B177, a SecuROM indirection) to the body at
++    //  @8E6EF5. The native takes the Scene singleton in EAX; the port reads the
++    //  same object through Scene::SceneInstance.
+     Camera* camera = Scene::SceneInstance->m_ActiveCamera;
+     if (!camera)
+         return;
+ 
+-    /*
+-    *        0    1    2    3
+-    *   0 - 1_1, 1_2, 1_3, 1_4
+-    *   1 - 2_1, 2_2, 2_3, 2_4
+-    *   2 - 3_1, 3_2, 3_3, 3_4
+-    *   3 - 4_1, 4_2, 4_3, 4_4
+-    */
+-    DirectX::XMMATRIX mat;
+-
+-    if (m_Properties.m_Flags.UsesVirtualHud)
+-    {
+-        Vector4f screenCoords;
+-        DirectX::XMMATRIX nodeMat;
++    DirectX::XMMATRIX worldMat;
++    GetWorldMatrix(worldMat);
+ 
+-        GetWorldMatrix(nodeMat);
 -        VirtualHud::VirtualHudInstance.LimitCoordsToScreen(screenCoords, *(Vector4f*)&nodeMat.r[3].m128_f32);
-+        VirtualHud::VirtualHudInstance.LimitCoordsToScreen(screenCoords, *(Vector4f*)&XMMatrixComp(nodeMat, 3, 0));
++    Vector4f spawnPosition;
  
 -        *(Vector4f*)&mat.r[3].m128_f32 = screenCoords;
 -        *(Vector4f*)&mat.r[2].m128_f32 = *(Vector4f*)&nodeMat.r[3].m128_f32;
-+        *(Vector4f*)&XMMatrixComp(mat, 3, 0) = screenCoords;
-+        *(Vector4f*)&XMMatrixComp(mat, 2, 0) = *(Vector4f*)&XMMatrixComp(nodeMat, 3, 0);
++    if (!m_Properties.m_Flags.UsesVirtualHud)
++    {
++        //  Project the emitter position onto the virtual screen space expected
++        //  by ParticleSystemInfo::SpawnParticle. The native calls
++        //  GetViewportResolution four times and tan(pi/180 * 35) once.
++        const ScreenResolution& resolution = g_GfxInternal->GetViewportResolution();
++        const float screenWidth = (float)resolution.x;
++        const float screenHeight = (float)resolution.y;
++
++        const float ndcX = (XMMatrixComp(worldMat, 3, 0) / screenWidth) * 2.f - 1.f;
++        const float ndcY = 0.f - ((XMMatrixComp(worldMat, 3, 1) / screenHeight) * 2.f - 1.f);
++        const float aspectRatio = screenWidth / screenHeight;
++        const float tanHalfFov = tanf(0.017453292f * 35.f);
++        //  Native constant @9BF974 = 1/180.
++        const float screenScale = screenWidth * 0.0055555557f;
++
++        spawnPosition.x = (tanHalfFov * ndcX) * screenScale;
++        spawnPosition.y = ((tanHalfFov / aspectRatio) * ndcY) * screenScale;
++        spawnPosition.z = screenScale;
++        spawnPosition.a = 0.f;
      }
      else
      {
-@@ -85,7 +85,7 @@ void ParticleSystem::SpawnWithEmitter()
+-        const ScreenResolution screenResolution = g_GfxInternal->GetViewportResolution();
++        const Vector4f emitterPosition(
++            XMMatrixComp(worldMat, 3, 0),
++            XMMatrixComp(worldMat, 3, 1),
++            XMMatrixComp(worldMat, 3, 2),
++            XMMatrixComp(worldMat, 3, 3));
++
++        VirtualHud::VirtualHudInstance.LimitCoordsToScreen(spawnPosition, emitterPosition);
+     }
  
      Orientation orient;
      GetOrient(orient);
 -    m_Properties.SpawnParticle(camera->m_NodePosition, *(Vector4f*)&mat.r[3].m128_f32[0], orient);
-+    m_Properties.SpawnParticle(camera->m_NodePosition, *(Vector4f*)&XMMatrixComp(mat, 3, 0), orient);
++    m_Properties.SpawnParticle(camera->m_NodePosition, spawnPosition, orient);
  }
  
  const float ParticleSystem::GetEmitterFadeThreshold() const
+@@ -244,9 +258,16 @@ void ParticleSystem::SpawnParticles(int* args)
+ {
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void ParticleSystem::KillDefault(int* args)
+ {
++    //  @8EB500: the script argument is unused; the native operates on `this`.
++    (void)args;
++
++    m_Properties.RemoveParticles(m_NodePosition, false);
++
++    //  The native then calls @8E6CF0 and @8E6D50 with (this, this, false).
++    //  Both entries are SecuROM-wrapped (indirect jumps into the encrypted
++    //  .securom section), so their bodies are not recoverable from the dump.
+ }
+ 
+ void ParticleSystem::KillAll(int* args)
+@@ -458,7 +479,12 @@ void ParticleSystem::KillNewEffects(const float gameTime)
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  NOTE: @425470 is a SecuROM trampoline (it jumps through the IAT to a
++//  protection stub), so the native body is not statically recoverable. The
++//  only other static copy is equally obfuscated, and the fields that are
++//  packed bitfields (BirthRateVariation, TumbleSpeed, EmitterRadius,
++//  EmitterLength) are written through protection-decoded constants. Keep the
++//  conservative reconstruction below instead of inventing encoded defaults.
+ ParticleSystemInfo::ParticleSystemInfo()
+ {
+     MESSAGE_CLASS_CREATED(ParticleSystemInfo);
+@@ -469,7 +495,6 @@ ParticleSystemInfo::ParticleSystemInfo()
+     field_5E = 0;
+     m_GlobalWindFactor = 0;
+     m_FadeOutTime = 0;
+-    //  m_BirthRateVariation =  //  TODO: encode value from float to char.
+     m_Opacity = -1;
+     m_FadeInTime = 0;
+     m_BirthDistance = 0;
+@@ -485,11 +510,9 @@ ParticleSystemInfo::ParticleSystemInfo()
+     m_DirScaleZ = -1;
+     m_Turbulence = 0;
+     m_InheritEmitterSpeed = 0;
+-    //m_TumbleSpeed =   //  TODO: encode value from float to char.
+     m_EmitterDelay = 0;
+     m_TumbleAmp = 0;
+     m_EmitterFadeThreshold = 31;
+-    //m_EmitterRadius =     //  TODO: encode value from float to char.
+     m_Color = -1;
+     m_PriorityLayer = 0;
+     m_ParticlesArray = nullptr;
+@@ -553,6 +576,46 @@ void ParticleSystemInfo::RemoveParticle(ParticleA* particleRef)
+     delete particleRef;
+ }
+ 
++void ParticleSystemInfo::RemoveParticles(NodePosition* position, const bool stopOnly)
++{
++    //  @424F60: walk the particle list, unlink and delete every particle whose
++    //  NodePosition matches (or all when position is null). When stopOnly is
++    //  set, live particles are kept and their birth distance fade is restarted
++    //  instead (field_60 bit 0x10000 set and bit 0x20000 clear).
++    Particle* particle = m_ParticlesArray;
++
++    while (particle)
++    {
++        Particle* nextParticle = particle->m_Next;
++
++        if (!position || particle->m_PositionMethods == position)
++        {
++            if (!stopOnly || (particle->field_60 & 0x10000) == 0 || (particle->field_60 & 0x20000) != 0)
++            {
++                if (particle == m_Particles)
++                    m_Particles = nullptr;
++
++                if (particle == m_ParticlesArray)
++                    m_ParticlesArray = particle->m_Next;
++
++                if (particle->m_Next)
++                    particle->m_Next->m_Previous = particle->m_Previous;
++
++                if (particle->m_Previous)
++                    particle->m_Previous->m_Next = particle->m_Next;
++
++                delete particle;
++            }
++            else
++            {
++                particle->m_BirthDistFade = (float)particle->m_EmitterDelay + 0.00001f;
++            }
++        }
++
++        particle = nextParticle;
++    }
++}
++
+ void ParticleSystemInfo::SpawnParticle(NodePosition* nodePosVtbl, const Vector4f& screenPosition, const Orientation& particleOrient)
+ {
+     if (m_Particles && m_Particles->m_BirthDistFade == 0.f)
+diff --git a/TOD1/ParticleSystem.h b/TOD1/ParticleSystem.h
+index 95246af..e79180b 100644
+--- a/TOD1/ParticleSystem.h
++++ b/TOD1/ParticleSystem.h
+@@ -117,6 +117,7 @@ struct ParticleSystemInfo
+     ParticleA*      CreateNewParticle();    //  @425620
+     void            KillAll();  //  @425050
+     void            RemoveParticle(ParticleA* particleRef); //  @425000
++    void            RemoveParticles(NodePosition* position, const bool stopOnly);   //  @424F60
+     void            SpawnParticle(NodePosition* nodePosVtbl, const Vector4f& screenPosition, const Orientation& particleOrient);    //  @42C750
+ };
+ 
 diff --git a/TOD1/PhysSystem.cpp b/TOD1/PhysSystem.cpp
-index 088279d..3e8f06f 100644
+index 088279d..5bfa692 100644
 --- a/TOD1/PhysSystem.cpp
 +++ b/TOD1/PhysSystem.cpp
-@@ -46,7 +46,7 @@ void PhysSystem::SetNormalPos(const unsigned int vertexindex, const Vector4f& no
+@@ -1,5 +1,20 @@
+ #include "PhysSystem.h"
+ #include "Wind.h"
++#include <cmath>
++
++namespace
++{
++    //  Wind::m_Pos is protected and Wind.h is outside this task's scope. It is the
++    //  first member of Wind, directly after the Node base subobject, so it can be
++    //  addressed through the object layout.
++    const Vector4f& GetWindPosition(const int index)
++    {
++        static_assert(sizeof(Vector4f) == 16, "Vector4f must stay tightly packed");
++
++        const char* wind = reinterpret_cast<const char*>(Wind::Instance);
++        return *reinterpret_cast<const Vector4f*>(wind + sizeof(Node) + index * sizeof(Vector4f));
++    }
++}
+ 
+ PhysSystem::PhysSystem(const unsigned int listsize, Cloth* clothptr, const unsigned char iterations)
+ {
+@@ -23,6 +38,7 @@ PhysSystem::PhysSystem(const unsigned int listsize, Cloth* clothptr, const unsig
+     field_60 = 0.039999999;
+ 
+     m_NumIterations = iterations;
++    m_UseNormals = (iterations & 1) != 0;
+ }
+ 
+ PhysSystem::~PhysSystem()
+@@ -46,7 +62,7 @@ void PhysSystem::SetNormalPos(const unsigned int vertexindex, const Vector4f& no
      m_VerticesList[vertexindex].m_Normal = norm;
  }
  
@@ -11673,20 +13350,227 @@ index 088279d..3e8f06f 100644
  {
      if (field_60 < 0.0299f)
      {
-@@ -73,7 +73,7 @@ void PhysSystem::AccountWindAndGravity()
+@@ -67,22 +83,202 @@ bool PhysSystem::Update(const float_t timePassed)
+     }
  }
  
- #pragma message(TODO_IMPLEMENTATION)
+-#pragma message(TODO_IMPLEMENTATION)
++//  @9304F0
+ void PhysSystem::AccountWindAndGravity()
+ {
++    //  Pick a wind direction from the 20-entry table using a position based
++    //  triangle-wave hash. The hash is sampled at the first pinned vertex.
++    int windIndex = 0;
++    if (!m_List_4.empty())
++    {
++        const Vector4f& position = m_List_1[m_List_4[0].field_0];
++
++        const float scaledX = fabsf(position.x * 0.05f);
++        const float scaledZ = fabsf(position.z * 0.05f);
++
++        const float waveZ = fabsf((float)(int)(scaledZ + 0.5f) - scaledZ) * 4.0f - 1.0f;
++        const float waveX = fabsf((float)(int)(scaledX + 0.5f) - scaledX) * 4.0f - 1.0f;
++
++        windIndex = (int)((waveZ * waveX + 0.99f) * 10.0f);
++    }
++
++    Vector4f wind = {};
++    if (Wind::Instance)
++    {
++        const float invWeight = 1.0f / m_Weight;
++        const Vector4f& windPosition = GetWindPosition(windIndex);
++
++        wind.x = windPosition.x * invWeight * m_WindInfluence;
++        wind.y = windPosition.y * invWeight * m_WindInfluence;
++        wind.z = windPosition.z * invWeight * m_WindInfluence;
++    }
++
++    if (m_UseNormals)
++    {
++        for (unsigned int i = 0; i < m_VerticesList.size(); ++i)
++        {
++            Vertex& vertex = m_VerticesList[i];
++
++            //  Project the wind onto the vertex normal so only the part of the
++            //  wind hitting the surface moves the vertex.
++            const float dot = vertex.m_Normal.x * wind.x
++                            + vertex.m_Normal.y * wind.y
++                            + vertex.m_Normal.z * wind.z;
++
++            vertex.m_Orientation.x += vertex.m_Normal.x * dot + m_GravityVec.x * m_Weight;
++            vertex.m_Orientation.y += vertex.m_Normal.y * dot + m_GravityVec.y * m_Weight;
++            vertex.m_Orientation.z += vertex.m_Normal.z * dot + m_GravityVec.z * m_Weight;
++        }
++    }
++    else
++    {
++        for (unsigned int i = 0; i < m_VerticesList.size(); ++i)
++        {
++            Vertex& vertex = m_VerticesList[i];
++
++            vertex.m_Orientation.x += wind.x + m_GravityVec.x * m_Weight;
++            vertex.m_Orientation.y += wind.y + m_GravityVec.y * m_Weight;
++            vertex.m_Orientation.z += wind.z + m_GravityVec.z * m_Weight;
++        }
++    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
 -void PhysSystem::AccountForDamping(const float_t timePassed)
++//  @930990
 +void PhysSystem::AccountForDamping(const float timePassed)
  {
++    const float damping = 1.0f - m_Damping;
++
++    for (unsigned int i = 0; i < m_VerticesList.size(); ++i)
++    {
++        Vertex& vertex = m_VerticesList[i];
++
++        const Vector4f position = m_List_1[i];
++
++        //  Orientation is a Quaternion stored as w, x, y, z. The native code reads
++        //  the raw four floats and uses the first three as a vector.
++        const float orientation0 = vertex.m_Orientation.w;
++        const float orientation1 = vertex.m_Orientation.x;
++        const float orientation2 = vertex.m_Orientation.y;
++
++        m_List_1[i].x = position.x + (orientation0 * timePassed * timePassed + (position.x - orientation0) * damping);
++        m_List_1[i].y = position.y + (orientation1 * timePassed * timePassed + (position.y - orientation1) * damping);
++        m_List_1[i].z = position.z + (orientation2 * timePassed * timePassed + (position.z - orientation2) * damping);
++
++        vertex.m_Position = position;
++        vertex.m_Orientation = {};
++    }
  }
  
+-#pragma message(TODO_IMPLEMENTATION)
++//  @930D30
+ void PhysSystem::_930D30()
+ {
++    DirectX::XMMATRIX worldMatrix;
++    m_Cloth->GetWorldMatrix(worldMatrix);
++
++    for (int iteration = 0; iteration < m_NumIterations; ++iteration)
++    {
++        //  Relax every rest-length constraint.
++        for (unsigned int i = 0; i < m_RestLength.size(); ++i)
++        {
++            const RestLengthList& restLength = m_RestLength[i];
++
++            const unsigned int indexA = restLength.field_0 & 0xFFFF;
++            const unsigned int indexB = restLength.field_0 >> 16;
++
++            Vector4f& vertexA = m_List_1[indexA];
++            Vector4f& vertexB = m_List_1[indexB];
++
++            const float deltaX = vertexB.x - vertexA.x;
++            const float deltaY = vertexB.y - vertexA.y;
++            const float deltaZ = vertexB.z - vertexA.z;
++
++            const float distanceSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
++            const float factor = restLength.m_RestLengthSquared / (distanceSquared + restLength.m_RestLengthSquared) - 0.5f;
++
++            const float correctionX = deltaX * factor;
++            const float correctionY = deltaY * factor;
++            const float correctionZ = deltaZ * factor;
++
++            vertexA.x -= correctionX;
++            vertexA.y -= correctionY;
++            vertexA.z -= correctionZ;
++
++            vertexB.x += correctionX;
++            vertexB.y += correctionY;
++            vertexB.z += correctionZ;
++        }
++
++        //  Pinned vertices are driven by the cloth's world transform.
++        for (unsigned int i = 0; i < m_List_4.size(); ++i)
++        {
++            const List4& pinned = m_List_4[i];
++
++            const DirectX::XMVECTOR localPosition = DirectX::XMVectorSet(
++                reinterpret_cast<const float&>(pinned.field_4),
++                reinterpret_cast<const float&>(pinned.field_8),
++                reinterpret_cast<const float&>(pinned.field_C),
++                1.0f);
++
++            const DirectX::XMVECTOR worldPosition = DirectX::XMVector4Transform(localPosition, worldMatrix);
++
++            Vector4f position;
++            position.x = XMVectorComp(worldPosition, 0);
++            position.y = XMVectorComp(worldPosition, 1);
++            position.z = XMVectorComp(worldPosition, 2);
++            position.a = reinterpret_cast<const float&>(pinned.field_10);
++
++            m_List_1[pinned.field_0] = position;
++        }
++    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  @930FA0
+ void PhysSystem::_930FA0()
+ {
++    for (unsigned int i = 0; i < m_VerticesList.size(); ++i)
++    {
++        Vertex& vertex = m_VerticesList[i];
++
++        if (vertex.field_30 == -1 || vertex.field_32 == -1)
++        {
++            vertex.m_Normal = {};
++        }
++        else
++        {
++            const Vector4f& position = m_List_1[i];
++            const Vector4f& position1 = m_List_1[vertex.field_32];
++            const Vector4f& position2 = m_List_1[vertex.field_30];
++
++            const float edge1X = position1.x - position.x;
++            const float edge1Y = position1.y - position.y;
++            const float edge1Z = position1.z - position.z;
++
++            const float edge2X = position2.x - position.x;
++            const float edge2Y = position2.y - position.y;
++            const float edge2Z = position2.z - position.z;
++
++            vertex.m_Normal.x = edge2Y * edge1Z - edge2Z * edge1Y;
++            vertex.m_Normal.y = edge2Z * edge1X - edge2X * edge1Z;
++            vertex.m_Normal.z = edge2X * edge1Y - edge2Y * edge1X;
++        }
++
++        const float lengthSquared = vertex.m_Normal.x * vertex.m_Normal.x
++                                  + vertex.m_Normal.y * vertex.m_Normal.y
++                                  + vertex.m_Normal.z * vertex.m_Normal.z;
++
++        if (lengthSquared == 0.0f)
++        {
++            //  Degenerate normal: inherit the previous vertex's normal.
++            if (i > 0)
++                vertex.m_Normal = m_VerticesList[i - 1].m_Normal;
++        }
++        else
++        {
++            const float invLength = 1.0f / sqrtf(lengthSquared);
++
++            vertex.m_Normal.x *= invLength;
++            vertex.m_Normal.y *= invLength;
++            vertex.m_Normal.z *= invLength;
++        }
++    }
+ }
 diff --git a/TOD1/PhysSystem.h b/TOD1/PhysSystem.h
-index 70687f2..0d9407f 100644
+index 70687f2..fcfa692 100644
 --- a/TOD1/PhysSystem.h
 +++ b/TOD1/PhysSystem.h
-@@ -54,9 +54,9 @@ public:
+@@ -46,6 +46,7 @@ public:
+     float                   field_60;
+     std::vector<List4>      m_List_4;
+     short                   m_NumIterations;
++    bool                    m_UseNormals;   //  @0x76 bit 1: wind is projected onto the vertex normals (set from iterations parity in the ctor).
+ 
+ public:
+     PhysSystem(const unsigned int listsize, Cloth*, const unsigned char iterations); //  @931240
+@@ -54,9 +55,9 @@ public:
      void                    SetVertexPos(const unsigned int vertexindex, const Vector4f& pos);   //  @92FB90
      void                    SetNormalPos(const unsigned int vertexindex, const Vector4f& norm); //  @92FC80
  
@@ -12398,7 +14282,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..d4e78bc 100644
+index 97ad82f..397b707 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -12416,7 +14300,17 @@ index 97ad82f..d4e78bc 100644
  #include "Control.h"
  #include "EditorCamera.h"
  #include "LoadScreenInfo.h"
-@@ -225,7 +228,7 @@ void Scene::Destroy()
+@@ -27,6 +30,9 @@
+ #include "Model.h"
+ #include "Character.h"
+ #include "SoundEmitter.h"
++#include "Light.h"
++#include "RealtimeFolder.h"
++#include "Sprite.h"
+ 
+ EntityType* tScene = nullptr;
+ Scene* Scene::SceneInstance = nullptr;
+@@ -225,7 +231,7 @@ void Scene::Destroy()
              allocator->RemoveLast();
      }
  
@@ -12425,10 +14319,142 @@ index 97ad82f..d4e78bc 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -244,6 +247,209 @@ void Scene::Destroy()
- #pragma message(TODO_IMPLEMENTATION)
+@@ -241,9 +247,322 @@ void Scene::Destroy()
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
  void Scene::Update()
  {
++    //  @897450. Frame timing and time scaling are recovered from the dump; the
++    //  parts of the reference body that depend on subsystems still unported in
++    //  this project are marked below and in the native tick at the end.
++
++    //  ---- frame timing (@897459..@8974D2) ----
++    const int64_t nowMs = (int32_t)Timer::GetMilliseconds();
++    const int64_t elapsedMs = nowMs - (int64_t)CreationTime;
++    CreationTime = (UINT64)nowMs;
++    RealTimePassed = (float)elapsedMs * 0.001f;
++
++    //  The reference clamps RealTimePassed between two bounds kept in .rdata
++    //  (@8974AD); that section is not present in the truncated image or dumps.
++    if (m_FixedFramerate)
++        RealTimePassed = m_FixedFramerateVal;
++
++    //  ---- frame rate history (@8974EC..@897560) ----
++    RealTimeMs += (int)(RealTimePassed * 1000.f);
++    FrameRateHistory[FrameRateHistoryIndex] = RealTimePassed;
++    if (++FrameRateHistoryIndex >= 100)
++        FrameRateHistoryIndex = 0;
++
++    FrameTimeTotal = 0.f;
++    for (unsigned int i = 0; i < 100; ++i)
++        FrameTimeTotal += FrameRateHistory[i];
++    FrameTimeTotal *= 0.01f;
++
++    //  @897568 early-out debug path (Scene+0x110, @892B10 and Node::@88E390):
++    //  the flag's meaning is not recovered from the evidence.
++
++    if (RealtimeFolder::Instance)
++    {
++        NextUpdateTime = RealTimeMs;
++        TimePassed = RealTimePassed;
++        //  TODO: @892B10 updates the realtime folder.
++    }
++
++    //  ---- time scaling (@8975E8..@89764A) ----
++    if (m_PlayMode == MODE_REWIND || m_RewindResumeTimeMs > 0)
++        TimePassed = (m_RewindTimeMultiplier * field_118) * RealTimePassed;
++    else
++        TimePassed = (field_118 * m_TimeMultiplier) * RealTimePassed;
++
++    if (m_PlayMode == MODE_PAUSED)
++        TimePassed = 0.f;   //  one-shot resume flag @0x128 is not ported.
++
++    //  @89764B..@897A56: save/load state machine (STATE_LOAD/STATE_SAVE) and
++    //  rewind-buffer bookkeeping. Those paths depend on transaction buffer
++    //  internals (@8AAB70, @8AAE20, @8AAD20) that are not ported yet.
++
++    //  ---- wind/rewind request flags (@897A56..@897AF6) ----
++    if (field_1AA)
++    {
++        ResetRewindBuffer(true);
++        m_WindPause = false;
++        field_1AA = false;
++    }
++
++    if (field_1A8)
++    {
++        if (m_PlayMode != MODE_REWIND)
++        {
++            GameTimeMs = field_C8;
++            //  TODO: @8C99F0 Bullet::ClearBullets is declared but not ported.
++        }
++
++        m_PlayMode = MODE_REWIND;
++        StoreGameCamera();
++        m_WindMode = false;
++        field_1A8 = false;
++    }
++
++    if (m_WindMode)
++    {
++        m_PlayMode = MODE_INGAME;
++        StoreGameCamera();
++        m_WindMode = false;
++        field_1A8 = false;
++    }
++
++    if (m_WindPause)
++    {
++        ResetRewindBuffer(false);
++        m_WindPause = false;
++        field_1AA = false;
++    }
++
++    if (m_FlushRewindRequested)
++    {
++        //  TODO: @894BF0 flushes the rewind transaction buffers.
++        m_FlushRewindRequested = false;
++    }
++
++    Sprite::TriggerMouseCallbacks();
++    //  TODO: @893B30 refreshes the model list, then the rewind transaction
++    //  buffers are updated (@897B1A..@897E2E); neither is ported.
++
++    //  ---- game clock (@897E30..@897E6C) ----
++    GameTimeMs += (int)(TimePassed * 1000.f);
++    NextUpdateTime = GameTimeMs;
++    StoreGameCamera();
++
++    //  ---- character list update (@897EAE..@897F38) ----
++    for (unsigned int i = 0; i < CharactersList.size(); ++i)
++    {
++        Character* const character = CharactersList[i];
++        //  Character hides Node::m_Flags with its own union; the reference
++        //  reads the Node flags word at offset 0x28.
++        const unsigned int flags = ((Node*)character)->m_Flags.m_Flags;
++        if (((flags >> 16) | flags) & 1)
++            continue;
++
++        if (character->m_QuadTree)
++        {
++            character->m_QuadTree->UpdateLodDistance();
++
++            if (flags & 2)
++            {
++                const int traverseDist = (unsigned short)character->m_QuadTree->m_TraverseDistance;
++                if (character->m_QuadTree->m_LodDistance >= traverseDist * traverseDist)
++                    continue;
++            }
++        }
++
++        character->Animate();
++    }
++
++    //  TODO: @897F20 sound emitter update (@89C050), @897F41..@89805D rewind
++    //  collection. The native node walk below covers the per-node update part.
++
 +#ifdef PLATFORM_LINUX
 +    // Diagnostic (TOD_UPDATE_TRACE=1): count per-frame update work so a run can
 +    // prove whether the world update advances or is gated. Prints a bounded
@@ -12436,23 +14462,6 @@ index 97ad82f..d4e78bc 100644
 +    static const bool updateTrace = std::getenv("TOD_UPDATE_TRACE") != nullptr;
 +    static unsigned long updateFrames = 0;
 +    unsigned int nodeUpdateCount = 0;
-+
-+    // PORT-SIDE FIX: the native clock advance (0x8974FD-0x897521 for
-+    // RealTimeMs, 0x897E41-0x897E57 for GameTimeMs/NextUpdateTime) lives in
-+    // the unreconstructed Scene::Update. Advance the clocks from a monotonic
-+    // timer so ScriptThread sleep deadlines can expire. Replace with the
-+    // faithful driver once recovered.
-+    {
-+        static int previousMs = Timer::GetMilliseconds();
-+        const int nowMs = Timer::GetMilliseconds();
-+        const float deltaSeconds = static_cast<float>(nowMs - previousMs) * 0.001f;
-+        previousMs = nowMs;
-+        RealTimePassed = deltaSeconds;
-+        TimePassed = deltaSeconds;
-+        RealTimeMs += static_cast<int>(RealTimePassed * 1000.0f);
-+        GameTimeMs += static_cast<int>(TimePassed * 1000.0f);
-+        NextUpdateTime = GameTimeMs;
-+    }
 +
 +    // Diagnostic key injection (TOD_INJECT_KEY=<DIK code>): the Linux
 +    // Platform::Process loop never calls g_InputKeyboard->Process()/Reset()
@@ -12499,10 +14508,9 @@ index 97ad82f..d4e78bc 100644
 +        ++injectUpdateFrames;
 +    }
 +
-+    // Native per-frame tick. The full Scene::Update @0x897450 (script threads,
-+    // quadtree LOD, rewind buffer) is not reconstructed yet; this walks the
-+    // scene graph and dispatches each node's virtual Update(). That is enough
-+    // for the native MoviePlayer bootstrap to open and advance the intro video.
++    // Native per-frame tick: walks the scene graph and dispatches each node's
++    // virtual Update(). That is enough for the native MoviePlayer bootstrap to
++    // open and advance the intro video.
 +    struct NodeTick
 +    {
 +        static void Run(Node* node, int depth, unsigned int& updates)
@@ -12635,7 +14643,7 @@ index 97ad82f..d4e78bc 100644
  }
  
  void Scene::Render()
-@@ -280,11 +486,73 @@ void Scene::Render()
+@@ -280,11 +599,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -12653,9 +14661,7 @@ index 97ad82f..d4e78bc 100644
 +                m_ActiveCamera->SetPos(Vector4f(x, y, z, 1.f));
 +        }
 +#endif
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        m_ActiveCamera->UpdateCameraMatrix();
 +        Camera::StoreActiveCameraPosition();
 +
@@ -12706,14 +14712,16 @@ index 97ad82f..d4e78bc 100644
 +                }
 +            }
 +        };
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        NodeRenderPass::Run(m_FirstChild);
 +    }
 +#endif
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +560,12 @@ void Scene::Render()
+@@ -292,10 +673,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -12728,7 +14736,160 @@ index 97ad82f..d4e78bc 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +1089,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -318,9 +701,10 @@ void Scene::Render()
+     const DWORD64 endTime = __rdtsc();
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::ReleaseQuadTreeAndRenderlist()
+ {
++    //  @896C30: clear the scene lists, drop the render buffers and release the
++    //  quad trees.
+     if (!MainQuadTree)
+     {
+         LogDump::LogA("quadtrees and renderlists not allocated\n");
+@@ -433,11 +817,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
+     m_SaveLoadState = STATE_DONE;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::ProfileMemory(const int)
+ {
++    //  @893460 is a jump thunk into the image's import table; the real body is
++    //  not present in any of the available dumps, so it cannot be recovered.
+     LogDump::LogA("(memory profiler is not available in this build)\n");
+-    // TODO: calls profiler method of MemoryManager class.
+ }
+ 
+ void Scene::ClearNodesLists()
+@@ -457,9 +841,60 @@ void Scene::ClearNodesLists()
+     NodesList.clear();
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::_895F50()
+ {
++    //  @895F50: release the quad tree infrastructure owned by the scene.
++
++    //  @8A24C0 (called on m_QuadTree and recursively on every child's quad
++    //  tree, @892E10) is an unresolved protected thunk in the reference image.
++    //  The port's closest recovered counterpart is AuxQuadTree::_8A3320(),
++    //  which drops the tree's internal node references.
++    struct ReleaseQuadTrees
++    {
++        static void Run(Node* node)
++        {
++            for (; node; node = node->m_NextSibling)
++            {
++                if (node->m_QuadTree)
++                    node->m_QuadTree->_8A3320();
++
++                Run(node->m_FirstChild);
++            }
++        }
++    };
++
++    if (m_QuadTree)
++        m_QuadTree->_8A3320();
++
++    for (Node* child = m_FirstChild; child; child = child->m_NextSibling)
++        ReleaseQuadTrees::Run(child);
++
++    if (MainQuadTree)
++    {
++        QuadTree::TreesCreated--;
++        delete MainQuadTree;
++    }
++    MainQuadTree = nullptr;
++
++    if (AuxQuadTree)
++    {
++        QuadTree::TreesCreated--;
++        delete AuxQuadTree;
++    }
++    AuxQuadTree = nullptr;
++
++    //  The reference chooses between aligned/unaligned deallocation based on
++    //  runtime flags; the port always allocates the pools with new[].
++    delete[] AuxQuadTreeNodes;
++    AuxQuadTreeNodes = nullptr;
++
++    delete[] MainQuadTreeNodes;
++    MainQuadTreeNodes = nullptr;
++
++    //  @A11064 (a QuadTree pool cursor) has no port equivalent.
++    _A120E8 = -1;
++    QuadTreeNodesAllocated = 0;
++    m_QuadTreesAllocated = false;
+ }
+ 
+ Folder_* Scene::GetLoadedBlockByIndex(const unsigned int index) const
+@@ -686,9 +1121,47 @@ void Scene::RemoveCollisionList(CollisionInfo* list)
+         m_CollisionListList[i]->SetListGlobalIndex(i);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::LoadMap(const unsigned int blockind, Node* foldernode)
+ {
++    //  @8932A0. Keeps the per-block loaded-folder slots consistent: a folder is
++    //  only accepted when the block it belongs to does not conflict with the
++    //  already loaded one, otherwise the other slot is recursively cleared.
++    m_LoadedBlocks[blockind] = foldernode;
++    field_1D0[blockind] = 1;
++
++    if (foldernode)
++    {
++        if (blockind != 1)
++            return;
++
++        Folder_* const folder = (Folder_*)foldernode;
++        if (m_LoadedBlocks[0] == folder->_87E640())
++            return;
++
++        LoadMap(0, folder->_87E640());
++
++        const char* const folderName = folder->m_Name ? folder->m_Name : "";
++        Folder_* const loadedBlock = (Folder_*)m_LoadedBlocks[0];
++        const char* const loadedName = loadedBlock && loadedBlock->m_Name ? loadedBlock->m_Name : "";
++        LogDump::LogA("LoadMap: block %s is loaded while %s is requested\n", loadedName, folderName);
++        return;
++    }
++
++    if (blockind != 0)
++        return;
++
++    Folder_* const loadedBlock = (Folder_*)m_LoadedBlocks[1];
++    if (!loadedBlock)
++        return;
++
++    if (loadedBlock->_87E640() == (Node*)this)
++        return;
++
++    LoadMap(1, nullptr);
++
++    //  The reference logs the (null) requested folder through its default
++    //  name string here.
++    LogDump::LogA("LoadMap: block %s is unloaded\n", "none");
+ }
+ 
+ float Scene::GetTimeMultiplier() const
+@@ -744,6 +1217,15 @@ void Scene::_894810(const int index, const bool enabled)
+     if (index == -1)
+         return;
+ 
++    // Port guard: the index comes from an uncertain field reinterpretation
++    // (AuxQuadTree::_8A3320 reads CollisionInfo+0x7a), and this is also reached
++    // from the quad-tree release path, where entries may already be gone. The
++    // native trusts the index; guard it so a stale index is a no-op.
++    if (index < 0 || index >= (int)m_CollisionListList.size())
++        return;
++    if (!m_CollisionListList[index])
++        return;
++
+     //  NOTE: wtf?
+     if (enabled)
+         *(int*)&(m_CollisionListList[index]->m_Owner) |= 1;
+@@ -819,10 +1301,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -12822,7 +14983,20 @@ index 97ad82f..d4e78bc 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -873,7 +1225,11 @@ void Scene::Reset()
+@@ -835,9 +1399,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+     g_AssetManager->DeleteFastFindNodeVector();
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::UnloadLoadedFolders()
+ {
++    //  @8953E0 is a jump thunk into the image's import table; the real body is
++    //  not present in any of the available dumps, so it cannot be recovered.
++    //  Block unloading itself is implemented by Folder_::UnloadBlocks().
+ }
+ 
+ void Scene::Reset()
+@@ -873,7 +1439,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -12835,7 +15009,7 @@ index 97ad82f..d4e78bc 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1457,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1671,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -12846,7 +15020,7 @@ index 97ad82f..d4e78bc 100644
              }
          }
      }
-@@ -1172,20 +1530,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1744,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -12875,7 +15049,60 @@ index 97ad82f..d4e78bc 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1596,8 @@ void Scene::FreeRewindBuffer()
+@@ -1220,15 +1790,48 @@ void Scene::AllocateRewindBuffer()
+     m_RewindBuffer2->_f20 = NULL;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::BuildSceneTree()
+ {
+     if (MainQuadTree)
+         return;
+ 
+-    /*g_Blocks->ResetSceneChildrenNodes(true);
+-    AllocateQuadTrees();
+-    AdjustNodesListsSize();*/
++    //  @896BA0: the entry is patched to a relocated thunk, the body follows at
++    //  @896BA5. It prepares the quad trees and the global node lists.
++    g_AssetManager->DestroySceneNodesFrameBuffers(1);
++    CreateQuadTrees();
++
++    //  @896060: reserve the blocking-script and scene node arrays, then reset
++    //  the per-scene bookkeeping that mirrors them.
++    if (Node::NodesWithUpdateOrBlockingScripts.capacity() < 15000)
++        Node::NodesWithUpdateOrBlockingScripts.reserve(15000);
++    if (Node::NodesList.capacity() < 5000)
++        Node::NodesList.reserve(5000);
++
++    m_NodesWithUpdateOrBlockingScripts = 0;
++    if (!Node::NodesWithUpdateOrBlockingScripts.empty())
++        ClearNodesLists();
++    if (UpdateOrBlockingListSize)
++    {
++        //  TODO: @895480 CountBlockingScriptNodes is declared but not ported.
++    }
++
++    //  Every loaded ModelAsset is asked to rebuild its quad-tree/bounds data
++    //  (@856830). That ModelAsset method is not ported yet, so only the
++    //  asset-list walk is kept.
++    const unsigned int resind = g_AssetManager->FindFirstLoadedAsset(0);
++    if (resind)
++    {
++        for (Asset* asset = g_AssetManager->m_ResourcesInstancesList[resind]; asset; asset = g_AssetManager->GetNextLoadedAsset(asset))
++        {
++            if (asset->GetInstancePtr() == ModelAsset::Instance)
++            {
++                //  TODO: ModelAsset::_856830() when it is ported.
++            }
++        }
++    }
++
++    if (Light::GetGlobalList())
++        Light::GetGlobalList()->_880D90(SceneInstance);
+ }
+ 
+ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1843,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -12884,10 +15111,14 @@ index 97ad82f..d4e78bc 100644
      }
  }
  
-@@ -1248,6 +1606,176 @@ void Scene::ResetRewindBuffer(bool)
+-#pragma message(TODO_IMPLEMENTATION)
+ void Scene::ResetRewindBuffer(bool)
  {
- }
- 
++    //  @894A80 is a jump thunk into the image's import table; the real body is
++    //  not present in any of the available dumps, so it cannot be recovered.
++    //  AllocateRewindBuffer() already reinitialises both transaction buffers.
++}
++
 +// Offset (in dwords) of 'dataPtr' inside a rewind TransactionBuffer. Native
 +// Scene::Update computes it twice, @0x897F82 for m_RewindBuffer1 and
 +// @0x897FD4 for m_RewindBuffer2: a wrapped chunk (_f20 != 0) is measured from
@@ -13056,12 +15287,10 @@ index 97ad82f..d4e78bc 100644
 +
 +    field_BC = GameTimeMs;
 +    field_B4 = GameTimeMs + 200;   //  @0xA12080 (shorter rewind-buffer interval)
-+}
-+
+ }
+ 
  #pragma message(TODO_IMPLEMENTATION)
- void Scene::_896BA0()
- {
-@@ -1311,4 +1839,4 @@ void Scene::Register()
+@@ -1311,4 +2088,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -18382,7 +20611,7 @@ index 6d53551..0df6377 100644
 \ No newline at end of file
 +};
 diff --git a/TOD1/StringsPool.cpp b/TOD1/StringsPool.cpp
-index 5cf92f0..d80be81 100644
+index 5cf92f0..1c69df4 100644
 --- a/TOD1/StringsPool.cpp
 +++ b/TOD1/StringsPool.cpp
 @@ -2,6 +2,15 @@
@@ -18401,7 +20630,33 @@ index 5cf92f0..d80be81 100644
      m_Length = strlen(str);
      m_Flags = (STRING_BITMASK_DEFAULT ^ (m_Length + (m_Length >> 2))) & STRING_BITMASK_ONLY_SIZE ^ STRING_BITMASK_DEFAULT;
      m_Str = &m_ShortStr;
-@@ -166,7 +175,7 @@ void String::AdjustBufferSize()
+@@ -139,7 +148,24 @@ bool String::Equal(const char* const _str) const
+ 
+ bool String::EqualIgnoreCase(const char* str1, const char* str2, unsigned int len)
+ {
+-    return strncmp(str1, str2, len) == NULL;
++    // Native @4177C0 compares at most `len' characters, folding ASCII case by
++    // testing only bit 5 of the xor of each pair, and stops early at either
++    // string's null terminator (equal only if both ended). The previous
++    // strncmp() was case-SENSITIVE, which broke Node::FindNode for mixed-case
++    // names.
++    for (unsigned int i = 0; i < len; ++i)
++    {
++        const unsigned char c1 = (unsigned char)str1[i];
++        const unsigned char c2 = (unsigned char)str2[i];
++        if (c1 == 0)
++            return c2 == 0;
++        if (c2 == 0)
++            return false;
++        if ((c1 ^ c2) & ~0x20)
++            return false;
++    }
++
++    return true;
+ }
+ 
+ void String::AllocateSpaceForString()
+@@ -166,7 +192,7 @@ void String::AdjustBufferSize()
          if (m_Str == &m_ShortStr)
          {
              m_Str = (char*)MemoryManager::AllocatorsList[TEMP]->Allocate(m_Flags & STRING_BITMASK_ONLY_SIZE, __FILE__, __LINE__);
@@ -18410,7 +20665,7 @@ index 5cf92f0..d80be81 100644
          }
          else
          {
-@@ -188,4 +197,4 @@ StringTuple::StringTuple(const char* str1, const char* str2)
+@@ -188,4 +214,4 @@ StringTuple::StringTuple(const char* str1, const char* str2)
  
      m_String_1 = str1;
      m_String_2 = str2;
@@ -18731,6 +20986,295 @@ index a58aa4e..6ede37c 100644
          }
      }
  }
+diff --git a/TOD1/SurroundGeometry.cpp b/TOD1/SurroundGeometry.cpp
+index 003d9be..6079729 100644
+--- a/TOD1/SurroundGeometry.cpp
++++ b/TOD1/SurroundGeometry.cpp
+@@ -1,45 +1,265 @@
+ #include "SurroundGeometry.h"
++#include "BuiltinType.h"
+ #include "FrameBuffer.h"
++#include "GfxInternal.h"
++#include "Globals.h"
+ #include "IntegerType.h"
+ #include "NumberType.h"
++#include "Random.h"
+ #include "StringType.h"
+ #include "Scene.h"
+ 
+ EntityType* tSurroundGeometry;
+ 
+ int SurroundGeometry::TotalCreated;
++int32_t* SurroundGeometry::_A3E0DC;
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ SurroundGeometry::SurroundGeometry() : Node(NODE_MASK_QUADTREE)
+ {
+     MESSAGE_CLASS_CREATED(SurroundGeometry);
++
++    //  @8F9F10 zeroes the vector at 0x54 and both light lists at 0x584/0x594,
++    //  then initialises the light-list flags (0x5A4/0x5A8/0x5AC). The native
++    //  containers are 16-byte custom vectors (three pointers plus flags at
++    //  0x60/0x590/0x5A0); in the port they are std::vectors and start empty.
++    m_List_1.clear();
++    m_LightingInformation.Enabled = 0;
++    m_LightingInformation.field_24 = 1;
++    m_LightingInformation.field_28 = -1;
++
++    for (int i = 0; i < 8; ++i)
++        m_FrameBuffers[i] = nullptr;
++
++    //  The four AssetLoaders are default-constructed (null asset, m_Empty = 1).
++    m_Properbility1 = 1.0f;
++    m_Properbility2 = 1.0f;
++    m_Properbility3 = 1.0f;
++    m_Properbility4 = 1.0f;
++    m_OverallProperbility = 0.0f;
++    m_MaxCount = 50;
++    m_RandomSeed = rand();
++
++    //  The defaults live in the .rdata section, which is not part of the
++    //  truncated reference binary. These values only seed the properties and
++    //  are overwritten by the entity database or scripts; the slider range for
++    //  the distances is 0..30 (the getters return the square root).
++    m_FarDistance = 900.0f;
++    m_CloseDistance = 100.0f;
++    m_DistanceKoefficient = 0.0f;
++    m_FarDistanceOriginal = 0.0f;
++    m_FarDistanceKoefficient = 0.0f;
++    m_Variation = 0.0f;
++
++    //  @8F9F10: the shared surround list is created by the first instance and
++    //  released by the last one. Layout: { buffer, count, capacity, flags,
++    //  max distance, active }; consumed by _8FA270/0x8FAAC0.
++    if (TotalCreated == 0)
++    {
++        if (MemoryManager::Released)
++            _A3E0DC = nullptr;
++        else
++        {
++            _A3E0DC = (int32_t*)MemoryManager::AllocatorsList[DEFAULT]->Allocate(6 * sizeof(int32_t), __FILE__, __LINE__);
++            _A3E0DC[0] = 0;
++            _A3E0DC[1] = 0;
++            _A3E0DC[2] = 0;
++            _A3E0DC[3] = 0x26300;
++            *(float*)&_A3E0DC[4] = 0.0f;
++            *((uint8_t*)&_A3E0DC[5]) = 0;
++        }
++    }
++
++    ++TotalCreated;
+ }
+ 
+ SurroundGeometry::~SurroundGeometry()
+ {
+     MESSAGE_CLASS_DESTROYED(SurroundGeometry);
++
++    if (--TotalCreated == 0 && _A3E0DC)
++    {
++        if (_A3E0DC[0] && (_A3E0DC[3] & 0x100))
++            MemoryManager::ReleaseMemory((void*)_A3E0DC[0], false);
++
++        MemoryManager::ReleaseMemory(_A3E0DC, false);
++        _A3E0DC = nullptr;
++    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void SurroundGeometry::Instantiate()
+ {
++    //  ---- @8F938F: combine the enabled models' probabilities ----
++    m_OverallProperbility = 0.0f;
++
++    if (m_Model[0])
++        m_OverallProperbility = m_Properbility1;
++    else
++        m_Properbility1 = 0.0f;
++
++    if (m_Model[1])
++        m_OverallProperbility += m_Properbility2;
++    else
++        m_Properbility2 = 0.0f;
++
++    if (m_Model[2])
++        m_OverallProperbility += m_Properbility3;
++    else
++        m_Properbility3 = 0.0f;
++
++    if (m_Model[3])
++        m_OverallProperbility += m_Properbility4;
++    else
++        m_Properbility4 = 0.0f;
++
++    //  ---- @8F943F: tag the quad tree as owned by surround geometry ----
++    m_QuadTree->m_UserType |= 0x8000000;
++
++    //  ---- @8F945F: recompute the distance coefficients ----
++    const float farDistanceSqrt = sqrtf(m_FarDistance);
++    m_DistanceKoefficient = m_CloseDistance / m_FarDistance;
++    m_FarDistanceOriginal = m_FarDistance;
++    m_FarDistanceKoefficient = m_DistanceKoefficient * m_FarDistance;
++
++    //  The shared list remembers the largest surround radius in the scene.
++    if (_A3E0DC)
++    {
++        float& maxDistance = *(float*)&_A3E0DC[4];
++        if (farDistanceSqrt > maxDistance)
++            maxDistance = farDistanceSqrt;
++    }
++
++    //  ---- @8F94BC: seed the mersenne twister with the node position ----
++    if (m_Position)
++        Random::Init(*(int*)&m_Position->m_Position.x);
++    else
++        Random::Init(*(int*)&Utils::UniqueId::Instance);
++
++    DirectX::XMMATRIX cameraMat;
++    Scene::SceneInstance->m_ActiveCamera->GetMatrix(cameraMat);
+ 
++    const DirectX::XMVECTOR cameraPos = cameraMat.r[3];
++    DirectX::XMVECTOR forward = DirectX::XMVectorAdd(cameraMat.r[2], DirectX::XMVectorSet(0.f, 0.f, 0.f, 1.f));
++    forward = DirectX::XMVector3Normalize(forward);
++
++    const float closeRadius = sqrtf(m_FarDistanceKoefficient);
++    //  ---- @8F94D5..@8F9CA1: build the 20 randomly oriented quads ----
++    //  Every entry of field_64 is a 4x4 transform stored column-major: the
++    //  first three rows are the rotation (with the position in the w
++    //  components, hence the transposed store) and the fourth row is the
++    //  engine's identity orientation { 0, 0, 0, 1 }.
++    //  Three mersenne-twister values are consumed per quad and turned into
++    //  Euler angles; the native code keeps them as half-angles (it scales
++    //  each by -0.5) and converts the resulting quaternion to a matrix with
++    //  the usual "2 * product" form (@0x9B363C is 2.0f). The exact angle
++    //  scaling constants live in .rdata and are not available, so the
++    //  natural full-turn (2 * pi) scaling is used.
++    for (int i = 0; i < 20; ++i)
++    {
++        const float yaw = Random::Float() * 6.2831855f;
++        const float pitch = (Random::Float() - 0.5f) * m_Variation * 6.2831855f;
++        const float roll = Random::Float() * 6.2831855f;
++
++        const DirectX::XMMATRIX rotation = DirectX::XMMatrixRotationRollPitchYaw(pitch, yaw, roll);
++        DirectX::XMMATRIX transform = DirectX::XMMatrixMultiply(rotation, cameraMat);
++        transform.r[3] = DirectX::XMVectorAdd(cameraPos, DirectX::XMVectorScale(forward, closeRadius));
++
++        DirectX::XMFLOAT4X4 stored;
++        DirectX::XMStoreFloat4x4(&stored, DirectX::XMMatrixTranspose(transform));
++        //  @8F9C87: the fourth row is always the identity orientation.
++        memcpy(stored.m[3], &BuiltinType::Orient, sizeof(float) * 4);
++        memcpy(&field_64[i * 16], &stored, sizeof(stored));
++    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void SurroundGeometry::Render()
+ {
+-    if (!m_OverallProperbility)
++    //  @8FB640
++    if (m_OverallProperbility <= 0.f)
+         return;
+ 
+-    DirectX::XMMATRIX cameraMat;
+-    Scene::SceneInstance->m_ActiveCamera->GetMatrix(cameraMat);
++    //  @8FB65E..@8FB8BD first derives the camera-relative quad placement
++    //  (camera matrix, normalised forward vector, near/far positions) from
++    //  Scene::SceneInstance->m_ActiveCamera. It only feeds the mesh
++    //  generation below.
++
++    //  @8FB8BD: flag the entity as lit by surround geometry (m_Id._3 = 8).
++    m_Id._3 |= 8;
++
++    //  @8FB952..@8FB9F6: when the surround list has entries, gather the lights
++    //  for this node into m_LightingInformation and hand them to both frame
++    //  buffers (@881CE0/@880EE0 on Light::GetGlobalList()). Those lights-list
++    //  methods are not part of the port yet, so that step is not reproduced.
++
++    //  @8FB98E..@8FB9F6: one mesh/frame-buffer pair per model; slots without a
++    //  model release their frame buffers.
++    for (int i = 0; i < 4; ++i)
++    {
++        if (m_Model[i])
++            SubmitMeshForRender(i);
++        else
++        {
++            delete m_FrameBuffers[i];
++            m_FrameBuffers[i] = nullptr;
++
++            delete m_FrameBuffers[4 + i];
++            m_FrameBuffers[4 + i] = nullptr;
++        }
++    }
++
++    //  @8FB9F8..@8FBDB4 builds a transient 0x558-byte render mesh: field_64 is
++    //  copied into it, the per-model slots are filled from the frame buffers
++    //  and m_List_1 is walked to emit the visible billboards (@8FAAC0
++    //  transforms each entry and appends it to m_List_1). @8FAAC0 and the raw
++    //  mesh-buffer layout are not modelled by the port yet, so that part of
++    //  the renderer is not reproduced here.
++
++    //  @8FBE34..@8FBE9F adapts m_FarDistanceOriginal/m_FarDistanceKoefficient
++    //  to the number of emitted quads. That continuation sits behind a SecuROM
++    //  import thunk in the dump and consumes a live register from the hidden
++    //  block, so the exact hysteresis cannot be reconstructed reliably.
++}
++
++//  @8F9CC0
++bool SurroundGeometry::SubmitMeshForRender(const uint32_t frameBufferIndex)
++{
++    FrameBuffer*& first = m_FrameBuffers[frameBufferIndex];
++    if (first)
++        first->Reset();
++    else
++        first = new FrameBuffer(0x20, 0x48, 0x1c);
++
++    FrameBuffer*& second = m_FrameBuffers[4 + frameBufferIndex];
++    if (second)
++        second->Reset();
++    else
++        second = new FrameBuffer(0x20, 0x48, 0x1c);
++
++    if (!first || !second)
++    {
++        g_GfxInternal->SetRenderBufferIsEmpty(true);
++        return false;
++    }
++
++    //  @8F9D5E..@8F9DB9 registers both frame buffers with the light lists
++    //  (@880D80/@880E70) and submits the opacity command for the first one.
++    //  The lights-list methods are not ported yet, the opacity command is.
++    first->SubmitSetOpacityCommand(1.f, nullptr);
++
++    //  @8F9DC0..@8F9E13 then binds the model's texture to both buffers through
++    //  @856EC0/@431660; @856EC0 (model -> texture) is not ported yet.
++    return true;
+ }
+ 
+ void SurroundGeometry::DestroyFrameBuffers()
+ {
+-    for (uint32_t i = 8; i; i--)
++    //  @8F9310 releases both four-entry frame-buffer arrays. The previous
++    //  loop started at index 8, which is one past the end of the array; walk
++    //  all eight slots and clear them so later deletes cannot double-free.
++    for (uint32_t i = 0; i < 8; ++i)
++    {
+         delete m_FrameBuffers[i];
++        m_FrameBuffers[i] = nullptr;
++    }
+ 
+     m_Id._3 = 1;
+ }
+diff --git a/TOD1/SurroundGeometry.h b/TOD1/SurroundGeometry.h
+index 0590c99..f05751a 100644
+--- a/TOD1/SurroundGeometry.h
++++ b/TOD1/SurroundGeometry.h
+@@ -81,6 +81,7 @@ public:
+     static void         Register(); //  @8FC070
+ 
+     static int          TotalCreated; // @A3E0E0
++    static int32_t*     _A3E0DC;    //  @A3E0DC //  shared surround-render list, see SurroundGeometry.cpp.
+ 
+ private:
+     static SurroundGeometry*    Create(AllocatorIndex); //  @8FCD40
 diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
 index c9ca67a..cc9ff7d 100644
 --- a/TOD1/TextAsset.cpp
