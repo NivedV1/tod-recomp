@@ -4826,3 +4826,37 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   trigger exists (HUD ids are triggered from HUD code around 0x6FAEAD).
 - Remaining: 0x72AFC0 body, the other master_control handlers, init_cache
   states 6-13.
+
+## 191. Reference repo backlog: NivedV1/tod_tools commits after 12ff9d66 (2026-12-08)
+
+`linux-port` HEAD moved 12ff9d66 -> 617b06bb -> a5353e25. The first group is
+in §167; these are the later commits, grouped by the port area they help.
+They are reference only: port specific hunks into ../TOD_tools, never vendor.
+
+Renderer / gfx:
+- a4ed71d7 MeshBuffer_Dx9: recover the software skinning pass (we are rigid-only)
+- 26eae690 MeshBuffer_Dx9: define the (void*, int) constructor
+- c03e611a FrameBuffer_Linux: add the emitters used by ported render code
+- d83ea023 Shadow: recover render flow
+- a67bb0d3 IndexBuffer: recover CreateFromAssetData
+- f3406600 FontAsset: complete the asset data adapter
+- 93445d08 DecalManager: define DecalInfo::_430760
+
+Save/rewind:
+- 631fa9bc TransactionBuffer: recover DeleteChangesInBlocks
+
+Assets / loading:
+- 079ce259 Defragmentator: recover DefragmentMemory
+- 9e6be5ce Progress: recover the load-screen update
+- a79a410b BaseAsset: document GetInfoFilePath as a SecuROM hook
+- 2d215c21 ModelAsset: document _856E60 after tracing the SecuROM stub
+- 2b4481b1 MemoryCards: document UnPrepareCardForSavegames_Impl limits
+
+Scripts / UI / gameplay:
+- fd3ff0b1 TextBox: document ParseFormattedText as a SecuROM splice
+- aafdd4a6 Placeholder: recover collision pivot setup
+- a5353e25 Character: define physics init and animation update
+- 6eb86fa0 Bullet: recover Shoot_Impl
+- 633c3480 KapowEngineClass: document CreateProbes evidence
+- 53ec61eb DieselPowerSound: initialise the DieselPower placeholder
+- 7b43ff8a StreamedSoundBuffers_Linux: define GetMaxDistance
