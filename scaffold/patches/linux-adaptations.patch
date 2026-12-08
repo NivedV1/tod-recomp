@@ -13053,7 +13053,7 @@ index 07e649c..d50dc3d 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
 diff --git a/TOD1/StringType.cpp b/TOD1/StringType.cpp
-index 47c0f04..d8728de 100644
+index 47c0f04..beb22c5 100644
 --- a/TOD1/StringType.cpp
 +++ b/TOD1/StringType.cpp
 @@ -1,5 +1,24 @@
@@ -13081,6 +13081,15 @@ index 47c0f04..d8728de 100644
  StringType::StringType(ScriptTypeId typeId, const char* const typeName, ScriptTypeSize typeSize) : DataType(TYPE_STRING, "string", TYPE_STRING_SIZE)
  {
      MESSAGE_CLASS_CREATED(StringType);
+@@ -10,7 +29,7 @@ StringType::~StringType()
+     MESSAGE_CLASS_DESTROYED(StringType);
+ }
+ 
+-int StringType::GetSize(int* a1, int* a2)
++int StringType::GetSize(int* a1, int* a2) const
+ {
+     int retsize = Size * 4;
+ 
 @@ -31,13 +50,56 @@ void* StringType::ReturnNew(void* a1) const
  
  void StringType::Delete(char* a1)
@@ -13147,11 +13156,15 @@ index 47c0f04..d8728de 100644
 +    *reinterpret_cast<char**>(to) = copy;
 +}
 diff --git a/TOD1/StringType.h b/TOD1/StringType.h
-index 6d53551..8073392 100644
+index 6d53551..0df6377 100644
 --- a/TOD1/StringType.h
 +++ b/TOD1/StringType.h
-@@ -10,7 +10,13 @@ public:
-     virtual int  GetSize(int*, int*); // @87A9E0
+@@ -7,10 +7,16 @@ public:
+     StringType(ScriptTypeId typeId, const char* const typeName, ScriptTypeSize typeSize); // @879EB0
+     virtual ~StringType();
+ 
+-    virtual int  GetSize(int*, int*); // @87A9E0
++    virtual int  GetSize(int*, int*) const override; // @87A9E0
      virtual void* ReturnNew(void*) const; // @87AA10
      virtual void Delete(char*); // @87AA20
 -    virtual void Clone(int*, int*); // @5145F0
