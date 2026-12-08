@@ -4890,3 +4890,9 @@ Scripts / UI / gameplay:
 - Both controller threads persist and tick (~80k frames). Remaining:
   0x72AFC0 prop 7/8 writes, the HUD consumer, other master_control handlers,
   init_cache states 6-13.
+- Consumer search (observed): 0x72AFC0 is the ONLY caller of
+  SetVirtualHudScreenSize (0x485480) in the EXE; VirtualHud does not reference
+  CacheScriptNode (0xA3B58C), and a register scan found no direct reader of its
+  parameters at 0x80-0xA0. master_control_rewind_ctrl (0x767750) reads other
+  offsets (+0x254, +0x2B0, +0x3F0, +0x3FC). Whether the 0x80/0x84 values are
+  consumed through a generic property API, VM code, or not at all is unknown.
