@@ -24063,22 +24063,76 @@ index 374b65b..930058d 100644
  		//	TODO: add members and methods to master_game_pulse_ctrl.
  		
 diff --git a/TOD1/scripts/master_game_time_ctrl.h b/TOD1/scripts/master_game_time_ctrl.h
-index 8cef96c..487a91c 100644
+index 8cef96c..176c0b7 100644
 --- a/TOD1/scripts/master_game_time_ctrl.h
 +++ b/TOD1/scripts/master_game_time_ctrl.h
-@@ -1,16 +1,32 @@
+@@ -1,16 +1,85 @@
 +// master_game_time_ctrl script class.
 +//
 +// Constructor call 0x788482 in the unpacked reference EXE:
 +//   Scriptbaked("master_game_time_ctrl", "Node", false, false), field_60 = 0x7883B0,
 +//   1 AddMethod call(s) and 1 AddLocal call(s), then CalculateSize().
-+// Method/state handler bodies are NOT ported: each registration points at an
-+// env-gated TOD_SCRIPT_TRACE stub so dispatch is observable. AddLocal types are
-+// passed as null (the native DataType* globals are not reconstructed).
++// The method body 0x7883B0 is decoded below from the EXE's objdump listing;
++// the state handler 0x788420 is only partially modelled (see its comment).
++// AddLocal types are passed as null (the native DataType* globals are not reconstructed).
  class master_game_time_ctrl : public Scriptbaked
  {
-+    static void Proc_7883B0(ScriptThread* t) { TodScriptStub(t, "master_game_time_ctrl", 0x7883b0, false); }
-+    static void State_788420(ScriptThread* t, void*) { TodScriptStub(t, "master_game_time_ctrl", 0x788420, true); }
++    // Native 0x7883B0, decoded statically from unpacked_no_dvd/TOD.exe:
++    //   state = current->m_Current (+0x8 of the callstack element);
++    //   state 0 -> fall through to the shared sleep path;
++    //   state 1 -> if a saved MethodStruct exists, PopFromStackAndSetCurrent(2):
++    //              -1 -> PopFromCallstack, 1 -> return, otherwise fall through;
++    //   any other state -> PopFromCallstack.
++    //   shared sleep path: current->m_Current = 1, clear bit 25 (SleepRealTime),
++    //   set bit 24 (Sleeping), test bit 26 (Suspended), deadline (+0x2c) = -1.
++    // The discarded call to 0x48CD00 (a SecuROM import stub) is not modelled;
++    // only its observable field writes are reconstructed here.
++    static void Proc_7883B0(ScriptThread* t)
++    {
++        if (!t)
++            return;
++
++        const int state = t->CurrentStackState();
++        if (state != 0 && state != 1)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++
++        if (state == 1 && t->HasSavedCallStack())
++        {
++            const int phase = t->PopFromStackAndSetCurrent(2);
++            if (phase == -1)
++            {
++                t->PopFromCallstack();
++                return;
++            }
++            if (phase == 1)
++                return;
++        }
++
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    // Native 0x788420 (objdump, stdcall argument cleanup confirmed):
++    //   Node* node = ScriptThread::CurrentScriptNode;          // [0xA3B75C]
++    //   node->_86B4B0(0);                                      // property selector
++    //   node->m_Parameters[1] = *(uint32_t*)args;              // [node+0x18] == Entity::m_Parameters
++    //   ScriptThread::DecreaseStateMessageCount(thread);
++    // Two parts are deliberately left unmodelled:
++    //  - the parameter write: the port invokes state handlers through a
++    //    void(ScriptThread*) thunk, so the native `args' pointer is absent;
++    //  - the _86B4B0(0) call: the native 0x86B4B0 wrapper first tests a
++    //    bit-packed property-presence array and returns early when the
++    //    property is absent, but the port's Node::_86B4B0 indexes
++    //    m_PropertiesList[propertyId] directly. Calling it here with no
++    //    guard crashed --script-selftest, so it is omitted until the
++    //    presence check is ported.
++    static void State_788420(ScriptThread* t, void*)
++    {
++        t->DecreaseStateMessageCount();
++    }
  public:
 -	static Scriptbaked* Create()
 -	{
@@ -24110,7 +24164,6 @@ index 8cef96c..487a91c 100644
 -master_game_time_ctrl::Create();
 \ No newline at end of file
 +master_game_time_ctrl::Create();
-+
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
 index 075ea3c..be6f8db 100644
 --- a/TOD1/scripts/master_mission_ctrl.h

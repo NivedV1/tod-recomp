@@ -4910,3 +4910,33 @@ Scripts / UI / gameplay:
   ~54k frames. No HUD text change.
 - Blockers: 0x719070 (state 4 cache setup), 0x720C80 (state 7),
   0x48CDF0 (states 9/10), 0x62E110 and the state-6 property setters.
+
+## 195. master_game_time_ctrl method body ported from disassembly (M6, 2026-12-08)
+
+- Decoded statically with objdump (REA's Ghidra provider hit its 330 s
+  startup deadline on the 24 MB EXE, so no decompiler pseudocode or evidence
+  id is claimed; the finding is "observed from disassembly", not inference).
+- `0x7883B0` (master_game_time_ctrl method 0x356 thread handler): reads the
+  current callstack element's state (+0x8). State 0 falls through; state 1,
+  when a saved MethodStruct exists (+0x3c), calls 0x48E8F0(2)
+  (`PopFromStackAndSetCurrent`) and branches on its result (-1 -> pop,
+  1 -> return, else fall through); any other state pops. The shared tail sets
+  the state to 1, clears bit 25 (SleepRealTime), sets bit 24 (Sleeping), tests
+  bit 26 (Suspended), and sets the deadline (+0x2c) to -1. The call to
+  0x48CD00 in the tail is a SecuROM import stub; only its observable field
+  writes are reconstructed. Ported fully in scripts/master_game_time_ctrl.h.
+- `0x788420` (state handler, stdcall): `CurrentScriptNode->_86B4B0(0)`, then
+  `node->m_Parameters[1] = *(uint32_t*)args` (node+0x18 is Entity::m_Parameters),
+  then `DecreaseStateMessageCount`. Only `DecreaseStateMessageCount` is ported.
+  The parameter write needs the native 2nd argument, which the port's
+  one-argument `void(ScriptThread*)` state-handler thunk does not pass. The
+  `_86B4B0(0)` call is omitted too: the native 0x86B4B0 wrapper first tests a
+  bit-packed property-presence array and returns early when the property is
+  absent, but the port's `Node::_86B4B0` indexes `m_PropertiesList[propertyId]`
+  directly -- calling it here crashed `--script-selftest`. This is a real gap
+  in `Node::_86B4B0` (missing presence check), documented rather than papered
+  over.
+- 0x719070 (init_cache state 4) spans to 0x71C214 (thousands of bytes of cache
+  property writes through _86B4B0) and 0x720C80 (state 7) is comparably large;
+  both write the cache parameters that section 193 found have no evidenced
+  consumer, so they remain stubs rather than unverifiable bulk ports.
