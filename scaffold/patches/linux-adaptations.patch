@@ -3025,7 +3025,7 @@ index 1c650f1..e663035 100644
          m_GotopointDamage_mod = 100.0f;
          m_VIPTimer = 0.0f;
 diff --git a/TOD1/CollisionList.cpp b/TOD1/CollisionList.cpp
-index 1860d12..c191c9e 100644
+index 1860d12..fb16047 100644
 --- a/TOD1/CollisionList.cpp
 +++ b/TOD1/CollisionList.cpp
 @@ -1,4 +1,5 @@
@@ -3034,6 +3034,15 @@ index 1860d12..c191c9e 100644
  #include "Entity.h"
  #include "Scene.h"
  #include "BuiltinType.h"
+@@ -41,7 +42,7 @@ void CollisionInfo::CommitCollision()
+     DirectX::XMVECTOR rotvec = DirectX::XMQuaternionRotationMatrix(mat);
+     m_SafeOrientation = *(Orientation*)&rotvec;
+ 
+-    Scene::SceneInstance->_894810((field_78 * 2) >> 17, 0);
++    Scene::SceneInstance->_894810(m_GlobalIndex, false);
+ }
+ 
+ void CollisionInfo::RemoveNode(Entity* node)
 diff --git a/TOD1/CollisionProbe.cpp b/TOD1/CollisionProbe.cpp
 index 9b1fa3a..c7c9fd7 100644
 --- a/TOD1/CollisionProbe.cpp
@@ -14282,17 +14291,18 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..397b707 100644
+index 97ad82f..d434111 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,7 @@
  #include "Scene.h"
++#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
  #include "SceneSaveLoad.h"
  #include "LogDump.h"
  #include "Timer.h"
-@@ -18,6 +20,7 @@
+@@ -18,6 +21,7 @@
  #include "SceneSaveLoad.h"
  #include "StreamedSoundBuffers.h"
  #include "ScriptThread.h"
@@ -14300,7 +14310,7 @@ index 97ad82f..397b707 100644
  #include "Control.h"
  #include "EditorCamera.h"
  #include "LoadScreenInfo.h"
-@@ -27,6 +30,9 @@
+@@ -27,6 +31,9 @@
  #include "Model.h"
  #include "Character.h"
  #include "SoundEmitter.h"
@@ -14310,7 +14320,7 @@ index 97ad82f..397b707 100644
  
  EntityType* tScene = nullptr;
  Scene* Scene::SceneInstance = nullptr;
-@@ -225,7 +231,7 @@ void Scene::Destroy()
+@@ -225,7 +232,7 @@ void Scene::Destroy()
              allocator->RemoveLast();
      }
  
@@ -14319,7 +14329,7 @@ index 97ad82f..397b707 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -241,9 +247,322 @@ void Scene::Destroy()
+@@ -241,9 +248,322 @@ void Scene::Destroy()
      }
  }
  
@@ -14643,7 +14653,7 @@ index 97ad82f..397b707 100644
  }
  
  void Scene::Render()
-@@ -280,11 +599,73 @@ void Scene::Render()
+@@ -280,11 +600,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -14664,7 +14674,9 @@ index 97ad82f..397b707 100644
 +
 +        m_ActiveCamera->UpdateCameraMatrix();
 +        Camera::StoreActiveCameraPosition();
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        DirectX::XMMATRIX cameraMatrix;
 +        m_ActiveCamera->GetMatrix(cameraMatrix);
 +
@@ -14712,16 +14724,14 @@ index 97ad82f..397b707 100644
 +                }
 +            }
 +        };
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        NodeRenderPass::Run(m_FirstChild);
 +    }
 +#endif
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +673,12 @@ void Scene::Render()
+@@ -292,10 +674,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -14736,7 +14746,21 @@ index 97ad82f..397b707 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -318,9 +701,10 @@ void Scene::Render()
+@@ -304,10 +688,10 @@ void Scene::Render()
+     if (m_CollisionListList.size())
+     {
+         void* scratchpadMemory = MemoryManager::AllocatorsList[SCRATCHPAD]->AllocateAligned(ALIGN_4BYTES(4 * m_CollisionListList.size() + 127), 64, __FILE__, __LINE__);
+-        for (uint32_t i = m_CollisionListList.size(); i; --i)
++        for (const CollisionEntry& entry : m_CollisionListList)
+         {
+-            if (m_CollisionListList[i]->m_Owner && ((Node*)m_CollisionListList[i]->m_Owner)->m_QuadTree)
+-                m_CollisionListList[i]->CommitCollision();
++            if (entry.pending && entry.info->m_Owner && static_cast<Node*>(entry.info->m_Owner)->m_QuadTree)
++                entry.info->CommitCollision();
+         }
+ 
+         MemoryManager::ReleaseMemory(scratchpadMemory, true);
+@@ -318,9 +702,10 @@ void Scene::Render()
      const DWORD64 endTime = __rdtsc();
  }
  
@@ -14748,7 +14772,7 @@ index 97ad82f..397b707 100644
      if (!MainQuadTree)
      {
          LogDump::LogA("quadtrees and renderlists not allocated\n");
-@@ -433,11 +817,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
+@@ -433,11 +818,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
      m_SaveLoadState = STATE_DONE;
  }
  
@@ -14762,7 +14786,7 @@ index 97ad82f..397b707 100644
  }
  
  void Scene::ClearNodesLists()
-@@ -457,9 +841,60 @@ void Scene::ClearNodesLists()
+@@ -457,9 +842,60 @@ void Scene::ClearNodesLists()
      NodesList.clear();
  }
  
@@ -14824,8 +14848,39 @@ index 97ad82f..397b707 100644
  }
  
  Folder_* Scene::GetLoadedBlockByIndex(const unsigned int index) const
-@@ -686,9 +1121,47 @@ void Scene::RemoveCollisionList(CollisionInfo* list)
-         m_CollisionListList[i]->SetListGlobalIndex(i);
+@@ -662,33 +1098,63 @@ void Scene::InstantiateAssetsToLists()
+ 
+ void Scene::AddCollisionList(CollisionInfo* list)
+ {
+-    m_CollisionListList.push_back(list);
+-    list->SetListGlobalIndex(m_CollisionListList.size());
++    m_CollisionListList.push_back({list, false});
++    list->SetListGlobalIndex(m_CollisionListList.size() - 1);
+ }
+ 
+ void Scene::RemoveCollisionList(CollisionInfo* list)
+ {
+-    if (!m_CollisionListList.size())
++    auto entry = std::find_if(m_CollisionListList.begin(), m_CollisionListList.end(),
++        [list](const CollisionEntry& entry) { return entry.info == list; });
++    if (entry == m_CollisionListList.end())
+         return;
+ 
+-    unsigned int i = 0;
+-    for (; i < m_CollisionListList.size(); ++i)
+-        if (m_CollisionListList[i] == list)
+-            break;
+-        else
+-            if (i == m_CollisionListList.size())
+-                return;
+-
+     list->SetListGlobalIndex(-1);
+-    m_CollisionListList.erase(m_CollisionListList.begin() + i, m_CollisionListList.begin() + i + 1);
+-
+-    for (; i < m_CollisionListList.size(); ++i)
+-        m_CollisionListList[i]->SetListGlobalIndex(i);
++    for (entry = m_CollisionListList.erase(entry); entry != m_CollisionListList.end(); ++entry)
++        entry->info->SetListGlobalIndex(entry - m_CollisionListList.begin());
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
@@ -14873,23 +14928,24 @@ index 97ad82f..397b707 100644
  }
  
  float Scene::GetTimeMultiplier() const
-@@ -744,6 +1217,15 @@ void Scene::_894810(const int index, const bool enabled)
-     if (index == -1)
-         return;
+@@ -741,14 +1207,8 @@ float Scene::GetWindSize() const
  
-+    // Port guard: the index comes from an uncertain field reinterpretation
-+    // (AuxQuadTree::_8A3320 reads CollisionInfo+0x7a), and this is also reached
-+    // from the quad-tree release path, where entries may already be gone. The
-+    // native trusts the index; guard it so a stale index is a no-op.
-+    if (index < 0 || index >= (int)m_CollisionListList.size())
-+        return;
-+    if (!m_CollisionListList[index])
-+        return;
-+
-     //  NOTE: wtf?
-     if (enabled)
-         *(int*)&(m_CollisionListList[index]->m_Owner) |= 1;
-@@ -819,10 +1301,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+ void Scene::_894810(const int index, const bool enabled)
+ {
+-    if (index == -1)
+-        return;
+-
+-    //  NOTE: wtf?
+-    if (enabled)
+-        *(int*)&(m_CollisionListList[index]->m_Owner) |= 1;
+-    else
+-        *(int*)&(m_CollisionListList[index]->m_Owner) &= ~1;
++    if (index >= 0 && static_cast<size_t>(index) < m_CollisionListList.size())
++        m_CollisionListList[index].pending = enabled;
+ }
+ 
+ const int Scene::GetPlaymode() const
+@@ -819,10 +1279,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -14983,7 +15039,7 @@ index 97ad82f..397b707 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1399,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1377,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -14996,7 +15052,7 @@ index 97ad82f..397b707 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1439,11 @@ void Scene::Reset()
+@@ -873,7 +1417,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -15009,7 +15065,7 @@ index 97ad82f..397b707 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1671,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1649,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -15020,7 +15076,7 @@ index 97ad82f..397b707 100644
              }
          }
      }
-@@ -1172,20 +1744,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1722,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -15049,7 +15105,7 @@ index 97ad82f..397b707 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1790,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1768,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -15102,7 +15158,7 @@ index 97ad82f..397b707 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1843,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1821,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -15290,7 +15346,7 @@ index 97ad82f..397b707 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2088,4 @@ void Scene::Register()
+@@ -1311,4 +2066,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -15298,10 +15354,24 @@ index 97ad82f..397b707 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Scene.h b/TOD1/Scene.h
-index 937d200..217ee8e 100644
+index 937d200..740c888 100644
 --- a/TOD1/Scene.h
 +++ b/TOD1/Scene.h
-@@ -132,6 +132,14 @@ public:
+@@ -69,7 +69,12 @@ public:
+     std::vector<int>            m_List_1;
+     std::vector<AuxQuadTree*>   m_QuadTreesList;
+     std::vector<int>  m_ParticleSystemsList;
+-    std::vector<CollisionInfo*> m_CollisionListList;
++    struct CollisionEntry
++    {
++        CollisionInfo* info;
++        bool pending;
++    };
++    std::vector<CollisionEntry> m_CollisionListList;
+     int             m_NodesWithUpdateOrBlockingScripts;
+     char            m_InitMode;
+     float           m_TimeMultiplier;
+@@ -132,6 +137,14 @@ public:
      void            BuildSceneTree(); // @896BA0
      void            FreeRewindBuffer(); // @896CD0
      void            ResetRewindBuffer(bool); // @894A80

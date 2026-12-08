@@ -5071,3 +5071,23 @@ scopes; the parent integrated and debugged a runtime regression:
   init. Not yet fixed; needs a focused investigation.
 - Build links, --script-selftest passes, --engine reaches Game init complete!
   before the later crash.
+
+## 201. Post-intro collision list crash
+
+On the Linux build at c170088, skipping the intro reproduced a SIGSEGV in
+`Scene::Render` after the next scene instantiated. GDB recorded index 3 for
+a vector of size 3. The reverse loop started one past the end.
+
+Static inspection of the reference EXE at 0x896609–0x896630 shows a forward
+walk from the first slot. Bit zero on the slot marks a pending collision.
+The code clears that bit from its local pointer value before reading the
+owner. The Linux port now represents the flag separately in each scene list
+entry. Adding an entry assigns its zero-based index, removing one updates the
+shifted indices, and committing clears the pending flag using the stored
+global index. This preserves the owner pointer across toggles.
+
+With the fix, both normal intro playback and `TOD_SKIP_INTRO=1` reached
+`Overdose.scene` and completed 60 nonempty collision passes under GDB.
+The runs stopped at that breakpoint. The interactive menu was not tested.
+The script self-test passed with `--game-dir /tmp/tod-game`. With the game
+directory omitted it failed in `Scriptbaked::CalculateSize` during startup.

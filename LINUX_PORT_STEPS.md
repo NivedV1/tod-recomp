@@ -318,6 +318,9 @@ and one sound from `sounds.naz` without Windows tooling.
 
 ## Step 8 — Game logic and validation
 
+- [x] Correct the post-intro collision list traversal and verify repeated render
+      passes after the transition to `Overdose.scene` (PORT_NOTES §201).
+
 - [ ] Work through the ~784 `TODO` comments in `TOD_tools/TOD1/`, prioritized
       by the Step 1 map.
 - [ ] For each corrected function, add a unit test in `tests/` and an REA
