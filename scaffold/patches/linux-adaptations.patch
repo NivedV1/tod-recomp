@@ -14908,7 +14908,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..f1aaec1 100644
+index 97ad82f..4a342bb 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -15272,7 +15272,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  void Scene::Render()
-@@ -280,11 +602,73 @@ void Scene::Render()
+@@ -280,11 +602,102 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -15293,9 +15293,7 @@ index 97ad82f..f1aaec1 100644
 +
 +        m_ActiveCamera->UpdateCameraMatrix();
 +        Camera::StoreActiveCameraPosition();
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        DirectX::XMMATRIX cameraMatrix;
 +        m_ActiveCamera->GetMatrix(cameraMatrix);
 +
@@ -15330,27 +15328,58 @@ index 97ad82f..f1aaec1 100644
 +    // The original per-node render submission pass is not reconstructed. Walk
 +    // the graph and dispatch virtual Render() so renderable nodes can submit
 +    // their commands to the frame buffers before the device render.
-+    if (!g_LoadScreenInfo->m_Enabled && !MoviePlayer::Instance)
++    // Native _88C310 traversal runs regardless of any playing movie (the
++    // movie is separate layer 23); gating on MoviePlayer::Instance left the
++    // StartScreen black after the intro, since nothing clears Instance on
++    // the scripted path. Keep only the load-screen gate.
++    if (!g_LoadScreenInfo->m_Enabled)
 +    {
 +        struct NodeRenderPass
 +        {
-+            static void Run(Node* node)
++            static void Run(Node* node, int& visits, int depth = 0)
 +            {
++                // Port-side guard: a linking cycle (or self-child) would
++                // otherwise recurse forever once this pass runs during
++                // movie playback. Log the offender once and bail out.
++                static bool s_Warned = false;
 +                for (; node; node = node->m_NextSibling)
 +                {
-+                    node->Render();
-+                    NodeRenderPass::Run(node->m_FirstChild);
++                    if (++visits > 200000 || depth > 64)
++                    {
++                        if (!s_Warned)
++                        {
++                            s_Warned = true;
++                            std::fprintf(stderr,
++                                         "[render-pass] aborted at depth=%d visits=%d node='%s' type='%s'\n",
++                                         depth, visits,
++                                         node->m_Name ? node->m_Name : "(null)",
++                                         node->m_ScriptEntity ? node->m_ScriptEntity->TypeName.m_Str : "(null)");
++                        }
++                        return;
++                    }
++                    // The active MoviePlayer is rendered explicitly below
++                    // (layer 23, incl. subtitles); submitting its frame
++                    // buffer here as well would link it into the layer
++                    // list twice and cycle _41F950 forever.
++                    if (node != MoviePlayer::Instance)
++                    {
++                        node->Render();
++                        Run(node->m_FirstChild, visits, depth + 1);
++                    }
 +                }
 +            }
 +        };
-+
-+        NodeRenderPass::Run(m_FirstChild);
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
++        int renderVisits = 0;
++        NodeRenderPass::Run(m_FirstChild, renderVisits);
 +    }
 +#endif
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +676,12 @@ void Scene::Render()
+@@ -292,10 +705,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -15365,7 +15394,7 @@ index 97ad82f..f1aaec1 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -304,10 +690,10 @@ void Scene::Render()
+@@ -304,10 +719,10 @@ void Scene::Render()
      if (m_CollisionListList.size())
      {
          void* scratchpadMemory = MemoryManager::AllocatorsList[SCRATCHPAD]->AllocateAligned(ALIGN_4BYTES(4 * m_CollisionListList.size() + 127), 64, __FILE__, __LINE__);
@@ -15379,7 +15408,7 @@ index 97ad82f..f1aaec1 100644
          }
  
          MemoryManager::ReleaseMemory(scratchpadMemory, true);
-@@ -318,9 +704,10 @@ void Scene::Render()
+@@ -318,9 +733,10 @@ void Scene::Render()
      const DWORD64 endTime = __rdtsc();
  }
  
@@ -15391,7 +15420,7 @@ index 97ad82f..f1aaec1 100644
      if (!MainQuadTree)
      {
          LogDump::LogA("quadtrees and renderlists not allocated\n");
-@@ -433,11 +820,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
+@@ -433,11 +849,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
      m_SaveLoadState = STATE_DONE;
  }
  
@@ -15405,7 +15434,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  void Scene::ClearNodesLists()
-@@ -457,9 +844,60 @@ void Scene::ClearNodesLists()
+@@ -457,9 +873,60 @@ void Scene::ClearNodesLists()
      NodesList.clear();
  }
  
@@ -15467,7 +15496,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  Folder_* Scene::GetLoadedBlockByIndex(const unsigned int index) const
-@@ -662,33 +1100,63 @@ void Scene::InstantiateAssetsToLists()
+@@ -662,33 +1129,63 @@ void Scene::InstantiateAssetsToLists()
  
  void Scene::AddCollisionList(CollisionInfo* list)
  {
@@ -15547,7 +15576,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  float Scene::GetTimeMultiplier() const
-@@ -741,14 +1209,8 @@ float Scene::GetWindSize() const
+@@ -741,14 +1238,8 @@ float Scene::GetWindSize() const
  
  void Scene::_894810(const int index, const bool enabled)
  {
@@ -15564,7 +15593,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  const int Scene::GetPlaymode() const
-@@ -819,10 +1281,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +1310,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -15658,7 +15687,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1379,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1408,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -15671,7 +15700,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1419,11 @@ void Scene::Reset()
+@@ -873,7 +1448,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -15684,7 +15713,7 @@ index 97ad82f..f1aaec1 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1651,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1680,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -15695,7 +15724,7 @@ index 97ad82f..f1aaec1 100644
              }
          }
      }
-@@ -1172,20 +1724,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1753,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -15724,7 +15753,7 @@ index 97ad82f..f1aaec1 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1770,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1799,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -15777,7 +15806,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1823,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1852,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -15965,7 +15994,7 @@ index 97ad82f..f1aaec1 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2068,4 @@ void Scene::Register()
+@@ -1311,4 +2097,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -20689,7 +20718,7 @@ index 0df6dfb..47d3af7 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..6ea6862 100644
+index 17d947a..5404a4a 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
 @@ -1,4 +1,5 @@
@@ -20722,7 +20751,7 @@ index 17d947a..6ea6862 100644
      ScreenResolution screenres;
      g_GfxInternal->GetScreenResolution(screenres);
      screenres =
-@@ -690,4 +700,86 @@ void Sprite::TriggerMouseCallbacks()
+@@ -690,4 +700,90 @@ void Sprite::TriggerMouseCallbacks()
              }
          }
      }
@@ -20733,7 +20762,11 @@ index 17d947a..6ea6862 100644
 +#ifdef PLATFORM_LINUX
 +void Sprite::Render()
 +{
-+    if (m_Flags.Disable || m_Flags.Invisible)
++    // NOTE: fragment-authored UI sprites (e.g. StartScreen) carry flags=1
++    // (Disable) and rely on script triggers to become visible; the native
++    // _88C310 gate handles disable elsewhere. The Linux render pass calls
++    // Render() directly, so only Invisible gates here.
++    if (m_Flags.Invisible)
 +        return;
 +
 +    if (!m_Texture || !m_Texture.m_AssetPtr)
@@ -22204,10 +22237,10 @@ index 0590c99..f05751a 100644
  private:
      static SurroundGeometry*    Create(AllocatorIndex); //  @8FCD40
 diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
-index c9ca67a..cc9ff7d 100644
+index c9ca67a..8cf703a 100644
 --- a/TOD1/TextAsset.cpp
 +++ b/TOD1/TextAsset.cpp
-@@ -1,5 +1,73 @@
+@@ -1,7 +1,78 @@
  #include "TextAsset.h"
  
 +#ifdef PLATFORM_LINUX
@@ -22280,8 +22313,13 @@ index c9ca67a..cc9ff7d 100644
 +
  char* TextAsset::_A3CE80;
  int TextAsset::_A3CE84;
++// Base of the asset currently being walked by GetGameString (set there);
++// GetCharacterInfo is static and needs it for range validation.
++static uintptr_t s_characterInfoBase = 0;
  AssetInstance* TextAsset::Instance;
-@@ -9,6 +77,41 @@ AssetInstance* TextAsset::GetInstancePtr() const
+ 
+ AssetInstance* TextAsset::GetInstancePtr() const
+@@ -9,6 +80,41 @@ AssetInstance* TextAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -22323,7 +22361,67 @@ index c9ca67a..cc9ff7d 100644
  void TextAsset::CreateInstance()
  {
      Instance = new AssetInstance("textres", (CREATOR)Create);
-@@ -146,4 +249,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
+@@ -75,16 +181,31 @@ void TextAsset::GetTextContents(String& outString, const unsigned int ind) const
+ void TextAsset::GetGameString(const unsigned short indicieslistindex, unsigned short* outString, const unsigned int maxlength, const bool contents) const
+ {
+     //  NOTE: argument 'contents' decides what information should be in the output - only text identifier OR actual contents.
++    {
++        // Dictionary root never resolved (asset data not applied): it is
++        // either null or still a serialized self-relative offset, which
++        // cannot point inside this asset's own allocation. Native
++        // dereferences it unchecked; the port must not crash rendering.
++        const uintptr_t self = reinterpret_cast<uintptr_t>(this);
++        const uintptr_t dictPtr = reinterpret_cast<uintptr_t>(field_50);
++        if (!field_50 || dictPtr < self || dictPtr > self + 0x1000000)
++        {
++            if (maxlength > 0)
++                outString[0] = 0;
++            return;
++        }
++    }
++    s_characterInfoBase = reinterpret_cast<uintptr_t>(this);
+     _A3CE80 = (char*)&m_List_3[indicieslistindex];
+     _A3CE84 = 0;
+ 
+     unsigned int i = 0;
+-    for (Dictionary* charinfo = GetCharacterInfo(field_50); (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
++    for (Dictionary* charinfo = GetCharacterInfo(field_50); charinfo && (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
+         if (!contents)
+             outString[i++] = charinfo->m_Contents;
+ 
+     if (contents)
+-        for (Dictionary* charinfo = GetCharacterInfo(field_50); (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
++        for (Dictionary* charinfo = GetCharacterInfo(field_50); charinfo && (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
+             outString[i++] = charinfo->m_Contents;
+ }
+ 
+@@ -101,6 +222,16 @@ int TextAsset::GetGameStringLength(const unsigned short* str)
+ 
+ TextAsset::Dictionary* TextAsset::GetCharacterInfo(Dictionary* dict)
+ {
++    // Dictionary nodes store self-relative offsets until ApplyAssetData
++    // resolves them; never walk outside this asset's own allocation.
++    const uintptr_t self = s_characterInfoBase;
++    auto inRange = [&](const Dictionary* node) {
++        const uintptr_t ptr = reinterpret_cast<uintptr_t>(node);
++        return node && ptr >= self && ptr <= self + 0x1000000;
++    };
++
++    if (!inRange(dict))
++        return nullptr;
+     if (dict->m_Contents != 0xA74)
+         return dict;
+ 
+@@ -117,6 +248,8 @@ TextAsset::Dictionary* TextAsset::GetCharacterInfo(Dictionary* dict)
+             dict = (Dictionary*)ALIGN_4BYTES(dict->m_Prev);
+         else
+             dict = (Dictionary*)ALIGN_4BYTES(dict->m_Next);
++        if (!inRange(dict))
++            return nullptr;
+     } while (dict->m_Contents == 0xA74);
+ 
+     return dict;
+@@ -146,4 +279,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
          else
              gamestring[i] = (unsigned short)instring[i];
      }
@@ -22384,7 +22482,7 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..32fdbbe 100644
+index 9a2c0fd..29303dd 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
 @@ -9,6 +9,11 @@
@@ -22441,7 +22539,7 @@ index 9a2c0fd..32fdbbe 100644
      m_Id._3 = 1;
      *m_Text = text;
  
-@@ -772,4 +786,93 @@ void TextBox::Register()
+@@ -772,4 +786,98 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -22452,7 +22550,9 @@ index 9a2c0fd..32fdbbe 100644
 +#ifdef PLATFORM_LINUX
 +void TextBox::Render()
 +{
-+    if (Node::m_Flags.Disable || Node::m_Flags.Invisible)
++    // See Sprite::Render: fragment UI textboxes carry flags=1 (Disable);
++    // only Invisible gates here.
++    if (Node::m_Flags.Invisible)
 +        return;
 +
 +    if (!m_FontAsset || !m_FontAsset.m_AssetPtr)
@@ -22477,10 +22577,13 @@ index 9a2c0fd..32fdbbe 100644
 +    {
 +        TextAsset* txtAsset = static_cast<TextAsset*>(m_TextSlot->m_TextAsset.m_AssetPtr);
 +        const size_t idx = static_cast<size_t>(m_Flags.TextSlotIndex);
-+        if (idx < txtAsset->m_TextIndicies.size() && txtAsset->m_TextIndicies[idx])
++        if (idx < txtAsset->m_TextIndicies.size())
 +        {
-+            const uint16_t* src = reinterpret_cast<const uint16_t*>(txtAsset->m_TextIndicies[idx]);
-+            for (; *src; ++src)
++            // m_TextIndicies holds string-table offsets, not pointers:
++            // resolve through GetGameString (as SetTextSlotParam does).
++            unsigned short gamestring[1024] = {};
++            txtAsset->GetGameString(txtAsset->m_TextIndicies[idx], gamestring, 1024, true);
++            for (const unsigned short* src = gamestring; *src; ++src)
 +                utf16.push_back(*src);
 +            utf16.push_back(0);
 +        }

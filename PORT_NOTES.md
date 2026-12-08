@@ -5357,3 +5357,19 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `free(): invalid next size` during destruction, indicating earlier heap
   corruption from a bad write somewhere in the entry chain; runtime
   (non-shutdown) behaviour is unaffected.
+- StartScreen backdrop (user screenshot reference): the scene render pass was
+  gated on `!MoviePlayer::Instance`, which is never cleared on the scripted
+  path, so the start screen rendered pure black (music still played). The
+  pass now runs regardless of movie state, skipping only the active
+  `MoviePlayer` node itself (rendered explicitly on layer 23; submitting it
+  twice cycles the frame-buffer list in `_41F950`). `Sprite::Render`/
+  `TextBox::Render` no longer early-return on `Disable` (fragment UI nodes
+  carry `flags=1`). `TextBox::Render` now resolves text-slot strings via
+  `GetGameString` (indices are string-table offsets, not pointers), and
+  `TextAsset` dictionary walks are range-guarded. Captured frames during the
+  countdown are now ~29% non-black (vignette/text elements) but the
+  full-screen `start_loadscreen.bmp` artwork sprite still does not draw —
+  remaining gap is that sprite's texture/size application. `Proc_713440`,
+  `master_control_load_ctrl` (queue/consumer/final link) and the
+  `0x78D3F0` mission-table walk are ported; mission activation past the map
+  block load is not yet verified end-to-end.
