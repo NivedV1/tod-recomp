@@ -20948,16 +20948,17 @@ index 2ff5165..a87d562 100644
  		//	TODO: add members and methods to gotopoint.
  		
 diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
-index 2af7dcf..4b88f0e 100644
+index 2af7dcf..cbc730d 100644
 --- a/TOD1/scripts/init_IntroCommon.h
 +++ b/TOD1/scripts/init_IntroCommon.h
-@@ -1,16 +1,283 @@
+@@ -1,16 +1,284 @@
 +// init_IntroCommon script class.
 +//
 +// Constructor FUN_00722440 (disassembly 0x722440-0x7224ce):
-+//   Scriptbaked("init_IntroCommon", "Node", 0, 1), field_60 = FUN_00722410,
-+//   three AddLocal calls (FUN_00721D70, FUN_00722320, FUN_007221D0, all with a
-+//   null type) and CalculateSize. No members and no AddMethod entries.
++//   Scriptbaked("init_IntroCommon", "Node", 0, 1), field_60 = FUN_00721D70,
++//   AddMethod(0xAD, FUN_00721D70, FUN_00722410), three AddLocal calls
++//   (FUN_00721D70, FUN_00722320, FUN_007221D0, all with a null type) and
++//   CalculateSize.
  class init_IntroCommon : public Scriptbaked
  {
 +    static void Trace(const char* label)

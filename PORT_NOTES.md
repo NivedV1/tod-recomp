@@ -4353,3 +4353,34 @@ Result: `--engine` (SDL dummy driver) runs to the 230 s timeout with no crash,
 `--script-selftest` and `--save-selftest` pass, `tod_smoke` still times out as
 expected. Menu pixels are not yet verified: the OpenGL path is still stubbed and
 the headless Mesa/EGL driver is unreliable (§163).
+
+## 167. Reference repo review: NivedV1/tod_tools @ linux-port 12ff9d66 (2026-12-08)
+
+The reference repo's default branch is now `linux-port` (HEAD `12ff9d66`,
+2026-12-08); `master` is still the old `47d5832` base our tree starts from.
+Recent commits relevant to this port:
+
+- `5db484c5` ListType and `5ffdc070` tests/step8_tests.cpp (with DictType):
+  the reference stores list/dict values as `std::vector<char>` /
+  `std::map<String, std::vector<char>>` and implements the remaining
+  DataType operations. Our ListType keeps the native 5-dword header layout
+  (observed 0x8712F0) and only ops 3/9/0xB, so the reference is not
+  drop-in portable - but its operation semantics and tests are a useful
+  cross-check.
+- `d7cbd726` SceneSaveLoad: completed save summary and save-point loading
+  (zlib inflate, block loading). Our Tier-1 work (PORT_NOTES §164) covers a
+  subset; the reference's `GetEntityDataBuffer(nodeid)` signature differs
+  from our play-mode helper.
+- `afe25a48` AssetManager: rebuild the defragmentator list on asset load.
+- `4afa44f0` GfxInternal_Dx9: text, quad and mesh rendering paths (+817).
+- `12ff9d66` StaticLighting, `7746d7e4` Light, `079ab0c5`
+  DynamicSurroundGeometry (audio), `e424c207` PhysSystem, `4a37c780`
+  Character, `58ef402b` RigidBody, `54bc897c` AuxQuadTree, `faedca10`
+  Navigator, `d2291863` OverdoseVehicle, `08ea6bb3`/`694d87ab` Model,
+  `0fc8fb61` MotionLayer, `ba8f9f84` AnimLayer, `ecc25fa1` ParticleSystem,
+  `54986d3f`/`9af6a6f9` streamed audio.
+
+Notably the reference has NOT ported `init_IntroCommon`'s constructor
+registration (its file still says "unported 1 method handler(s) ... field_60
+handler"), so our §166 fix is ahead of it. The reference also still has the
+1-byte `String` short buffer and the old `StructType::_87AE10` shape.
