@@ -8059,7 +8059,7 @@ index e544623..3ebeb82 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..e4d2b6d 100644
+index dd6b912..ef0cb52 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -8668,7 +8668,7 @@ index dd6b912..e4d2b6d 100644
 +              (g_InputKeyboard->m_ButtonStates_1[0x39] & 0x80) != 0));  // DIK_SPACE
 +        const bool movieFinished = MoviePlayer::Instance->IsPlaybackFinished();
 +
-+        if (skipPressed || movieFinished)
++        if ((skipPressed || movieFinished) && !std::getenv("TOD_NO_MOVIE_FALLBACK"))
 +        {
 +            std::fprintf(stderr, "[MoviePlayer] %s; transitioning to Overdose.scene\n",
 +                         skipPressed ? "skipped by user" : "cutscene finished");
@@ -10961,7 +10961,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..5be899f 100644
+index c731e5b..e29cd78 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -11132,7 +11132,7 @@ index c731e5b..5be899f 100644
  void MoviePlayer::SetRenderSubtitleNode(int* args)
  {
      m_SubtitleNode = (Node*)args[0];
-@@ -76,8 +216,14 @@ void MoviePlayer::AllocateStream(int* args)
+@@ -76,12 +216,21 @@ void MoviePlayer::AllocateStream(int* args)
  
  void MoviePlayer::PlayWithStopEventAllocated(int* args)
  {
@@ -11147,7 +11147,37 @@ index c731e5b..5be899f 100644
  }
  
  void MoviePlayer::PlayWithStopEvent(int* args)
-@@ -197,8 +343,14 @@ void MoviePlayer::Update()
+ {
++    if (std::getenv("TOD_SCRIPT_TRACE"))
++        std::fprintf(stderr, "[movie] PlayWithStopEvent stopEvent=%d on '%s'\n",
++                     args ? args[0] : -1, GetName() ? GetName() : "");
+     Instance = this;
+     m_Flags.MovieClosed = true;
+     m_StreamScriptId = -1;
+@@ -92,6 +241,8 @@ void MoviePlayer::PlayWithStopEvent(int* args)
+ 
+ void MoviePlayer::Stop(int* args)
+ {
++    if (std::getenv("TOD_SCRIPT_TRACE"))
++        std::fprintf(stderr, "[movie] stop script on '%s'\n", GetName() ? GetName() : "");
+     if (Scene::SceneInstance->m_PlayMode == Scene::MODE_STOP)
+         TriggerGlobalScript(StopPressedCommand, nullptr);
+ 
+@@ -187,7 +338,12 @@ MoviePlayer::~MoviePlayer()
+ 
+ void MoviePlayer::Update()
+ {
+-    if (m_Flags.MovieClosed)
++    // The Bink handle is a single shared object, so opening every MoviePlayer
++    // in the scene at init would leave all instances pointing at the last
++    // opened stream. Open lazily once this node has actually been asked to
++    // play (or has a stop event to deliver).
++    if (m_Flags.MovieClosed &&
++        (m_FrameInfo.m_PlayingMovie || m_StopEventScriptId >= 0))
+     {
+         Scene::SceneInstance->FreeRewindBuffer();
+         Scene::SceneInstance->ReleaseQuadTreeAndRenderlist();
+@@ -197,8 +353,14 @@ void MoviePlayer::Update()
          m_Flags.MovieClosed = false;
      }
  
@@ -11162,7 +11192,7 @@ index c731e5b..5be899f 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -215,6 +367,9 @@ void MoviePlayer::Update()
+@@ -215,6 +377,9 @@ void MoviePlayer::Update()
          int stopeventid = m_StopEventScriptId;
          if (stopeventid >= 0)
          {
@@ -11172,7 +11202,7 @@ index c731e5b..5be899f 100644
              m_StopEventScriptId = -1;
              TriggerGlobalScript(stopeventid, nullptr);
          }
-@@ -291,7 +446,9 @@ void MoviePlayer::Register()
+@@ -291,7 +456,9 @@ void MoviePlayer::Register()
      tMoviePlayer->PropagateProperties();
  
      StopPressedCommand = GetCommand("stop_pressed", true);
@@ -11183,7 +11213,7 @@ index c731e5b..5be899f 100644
  }
  
  MoviePlayer::FrameInfo::FrameInfo()
-@@ -330,8 +487,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +497,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -11208,7 +11238,7 @@ index c731e5b..5be899f 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +513,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +523,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -11282,7 +11312,7 @@ index c731e5b..5be899f 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +616,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +626,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -11316,7 +11346,7 @@ index c731e5b..5be899f 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +658,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +668,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -11324,7 +11354,7 @@ index c731e5b..5be899f 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +676,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +686,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }
@@ -15801,7 +15831,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..8e82d2b 100644
+index e2b4fec..10d14b3 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -17019,7 +17049,7 @@ index e2b4fec..8e82d2b 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2954,142 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2020,65 +2954,146 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -17105,7 +17135,11 @@ index e2b4fec..8e82d2b 100644
 -
 -        if (i == m_MethodsList.size())
 +        if (!found)
++        {
++            if (thread)
++                thread->DumpDispatchFailure(scriptId);
              return false;
++        }
      }
  
 -    if (!scriptThread)
@@ -17193,7 +17227,7 @@ index e2b4fec..8e82d2b 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3219,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3223,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -17210,7 +17244,7 @@ index e2b4fec..8e82d2b 100644
      }
      else
      {
-@@ -2266,7 +3282,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3286,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -17219,7 +17253,7 @@ index e2b4fec..8e82d2b 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3358,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3362,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -17314,7 +17348,7 @@ index e2b4fec..8e82d2b 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3425,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3429,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -17345,7 +17379,7 @@ index e2b4fec..8e82d2b 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3512,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3516,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -17395,10 +17429,10 @@ index bc9fc0a..1fe34e8 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..4e5792d 100644
+index 3deffde..f7d7a93 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
-@@ -2,28 +2,50 @@
+@@ -2,28 +2,71 @@
  #include "Node.h"
  #include "Scene.h"
  
@@ -17423,6 +17457,27 @@ index 3deffde..4e5792d 100644
 +static unsigned long s_TotalThreadsCreated = 0;
 +int ScriptThread::LiveThreadCount() { return s_LiveThreads; }
 +unsigned long ScriptThread::TotalThreadsCreated() { return s_TotalThreadsCreated; }
++
++void ScriptThread::DumpDispatchFailure(const int scriptId) const
++{
++    if (!std::getenv("TOD_SCRIPT_TRACE"))
++        return;
++
++    std::fprintf(stderr, "[dispatch-fail] id=%d frames=%zu saved=%p savedNext=%p\n",
++                 scriptId, m_CallStack.size(), (void*)m_CallStackRef,
++                 m_CallStackRef ? (void*)m_CallStackRef->field_8 : nullptr);
++    for (size_t i = 0; i < m_CallStack.size(); ++i)
++    {
++        const CallStackElement& frame = m_CallStack[i];
++        std::fprintf(stderr,
++                     "[dispatch-fail]   frame=%zu node='%s' func=%p state=%u param=%u local=%u onparam=%d\n",
++                     i, frame.m_NodePtr && frame.m_NodePtr->m_Name
++                            ? frame.m_NodePtr->m_Name : "",
++                     (void*)frame.m_FuncPtr, frame.m_Current,
++                     frame.m_ParameterOffset, frame.m_LocalOffset,
++                     (int)frame.m_OnParameterOffset);
++    }
++}
 +
  ScriptThread::~ScriptThread()
  {
@@ -17452,7 +17507,7 @@ index 3deffde..4e5792d 100644
      m_CallStackRef = nullptr;
  
      return 0;
-@@ -31,6 +53,8 @@ int ScriptThread::CopyTo(void* thread)
+@@ -31,6 +74,8 @@ int ScriptThread::CopyTo(void* thread)
  
  ScriptThread::ScriptThread(Node* node)
  {
@@ -17461,7 +17516,7 @@ index 3deffde..4e5792d 100644
      MESSAGE_CLASS_CREATED(ScriptThread);
  
      m_Stack.reserve(9);
-@@ -50,26 +74,34 @@ void ScriptThread::PopFromCallstack()
+@@ -50,26 +95,34 @@ void ScriptThread::PopFromCallstack()
  
      if (callstackSize)
      {
@@ -17509,7 +17564,7 @@ index 3deffde..4e5792d 100644
  const int ScriptThread::RestoreFromBuffer(int* buffer)
  {
      Reset();
-@@ -88,11 +120,15 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -88,11 +141,15 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
              callStackElementRef.m_NodePtr = m_ScriptNode;
              callStackElementRef.m_FuncPtr = entityScript->GetParameterProcedure(buffDup[0]);
              callStackElementRef.m_Current = buffDup[1];
@@ -17528,7 +17583,7 @@ index 3deffde..4e5792d 100644
          }
      }
  
-@@ -101,8 +137,10 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -101,8 +158,10 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
  
      std::vector<DataType*> tempMethodParamsList{};
      buffDup += 1;
@@ -17540,7 +17595,7 @@ index 3deffde..4e5792d 100644
  
      if (m_CallStack.size() > 0)
      {
-@@ -123,8 +161,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -123,8 +182,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
          }
      }
  
@@ -17552,7 +17607,7 @@ index 3deffde..4e5792d 100644
  
      m_ThreadFlags.Sleeping = buffDup[2];
      m_ThreadFlags.SleepRealTime = buffDup[3];
-@@ -135,7 +174,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -135,7 +195,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
  
      m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
  
@@ -17563,7 +17618,7 @@ index 3deffde..4e5792d 100644
  }
  
  void ScriptThread::StoreMethodInformation(void(*a1)(ScriptThread*), int a2, void(*a3)(ScriptThread*), Node* a4, Scriptbaked* a5)
-@@ -185,8 +226,8 @@ void ScriptThread::Reset()
+@@ -185,8 +247,8 @@ void ScriptThread::Reset()
      m_ThreadFlags.Priority = true;
  
      m_CurrentStackElement = nullptr;
@@ -17574,7 +17629,7 @@ index 3deffde..4e5792d 100644
  
      if (m_ScriptNode)
          m_ThreadFlags.HasScriptNode = true;
-@@ -208,18 +249,35 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -208,18 +270,35 @@ void ScriptThread::RunActiveThreadFunction()
              else
                  nextWakeTimeMs = Scene::GameTimeMs;
  
@@ -17613,7 +17668,7 @@ index 3deffde..4e5792d 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -230,19 +288,21 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -230,19 +309,21 @@ void ScriptThread::RunActiveThreadFunction()
      }
      else
      {
@@ -17639,7 +17694,7 @@ index 3deffde..4e5792d 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -255,61 +315,77 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -255,61 +336,77 @@ void ScriptThread::RunActiveThreadFunction()
  
  void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
  {
@@ -17747,7 +17802,7 @@ index 3deffde..4e5792d 100644
  }
  
  void ScriptThread::_48E8A0()
-@@ -334,17 +410,36 @@ void ScriptThread::ResetCallStack()
+@@ -334,17 +431,36 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -17789,7 +17844,7 @@ index 3deffde..4e5792d 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +474,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +495,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -17803,7 +17858,7 @@ index 3deffde..4e5792d 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -421,24 +521,26 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -421,24 +542,26 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
      }
  
      outInformation = stackInfoPtr;
@@ -17835,7 +17890,7 @@ index 3deffde..4e5792d 100644
                      outInformation += newTypeSize;
                      stackOffset += argumentsList[j]->Size;
                      dataOffset += newTypeSize;
-@@ -447,10 +549,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -447,10 +570,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
          }
      }
  
@@ -17851,7 +17906,7 @@ index 3deffde..4e5792d 100644
      *outInformation++ = m_ThreadFlags.Priority;
      *outInformation++ = m_ThreadFlags.Suspended;
      dataOffset += 6;
-@@ -483,7 +587,8 @@ void ScriptThread::RunRestAndReset()
+@@ -483,7 +608,8 @@ void ScriptThread::RunRestAndReset()
      while (m_CallStackRef)
      {
          m_ThreadFlags.Sleeping = false;
@@ -17861,7 +17916,7 @@ index 3deffde..4e5792d 100644
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +598,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +619,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -17905,7 +17960,7 @@ index 3deffde..4e5792d 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -523,7 +644,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -523,7 +665,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
      while (true)
      {
          size_t paramInd = 0;
@@ -17915,7 +17970,7 @@ index 3deffde..4e5792d 100644
          if (m_CallStack[i].m_OnParameterOffset < 0)
          {
              m_CallStack[i].m_NodePtr->m_ScriptEntity->Script->GetMethodParams(m_CallStack[i].m_FuncPtr, params);
-@@ -538,6 +660,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -538,6 +681,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
                      }
  
                      argOffset += params[paramInd]->Size;
@@ -17923,7 +17978,7 @@ index 3deffde..4e5792d 100644
                  } while (paramInd < params.size());
              }
          }
-@@ -575,4 +698,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +719,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -17941,7 +17996,7 @@ index 3deffde..4e5792d 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..e834750 100644
+index eb29e05..28524a8 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -18024,7 +18079,7 @@ index eb29e05..e834750 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,84 @@ public:
+@@ -113,10 +109,86 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -18066,6 +18121,8 @@ index eb29e05..e834750 100644
 +    static int                  LiveThreadCount();
 +    static unsigned long        TotalThreadsCreated();
 +    int                         CallStackDepth() const { return (int)m_CallStack.size(); }
++    // Env-gated diagnostic for a failed TriggerGlobalScript dispatch.
++    void                        DumpDispatchFailure(int scriptId) const;
 +    int                         SavedCallStackField4() const { return m_CallStackRef ? m_CallStackRef->field_4 : -99; }
 +    int                         FrameWaitValue() const { return m_FrameWaitUntil; }
 +    int                         SleepDeadlineValue() const { return m_SleepDeadlineMs; }
@@ -18109,7 +18166,7 @@ index eb29e05..e834750 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -128,10 +198,14 @@ public:
+@@ -128,10 +200,14 @@ public:
      int                         WriteScriptInformation(int* outInformation) const;  //  @48CF00
      int                         PopFromStackAndSetCurrent(const int stackIndex);  //  @48E8F0
      void                        RunRestAndReset();  //  @48EDA0
@@ -18124,7 +18181,7 @@ index eb29e05..e834750 100644
      void                        _48E8A0();  //  @48E8A0
  
  public:
-@@ -144,7 +218,10 @@ public:
+@@ -144,7 +220,10 @@ public:
      static bool                 WarnDelayedException;   //  @A3B770
      static int                  CallStackIndex;    //  @A3B76C
      static NodeScriptDataInfo   ScriptDataCache[6];    //  @A3B774
@@ -24607,10 +24664,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..b49b228 100644
+index 4993749..0675227 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1390 @@
+@@ -1,16 +1,1400 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -25422,6 +25479,7 @@ index 4993749..b49b228 100644
 +    //   other states pop the frame.
 +    static void Handler_7235F0(ScriptThread* t)
 +    {
++        Trace("[IntroMain] handler 0x7235f0 (SCIIntro)\n");
 +        Node* const currentNode = t->CurrentCallStackNode();
 +        if (!currentNode || !currentNode->m_Parameters)
 +        {
@@ -25503,6 +25561,7 @@ index 4993749..b49b228 100644
 +    //   state = 4 and SetSleepTime(-1, false).
 +    static void Handler_7239B0(ScriptThread* t)
 +    {
++        Trace("[IntroMain] handler 0x7239b0 (Attractmovie)\n");
 +        Node* const currentNode = t->CurrentCallStackNode();
 +        if (!currentNode || !currentNode->m_Parameters)
 +        {
@@ -25636,8 +25695,16 @@ index 4993749..b49b228 100644
 +        t->SetSleepTime(-1.0f, false);
 +    }
 +
-+    static void Handler_723770(ScriptThread* t) { IntroMovieEntry(t, "DeadlineIntro"); }
-+    static void Handler_723890(ScriptThread* t) { IntroMovieEntry(t, "GameIntro"); }
++    static void Handler_723770(ScriptThread* t)
++    {
++        Trace("[IntroMain] handler 0x723770 (DeadlineIntro)\n");
++        IntroMovieEntry(t, "DeadlineIntro");
++    }
++    static void Handler_723890(ScriptThread* t)
++    {
++        Trace("[IntroMain] handler 0x723890 (GameIntro)\n");
++        IntroMovieEntry(t, "GameIntro");
++    }
 +    static void Handler_725980(ScriptThread* t) { Body(t, "[IntroMain] handler 0x725980\n"); }
 +    static void Handler_7273E0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7273e0\n"); }
 +    static void Handler_726440(ScriptThread* t) { Body(t, "[IntroMain] handler 0x726440\n"); }
@@ -26076,10 +26143,10 @@ index c617fb3..1245664 100644
 \ No newline at end of file
 +IntroStringDB::Create();
 diff --git a/TOD1/scripts/Introcutscene_ctrl.h b/TOD1/scripts/Introcutscene_ctrl.h
-index fe2e863..ab8ccb1 100644
+index fe2e863..664c4b8 100644
 --- a/TOD1/scripts/Introcutscene_ctrl.h
 +++ b/TOD1/scripts/Introcutscene_ctrl.h
-@@ -1,16 +1,373 @@
+@@ -1,16 +1,400 @@
 +// Introcutscene_ctrl script class.
 +//
 +// Constructor FUN_00723040
@@ -26398,6 +26465,28 @@ index fe2e863..ab8ccb1 100644
 +        t->AdjustAndPopStack();
 +    }
 +
++    // PORT-SIDE BRIDGE: the shipped binding for the movie stop event
++    // (video_allocate_finished = 1112) is not present in the reconstructed
++    // method table, so TriggerGlobalScript would otherwise be a no-op. The
++    // cutscene machine is asleep in state 5 waiting to continue at state 6;
++    // waking it is the only effect the stop event needs. Replace this with the
++    // authored handler if its binding is recovered.
++    static void StopEventHandler(ScriptThread* t, void*)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 5 || state == 6 || state == 9 || state == 10)
++        {
++            Trace("[Introcutscene_ctrl] stop event wakes state 5/6 or 9/10\n");
++            // The movie instance is already at its last frame but not marked
++            // stopped, so the following PlayAllocated would be a no-op and the
++            // next stop event would fire immediately. Reset it through the
++            // registered MoviePlayer stop script first.
++            if (Node* const node = t->CurrentCallStackNode())
++                node->TriggerGlobalScript(GetCommandByName("stop"), nullptr);
++            t->SetSleepTime(0.0f, false);
++        }
++    }
++
 +    static void Method_E4(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe4\n"); }
 +    static void Method_E5(ScriptThread* t, void*)  { Body(t, "[Introcutscene_ctrl] method 0xe5\n"); }
 +    static void Method_282(ScriptThread* t, void* args)
@@ -26451,6 +26540,11 @@ index fe2e863..ab8ccb1 100644
 +        AddMethod(0x3d9, &ThreadCutscene, &Method_3D9);
 +        AddMethod(0x454, &ThreadCutscene, &Method_454);
 +        AddMethod(0x455, &ThreadCutscene, &Method_455);
++        // Port-side bridge for both movie stop events; see StopEventHandler.
++        AddMethod((int)GetCommandByName("video_allocate_finished"),
++                  &ThreadCutscene, &StopEventHandler);
++        AddMethod((int)GetCommandByName("cutscene_finished"),
++                  &ThreadCutscene, &StopEventHandler);
 +
 +        CalculateSize();
 +    }

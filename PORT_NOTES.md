@@ -5139,3 +5139,36 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
 - Open: the 1112 handler (or the script data that binds it), the
   language-screen input path, and replacing the fallback transition with the
   authored handoff. The interactive title menu has not been reached.
+
+## 203. Stop-event dispatch frame dump and a cutscene wake bridge (M6, 2026-12-08)
+
+- Added a bounded `[dispatch-fail]` dump in `Scriptbaked::_48A7E0` when an id
+  cannot be resolved (thread frames, function pointers, states and offsets).
+  The first run resolved the runtime pointers through the executable's symbols
+  (`nm`): at stop event `1112` the thread has `ThreadMain` state 2 and
+  `ThreadCutscene` state 5.
+- The cutscene machine is asleep at state 5 waiting for state 6, and no method
+  with id `1112` exists. Added a documented port-side bridge in
+  `Introcutscene_ctrl`: register the `video_allocate_finished` id to a handler
+  that wakes a sleeping state 5/6 (`SetSleepTime(0,false)`). This is a bridge,
+  not a recovered authored binding.
+- With the bridge, the same run advances: state 5 runs, publishes
+  `cutscene_finished` (1113), and opens the second movie
+  (`sci_vignette_pc_lores.bik`). The next stop event `1113` is delivered
+  immediately, before the second movie can play; the frame dump then shows
+  `ThreadCutscene` state 9. `PlayAllocated` (native `0x442A80`) only restarts a
+  movie when `m_MovieStopped` is set, and the instance is not in that state.
+- Added an env-gated `TOD_NO_MOVIE_FALLBACK` switch around the Linux
+  `StopAndClear` + forced-scene block. Disabling the fallback did not change
+  the outcome: the second movie still receives its stop event immediately.
+- `MoviePlayer::BinkHandle` is a single shared static (native `@A35ED8`).
+  Opening every `MoviePlayer` at scene init therefore made all instances share
+  the last-opened stream. `MoviePlayer::Update` now opens lazily, only when the
+  node has been asked to play or has a stop event to deliver.
+- With lazy opening and both stop ids bridged, the chain advances further:
+  `sci_vignette` -> a second `sci_vignette` open -> `DeadlineIntro`. The stop
+  script is observed on `SCIIntro`, but the replay still delivers `1113`
+  immediately because `PlayAllocated` does not restart the instance.
+- Result: multiple cutscenes now chain, but the intended order
+  (`sci_vignette`, then `intro_vignette`) and per-instance playback state are
+  not yet reproduced. A long run is capturing the full order.
