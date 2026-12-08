@@ -4,6 +4,9 @@
 #include "Platform.h"
 #include "Platform_Linux.h"
 #include "GfxInternal_OGL.h"
+#include "InputKeyboard.h"
+#include "InputMouse.h"
+#include "InputGameController.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -137,10 +140,26 @@ void Platform::CreateWindowInstance(UINT16)
 
 void Platform::Process(GameLoopCallback callback)
 {
+    // Mirrors the Win32 loop (@Platform.cpp:528): pump input before the game
+    // callback and clear the per-frame edge state afterwards.
     while (ProcessMessages())
     {
+        if (g_InputMouse)
+            g_InputMouse->Process();
+
+        if (g_InputKeyboard)
+            g_InputKeyboard->Process();
+
+        Input::Gamepad::Process();
+
         if (callback && !callback())
             break;
+
+        if (g_InputMouse)
+            g_InputMouse->ResetButtonsState();
+
+        if (g_InputKeyboard)
+            g_InputKeyboard->Reset();
     }
 }
 

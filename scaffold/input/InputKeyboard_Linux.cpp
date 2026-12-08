@@ -81,18 +81,34 @@ void Input::Keyboard::Process()
     if (!keys)
         return;
 
-    std::memset(m_ButtonStates, 0, sizeof(m_ButtonStates));
+    // SDL needs no DirectInput acquire step, but the game code gates input on
+    // this flag (BuiltinType, ControlSetup, GfxInternal_Dx9).
+    m_Acquired = true;
+
+    // Native @0x...: Process fills the per-frame edge buffer (bit 0 = pressed
+    // this frame, bit 1 = released) and the current-state buffer (0x80 while
+    // held). SDL only exposes the current state, so edges are derived by
+    // comparing with the previous frame's state.
     for (const KeyMapping& mapping : kKeyMappings)
     {
         const int scancode = static_cast<int>(mapping.sdl);
-        if (scancode >= 0 && scancode < keyCount)
-            m_ButtonStates[mapping.directInput] = keys[scancode] ? 0x80 : 0;
+        const bool down = scancode >= 0 && scancode < keyCount && keys[scancode] != 0;
+        const unsigned char previous = m_ButtonStates_1[mapping.directInput];
+
+        if (down && !previous)
+            m_ButtonStates[mapping.directInput] |= 1;
+        else if (!down && previous)
+            m_ButtonStates[mapping.directInput] |= 2;
+
+        m_ButtonStates_1[mapping.directInput] = down ? 0x80 : 0;
     }
 }
 
 void Input::Keyboard::Reset()
 {
-    ResetKeyboardButtons();
+    // Native Keyboard::Reset clears only the per-frame edge buffer; the
+    // current key state (m_ButtonStates_1) persists across frames.
+    std::memset(m_ButtonStates, 0, sizeof(m_ButtonStates));
 }
 
 void Input::Keyboard::ResetKeyboardButtons()

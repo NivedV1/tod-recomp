@@ -4699,3 +4699,30 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   and the frame is simply static, or whether an update gate waits for input.
 - Next: instrument Scene::Update / input to distinguish those two cases, and
   inject a key event to see whether the state reacts.
+
+## 184. Main scene diagnosis: no script-bearing nodes; input pump added (M6, 2026-12-08)
+
+- Added env-gated diagnostics: `TOD_UPDATE_TRACE` (Scene::Update counters,
+  game time, node updates, script/thread counts), `TOD_INJECT_KEY` (writes
+  DirectInput state for a bounded window) and a bounded `[scripts] instantiate`
+  summary under `TOD_SCRIPT_TRACE`.
+- Main scene (Overdose.scene): `Scene::Update` runs continuously - 554,100
+  frames, game time monotonic to ~599 s, 1909 node Update dispatches per frame -
+  but every tree node has null `m_ScriptData`, `NodesWithUpdateOrBlockingScripts`
+  is empty and ZERO ScriptThreads are ever created (the intro has 2 script
+  nodes and keeps 2 threads alive). Injecting Return at frame 300 changed
+  nothing. The global baked-script list is identical in both scenes (399
+  entries, 1 compiled), so registration is not the difference: the loaded main
+  scene simply has no script-bearing nodes. The static frame/HUD-only text is
+  therefore "no script world", not an update gate.
+- Input: the Linux `Platform::Process` never pumped input (the Win32 loop calls
+  mouse/keyboard Process, gamepad Process, then Reset). Implemented the same
+  order in `Platform_Engine_Linux.cpp`; `InputKeyboard_Linux::Process` now
+  fills the current-state buffer (0x80 while held, like DirectInput) and
+  derives the per-frame edge bits (1 pressed, 2 released) from the previous
+  state, sets m_Acquired (SDL needs no acquire), and `Reset` clears only the
+  edge buffer like the native code. The port's skip-intro checks in
+  KapowEngineClass now read the current-state buffer.
+- Open: why Overdose.scene has no script-bearing nodes. Next: compare main
+  scene node names/types against script entities and trace entity creation for
+  the main block (the gameplay entry flow may never run).
