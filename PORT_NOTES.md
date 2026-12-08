@@ -4191,3 +4191,28 @@ makes the pointer type available without pulling in `Camera.h`.
 - Still open in Batch 4.3: consolidate the slices into one MenuBuilder with
   the binary's control flow (including the 0x724C9A-0x724CCE gap) and wire
   State_727210.
+
+## 159. MenuBuilder consolidated and State_727210 wired (M6, 2026-12-08)
+
+- Added `MenuBuilder(t, outFlag)`: calls the slices in binary address order
+  (Init, InputCtrlChildren, LanguageEntries, SelectLanguage, gate at
+  0x724CC8, LanguageTextboxLoop, FlagSelectionSprite, FindLanguageNodes,
+  VinetteSprites, PositionLanguageTB, ApplyLangArtChildren,
+  FindControllerNodes, LoadScreenLoop, StringDBLoop, FindTextboxes,
+  FindXboxButtons, TriggerScripts, FinalTwoStickLookup) and then the shared
+  exit block. Gates are only where the binary has them; the void helpers have
+  no trailing gate.
+- Documented gaps: the 0x724C9A-0x724CCE GetScreenSize block is skipped (its
+  results were not used by the following loop), and the out-flag slot is
+  zero-initialised in the port while the binary reads it uninitialised.
+- `State_727210` now calls MenuBuilder and, when the flag is set, does
+  StoreMethodInformation(ThreadMain, 0, Proc_725920, savedNode,
+  GetGlobalScriptById(0x9a)) then DecreaseStateMessageCount - matching
+  wrapper 0x48CE10 (second field 0).
+- Required a file-scope `#include "BuiltinType.h"` in ScriptDatabase.cpp:
+  including it inside LoadScripts created a local BuiltinType whose
+  GetSystemLanguage had no definition (link error).
+- Validation: build passes (191 objects), tod_smoke runs, and the engine
+  probe (TOD_NO_MOVIE, 180 s timeout) runs without crashing (exit 124) with
+  the builder path executing. Whether the menu now displays was NOT verified
+  headlessly.

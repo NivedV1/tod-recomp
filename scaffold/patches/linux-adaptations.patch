@@ -8771,7 +8771,7 @@ index 97ad82f..99d475c 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..ed59d3e 100644
+index e2b4fec..96ead8f 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -8785,12 +8785,13 @@ index e2b4fec..ed59d3e 100644
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -9,6 +15,12 @@
+@@ -9,6 +15,13 @@
  #include "Entity.h"
  #include "Scene.h"
  #include "ScriptThread.h"
 +// Must be at file scope: the script headers below are expanded inside
 +// LoadScripts(), where including a class definition would create a local class.
++#include "BuiltinType.h"
 +#include "ControlSetup.h"
 +#include "Sprite.h"
 +#include "StringType.h"
@@ -8798,7 +8799,7 @@ index e2b4fec..ed59d3e 100644
  
  //  NOTE: actual source path "/data_baked/tnt/production/_c++_/scriptresource.cpp".
  std::vector<GlobalProperty>  GlobalPropertiesList;
-@@ -34,21 +46,37 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +47,37 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -8848,7 +8849,7 @@ index e2b4fec..ed59d3e 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +86,37 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +87,37 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -8896,7 +8897,7 @@ index e2b4fec..ed59d3e 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +131,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +132,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -9649,7 +9650,7 @@ index e2b4fec..ed59d3e 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -272,6 +1059,103 @@ bool FindScript(const char* const scriptname, String& zipname)
+@@ -272,6 +1060,103 @@ bool FindScript(const char* const scriptname, String& zipname)
      return false;
  }
  
@@ -9753,7 +9754,7 @@ index e2b4fec..ed59d3e 100644
  #pragma message(TODO_IMPLEMENTATION)
  void LoadScripts()
  {
-@@ -740,7 +1624,7 @@ void LoadScripts()
+@@ -740,7 +1625,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -9762,7 +9763,7 @@ index e2b4fec..ed59d3e 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1644,7 @@ void LoadScripts()
+@@ -760,7 +1645,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -9771,7 +9772,7 @@ index e2b4fec..ed59d3e 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2473,28 @@ void LoadScripts()
+@@ -1589,13 +2474,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -9805,7 +9806,7 @@ index e2b4fec..ed59d3e 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2550,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2551,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -9817,7 +9818,7 @@ index e2b4fec..ed59d3e 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2565,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2566,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -9831,7 +9832,7 @@ index e2b4fec..ed59d3e 100644
      }
  }
  
-@@ -1699,6 +2598,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2599,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -9845,7 +9846,7 @@ index e2b4fec..ed59d3e 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2641,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2642,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -9854,7 +9855,7 @@ index e2b4fec..ed59d3e 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1809,19 +2713,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2714,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -9884,7 +9885,7 @@ index e2b4fec..ed59d3e 100644
      }
  }
  
-@@ -1834,6 +2736,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2737,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -9894,7 +9895,7 @@ index e2b4fec..ed59d3e 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2752,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2753,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -9903,7 +9904,7 @@ index e2b4fec..ed59d3e 100644
              return false;
      }
  
-@@ -1865,31 +2770,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2771,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -9950,7 +9951,7 @@ index e2b4fec..ed59d3e 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -2020,65 +2922,142 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2020,65 +2923,142 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      return true;
  }
  
@@ -10124,7 +10125,7 @@ index e2b4fec..ed59d3e 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2208,9 +3187,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3188,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -10141,7 +10142,7 @@ index e2b4fec..ed59d3e 100644
      }
      else
      {
-@@ -2266,7 +3250,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3251,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -10150,7 +10151,7 @@ index e2b4fec..ed59d3e 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2348,48 +3332,38 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2348,48 +3333,38 @@ void Scriptbaked::InstantiateGlobalScripts()
          if (!script->m_Flags.IsCompiled)
              continue;
  
@@ -10226,7 +10227,7 @@ index e2b4fec..ed59d3e 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,8 +3380,11 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,8 +3381,11 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -10240,7 +10241,7 @@ index e2b4fec..ed59d3e 100644
              }
          }
      }
-@@ -2477,4 +3454,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3455,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -15711,10 +15712,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..07e6577 100644
+index 4993749..2f90553 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1165 @@
+@@ -1,16 +1,1226 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -16739,7 +16740,68 @@ index 4993749..07e6577 100644
 +    static void Proc_723C30(ScriptThread* t) { Body(t, "[IntroMain] local 0x723c30\n"); }
 +    static void Proc_726E80(ScriptThread* t) { Body(t, "[IntroMain] local 0x726e80\n"); }
 +
-+    static void State_727210(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727210\n"); }
++    // FUN_00723E70 consolidated: the slices in binary address order. Gates are
++    // placed only where the binary has them (the void helpers end without a
++    // trailing gate; the 0x724CC8 gate follows the unported GetScreenSize
++    // block, which is skipped). state handler 0x161.
++    static void MenuBuilder(ScriptThread* t, int* outFlag)
++    {
++        int languageBuffer = 0;
++        int textboxCounter = 0;
++        char* temporaryTextboxName = nullptr;
++
++        MenuBuilder_Init(t, &languageBuffer);
++        MenuBuilder_InputCtrlChildren(t);
++        if (MenuBuilder_LanguageEntries(t, (MenuLanguageRow*)languageBuffer,
++                                        textboxCounter, temporaryTextboxName))
++            goto exit;
++        MenuBuilder_SelectLanguage();
++        if (t->HasSavedCallStack())   // gate at 0x724CC8
++            goto exit;
++        MenuBuilder_LanguageTextboxLoop();
++        if (MenuBuilder_FlagSelectionSprite(t))
++            goto exit;
++        if (MenuBuilder_FindLanguageNodes(t))
++            goto exit;
++        MenuBuilder_VinetteSprites();
++        MenuBuilder_PositionLanguageTB();
++        MenuBuilder_ApplyLangArtChildren();
++        if (MenuBuilder_FindControllerNodes(t))
++            goto exit;
++        if (MenuBuilder_LoadScreenLoop(t))
++            goto exit;
++        if (MenuBuilder_StringDBLoop(t))
++            goto exit;
++        if (MenuBuilder_FindTextboxes(t))
++            goto exit;
++        if (MenuBuilder_FindXboxButtons(t))
++            goto exit;
++        if (MenuBuilder_TriggerScripts(t))
++            goto exit;
++        if (MenuBuilder_FinalTwoStickLookup(t, outFlag))
++            goto exit;
++    exit:
++        MenuBuilder_Exit(&languageBuffer, temporaryTextboxName);
++    }
++
++    // FUN_00727210 (0x727210-0x727253): state handler of method 0x161.
++    //   savedNode = CurrentScriptNode; int flag; MenuBuilder(t, &flag);
++    //   if (flag) StoreMethodInformation(ThreadMain, 0, Proc_725920,
++    //                                    savedNode, [0xA3BD88]);
++    //   DecreaseStateMessageCount();
++    // [0xA3BD88] is the cached GetGlobalScriptById(0x9a). The binary reads the
++    // flag slot uninitialised; the port zero-initialises it (documented).
++    static void State_727210(ScriptThread* t, void*)
++    {
++        Node* const savedNode = ScriptThread::CurrentScriptNode;
++        int flag = 0;
++        MenuBuilder(t, &flag);
++        if (flag != 0)
++            t->StoreMethodInformation(&ThreadMain, 0, &Proc_725920, savedNode,
++                                      Scriptbaked::GetGlobalScriptById(0x9a));
++        t->DecreaseStateMessageCount();
++    }
++
 +    static void State_7258A0(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x7258a0\n"); }
 +    // FUN_00723B50 (ev_e8daf228...): StoreMethodInformation(FUN_007235F0,
 +    // FUN_00723770, CurrentScriptNode, DAT_00A3BD88) then DecreaseStateMessageCount.

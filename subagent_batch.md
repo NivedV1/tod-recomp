@@ -78,7 +78,7 @@ Exit: a testable specification; no behavioural edits until 3.1 passes.
 
 ---
 
-## Batch 4 — IntroMain menu builder consolidation  🔄
+## Batch 4 — IntroMain menu builder consolidation  ✅
 
 Depends on: Batch 1 (1.1 partially), Batch 3.
 
@@ -90,7 +90,7 @@ Depends on: Batch 1 (1.1 partially), Batch 3.
 
 Exit: `FUN_00723E70` callable as one function and `State_727210` faithful.
 
-Results: 4.1 resolved (`PORT_NOTES.md` §141, `StructType::_87AE10` fixed); 4.2 mapped (§142); 4.3 pending (implement the formatter, consolidate the builder, wire `State_727210`).
+Results: 4.1 §141; 4.2 §142; 4.3 done (§158, §159: formatter implemented, six language entries ported, builder consolidated, State_727210 wired). Menu display not verified headlessly.
 
 ---
 
