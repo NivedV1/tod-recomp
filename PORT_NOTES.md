@@ -4262,3 +4262,17 @@ makes the pointer type available without pulling in `Camera.h`.
 - Next: establish the canonical path mapping (case, "/data" vs "/data_pc") and
   investigate the crash before touching this code again. Do not blindly change
   the +5.
+
+## 163. Intermittent engine segfault is a Mesa/EGL crash (2026-12-08)
+
+- Reproduced the segfault (exit 139) on the UNMODIFIED build, so it is not
+  caused by the path experiments of §162 (those were reverted).
+- gdb backtrace: SIGSEGV inside libgallium (Mesa 25.2.8) called from
+  driCreateNewScreen3 <- libEGL_mesa <- SDL2 <- Platform_Linux::CreateWindow
+  <- Platform::Platform <- KapowEngineClass::Init. It is a software-GL/EGL
+  driver crash in this headless environment, not game or port code.
+- Consequence: full `--engine` runs are not a reliable validation gate here;
+  prefer build + smoke + targeted unit tests, and treat engine runs as
+  best-effort.
+- The movie path prefix mismatch (§162) remains open and benign for the
+  bootstrap (the intro falls back to a known-good path).
