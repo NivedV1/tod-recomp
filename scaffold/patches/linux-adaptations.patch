@@ -22728,10 +22728,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..ee4fb1e 100644
+index c9ef5cc..e529f16 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,122 @@
+@@ -1,16 +1,238 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -22762,11 +22762,39 @@ index c9ef5cc..ee4fb1e 100644
  class init_cache : public Scriptbaked
  {
 +    // Shared method handler for 0xAD / 0x1E7 / 0x509 (native 0x70EEB0).
-+    // Only the dispatch frame is modelled: it leaves the frame in place so the
-+    // installed state handler can run, and the state stub unwinds it.
++    // Decoded branch structure: state 0 parks; states 1/2 promote the saved
++    // method at stack index 2; anything else pops. The native park writes
++    // Sleeping=1 and deadline -1 (0x70EEE0-0x70EF08); the port parks one frame
++    // instead, because no external wake command is modelled yet.
 +    static void Proc_70EEB0(ScriptThread* t)
 +    {
 +        TodScriptStub(t, "init_cache", 0x70eeb0, false);
++
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            t->SetCurrentStackState(1);
++            return;
++        }
++
++        if (state == 1 || state == 2)
++        {
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(2);
++                if (result == -1)
++                {
++                    t->PopFromCallstack();
++                    return;
++                }
++                if (result == 1)
++                    return;
++            }
++            t->SetCurrentStackState(1);
++            return;
++        }
++
++        t->PopFromCallstack();
 +    }
 +
 +    // Native 0x721B90, the 0xAD ("start") state handler.
@@ -22781,17 +22809,105 @@ index c9ef5cc..ee4fb1e 100644
 +        t->DecreaseStateMessageCount();
 +    }
 +
-+    // Native 0x721820: 14-state machine, not ported. Drop the saved method
-+    // without unwinding the thread, and leave the shared method frame on the
-+    // call stack (the native machine keeps a frame too) so RunRestAndReset does
-+    // not detach the thread from its node. The per-frame driver then keeps
-+    // ticking it; Proc_70EEB0 parks for one frame on each wake.
++    // Native slot 0x254/0x314 in the Cache script parameter block holds the
++    // MasterControl / UberBlackScreen nodes. The port keeps them in typed
++    // holders instead of depending on the unverified parameter offsets.
++    static Node*& MasterControlNode()
++    {
++        static Node* node = nullptr;
++        return node;
++    }
++
++    static Node*& UberBlackScreenNode()
++    {
++        static Node* node = nullptr;
++        return node;
++    }
++
++    static Node* FindSceneNode(ScriptThread* t, const char* name)
++    {
++        Node* const node = t->CurrentCallStackNode();
++        if (!node)
++            return nullptr;
++        Node* const scene = (Node*)node->GetScene();
++        if (!scene)
++            return nullptr;
++        int args[2] = { 0, (int)name };
++        scene->FindNode_Impl(args);
++        return (Node*)(uintptr_t)args[0];
++    }
++
++    static void Park(ScriptThread* t)
++    {
++        if (t->CallStackDepth() <= 1)
++            t->PushToCallStack(&Proc_70EEB0, 0, ScriptThread::CurrentScriptNode, nullptr);
++        t->WaitOneFrame();
++    }
++
++    // Native 0x721820 (jump table 0x721B50, 14 states). Ported reachable
++    // prefix:
++    //   0 -> find "MasterControl"            (0x72188C)
++    //   3 -> find "UberBlackScreen"          (0x7218E9)
++    //   4 -> FUN_00719070 cache setup        (stubbed)
++    //   5 -> TriggerGlobalScript(MasterControl, -0x1E)  (0x721989)
++    //   6..13 -> documented stubs.
 +    static void State_721820(ScriptThread* t, void*)
 +    {
 +        TodScriptStub(t, "init_cache", 0x721820, false);
-+        if (t->CallStackDepth() <= 1)
-+            t->PushToCallStack(&Proc_70EEB0, 0, ScriptThread::CurrentScriptNode, nullptr);
 +        t->ClearSavedMethod();
++
++        int state = t->CurrentStackState();
++        for (int guard = 0; guard < 8; ++guard)
++        {
++            switch (state)
++            {
++            case 0:
++                {
++                    Node* const master = FindSceneNode(t, "MasterControl");
++                    if (!master)
++                    {
++                        t->SetCurrentStackState(1);
++                        Park(t);
++                        return;
++                    }
++                    MasterControlNode() = master;
++                    state = 3;
++                    t->SetCurrentStackState(state);
++                    break;
++                }
++            case 1:
++            case 2:
++                state = 3;
++                t->SetCurrentStackState(state);
++                break;
++            case 3:
++                {
++                    Node* const black = FindSceneNode(t, "UberBlackScreen");
++                    if (black)
++                        UberBlackScreenNode() = black;
++                    state = 4;
++                    t->SetCurrentStackState(state);
++                    break;
++                }
++            case 4:
++                // FUN_00719070 sets a large batch of cache-node properties; its
++                // body is not ported. Continue so state 5 can still dispatch.
++                state = 5;
++                t->SetCurrentStackState(state);
++                break;
++            case 5:
++                if (MasterControlNode())
++                    MasterControlNode()->TriggerGlobalScript(-0x1e, nullptr);
++                state = 6;
++                t->SetCurrentStackState(state);
++                break;
++            default:
++                Park(t);
++                return;
++            }
++        }
++
++        Park(t);
 +    }
 +
 +    static void State_70EF20(ScriptThread* t, void*)
@@ -22893,10 +23009,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..6cc10bd 100644
+index a3bc365..b4e98af 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,117 @@
+@@ -1,16 +1,125 @@
 +// master_control script class.
 +//
 +// Constructor call 0x72EEA2 in the unpacked reference EXE:
@@ -22937,7 +23053,15 @@ index a3bc365..6cc10bd 100644
 +    static void State_72BDE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bde0, true); }
 +    static void State_72BE50(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72be50, true); }
 +    static void State_72C100(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c100, true); }
-+    static void State_72C630(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c630, true); }
++    static void Proc_72AFC0(ScriptThread* t) { TodScriptStub(t, "master_control", 0x72afc0, false); }
++    // 0x72C630: push 0; push thread; call 0x72AFC0; DecreaseStateMessageCount.
++    // 0x72AFC0 itself is a large cache/HUD setup routine, still a stub.
++    static void State_72C630(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "master_control", 0x72c630, false);
++        Proc_72AFC0(t);
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_72D500(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d500, true); }
 +    static void State_72D520(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d520, true); }
 +    static void State_72EE40(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72ee40, true); }

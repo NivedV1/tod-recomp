@@ -4794,3 +4794,19 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   init_cache machine sends commands.
 - Next: port 0x721820's reachable states and 0x70EEB0 so the entry controller
   drives the master_* controllers.
+
+## 189. The entry controller dispatches to MasterControl (M6, 2026-12-08)
+
+- Ported init_cache's shared body 0x70EEB0 (branch shape observed; the park
+  is a one-frame wait because the external wake command is not modelled) and
+  the reachable prefix of 0x721820: state 0 finds "MasterControl", state 3
+  finds "UberBlackScreen", state 5 calls
+  MasterControl->TriggerGlobalScript(-0x1E). States 6-13 remain stubs.
+- -0x1E resolves to method index 0x1C (28) = master_control method 0x448
+  (handler 0x72BCE0, state 0x72C630), whose transition shape is ported.
+- Main-scene trace: InitCache keeps ticking and MasterControl receives a
+  command and creates a second thread (madeThreads=2, liveThreads=2) stable
+  over ~78k frames. The MasterControl thread unwinds after its stubbed state
+  handler, so it is not yet persistent.
+- Remaining: 0x719070 (cache property batch), 0x72AFC0 (MasterControl
+  cache/HUD setup), init_cache states 6-13, and the master_control handlers.
