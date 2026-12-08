@@ -9360,6 +9360,22 @@ index 1424435..f29039e 100644
  
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
+diff --git a/TOD1/RenderList.h b/TOD1/RenderList.h
+index 82305fa..4cdec42 100644
+--- a/TOD1/RenderList.h
++++ b/TOD1/RenderList.h
+@@ -177,6 +177,11 @@ public:
+         if (m_MaxParams < m_CurrentParamIndex + 1)
+             AdjustBufferSize(m_CurrentParamIndex + 1);
+ 
++        //  Clear the whole slot first: the typed store below only writes
++        //  sizeof(T) bytes, so a bool (1 byte) or unsigned short (2 bytes)
++        //  would otherwise keep stale high bytes from an earlier command in
++        //  the reused buffer. The executor reads bools as full 32-bit words.
++        m_ParamsArray[m_CurrentParamIndex] = 0;
+         *(T*)&m_ParamsArray[m_CurrentParamIndex++] = val;
+     }
+     void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
 index 97ad82f..0f74cf1 100644
 --- a/TOD1/Scene.cpp

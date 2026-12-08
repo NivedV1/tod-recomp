@@ -505,6 +505,7 @@ void GfxInternal::Render(Surface*, const bool shouldRender, int first, int last)
         const int end = last < 0 ? static_cast<int>(m_RenderBufferTotal) - 1 : last;
         ExecuteRenderBuffer(begin, end, 0);
     }
+    CallSceneCallback();
     g_GfxInternal_OGL->Present();
     _41F950();
     m_TimeDelta = static_cast<float>(Timer::GetMilliseconds() - m_TimeStart) * 0.001f;
@@ -513,7 +514,44 @@ void GfxInternal::Render(Surface*, const bool shouldRender, int first, int last)
 
 void GfxInternal::CallSceneCallback()
 {
-    // The existing decompiled implementation does not call the callback.
+    if (!m_SceneCallback)
+        return;
+
+    // Native @0x420BA0: pace the 60 Hz frame deadline from the previous
+    // frame's end timestamp; the scene callback is pumped in phases
+    // 0 (wait begins), 1 (pump; a non-zero result stops it) and 2 (wait ends).
+    constexpr float FrameTimeMs = 16.666666f; // 1000 / 60 (@9B396C)
+
+    const INT64 frameInterval =
+        (INT64)((double)Timer::ClockGetCyclesMilliseconds() * FrameTimeMs);
+    const INT64 callbackMargin =
+        (INT64)((double)Timer::ClockGetCyclesMilliseconds() * m_Time_1);
+
+    const INT64 startTime = (INT64)__rdtsc();
+    INT64 nextFrameTime = frameInterval - (startTime - m_FrameEndTime);
+    // Normalize to the next frame boundary; guards an uncalibrated timer.
+    while (frameInterval > 0 && nextFrameTime < 0)
+        nextFrameTime += frameInterval;
+    nextFrameTime += startTime;
+
+    INT64 currentTime = (INT64)__rdtsc();
+    if (nextFrameTime - currentTime < callbackMargin)
+        return;
+
+    m_SceneCallback(0);
+
+    currentTime = (INT64)__rdtsc();
+    if (nextFrameTime - currentTime >= callbackMargin)
+    {
+        while (!m_SceneCallback(1))
+        {
+            currentTime = (INT64)__rdtsc();
+            if (nextFrameTime - currentTime < callbackMargin)
+                break;
+        }
+    }
+
+    m_SceneCallback(2);
 }
 
 void GfxInternal::SetClearColorForBufferIndex(const ColorRGB& color, int index)
@@ -612,19 +650,41 @@ void GfxInternal::ExecuteRenderBuffer(int first, int last, int)
                                          layer.ProjectionMatrixParams.NearClip,
                                          layer.ProjectionMatrixParams.FarClip);
 
-        // Native @0x421530 executes the layer's registered FrameBufferPtr
-        // command lists (offsets +0x18/+0x2c/+0x40) around the _f10 chain.
-        // Scene::m_FrameBuffers are registered this way and carry the
-        // layer's state commands (z-bias, z-test, lighting, alpha).
+        // Native @0x421530 executes the layer's registered command lists in
+        // the order push-state (+0x18), draw-state (+0x2c), then the
+        // framebuffer chain, then pop-state (+0x40).
         if (layer.FrameBufferPtr)
-            layer.FrameBufferPtr->CmdCall();
+        {
+            layer.FrameBufferPtr->ExecuteRenderCommand(layer.FrameBufferPtr->m_RenderBuffer[1]);
+            layer.FrameBufferPtr->ExecuteRenderCommand(layer.FrameBufferPtr->m_RenderBuffer[0]);
+        }
 
-        // GfxInternal::_41F8F0 links each new FrameBuffer in front of the
-        // previous one (field_58), so render the newest buffer first.
-        unsigned int chainGuard = 0;
-        for (FrameBuffer* buffer = layer._f10; buffer && chainGuard < 64;
-             buffer = buffer->field_58, ++chainGuard)
-            buffer->CmdCall();
+        if (field_35 && layer.FrameResolution.x == 2)
+        {
+            // Front-to-back by priority before drawing the chain.
+            std::vector<FrameBuffer*> renderBuffers;
+            for (FrameBuffer* buffer = layer._f10; buffer && renderBuffers.size() < 64;
+                 buffer = buffer->field_58)
+                renderBuffers.push_back(buffer);
+
+            std::sort(renderBuffers.begin(), renderBuffers.end(),
+                [](FrameBuffer* lhs, FrameBuffer* rhs) { return lhs->field_54 > rhs->field_54; });
+
+            for (FrameBuffer* buffer : renderBuffers)
+                buffer->CmdCall();
+        }
+        else
+        {
+            // GfxInternal::_41F8F0 links each new FrameBuffer in front of the
+            // previous one (field_58), so render the newest buffer first.
+            unsigned int chainGuard = 0;
+            for (FrameBuffer* buffer = layer._f10; buffer && chainGuard < 64;
+                 buffer = buffer->field_58, ++chainGuard)
+                buffer->CmdCall();
+        }
+
+        if (layer.FrameBufferPtr)
+            layer.FrameBufferPtr->ExecuteRenderCommand(layer.FrameBufferPtr->m_RenderBuffer[2]);
     }
 }
 
@@ -722,8 +782,21 @@ namespace
         const Texture* shadowTexture = nullptr;
         ColorRGB textColor{ 1.f, 1.f, 1.f, 1.f };
 
-        while (cursor.index < end)
+        while (true)
         {
+            // A producer/consumer word-count mismatch shows up as the cursor
+            // stepping past the end of the list. Stop instead of reading the
+            // next buffer's words as a command.
+            if (cursor.index == end)
+                break;
+            if (cursor.index > end)
+            {
+                std::fprintf(stderr,
+                             "[GfxInternal] render command list overran its parameters (%u > %u)\n",
+                             cursor.index, end);
+                return false;
+            }
+
             const unsigned int commandIndex = cursor.index;
             const RenderList::RenderCommand command =
                 static_cast<RenderList::RenderCommand>(cursor.Int());
@@ -971,6 +1044,25 @@ namespace
                 g_GfxInternal_OGL->SetMipMapping(false);
                 g_GfxInternal_OGL->DrawSaturation(cursor.Float());
                 g_GfxInternal_OGL->SetMipMapping(true);
+                break;
+            // The OGL backend has no light-bleeding or vignette pass yet, but
+            // the native producer does emit both (FrameBuffer::Submit*Command
+            // @0x434080 / @0x4340E0), so consume their exact parameter words
+            // instead of aborting the rest of the frame.
+            case RenderList::CMD_DRAWLIGHTBLEEDING:
+                cursor.Float(); // light bleeding
+                break;
+            case RenderList::CMD_DRAWVIGNETTE:
+                {
+                    // Binary @0x4340E0 pushes: texture, intensity, colour
+                    // (r,g,b), shape, size - seven words. The decompiled
+                    // SubmitDrawVignetteCommand is missing the texture push.
+                    cursor.Int();   // texture
+                    cursor.Float(); // intensity
+                    cursor.Skip(3); // colour r,g,b (not alpha)
+                    cursor.Float(); // shape
+                    cursor.Float(); // size
+                }
                 break;
             // TODO: CMD_DRAWVIGNETTE is not implemented; its native geometry
             // (PORT_NOTES section 131) is not reconstructed.
