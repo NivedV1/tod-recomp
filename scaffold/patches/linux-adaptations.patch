@@ -1807,6 +1807,34 @@ index 7c5750b..438491b 100644
  }
  
  int Entity::SaveScriptDataToFile_Impl(MemoryCards * memcard, int memcardindex, int savegameslot, const char* a4)
+diff --git a/TOD1/Entity.h b/TOD1/Entity.h
+index 946134c..86eb039 100644
+--- a/TOD1/Entity.h
++++ b/TOD1/Entity.h
+@@ -16,8 +16,23 @@ public:
+         unsigned    _3 : 5;             //  3 - 7
+         unsigned    Id : 15;            //  8 - 22
+         unsigned    BlockId : 3;        //  23 - 25
++        // TODO(save/rewind): journal serialization reads the block from raw
++        // bits 28-30 ((id >> 16) & 0x7000), not from this 23-25 field. The
++        // layout is intentionally left unchanged until the binary's id
++        // assignment is reconciled; see PORT_NOTES.md section 149.
+     };
+ 
++    // Composite id convention used by AssetManager::AddEntity/FindNodeById:
++    // index | ((block & 7) << 20). The binary's journal callers pass the raw
++    // id word shifted right by 8 instead; that raw encoding carries the block
++    // in bits 28-30, whereas the port models it at bits 23-25 (see the TODO
++    // above), so rebuilding the composite from the split fields is the port
++    // equivalent of the binary's m_Id.Id >> 8 argument.
++    unsigned int GetCompositeId() const
++    {
++        return (m_Id.Id & 0x7FFF) | ((m_Id.BlockId & 7) << 20);
++    }
++
+     EntityType     *m_ScriptEntity;
+     char            m_ScriptSlots[5];       //  NOTE: 5 slots with 8 bytes each - 40 possible script arguments. If bit slot is set, then entity script has this argument used.
+     char            m_PropertiesSlots[5];   //  NOTE: same as above, but for properties.
 diff --git a/TOD1/EntityType.cpp b/TOD1/EntityType.cpp
 index daef647..9594fc7 100644
 --- a/TOD1/EntityType.cpp
@@ -7379,7 +7407,7 @@ index 6ba2d75..95acef8 100644
  
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..c36c79e 100644
+index 5cb12f7..8235cb4 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -7624,6 +7652,24 @@ index 5cb12f7..c36c79e 100644
  }
  
  void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType)
+@@ -191,7 +251,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+     if (m_Flags.Volatile || m_Flags._29)
+         return;
+ 
+-    int32_t* dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(m_Id.Id);
++    int32_t* dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(GetCompositeId());
+     if (!dataBuffer)
+         return;
+ 
+@@ -203,7 +263,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+     int32_t* nextDataPtr = dataBuffer + 1;
+ 
+     const uint32_t bytesCopied = propertyType->CopyNoAllocate((const char*)propertyValue, (char*)nextDataPtr);
+-    g_SceneSaveLoad->SaveEntityToDataBuffer(m_Id.Id, nextDataPtr + bytesCopied);
++    g_SceneSaveLoad->SaveEntityToDataBuffer(GetCompositeId(), nextDataPtr + bytesCopied);
+ }
+ 
+ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outPropertyValue) const
 @@ -211,19 +271,87 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
      m_ScriptEntity->GetPropertyValue(this, m_Parameters, propertyId, outPropertyValue);
  }
@@ -7717,6 +7763,42 @@ index 5cb12f7..c36c79e 100644
  #ifdef INCLUDE_FIXES
      //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
      ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
+@@ -244,7 +372,7 @@ void Node::SaveScriptData() const
+     if (m_Flags._29 || m_Flags.Volatile)
+         return;
+ 
+-    auto dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(m_Id.Id);
++    auto dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(GetCompositeId());
+     if (!dataBuffer)
+         return;
+ 
+@@ -267,7 +395,7 @@ void Node::SaveScriptData() const
+         dataBuffer++;
+     }
+ 
+-    g_SceneSaveLoad->SaveEntityToDataBuffer(m_Id.Id, dataBuffer);
++    g_SceneSaveLoad->SaveEntityToDataBuffer(GetCompositeId(), dataBuffer);
+ }
+ 
+ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t* param) const
+@@ -278,7 +406,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+     if (m_Flags._29 || m_Flags.Volatile)
+         return;
+ 
+-    auto dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(m_Id.Id);
++    auto dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(GetCompositeId());
+     if (!dataBuffer)
+         return;
+ 
+@@ -293,7 +421,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+     const auto propertyDataSize = propertyType->CopyNoAllocate((char*)param, (char*)dataBuffer);
+     dataBuffer += propertyDataSize;
+ 
+-    g_SceneSaveLoad->SaveEntityToDataBuffer(m_Id.Id, dataBuffer);
++    g_SceneSaveLoad->SaveEntityToDataBuffer(GetCompositeId(), dataBuffer);
+ }
+ 
+ void Node::_86BB80(const uint32_t propertyIndex, const uint32_t* param) const
 @@ -327,9 +455,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
@@ -7767,6 +7849,24 @@ index 5cb12f7..c36c79e 100644
          return;
  
      const unsigned int block = 2 * (propertyId & 15);
+@@ -390,7 +522,7 @@ void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval
+ 
+ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const outval, const int a4) const
+ {
+-    int* buffptr = g_SceneSaveLoad->GetEntityDataBuffer(m_Id.Id);
++    int* buffptr = g_SceneSaveLoad->GetEntityDataBuffer(GetCompositeId());
+     if (buffptr)
+     {
+         DataType* propertyType = m_ScriptEntity->Script->m_PropertiesList[propertyId].m_Info->m_PropertyType;
+@@ -398,7 +530,7 @@ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const
+ 
+         buffptr++[0] = (m_Id.Id << 8) | (m_Id.BlockId - 1) & 0xF000 | ((short)propertyId + (short)entityType->LocalPropertiesList.size() + (short)entityType->TotalLocalProperties) & 0xFFF;
+         const int propertynewsize = propertyType->CopyNoAllocate((const char*)value, (char*)(++buffptr));
+-        g_SceneSaveLoad->SaveEntityToDataBuffer(m_Id.Id, &buffptr[4 * propertynewsize]);
++        g_SceneSaveLoad->SaveEntityToDataBuffer(GetCompositeId(), &buffptr[4 * propertynewsize]);
+     }
+ 
+     *outval |= a4;
 @@ -470,9 +602,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
@@ -8011,7 +8111,37 @@ index 5cb12f7..c36c79e 100644
  }
  
  Node::~Node()
-@@ -2000,7 +2171,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -1934,6 +2105,11 @@ void Node::SaveScriptThreadData()
+     if (!Scene::RewindBuffer2DataPtr)
+         return;
+ 
++    // TODO(save/rewind): this path writes the rewind header directly instead of
++    // going through GetEntityDataBuffer. m_Id.Id is only the 15-bit index; the
++    // binary's raw id word also carries the block. Reconcile the <<15/0x7000
++    // encoding with GetCompositeId() before relying on it (PORT_NOTES.md
++    // section 149); left unchanged because the function is VM-protected.
+     *Scene::RewindBuffer2DataPtr++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
+     if (m_ScriptData && m_ScriptData->m_ScriptThread)
+     {
+@@ -1962,7 +2138,7 @@ void Node::StoreScriptData()
+ 
+     if (!m_PropertiesSlots[0])
+     {
+-        int* entityDataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(m_Id.Id);
++        int* entityDataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(GetCompositeId());
+         if (entityDataBuffer)
+         {
+             *entityDataBuffer++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
+@@ -1972,7 +2148,7 @@ void Node::StoreScriptData()
+                 entityDataBuffer += m_ScriptData->m_ScriptThread->WriteScriptInformation(entityDataBuffer);
+             }
+ 
+-            g_SceneSaveLoad->SaveEntityToDataBuffer(m_Id.Id, entityDataBuffer);
++            g_SceneSaveLoad->SaveEntityToDataBuffer(GetCompositeId(), entityDataBuffer);
+         }
+ 
+         m_PropertiesSlots[0] |= 1;
+@@ -2000,7 +2176,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -8020,7 +8150,7 @@ index 5cb12f7..c36c79e 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2186,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2191,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -8028,7 +8158,7 @@ index 5cb12f7..c36c79e 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2193,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2198,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -8039,7 +8169,7 @@ index 5cb12f7..c36c79e 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2070,6 +2244,29 @@ void Node::SetParent(const Node* parent)
+@@ -2070,6 +2249,29 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -8069,7 +8199,7 @@ index 5cb12f7..c36c79e 100644
      //if (!m_QuadTree && m_Parent)
          //SetChildrenPositionToSame(); // @88D1E0
  }
-@@ -2087,18 +2284,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2289,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -8099,7 +8229,7 @@ index 5cb12f7..c36c79e 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2363,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2368,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -8107,7 +8237,22 @@ index 5cb12f7..c36c79e 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2262,7 +2467,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2246,12 +2456,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+ 
+ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
+ {
+-    int* dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(m_Id.Id);
++    int* dataBuffer = g_SceneSaveLoad->GetEntityDataBuffer(GetCompositeId());
+     if (dataBuffer)
+     {
+         *dataBuffer = paramind & 0xFFF | (m_Id.Id << 8) | (m_Id.BlockId - 1) & 0xF000;
+         dataBuffer++;
+-        g_SceneSaveLoad->SaveEntityToDataBuffer(m_Id.Id, &dataBuffer[paramtype.CopyNoAllocate((char*)paramptr, (char*)dataBuffer)]);
++        g_SceneSaveLoad->SaveEntityToDataBuffer(GetCompositeId(), &dataBuffer[paramtype.CopyNoAllocate((char*)paramptr, (char*)dataBuffer)]);
+     }
+ 
+     m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
+@@ -2262,7 +2472,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
  {
      if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
      {
@@ -8119,7 +8264,7 @@ index 5cb12f7..c36c79e 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2332,6 +2540,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2545,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -8127,7 +8272,7 @@ index 5cb12f7..c36c79e 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2554,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2559,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -8136,7 +8281,7 @@ index 5cb12f7..c36c79e 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2530,4 +2739,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
+@@ -2530,4 +2744,4 @@ Orientation* NodePosition::GetWorldRotation(Orientation* rot)
      //  TODO: convert rotation vector from world matrix to quaternion.
  
      return nullptr;
@@ -8770,6 +8915,237 @@ index 97ad82f..99d475c 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/SceneSaveLoad.cpp b/TOD1/SceneSaveLoad.cpp
+index bb46bc6..260fbfe 100644
+--- a/TOD1/SceneSaveLoad.cpp
++++ b/TOD1/SceneSaveLoad.cpp
+@@ -4,8 +4,13 @@
+ #include "SavePoint.h"
+ #include "LogDump.h"
+ #include "ScriptDatabase.h"
++#include "ScriptThread.h"
++#include "Node.h"
++#include "AssetManager.h"
+ #include "Scene.h"
+ 
++#include <cstdio>
++
+ SceneSaveLoad* g_SceneSaveLoad = nullptr;
+ z_stream SceneSaveLoad::BufferStream;
+ char SceneSaveLoad::CompressedRewindData[2048];
+@@ -14,11 +19,17 @@ SceneSaveLoad::SceneSaveLoad()
+ {
+     MESSAGE_CLASS_CREATED(SceneSaveLoad);
+ 
++    // Native @0x874510 zeroes +0x30 (m_SavedPlayMode), +0x40 (m_SavePoint),
++    // +0x38 (m_RewindDataBuffer), +0x3C (m_RewindDataBufferSize) and +0x48
++    // (m_SaveInfo_1.m_TransactionBuffer), then allocates the 0x96000 write
++    // buffer into m_SaveInfo.m_TransactionBuffer (+0x04). The read buffer at
++    // +0x48 is allocated later by LoadSavePointData (@0x874F40).
+     m_SavedPlayMode = Scene::PlayMode::MODE_INGAME;
+     m_SavePoint = nullptr;
+     m_RewindDataBuffer = nullptr;
+     m_RewindDataBufferSize = NULL;
+-    m_SaveInfo_1.m_TransactionBuffer = new TransactionBuffer(0x96000);
++    m_SaveInfo.m_TransactionBuffer = new TransactionBuffer(0x96000);
++    m_SaveInfo_1.m_TransactionBuffer = nullptr;
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+@@ -134,15 +145,31 @@ int* SceneSaveLoad::GetEntityDataBuffer(const unsigned int nodeid)
+     if (!Scene::SceneInstance)
+         return nullptr;
+ 
+-    if (Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_INGAME || Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_PAUSED)
++    return GetEntityDataBufferForPlayMode(nodeid, Scene::SceneInstance->m_PlayMode);
++}
++
++// The native body (0x873BA0) is SecuROM-VM protected. Reconstructed from the
++// port source, SaveEntityToDataBuffer (@0x873C00, observable) and the journal
++// map in PORT_NOTES.md section 149. nodeid is the composite
++// index | ((block & 7) << 20) from Entity::GetCompositeId().
++int* SceneSaveLoad::GetEntityDataBufferForPlayMode(const unsigned int nodeid, const Scene::PlayMode currentPlayMode)
++{
++    if (currentPlayMode == Scene::PlayMode::MODE_INGAME || currentPlayMode == Scene::PlayMode::MODE_PAUSED)
+     {
+         switch (m_SavedPlayMode)
+         {
+         case 2:
++            // Only block 1 has a live journal pointer in the paused-save mode.
+             return ((nodeid >> 20) & 7) == 1 ? field_0 : nullptr;
+         case 3:
+-            return (int*)&m_RewindDataBuffer[m_RewindDataBufferSize];
++            // m_RewindDataBufferSize is a dword count: SaveEntityToDataBuffer
++            // stores (a2 - m_RewindDataBuffer) >> 2. Index the int buffer, not
++            // the char buffer, or the end pointer is off by a factor of four.
++            return (int*)m_RewindDataBuffer + m_RewindDataBufferSize;
+         case 4:
++            // m_SaveInfo_1's transaction buffer is the read buffer allocated
++            // by LoadSavePointData; m_TransactionBufferSize is the current
++            // dword offset within it (see SaveEntityToDataBuffer).
+             return (int*)&m_SaveInfo_1.m_TransactionBuffer->BufferData[m_SaveInfo_1.m_TransactionBuffer->Size + m_TransactionBufferSize];
+         }
+     }
+@@ -375,4 +402,131 @@ bool SceneSaveLoad::WriteSavePointFileData(class SavePoint* savepoint, SaveInfo*
+ void SceneSaveLoad::Create()
+ {
+     g_SceneSaveLoad = new SceneSaveLoad;
+-}
+\ No newline at end of file
++}
++
++#ifdef PLATFORM_LINUX
++namespace
++{
++    int g_SaveTestFailures = 0;
++
++    void SaveTestAssert(const bool ok, const char* const what)
++    {
++        std::printf("[save-selftest] %s %s\n", ok ? "PASS" : "FAIL", what);
++        if (!ok)
++            ++g_SaveTestFailures;
++    }
++
++    void SaveTestThreadProc(ScriptThread*)
++    {
++    }
++}
++
++// Tier-1 in-memory journal test. It never loads a scene or a save file: the
++// per-mode pointer arithmetic is exercised through the same helper that
++// GetEntityDataBuffer uses after its Scene::SceneInstance guard, and the
++// script-thread snapshot is written/restored with the real serializers.
++int SceneSaveLoad::RunSaveSelfTest()
++{
++    g_SaveTestFailures = 0;
++
++    if (!g_AssetManager)
++        g_AssetManager = new AssetManager(false);
++
++    // --- Constructor layout (@0x874510) -------------------------------
++    // Intentionally leaked: the port does not define ~SceneSaveLoad yet.
++    SceneSaveLoad* const save = new SceneSaveLoad;
++    SaveTestAssert(save->m_SaveInfo.m_TransactionBuffer != nullptr,
++        "ctor allocates m_SaveInfo.m_TransactionBuffer (+0x04)");
++    SaveTestAssert(save->m_SaveInfo_1.m_TransactionBuffer == nullptr,
++        "ctor leaves m_SaveInfo_1.m_TransactionBuffer (+0x48) null");
++    SaveTestAssert(save->m_SavedPlayMode == Scene::PlayMode::MODE_INGAME,
++        "ctor m_SavedPlayMode (+0x30) is 0");
++    SaveTestAssert(save->m_RewindDataBuffer == nullptr && save->m_RewindDataBufferSize == 0,
++        "ctor m_RewindDataBuffer/m_RewindDataBufferSize (+0x38/+0x3C) are null");
++    SaveTestAssert(save->m_SavePoint == nullptr,
++        "ctor m_SavePoint (+0x40) is null");
++
++    // --- Per-mode GetEntityDataBuffer arithmetic -----------------------
++    int mode2Buffer[4] = { 0, 1, 2, 3 };
++    save->field_0 = mode2Buffer;
++    save->m_SavedPlayMode = (Scene::PlayMode)2;
++    SaveTestAssert(save->GetEntityDataBufferForPlayMode((1u << 20) | 7, Scene::PlayMode::MODE_PAUSED) == mode2Buffer,
++        "mode 2 returns field_0 for composite block 1");
++    SaveTestAssert(save->GetEntityDataBufferForPlayMode((2u << 20) | 7, Scene::PlayMode::MODE_PAUSED) == nullptr,
++        "mode 2 returns null for composite block 2");
++
++    char rewindData[64] = {};
++    save->m_RewindDataBuffer = rewindData;
++    save->m_RewindDataBufferSize = 5; // dword count, as stored by SaveEntityToDataBuffer
++    save->m_SavedPlayMode = (Scene::PlayMode)3;
++    SaveTestAssert(save->GetEntityDataBufferForPlayMode(0, Scene::PlayMode::MODE_PAUSED) == ((int*)rewindData + 5),
++        "mode 3 returns m_RewindDataBuffer + dword count");
++
++    TransactionBuffer* const readBuffer = new TransactionBuffer(256);
++    readBuffer->Size = 3;
++    save->m_SaveInfo_1.m_TransactionBuffer = readBuffer;
++    save->m_TransactionBufferSize = 4;
++    save->m_SavedPlayMode = (Scene::PlayMode)4;
++    SaveTestAssert(save->GetEntityDataBufferForPlayMode(0, Scene::PlayMode::MODE_PAUSED) == (int*)&readBuffer->BufferData[7],
++        "mode 4 returns BufferData + Size + m_TransactionBufferSize");
++
++    save->field_0 = mode2Buffer;
++    save->m_SavedPlayMode = (Scene::PlayMode)2;
++    SaveTestAssert(save->GetEntityDataBufferForPlayMode((1u << 20) | 7, Scene::PlayMode::MODE_STOP) == nullptr,
++        "outer play-mode guard rejects MODE_STOP");
++
++    save->m_SaveInfo_1.m_TransactionBuffer = nullptr;
++    delete readBuffer;
++
++    // --- ScriptThread snapshot round-trip ------------------------------
++    Node node(0);
++    EntityType* const entityType = new EntityType("SaveSelfTestEntity");
++    Scriptbaked* const script = new Scriptbaked("SaveSelfTestScript", "SaveSelfTestParent", false, false);
++    script->AddLocal(&SaveTestThreadProc, nullptr); // procedure id, no parameter payload
++    entityType->Script = script;
++    node.m_ScriptEntity = entityType;
++
++    Scene::GameTimeMs = 1234;
++    Scene::RealTimeMs = 1000;
++    Scene::NewFrameNumber = 42;
++    Scene::TotalFrames = 42;
++
++    ScriptThread* const source = new ScriptThread(&node);
++    source->AdjustStackSize(1);
++    source->PushToCallStack(&SaveTestThreadProc, 0, &node, nullptr);
++    source->SetSleepTime(0.5f, true);
++    source->WaitOneFrame();
++
++    int snapshot[64] = {};
++    const int snapshotSize = source->WriteScriptInformation(snapshot);
++
++    ScriptThread* const restored = new ScriptThread(&node);
++    const int restoredSize = restored->RestoreFromBuffer(snapshot);
++
++    SaveTestAssert(restored->SleepDeadlineValue() == source->SleepDeadlineValue(),
++        "round-trip sleep deadline");
++    SaveTestAssert(restored->FrameWaitValue() == source->FrameWaitValue(),
++        "round-trip frame wait");
++    SaveTestAssert(restored->IsSleeping() == source->IsSleeping(),
++        "round-trip Sleeping flag");
++    SaveTestAssert(restored->IsSleepRealTime() == source->IsSleepRealTime(),
++        "round-trip SleepRealTime flag");
++    SaveTestAssert(restored->CallStackDepth() == source->CallStackDepth(),
++        "round-trip call-stack count");
++    // Native @0x48E9E0 resizes the stack vector from the serialized size but
++    // does not write the +0x34 stack-size field (it only adds parameter
++    // payload sizes there), so compare the vector size with the source field.
++    SaveTestAssert(restored->StackVectorSize() == source->StackSizeValue(),
++        "round-trip stack vector size");
++    SaveTestAssert(restoredSize == snapshotSize,
++        "round-trip serialized size");
++
++    delete restored;
++    delete source;
++    node.m_ScriptEntity = nullptr;
++    delete entityType;
++    delete script;
++
++    return g_SaveTestFailures ? 1 : 0;
++}
++#endif
+diff --git a/TOD1/SceneSaveLoad.h b/TOD1/SceneSaveLoad.h
+index 6270739..f4c76cd 100644
+--- a/TOD1/SceneSaveLoad.h
++++ b/TOD1/SceneSaveLoad.h
+@@ -53,6 +53,8 @@ private:
+     SaveInfo            m_SaveInfo_1; // NOTE: this is used when READING savepoint data.
+     int                 m_TransactionBufferSize;
+ 
++    int*                GetEntityDataBufferForPlayMode(const unsigned int nodeid, const Scene::PlayMode currentPlayMode);
++
+ public:
+     SceneSaveLoad(); // @874510
+     ~SceneSaveLoad();
+@@ -85,6 +87,12 @@ public:
+     static int          UncompressSaveDataBuffer(char* outBuffer, const int size);  //  @873B40
+     static void         Create();   //  @8748D0
+ 
++#ifdef PLATFORM_LINUX
++    // --save-selftest: ctor layout, per-mode GetEntityDataBuffer arithmetic and
++    // a ScriptThread snapshot round-trip. Returns nonzero on failure.
++    static int          RunSaveSelfTest();
++#endif
++
+     static z_stream     BufferStream; // @A3D748
+     static char         CompressedRewindData[2048]; // @A3CF48
+ };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
 index e2b4fec..96ead8f 100644
 --- a/TOD1/ScriptDatabase.cpp
@@ -10289,7 +10665,7 @@ index bc9fc0a..04e2631 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..4b91e74 100644
+index 3deffde..51b87bc 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,11 +2,15 @@
@@ -10400,7 +10776,19 @@ index 3deffde..4b91e74 100644
          }
      }
  
-@@ -123,8 +150,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -101,8 +128,10 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+ 
+     std::vector<DataType*> tempMethodParamsList{};
+     buffDup += 1;
++    // Native @0x48EAA6-0x48EADB starts at 4*count+2, then adds one dword for
++    // the serialized stack size before parameter payloads.
+     const auto maxCallStackSize = 4 * m_CallStack.size() + 2;
+-    auto newCallStackSize = maxCallStackSize;
++    auto newCallStackSize = maxCallStackSize + 1;
+ 
+     if (m_CallStack.size() > 0)
+     {
+@@ -123,8 +152,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
          }
      }
  
@@ -10412,7 +10800,7 @@ index 3deffde..4b91e74 100644
  
      m_ThreadFlags.Sleeping = buffDup[2];
      m_ThreadFlags.SleepRealTime = buffDup[3];
-@@ -135,7 +163,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
+@@ -135,7 +165,9 @@ const int ScriptThread::RestoreFromBuffer(int* buffer)
  
      m_CurrentStackElement = m_CallStack.size() ? &m_CallStack[m_CallStack.size() - 1] : nullptr;
  
@@ -10423,7 +10811,7 @@ index 3deffde..4b91e74 100644
  }
  
  void ScriptThread::StoreMethodInformation(void(*a1)(ScriptThread*), int a2, void(*a3)(ScriptThread*), Node* a4, Scriptbaked* a5)
-@@ -185,8 +215,8 @@ void ScriptThread::Reset()
+@@ -185,8 +217,8 @@ void ScriptThread::Reset()
      m_ThreadFlags.Priority = true;
  
      m_CurrentStackElement = nullptr;
@@ -10434,7 +10822,7 @@ index 3deffde..4b91e74 100644
  
      if (m_ScriptNode)
          m_ThreadFlags.HasScriptNode = true;
-@@ -208,18 +238,35 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -208,18 +240,35 @@ void ScriptThread::RunActiveThreadFunction()
              else
                  nextWakeTimeMs = Scene::GameTimeMs;
  
@@ -10473,7 +10861,7 @@ index 3deffde..4b91e74 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -230,19 +277,21 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -230,19 +279,21 @@ void ScriptThread::RunActiveThreadFunction()
      }
      else
      {
@@ -10499,7 +10887,7 @@ index 3deffde..4b91e74 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -255,61 +304,77 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -255,61 +306,77 @@ void ScriptThread::RunActiveThreadFunction()
  
  void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
  {
@@ -10607,7 +10995,7 @@ index 3deffde..4b91e74 100644
  }
  
  void ScriptThread::_48E8A0()
-@@ -334,17 +399,36 @@ void ScriptThread::ResetCallStack()
+@@ -334,17 +401,36 @@ void ScriptThread::ResetCallStack()
              Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
              LatestScriptDataCacheIndex--;
  
@@ -10649,7 +11037,7 @@ index 3deffde..4b91e74 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +463,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +465,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -10663,7 +11051,12 @@ index 3deffde..4b91e74 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -425,14 +514,16 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -421,24 +512,26 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+     }
+ 
+     outInformation = stackInfoPtr;
+-    *outInformation = m_StackSize;
++    *outInformation++ = m_StackSize; // Native @0x48CF9A writes [+0x34], then advances (0x48CFBE).
  
      using DataTypesList = std::vector<DataType*>;
  
@@ -10683,7 +11076,14 @@ index 3deffde..4b91e74 100644
              script->GetMethodParams(m_CallStack[i].m_FuncPtr, argumentsList);
              if (argumentsList.size())
              {
-@@ -447,10 +538,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+                 for (size_t j = 0; j < argumentsList.size(); ++j)
+                 {
+-                    int newTypeSize = argumentsList[j]->CopyNoAllocate((const char*)m_Stack[stackOffset].m_Contents, (char*)++outInformation);
++                    int newTypeSize = argumentsList[j]->CopyNoAllocate((const char*)m_Stack[stackOffset].m_Contents, (char*)outInformation);
+                     outInformation += newTypeSize;
+                     stackOffset += argumentsList[j]->Size;
+                     dataOffset += newTypeSize;
+@@ -447,10 +540,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
          }
      }
  
@@ -10699,7 +11099,7 @@ index 3deffde..4b91e74 100644
      *outInformation++ = m_ThreadFlags.Priority;
      *outInformation++ = m_ThreadFlags.Suspended;
      dataOffset += 6;
-@@ -483,7 +576,8 @@ void ScriptThread::RunRestAndReset()
+@@ -483,7 +578,8 @@ void ScriptThread::RunRestAndReset()
      while (m_CallStackRef)
      {
          m_ThreadFlags.Sleeping = false;
@@ -10709,7 +11109,7 @@ index 3deffde..4b91e74 100644
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +587,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +589,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -10753,7 +11153,7 @@ index 3deffde..4b91e74 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -523,7 +633,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -523,7 +635,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
      while (true)
      {
          size_t paramInd = 0;
@@ -10763,7 +11163,7 @@ index 3deffde..4b91e74 100644
          if (m_CallStack[i].m_OnParameterOffset < 0)
          {
              m_CallStack[i].m_NodePtr->m_ScriptEntity->Script->GetMethodParams(m_CallStack[i].m_FuncPtr, params);
-@@ -538,6 +649,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -538,6 +651,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
                      }
  
                      argOffset += params[paramInd]->Size;
@@ -10771,7 +11171,7 @@ index 3deffde..4b91e74 100644
                  } while (paramInd < params.size());
              }
          }
-@@ -575,4 +687,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +689,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -10789,7 +11189,7 @@ index 3deffde..4b91e74 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..201d5cd 100644
+index eb29e05..5baae3c 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -10872,7 +11272,7 @@ index eb29e05..201d5cd 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,60 @@ public:
+@@ -113,10 +109,65 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -10897,6 +11297,11 @@ index eb29e05..201d5cd 100644
 +    int                         CallStackDepth() const { return (int)m_CallStack.size(); }
 +    int                         SavedCallStackField4() const { return m_CallStackRef ? m_CallStackRef->field_4 : -99; }
 +    int                         FrameWaitValue() const { return m_FrameWaitUntil; }
++    int                         SleepDeadlineValue() const { return m_SleepDeadlineMs; }
++    int                         StackSizeValue() const { return m_ThreadFlags.StackSize; }
++    int                         StackVectorSize() const { return (int)m_Stack.size(); }
++    bool                        IsSleeping() const { return m_ThreadFlags.Sleeping != 0; }
++    bool                        IsSleepRealTime() const { return m_ThreadFlags.SleepRealTime != 0; }
 +    bool                        SavedCallStackHasTarget() const { return m_CallStackRef && m_CallStackRef->field_8 != nullptr; }
 +    // Node stored in the active callstack frame (native [thread+0x40]->[0]).
 +    // Reconstructed state machines use it as 'this' for TriggerScript.
@@ -10933,7 +11338,7 @@ index eb29e05..201d5cd 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -132,6 +178,7 @@ public:
+@@ -132,6 +183,7 @@ public:
  
  private:
      int                         EnqueueScriptMethod();  //  @48E770
@@ -10941,7 +11346,7 @@ index eb29e05..201d5cd 100644
      void                        _48E8A0();  //  @48E8A0
  
  public:
-@@ -144,7 +191,10 @@ public:
+@@ -144,7 +196,10 @@ public:
      static bool                 WarnDelayedException;   //  @A3B770
      static int                  CallStackIndex;    //  @A3B76C
      static NodeScriptDataInfo   ScriptDataCache[6];    //  @A3B774

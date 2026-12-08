@@ -362,7 +362,7 @@ Continuation after the first 20 batches (M6 closeout). These cover the systems
 needed for a full-game Linux port. All are ⬜ planned; renumber freely if an
 earlier batch changes the dependency order.
 
-## Batch 21 — Save / rewind journals  🔄
+## Batch 21 — Save / rewind journals  ✅
 
 Depends on: Batch 14 (re-registration), §132.
 
@@ -374,7 +374,7 @@ Depends on: Batch 14 (re-registration), §132.
 
 Exit: save and rewind round-trip a script-thread snapshot.
 
-Results: 21.2 mapped (`PORT_NOTES.md` §149); 21.1/21.3 pending (need Batch 10's build slot).
+Results: 21.2 mapped (§149); Tier-1 implemented and self-tested (§164). Rewind collection (Tier 3) deferred.
 
 ## Batch 22 – Entity-type graph completeness  ✅
 

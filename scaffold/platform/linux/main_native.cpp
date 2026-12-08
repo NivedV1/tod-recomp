@@ -19,6 +19,7 @@
 #include "AssetManager.h"
 #include "DataType.h"
 #include "ScriptDatabase.h"
+#include "SceneSaveLoad.h"
 
 #include <SDL2/SDL.h>
 
@@ -215,6 +216,7 @@ int main(int argc, char** argv)
     bool runEngine = false;
     bool playIntro = false;
     bool scriptSelfTest = false;
+    bool saveSelfTest = false;
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--engine") == 0)
@@ -230,6 +232,11 @@ int main(int argc, char** argv)
         if (std::strcmp(argv[i], "--script-selftest") == 0)
         {
             scriptSelfTest = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--save-selftest") == 0)
+        {
+            saveSelfTest = true;
             continue;
         }
         const bool gameDirectoryOption = std::strcmp(argv[i], "--game-dir") == 0;
@@ -276,6 +283,13 @@ int main(int argc, char** argv)
 
     if (scriptSelfTest)
         return RunScriptReinitSelfTest();
+
+    if (saveSelfTest)
+    {
+        const int result = SceneSaveLoad::RunSaveSelfTest();
+        SDL_Quit();
+        return result;
+    }
 
     if (playIntro)
     {

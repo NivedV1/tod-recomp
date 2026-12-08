@@ -4276,3 +4276,23 @@ makes the pointer type available without pulling in `Camera.h`.
   best-effort.
 - The movie path prefix mismatch (§162) remains open and benign for the
   bootstrap (the intro falls back to a known-good path).
+
+## 164. Save/rewind Tier-1 implemented (M6, 2026-12-08)
+
+- SceneSaveLoad ctor now matches 0x874510: the 0x96000 TransactionBuffer lives
+  in m_SaveInfo (+0x04), m_SaveInfo_1 (+0x48) stays null, and +0x30/+0x38/+0x3C/
+  +0x40 are zeroed.
+- Added Entity::GetCompositeId() (index | (block&7)<<20) and used it at the 12
+  journal call sites instead of the 15-bit id. A TODO records the binary's
+  bits 28-30 block observation; the EntityId bitfield was deliberately not
+  changed.
+- Reconstructed GetEntityDataBuffer for modes 2/3/4 from §149 and the
+  SaveEntityToDataBuffer consistency (the native body is VM-protected).
+- The round-trip self-test also exposed two serialization bugs, now fixed:
+  WriteScriptInformation advances past the stack-size dword before parameter
+  payloads, and RestoreFromBuffer's returned size includes it.
+- `--save-selftest` passes all 17 assertions (ctor layout, modes 2/3/4, outer
+  play-mode guard, sleep/frame/sleeping/flags/call-stack/stack-size/serialized
+  size round-trip); `--script-selftest` still passes; tod_smoke runs.
+- Unknown/deferred: GetEntityDataBuffer body (VM), _874940, compression, and
+  the bits 28-30 vs 23-25 id encoding.
