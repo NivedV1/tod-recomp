@@ -4662,3 +4662,14 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   file.
 - Verified: build passes, `gfx_smoke` reaches its event loop with the FBO OK,
   `tod_smoke` does not crash, the three self-test suites pass.
+
+## 181. The main gameplay scene loads and initializes (M6, 2026-12-08)
+
+- `TOD_SCENE=/data/Overdose_THE_GAME/Overdose.scene TOD_LOAD_BLOCKS=1` with the
+  dummy video driver: the 14 MB shared + 16 MB uk `overdose.main` blocks load,
+  the scene applies, and the engine reaches "Game init complete!" with no
+  crash (the process was only stopped by the timeout).
+- The dummy driver has no GL context, so rendering is skipped in that run; a
+  render capture of the same scene is the next check.
+- This is the first full gameplay scene (not the intro) driven through the
+  native loader, and it exercises the M5 block loading at real scale.
