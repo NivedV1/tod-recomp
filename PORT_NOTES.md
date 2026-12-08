@@ -5313,6 +5313,13 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   fix, plus `isKnownNode` guards on `MasterControl` param targets whose slots
   are not yet populated). It times out cleanly except for a shutdown crash in
   `ListType::Delete` while destroying gameplay-scene nodes (garbage list slot;
-  the `StringType` analogue is guarded). The `StartMap` load condition in
-  `0x713440` state 10 is not yet met (no `setloadedblock` ranks in the log),
-  so the mission is not active yet.
+  the `StringType` analogue is guarded). Follow-up fixes since: `IntegerType`
+  gained its missing `CallSetterFunction` override (integer engine setters
+  such as `Folder::SetBlockId` were hitting the empty base), the Linux
+  keyboard-name table was replaced with the full native DIK table, and
+  `GetTypeByName`/`GetControlId_Impl`/`GetControlPressForce_Impl` bounds bugs
+  were fixed. A 300 s `TOD_SCENE` run now reaches `0x713440` state 10 with
+  `blockId=1` and fires `setloadedblock`/`updateloadedblocks` (Scene ranks
+  74/75); it still segfaults only during shutdown destruction
+  (`ListType::Delete` registry erase). Mission activation beyond the map
+  block load is not yet verified.

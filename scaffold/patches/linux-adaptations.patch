@@ -2280,14 +2280,15 @@ index 2dfe607..6c02a1a 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Character.cpp b/TOD1/Character.cpp
-index f63268a..2337e9e 100644
+index f63268a..24a348f 100644
 --- a/TOD1/Character.cpp
 +++ b/TOD1/Character.cpp
-@@ -7,6 +7,11 @@
+@@ -7,6 +7,12 @@
  #include "BuiltinType.h"
  #include "SkinnedMeshBuffer.h"
  #include "PhysSystem.h"
 +#include "Scene.h"
++#include "AssetManager.h"
 +#include "LogDump.h"
 +#include <algorithm>
 +#include <cmath>
@@ -2295,7 +2296,7 @@ index f63268a..2337e9e 100644
  
  EntityType* tCharacter;
  String Character::CurrentAttachedNode;
-@@ -16,6 +21,34 @@ int Character::UpdateBoneCtrlCommand = -1;
+@@ -16,6 +22,34 @@ int Character::UpdateBoneCtrlCommand = -1;
  Character::Character() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
  {
      MESSAGE_CLASS_CREATED(Character);
@@ -2330,7 +2331,7 @@ index f63268a..2337e9e 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -591,7 +624,10 @@ const float Character::GetPhysTrouserRRestlength() const
+@@ -591,7 +625,10 @@ const float Character::GetPhysTrouserRRestlength() const
  void Character::SetPhysTrouserRRestlength(const float restlength)
  {
      m_PhysTrouserRRestLength = restlength;
@@ -2342,7 +2343,40 @@ index f63268a..2337e9e 100644
      {
          auto& phyTrouserRRestLength = m_PhysTrouserR->m_RestLength;
          for (unsigned int i = 0; i < phyTrouserRRestLength.size(); ++i)
-@@ -786,6 +822,663 @@ const size_t Character::GetTextureSetSize() const
+@@ -770,7 +807,21 @@ void Character::SetActiveTextureSet(const int texset)
+ 
+ const size_t Character::GetTextureSetSize() const
+ {
+-    if (!m_ModelRes)
++    if (!m_ModelRes || !m_ModelRes.m_AssetPtr)
++        return 1;
++
++    // During fragment application the model asset may not be instantiated
++    // yet (m_AssetPtr can hold an unregistered/stale pointer); only trust
++    // pointers the asset manager actually owns.
++    bool registered = false;
++    if (g_AssetManager)
++        for (Asset* asset : g_AssetManager->m_AssetsList)
++            if (asset == m_ModelRes.m_AssetPtr)
++            {
++                registered = true;
++                break;
++            }
++    if (!registered)
+         return 1;
+ 
+     auto& asModelPivotList = ((ModelAsset*)m_ModelRes.m_AssetPtr)->m_PivotsList;
+@@ -779,13 +830,672 @@ const size_t Character::GetTextureSetSize() const
+ 
+     size_t size = 0;
+     size_t i = 0;
+-    for (; asModelPivotList[i].m_SkinnedMeshesList.size(); ++i)
++    for (; i < asModelPivotList.size() && asModelPivotList[i].m_SkinnedMeshesList.size(); ++i)
+         if (++size > asModelPivotList.size())
+             return 1;
+ 
++    if (size >= asModelPivotList.size() || i >= asModelPivotList[size].m_SkinnedMeshesList.size())
++        return 1;
      return asModelPivotList[size].m_SkinnedMeshesList[i]->m_TextureSets.size();
  }
  
@@ -8173,6 +8207,40 @@ index e544623..3ebeb82 100644
 +#endif
  }
 \ No newline at end of file
+diff --git a/TOD1/IntegerType.cpp b/TOD1/IntegerType.cpp
+index fb9e812..a74b125 100644
+--- a/TOD1/IntegerType.cpp
++++ b/TOD1/IntegerType.cpp
+@@ -60,6 +60,17 @@ void IntegerType::CallGetterFunction(const Node* callerNode, EntityGetterFunctio
+     memcpy(outResult, &result, sizeof(result));
+ }
+ 
++void IntegerType::CallSetterFunction(const void* data, Node* callerNode, EntitySetterFunction setterPtr, int a4, int virtualMethodIndex, int a6) const
++{
++    // Mirrors TruthType/NumberType (the decompiled IntegerType simply lacks
++    // this override, so integer engine setters such as Folder::SetBlockId
++    // fell through to the empty DataType base and were never called).
++    if (a6)
++        ((Node*)(callerNode + a4 + virtualMethodIndex + *(int*)(*(int*)(virtualMethodIndex + callerNode) + a6))->*(setterPtr))(*(const void**)data);
++    else
++        ((Node*)(callerNode + a4)->*(setterPtr))(*(const void**)data);
++}
++
+ bool IntegerType::NotEqualTo(const void* const arg1, const void* const arg2) const
+ {
+     return *(int*)arg1 != *(int*)arg2;
+diff --git a/TOD1/IntegerType.h b/TOD1/IntegerType.h
+index daab274..47fee18 100644
+--- a/TOD1/IntegerType.h
++++ b/TOD1/IntegerType.h
+@@ -11,6 +11,7 @@ public:
+     virtual String& PrintFormattedValue(String&, void*, int) const override; // @8643B0
+     virtual int  MakeFromString(const char* const input, char* const outdata) const override; // @863F30
+     virtual void CallGetterFunction(const Node* callerNode, EntityGetterFunction getterPtr, int a3, int virtualMethodIndex, int a5, uint8_t* const outResult) const override; // @489450
++    virtual void CallSetterFunction(const void* data, Node* callerNode, EntitySetterFunction setterPtr, int a4, int virtualMethodIndex, int a6) const override;
+     virtual bool NotEqualTo(const void* const arg1, const void* const arg2) const override; // @863F50
+     virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
+     virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
 index dd6b912..7760875 100644
 --- a/TOD1/KapowEngineClass.cpp
@@ -8930,10 +8998,18 @@ index bb71c14..1f2d4a1 100644
  
  void Light_Properties::SetPosition(const Vector3f& position)
 diff --git a/TOD1/ListType.cpp b/TOD1/ListType.cpp
-index 604757f..1114584 100644
+index 604757f..7130604 100644
 --- a/TOD1/ListType.cpp
 +++ b/TOD1/ListType.cpp
-@@ -20,25 +20,137 @@ ListType::~ListType()
+@@ -1,4 +1,7 @@
+ #include "ListType.h"
++#include <cstdio>
++#include <cstdlib>
++#include <unordered_set>
+ 
+ ListType::ListType(DataType* elementsType) : DataType(TYPE_LIST, "list", TYPE_LIST_SIZE)
+ {
+@@ -20,25 +23,205 @@ ListType::~ListType()
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -8948,6 +9024,42 @@ index 604757f..1114584 100644
 +namespace
  {
 -    return nullptr;
++    // Ownership registry (StringType pattern): every header, holder and
++    // element-storage allocation made by this file is registered, and
++    // Delete/EnsureListCapacity free only registered pointers. Slots can
++    // hold non-owned bit patterns (small-int/float values written through a
++    // mismatched property offset, MakeFromString defaults that write
++    // nothing, stale pointers), and dereferencing/freeing those faults.
++    std::unordered_set<void*>& OwnedListAllocations()
++    {
++        static std::unordered_set<void*> owned;
++        return owned;
++    }
++
++    void RegisterListAllocation(void* ptr)
++    {
++        if (ptr)
++            OwnedListAllocations().insert(ptr);
++    }
++
++    // Erases ptr and reports whether it was registered.
++    bool UnregisterListAllocation(void* ptr)
++    {
++        return ptr && OwnedListAllocations().erase(ptr) != 0;
++    }
++
++    void LogUntrackedListPointer(const void* ptr)
++    {
++        if (!std::getenv("TOD_SCRIPT_TRACE"))
++            return;
++        static int untrackedLogged = 0;
++        if (untrackedLogged < 20)
++        {
++            ++untrackedLogged;
++            std::fprintf(stderr, "[list] Delete of untracked pointer %p skipped\n", const_cast<void*>(ptr));
++        }
++    }
++
 +    // Script list header, decoded from 0x8712F0 / 0x8BD820 (dword units).
 +    struct ScriptListHeader
 +    {
@@ -8972,6 +9084,8 @@ index 604757f..1114584 100644
 +        list->m_Length = 0;
 +        list->m_Capacity = 0;
 +        list->m_Flags = 0;
++        RegisterListAllocation(list);
++        RegisterListAllocation(holder);
 +        return list;
 +    }
 +
@@ -8989,10 +9103,12 @@ index 604757f..1114584 100644
 +            newCapacity *= 2;
 +
 +        int* const newData = new int[newCapacity];
++        RegisterListAllocation(newData);
 +        int* const oldData = (int*)(uintptr_t)list->m_Holder[1];
 +        for (int i = 0; i < list->m_Length; ++i)
 +            newData[i] = oldData[i];
-+        delete[] oldData;
++        if (oldData && UnregisterListAllocation(oldData))
++            delete[] oldData;
 +
 +        list->m_Holder[1] = (int)(uintptr_t)newData;
 +        list->m_Capacity = newCapacity;
@@ -9032,27 +9148,55 @@ index 604757f..1114584 100644
 -void ListType::Clone(int*, int*)
 +// Native 0x8718D0: release a list value (elements, storage, header).
 +void ListType::Delete(char* value)
- {
-+    ScriptListHeader* const list = *(ScriptListHeader**)value;
++{
++    if (!value)
++        return;
++
++    ScriptListHeader*& slot = *(ScriptListHeader**)value;
++    ScriptListHeader* const list = slot;
++    slot = nullptr;
 +    if (!list)
 +        return;
 +
-+    if (m_ComplexType)
++    if (!UnregisterListAllocation(list))
 +    {
-+        char* const data = (char*)(uintptr_t)list->m_Holder[1];
-+        for (int i = 0; i < list->m_Length; i += (int)m_ListElementSize)
-+            m_ListElementsType->Delete(data + i * 4);
++        // Not allocated by CreateListHeader: small-int/float bits, a stale
++        // pointer or an overwritten slot. Clearing it (above) is enough;
++        // dereferencing its m_Holder or freeing it would fault.
++        LogUntrackedListPointer(list);
++        return;
 +    }
 +
-+    delete[] (int*)(uintptr_t)list->m_Holder[1];
-+    delete[] list->m_Holder;
++    int* const holder = list->m_Holder;
++    if (holder && UnregisterListAllocation(holder))
++    {
++        int* const data = (int*)(uintptr_t)holder[1];
++        if (data && UnregisterListAllocation(data))
++        {
++            if (m_ComplexType)
++            {
++                char* const elements = (char*)data;
++                for (int i = 0; i < list->m_Length; i += (int)m_ListElementSize)
++                    m_ListElementsType->Delete(elements + i * 4);
++            }
++            delete[] data;
++        }
++        else if (data)
++        {
++            LogUntrackedListPointer(data);
++        }
++        delete[] holder;
++    }
++    else if (holder)
++    {
++        LogUntrackedListPointer(holder);
++    }
 +    delete list;
-+    *(ScriptListHeader**)value = nullptr;
 +}
 +
 +// Native 0x8717D0: deep-copy the list value in `src` into the slot `dst`.
 +void ListType::Clone(const int* src, int* dst)
-+{
+ {
 +    ScriptListHeader* const source = *(ScriptListHeader**)src;
 +    if (!source)
 +    {
@@ -9079,7 +9223,7 @@ index 604757f..1114584 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -48,25 +160,46 @@ String& ListType::PrintFormattedValue(String& outstr, void*, int) const
+@@ -48,25 +231,46 @@ String& ListType::PrintFormattedValue(String& outstr, void*, int) const
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -9132,7 +9276,7 @@ index 604757f..1114584 100644
  {
      return 0;
  }
-@@ -78,7 +211,7 @@ int ListType::stub12(char*, char*, int*)
+@@ -78,7 +282,7 @@ int ListType::stub12(char*, char*, int*)
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -9141,7 +9285,7 @@ index 604757f..1114584 100644
  {
      return false;
  }
-@@ -89,12 +222,86 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
+@@ -89,12 +293,86 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -31820,10 +31964,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..57f9230 100644
+index c9ef5cc..2d4de25 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,1514 @@
+@@ -1,16 +1,1524 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -33141,13 +33285,23 @@ index c9ef5cc..57f9230 100644
 +            // Scene->TriggerScript(0x4A, 0x4F, {blockId-1, StartMap})
 +            // (setloadedblock). Any failure jumps to 0x713811.
 +            Node* const startMap = (Node*)(uintptr_t)t->LocalSlotAt(localOffset, 1);
++            int hasArgs[2] = { 0, (int)cacheParam(0x140) };
++            if (startMap)
++                startMap->HasPropertyId(hasArgs);
++            const int blockId =
++                startMap ? reinterpret_cast<Folder_*>(startMap)->GetBlockId() : 0;
++            if (std::getenv("TOD_SCRIPT_TRACE"))
++                std::fprintf(stderr,
++                             "[713440] state10 StartMap=%p name=%s type=%s blockIdProp=%d has=%d blockId=%d rawWord=%08x\n",
++                             (void*)startMap,
++                             startMap && startMap->m_Name ? startMap->m_Name : "(null)",
++                             startMap && startMap->m_ScriptEntity ? startMap->m_ScriptEntity->TypeName.m_Str : "(null)",
++                             (int)cacheParam(0x140), hasArgs[0], blockId,
++                             startMap ? *(const uint32_t*)((const char*)startMap + 80) : 0);
 +            if (!startMap)
 +                goto skipBlockLoad;
-+            int hasArgs[2] = { 0, (int)cacheParam(0x140) };
-+            startMap->HasPropertyId(hasArgs);
 +            if (hasArgs[0] == 0)
 +                goto skipBlockLoad;
-+            const int blockId = reinterpret_cast<Folder_*>(startMap)->GetBlockId();
 +            if (blockId == 0)
 +                goto skipBlockLoad;
 +            t->LocalSlotAt(localOffset, 2) = blockId - 1;
@@ -34290,10 +34444,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..f0a8167 100644
+index 075ea3c..a160967 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,630 @@
+@@ -1,16 +1,923 @@
 +// master_mission_ctrl script class.
 +//
 +// Constructor call 0x790AA2 in the unpacked reference EXE:
@@ -34318,8 +34472,9 @@ index 075ea3c..f0a8167 100644
 +    // mission start here is Proc_78A7C0 (0x35e), which formats "%s_player" /
 +    // "%s_movie" (0x9C73C0/0x9C73CC) node names and finds those nodes.
 +    // Native [node+0x18] is Entity::m_Parameters; [0xA3B58C] is
-+    // CacheScriptNode. The mission table global [0xA3BC2C] is not modelled,
-+    // so handlers that walk it stay stubs.
++    // CacheScriptNode. [0xA3BC2C] is GlobalScriptsArray[290]
++    // (list(s_mission_data)); FUN_0078C720 below walks it through that
++    // global, while the other table-walking handlers stay stubs.
 +    static Node* ParamNode(Node* node, int byteOffset)
 +    {
 +        if (!node || !node->m_Parameters)
@@ -34332,14 +34487,266 @@ index 075ea3c..f0a8167 100644
 +        return ParamNode(CacheScriptNode, byteOffset);
 +    }
 +
-+    // FUN_0078C720: large mission-table setup helper called by
-+    // State_78CDA0 / State_78D010 with (thread, &threadSlot); it uses the
-+    // [0xA3BC2C] table and [0xA3BBF8]/[0xA3B8A8] globals. Not ported; the
-+    // stub leaves the caller's slot unchanged, so the native
-+    // slot != 0 gate after the call still installs the method below.
-+    static void FUN_0078C720(ScriptThread* t)
++    // --- FUN_0078C720 helpers --------------------------------------------
++    // Script list header (ListType.cpp, dword units): +0x00 allocator,
++    // +0x04 holder (holder[1] is element storage), +0x08 length in dwords.
++    // Native element access is data[index * [type+0x24]]; [type+0x24] is
++    // ListType::m_ListElementSize, which is 1 here for both list types
++    // (entity pointer / s_mission_data pointer word).
++    static int MissionListLength(uint32_t listValue)
 +    {
-+        TodScriptStub(t, "master_mission_ctrl", 0x78c720, false);
++        if (!listValue)
++            return 0;
++        return (int)((const uint32_t*)(uintptr_t)listValue)[0x08 / 4];
++    }
++
++    static uint32_t ListWordAt(uint32_t listValue, int index, int elementSize)
++    {
++        if (!listValue || elementSize <= 0)
++            return 0;
++        const uint32_t* const holder =
++            (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
++        if (!holder)
++            return 0;
++        const uint32_t* const data = (const uint32_t*)(uintptr_t)holder[1];
++        if (!data)
++            return 0;
++        return data[index * elementSize];
++    }
++
++    static int MissionElementSize()
++    {
++        DataType* const elementType = (DataType*)GlobalScriptsArray[277]; // s_mission_data
++        return (elementType && elementType->Size) ? (int)elementType->Size : 1;
++    }
++
++    static int ListBound(uint32_t listValue, int elementSize)
++    {
++        return elementSize > 0 ? MissionListLength(listValue) / elementSize - 1 : -1;
++    }
++
++    static uint32_t* MissionElementAt(const uint32_t* params, int index)
++    {
++        const uint32_t word =
++            ListWordAt(params[0x1c / 4], index, MissionElementSize());
++        return (uint32_t*)(uintptr_t)word;
++    }
++
++    static uint32_t CacheListValue()
++    {
++        return (CacheScriptNode && CacheScriptNode->m_Parameters)
++            ? CacheScriptNode->m_Parameters[0x450 / 4] : 0;
++    }
++
++    // Native 0x78C720(thread, slot), called by State_78CDA0 / State_78D010.
++    // Plain helper (no saved-tail gates): rebuilds this node's mission
++    // list (params[0x1C], list(s_mission_data) via [0xA3BC2C] =
++    // GlobalScriptsArray[290]) with (CommonScriptNode params[0x2C4] + 1)
++    // default s_mission_data entries ([0xA3BBF8] = GlobalScriptsArray[277]),
++    // fills each from the CacheScriptNode list at params[0x450]
++    // (list(entity) via [0xA3B8A8] = GlobalScriptsArray[65]), collecting
++    // each entry node's first-child chain nodes that HasProperty
++    // "m_condition" (0x9C73D8) with property 0xB43 != -1 into a fresh
++    // list(entity) cloned into the entry's +0x3C field, then scans for
++    // the first entry with fields [+0x08]==2 and [+0x00]==1 whose index
++    // != 2 and records it in params[0x68]. Resets params[0x58]=0,
++    // [0x3C]=[0x38]=-1, [0x88]=0 and stores the scene's "SubtitleHud"
++    // (0x9C4D50) node in params[0x98]. *slot is written 1 iff the thread
++    // has no saved MethodStruct ([thread+0x3C]==0) at the end; it is
++    // never written 0, so call sites initialise it to 0.
++    static void FUN_0078C720(ScriptThread* t, int* slot)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++            return;
++        uint32_t* const params = node->m_Parameters;
++
++        int bufferInt = 0;
++        ((StructType*)GlobalScriptsArray[277])->_87AE70(&bufferInt);
++        uint32_t* const entry = (uint32_t*)(uintptr_t)bufferInt;
++        if (!entry)
++            return;
++
++        int entityListInt = 0;
++        ((DataType*)GlobalScriptsArray[65])->ReturnNew(&entityListInt);
++
++        node->_86B4B0(4);
++        if (params[0x1c / 4])
++        {
++            int clearParams[1] = { (int)params[0x1c / 4] };
++            ((DataType*)GlobalScriptsArray[290])->PerformOperation(3, clearParams);
++        }
++        node->_86B4B0(0x11);
++        params[0x50 / 4] = 0;
++
++        // Phase B: append count+1 default entries (count re-read is the
++        // Common node params[0x2C4]; skipped entirely when negative).
++        const auto commonCount = []() -> int {
++            return (CommonScriptNode && CommonScriptNode->m_Parameters)
++                ? (int)CommonScriptNode->m_Parameters[0x2c4 / 4] : -1;
++        };
++        if (commonCount() >= 0)
++        {
++            do
++            {
++                entry[0x0c / 4] = 1;
++                entry[0x10 / 4] = 0;
++                entry[0x14 / 4] = 0;
++                entry[0x18 / 4] = 0;
++                entry[0x1c / 4] = 0;
++                entry[0x20 / 4] = 0;
++                entry[0x24 / 4] = (uint32_t)-1;
++                entry[0x28 / 4] = 0;
++                *(float*)&entry[0x2c / 4] = 0.0f;
++                // String field +0x30: native frees the old value (0x4778D0)
++                // and stores a duplicate of "" (literal 0x9B3356); the
++                // port's empty-string representation is null
++                // (StringType::ReturnNew).
++                if (tSTRING)
++                    tSTRING->Delete((char*)&entry[0x30 / 4]);
++                entry[0x30 / 4] = 0;
++                entry[0x34 / 4] = 0;
++                entry[0x38 / 4] = (uint32_t)-1;
++                if (entry[0x40 / 4])
++                {
++                    int clearParams[1] = { (int)entry[0x40 / 4] };
++                    ((DataType*)GlobalScriptsArray[65])->PerformOperation(3, clearParams);
++                }
++
++                node->_86B4B0(4);
++                if (params[0x1c / 4])
++                {
++                    int appendParams[2] = { bufferInt, (int)params[0x1c / 4] };
++                    ((DataType*)GlobalScriptsArray[290])->PerformOperation(9, appendParams);
++                }
++
++                node->_86B4B0(0x11);
++                params[0x50 / 4]++;
++            } while ((int)params[0x50 / 4] <= commonCount());
++        }
++
++        // Phase C: fill entries from the CacheScriptNode list.
++        node->_86B4B0(0x11);
++        params[0x50 / 4] = 0;
++        node->_86B4B0(0xf4);
++        int cacheBound = ListBound(CacheListValue(), 1);
++        while ((int)params[0x50 / 4] <= cacheBound)
++        {
++            const int index = (int)params[0x50 / 4];
++            node->_86B4B0(0xf4);
++            Node* const cacheNode =
++                (Node*)(uintptr_t)ListWordAt(CacheListValue(), index, 1);
++            if (cacheNode)
++            {
++                node->_86B4B0(4);
++                if (uint32_t* const missionEntry = MissionElementAt(params, index))
++                    missionEntry[0x10 / 4] = (uint32_t)(uintptr_t)cacheNode;
++
++                const unsigned int propertyIds[5] = { 0x00, 0x04, 0x0c, 0x08, 0x1a };
++                const unsigned int entryOffsets[5] = { 0x00, 0x1c, 0x20, 0x08, 0x38 };
++                for (int p = 0; p < 5; ++p)
++                {
++                    node->_86B4B0(4);
++                    int value = 0;
++                    cacheNode->_869E80(propertyIds[p], &value);
++                    if (uint32_t* const missionEntry = MissionElementAt(params, index))
++                        missionEntry[entryOffsets[p] / 4] = (uint32_t)value;
++                }
++
++                // Collect m_condition first-children (sibling chain +0x34).
++                for (Node* child = cacheNode->m_FirstChild; child; child = child->m_NextSibling)
++                {
++                    int hasArgs[2] = { 0, (int)(uintptr_t)"m_condition" };
++                    child->HasProperty(hasArgs);
++                    if (hasArgs[0] != 0)
++                    {
++                        int propertyValue = 0;
++                        child->GetScriptEntityPropertyValue(
++                            0xb43, (uint8_t*)&propertyValue);
++                        if (propertyValue != -1)
++                        {
++                            int appendParams[2] = {
++                                (int)(uintptr_t)child, entityListInt };
++                            ((DataType*)GlobalScriptsArray[65])
++                                ->PerformOperation(9, appendParams);
++                        }
++                    }
++                }
++            }
++
++            node->_86B4B0(4);
++            if (uint32_t* const missionEntry = MissionElementAt(params, index))
++            {
++                ((DataType*)GlobalScriptsArray[65])
++                    ->Delete((char*)&missionEntry[0x3c / 4]);
++                missionEntry[0x3c / 4] = (uint32_t)entityListInt;
++                // Native pushes &field twice: Clone(field, field) deep-copies
++                // the collected list in place.
++                ((DataType*)GlobalScriptsArray[65])
++                    ->Clone((const int*)&missionEntry[0x3c / 4],
++                            (int*)&missionEntry[0x3c / 4]);
++            }
++            {
++                int clearParams[1] = { entityListInt };
++                ((DataType*)GlobalScriptsArray[65])->PerformOperation(3, clearParams);
++            }
++
++            node->_86B4B0(0x11);
++            params[0x50 / 4]++;
++            node->_86B4B0(0xf4);
++            cacheBound = ListBound(CacheListValue(), 1);
++        }
++
++        // Phase D: first entry with [+0x08]==2 and [+0x00]==1, index != 2.
++        node->_86B4B0(0x11);
++        params[0x50 / 4] = 0;
++        node->_86B4B0(4);
++        int missionBound = ListBound(params[0x1c / 4], MissionElementSize());
++        while ((int)params[0x50 / 4] <= missionBound)
++        {
++            const int index = (int)params[0x50 / 4];
++            node->_86B4B0(4);
++            uint32_t* const missionEntry = MissionElementAt(params, index);
++            bool found = false;
++            if (missionEntry && (int)missionEntry[0x08 / 4] == 2)
++            {
++                node->_86B4B0(4);
++                uint32_t* const reloaded = MissionElementAt(params, index);
++                if (reloaded && (int)reloaded[0x00 / 4] == 1 && index != 2)
++                {
++                    node->_86B4B0(0x17);
++                    params[0x68 / 4] = (uint32_t)index;
++                    found = true;
++                }
++            }
++            if (found)
++                break;
++            node->_86B4B0(0x11);
++            params[0x50 / 4]++;
++            node->_86B4B0(4);
++            missionBound = ListBound(params[0x1c / 4], MissionElementSize());
++        }
++
++        node->_86B4B0(0x13);
++        params[0x58 / 4] = 0;
++        node->_86B4B0(0xc);
++        params[0x3c / 4] = (uint32_t)-1;
++        node->_86B4B0(0xb);
++        params[0x38 / 4] = (uint32_t)-1;
++        node->_86B4B0(0x1f);
++        params[0x88 / 4] = 0;
++
++        int findArgs[2] = { 0, (int)(uintptr_t)"SubtitleHud" };
++        if (Node* const scene = (Node*)node->GetScene())
++            scene->FindNode_Impl(findArgs);
++        node->_86B4B0(0x23);
++        params[0x98 / 4] = (uint32_t)(uintptr_t)findArgs[0];
++
++        if (t && slot && !t->HasSavedCallStack())
++            *slot = 1;
++
++        ((StructType*)GlobalScriptsArray[277])->_87AE10(&bufferInt);
++        ((DataType*)GlobalScriptsArray[65])->Delete((char*)&entityListInt);
 +    }
 +
 +    // Native tail at each sub-call checkpoint: with a saved MethodStruct,
@@ -34554,10 +34961,13 @@ index 075ea3c..f0a8167 100644
 +    static void Proc_78A540(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78a540, false); }
 +    // Native 0x78CDA0, state handler for 0x13b (the entry broadcast):
 +    //   node->_86B4B0(0xC); params[0x3C] = -1;
-+    //   FUN_0078C720(thread, &slot) (stub above);
++    //   FUN_0078C720(thread, &slot);
 +    //   if (slot != 0) StoreMethodInformation(Proc_789900, 0,
 +    //       Proc_788520, node, [0xA3BAAC]) via thunk 0x48CE10;
 +    //   DecreaseStateMessageCount().
++    // The native slot reuses the caller's thread-argument stack slot and
++    // is only ever written 1 (when the thread has no saved MethodStruct);
++    // the port passes a distinct zero-initialised local on purpose.
 +    static void State_78CDA0(ScriptThread* t, void*)
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
@@ -34566,10 +34976,9 @@ index 075ea3c..f0a8167 100644
 +            node->_86B4B0(0xc);
 +            node->m_Parameters[0x3c / 4] = (uint32_t)-1;
 +        }
-+        FUN_0078C720(t);
-+        // The native gate tests the slot the helper was handed (the
-+        // thread pointer word); the stub leaves it unchanged.
-+        if (t)
++        int slot = 0;
++        FUN_0078C720(t, &slot);
++        if (slot != 0)
 +            t->StoreMethodInformation(&Proc_789900, 0, &Proc_788520, node, nullptr);
 +        t->DecreaseStateMessageCount();
 +    }
@@ -34641,14 +35050,52 @@ index 075ea3c..f0a8167 100644
 +    // (Proc_7886A0, -1, Local_78B410) and Decreases.
 +    static void State_78EAB0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78eab0, true); }
 +
-+    // Native 0x78D010, state handler for 0x2be: not ported. It calls
-+    // IsSuspended (0x88E430) on the CacheScriptNode params[0x268] node,
-+    // clears that node's thread flags (sleep bits) when suspended,
-+    // triggers script index -7 (0xFFFFFFF9 via 0x869E60), then when no
-+    // saved MethodStruct exists runs FUN_0078C720 and 0x788740 (both
-+    // unported) before installing (Proc_789900, 0, Proc_788520) via
-+    // thunk 0x48CE10; Decreases on every path.
-+    static void State_78D010(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78d010, true); }
++    // Native 0x78D010, state handler for 0x2be: IsSuspended (0x88E430) on
++    // the CacheScriptNode params[0x268] node; when suspended, clear that
++    // node's thread sleep bits ([thread+0x34] &= 0xF3FFFFFF, via
++    // [node+0x20]+4 = m_ScriptData->m_ScriptThread) and trigger script
++    // index -7 (0xFFFFFFF9 via 0x869E60) on it. Then, while no saved
++    // MethodStruct exists ([thread+0x3C]==0), run FUN_0078C720(t,&slot)
++    // (the slot is written 1 but never tested here), FUN_00788740(t,0)
++    // and StoreMethodInformation(Proc_789900, 0, Proc_788520, node,
++    // [0xA3BAAC]) via thunk 0x48CE10; DecreaseStateMessageCount() always.
++    // FUN_00788740 is a further suspend/resume helper (triggers 0x341/
++    // 0x342, property 0xB3D); it remains a documented stub.
++    static void State_78D010(ScriptThread* t, void*)
++    {
++        Node* const target = CacheParamNode(0x268);
++        bool suspended = false;
++        if (target)
++            target->IsSuspended(&suspended);
++
++        if (suspended)
++        {
++            if (target && target->m_ScriptData && target->m_ScriptData->m_ScriptThread)
++            {
++                uint32_t* const flags =
++                    (uint32_t*)((char*)target->m_ScriptData->m_ScriptThread + 0x34);
++                *flags &= 0xf3ffffffu;
++            }
++            if (target)
++                target->TriggerGlobalScript(-7, nullptr);
++            if (t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++        }
++
++        int slot = 0;
++        FUN_0078C720(t, &slot);
++        if (!t->HasSavedCallStack())
++        {
++            TodScriptStub(t, "master_mission_ctrl", 0x788740, false);
++            if (!t->HasSavedCallStack())
++                t->StoreMethodInformation(&Proc_789900, 0, &Proc_788520,
++                                          ScriptThread::CurrentScriptNode, nullptr);
++        }
++        t->DecreaseStateMessageCount();
++    }
 +
 +    // Native 0x790120, state handler for 0x2eda:
 +    //   trigger 0x34E with no arguments on the node in
