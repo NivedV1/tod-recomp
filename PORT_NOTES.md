@@ -4686,3 +4686,16 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
 - This is the first capture of the full gameplay scene (not the intro). It
   does not yet prove gameplay is playable - only that load, script setup and
   the 3D draw path produce a stable frame.
+
+## 183. Main scene state: HUD-only text, static frames (M6, 2026-12-08)
+
+- TOD_TEXT_TRACE on the main scene shows only two text updates:
+  `SpeedDisplay = '0.0 kph'` and `InMenu = 'TEXT IN MENU :'` - HUD elements,
+  the same pair the intro sets after the language menu. No menu or mission
+  text is set.
+- Together with §182 (frames 30 and 120 identical) this points to the scene
+  being in an idle in-game/HUD state whose world update does not visibly
+  advance without input. It is not yet known whether the world logic ticks
+  and the frame is simply static, or whether an update gate waits for input.
+- Next: instrument Scene::Update / input to distinguish those two cases, and
+  inject a key event to see whether the state reacts.
