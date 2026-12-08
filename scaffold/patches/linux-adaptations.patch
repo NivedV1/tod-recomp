@@ -24722,10 +24722,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..391218c 100644
+index 4993749..b5011f9 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1724 @@
+@@ -1,16 +1,1905 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -26220,7 +26220,162 @@ index 4993749..391218c 100644
 +        }
 +        t->DropStackSlots(2);
 +    }
-+    static void Proc_726E80(ScriptThread* t) { Body(t, "[IntroMain] local 0x726e80\n"); }
++    // FUN_00726E80 (0x726e80-0x7271dd): loading-screen proc that requests
++    // "/data/overdose_the_game/overdose.scene" via BuiltinType::LoadScene.
++    //   state 0: AdjustStackSize(1); pick a random list(entity) row into
++    //     params[0x2b]; read property 0x945 on params[0x2a] and send it
++    //     TriggerScript(0x53, 0xAB, {0});
++    //   state 1: find "LoadingTB" into local 0;
++    //   state 2: LoadingTB->TriggerScript(0x48, 0xD3, {params[0x27]});
++    //   state 3: LoadingTB text slot from list(entity)[params[0x17]]
++    //     property 0xF (+ 0x7227F0 thunk, no-op here);
++    //   state 4: list(entity)[params[0x2b]]->TriggerScript(0x46, 0x120,
++    //     {LoadingTB});
++    //   state 5: same element->TriggerGlobalScript(0x11E);
++    //   state 6: state = 7, WaitOneFrame;
++    //   state 7/8: tail 8; LoadScene(Overdose.scene); state = 9, sleep;
++    //   state 9/10: tail 10; StackSize -= 1 and pop.
++    static void Proc_726E80(ScriptThread* t)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        if (!currentNode || !currentNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        uint32_t* const params = currentNode->m_Parameters;
++        const unsigned int localOffset = (unsigned int)t->CurrentFrameLocalOffset();
++
++        auto finishDefault = [&]() { t->DropStackSlots(1); };
++        auto gate = [&](const int index) -> bool {
++            if (!t->HasSavedCallStack())
++                return false;
++            const int result = t->PopFromStackAndSetCurrent(index);
++            if (result == -1)
++            {
++                finishDefault();
++                return true;
++            }
++            return result == 1;
++        };
++        auto listElement = [&](const int listParam, const int indexParam) -> Node* {
++            const int stride = *(const int*)((const char*)GlobalScriptsArray[65] + 0x24);
++            auto* const list = (MenuLanguageList*)(uintptr_t)params[listParam];
++            if (!list || !list->m_Holder || !list->m_Holder[1])
++                return nullptr;
++            int* const data = (int*)(uintptr_t)list->m_Holder[1];
++            return (Node*)(uintptr_t)data[stride * (int)params[indexParam]];
++        };
++
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 10)
++        {
++            finishDefault();
++            return;
++        }
++        switch (state)
++        {
++        case 0: goto state0;
++        case 1: goto state1;
++        case 2: goto state2;
++        case 3: goto state3;
++        case 4: goto state4;
++        case 5: goto state5;
++        case 6: goto state6;
++        case 7: case 8: goto state7_8;
++        case 9: case 10: goto state9_10;
++        default: finishDefault(); return;
++        }
++
++    state0:
++        t->AdjustStackSize(1);
++        {
++            currentNode->_86B4B0(0x10);
++            const int stride = *(const int*)((const char*)GlobalScriptsArray[65] + 0x24);
++            auto* const list = (MenuLanguageList*)(uintptr_t)params[0x4c / 4];
++            const int count = (list && stride != 0) ? list->m_Length / stride : 0;
++            int randomIndex = 0;
++            if (count > 0 && tBuiltin)
++            {
++                int randArgs[2] = { 0, count };
++                tBuiltin->Rand_integer(randArgs);
++                randomIndex = randArgs[0];
++            }
++            currentNode->_86B4B0(0x28);
++            params[0xac / 4] = (uint32_t)randomIndex;
++
++            Node* const propertyNode = (Node*)(uintptr_t)params[0xa8 / 4];
++            int propertyValue = 0;
++            if (propertyNode)
++                propertyNode->GetScriptEntityPropertyValue(0x945, (uint8_t*)&propertyValue);
++            int zero = 0;
++            if (Node* const receiver = (Node*)(uintptr_t)propertyValue)
++                receiver->TriggerScript(0x53, 0xab, (const uint8_t*)&zero);
++        }
++    state1:
++        if (gate(1)) return;
++        {
++            int findArgs[2] = { 0, (int)(uintptr_t)"LoadingTB" };
++            Node* const scene = (Node*)currentNode->GetScene();
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            t->LocalSlotAt(localOffset, 0) = (int)(uintptr_t)findArgs[0];
++        }
++    state2:
++        if (gate(2)) return;
++        if (Node* const receiver = (Node*)(uintptr_t)t->LocalSlotAt(localOffset, 0))
++        {
++            int arg = (int)params[0x9c / 4];
++            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++        }
++    state3:
++        if (gate(3)) return;
++        {
++            currentNode->_86B4B0(0x12);
++            int value = 0;
++            if (Node* const element = listElement(0x54 / 4, 0x5c / 4))
++                element->_869E80(0xf, &value);
++            if (Node* const receiver = (Node*)(uintptr_t)t->LocalSlotAt(localOffset, 0))
++                ((TextBox*)receiver)->SetTextSlotIndex(value);
++            // 0x7227F0 VM thunk on LoadingTB: unresolved, no-op (as in Handler_725980).
++        }
++    state4:
++        if (gate(4)) return;
++        {
++            currentNode->_86B4B0(0x10);
++            if (Node* const element = listElement(0x4c / 4, 0xac / 4))
++            {
++                int arg = t->LocalSlotAt(localOffset, 0);
++                element->TriggerScript(0x46, 0x120, (const uint8_t*)&arg);
++            }
++        }
++    state5:
++        if (gate(5)) return;
++        {
++            currentNode->_86B4B0(0x10);
++            if (Node* const element = listElement(0x4c / 4, 0xac / 4))
++                element->TriggerGlobalScript(0x11e, nullptr);
++        }
++    state6:
++        if (gate(6)) return;
++        t->SetCurrentStackState(7);
++        t->WaitOneFrame();
++        return;
++    state7_8:
++        if (gate(8)) return;
++        if (tBuiltin)
++        {
++            char* sceneArg = (char*)"/data/overdose_the_game/overdose.scene";
++            tBuiltin->LoadScene(&sceneArg);
++        }
++        t->SetCurrentStackState(9);
++        t->SetSleepTime(-1.0f, false);
++        return;
++    state9_10:
++        if (gate(10)) return;
++        finishDefault();
++        return;
++    }
 +
 +    // FUN_00723E70 consolidated: the slices in binary address order. Gates are
 +    // placed only where the binary has them (the void helpers end without a
@@ -26347,7 +26502,33 @@ index 4993749..391218c 100644
 +    static void State_723B10(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b10\n"); }
 +    static void State_723870(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723870\n"); }
 +    static void State_723990(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723990\n"); }
-+    static void State_727290(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727290\n"); }
++    // FUN_00727290 (0x727290-0x7273d6): state handler of method 0x451 with
++    // handler 0x725980 (fast-forward on the start screen). It finds
++    // "StartScreenClick", stores it in local 4 of the 0x725980 frame, sends it
++    // TriggerScript(0x45, 0x7C, nullptr), makes four under-initialised
++    // SetupCtrlbone calls (omitted here: their FindNode cannot match, as in
++    // MenuBuilder_InputCtrlChildren), then stores Proc_726E80 as the
++    // continuation and decreases the state message count.
++    static void State_727290(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (node)
++        {
++            int findArgs[2] = { 0, (int)(uintptr_t)"StartScreenClick" };
++            Node* const scene = (Node*)node->GetScene();
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            Node* const found = (Node*)(uintptr_t)findArgs[0];
++            t->LocalSlotAt((unsigned int)ScriptThread::CurrentLocalOffset, 4) =
++                (int)(uintptr_t)found;
++            if (found)
++                found->TriggerScript(0x45, 0x7c, nullptr);
++            if (!t->HasSavedCallStack())
++                t->StoreMethodInformation(&Handler_725980, -1, &Proc_726E80, node,
++                                          Scriptbaked::GetGlobalScriptById(0x9a));
++        }
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_727930(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x727930\n"); }
 +    static void State_723B30(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x723b30\n"); }
 +    static void State_726DA0(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x726da0\n"); }

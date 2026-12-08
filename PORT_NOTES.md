@@ -5225,6 +5225,12 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `--save-selftest` (42) pass. A 700 s traced run then completed without
   crashing (timeout only): `sci_vignette` -> `deadline_vignette` ->
   `intro_vignette` -> StartScreen -> `attractmode` (1895 frames), after which
-  the idle attract loop repeats StartScreen <-> Attractmovie. Pressing select
-  or fast-forward is not yet wired to leave that loop, so the jungle mission
-  is still not entered.
+  the idle attract loop repeats StartScreen <-> Attractmovie.
+- `Proc_726E80` and `State_727290` are now ported: fast-forward during the
+  start screen stores `Proc_726E80`, which picks a random `list(entity)` row,
+  updates `LoadingTB`, triggers `(0x46,0x120)` and global `0x11E` on that row,
+  then calls `BuiltinType::LoadScene("/data/overdose_the_game/overdose.scene")`.
+  The four under-initialised `SetupCtrlbone` calls in `State_727290` are
+  omitted (their `FindNode` cannot match, as in `MenuBuilder_InputCtrlChildren`).
+  Runtime input verification of this path is still pending; the select handler
+  `0x7273E0` remains a stub.
