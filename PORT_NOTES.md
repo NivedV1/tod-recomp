@@ -4874,3 +4874,19 @@ Scripts / UI / gameplay:
 - No evidenced MasterControl->HUD text path was found; the next step is
   reconstructing cache.h and the HUD consumer, not inventing a trigger.
 - Both controller threads still persist and tick across ~80k frames.
+
+## 193. cache script class recovered; no HUD consumer yet (M6, 2026-12-08)
+
+- cache constructor 0x4ABA20 (observed): Scriptbaked("cache", "Node", 1, 0),
+  344 AddMember ids 0x2D7-0x4FE (unique, a3=0), CalculateSize at 0x4ADB06.
+  Ported in native order into scripts/cache.h; the parameter block is now
+  1464 bytes (366 dwords).
+- Main-scene run: "MasterControl cache params=1464 bytes native=1" and the
+  values read back from CacheScriptNode offsets 0x80/0x84 as 640x480 - the
+  0x72AFC0 writes now land in the real script parameter block.
+- No HUD/menu text change: nothing in the ported code READS
+  CacheScriptNode->m_Parameters (only writes in Introcutscene_ctrl and
+  master_control). The native HUD consumer is not reconstructed.
+- Both controller threads persist and tick (~80k frames). Remaining:
+  0x72AFC0 prop 7/8 writes, the HUD consumer, other master_control handlers,
+  init_cache states 6-13.
