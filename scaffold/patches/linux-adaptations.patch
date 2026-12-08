@@ -10961,7 +10961,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..e29cd78 100644
+index c731e5b..5d47be7 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -11132,14 +11132,31 @@ index c731e5b..e29cd78 100644
  void MoviePlayer::SetRenderSubtitleNode(int* args)
  {
      m_SubtitleNode = (Node*)args[0];
-@@ -76,12 +216,21 @@ void MoviePlayer::AllocateStream(int* args)
+@@ -74,24 +214,53 @@ void MoviePlayer::AllocateStream(int* args)
+     }
+ }
  
++// PORT-SIDE FIX: BinkHandle is a single shared static, so only one movie may
++// own it. Retire the previous active player before a new one starts.
++static void MakeMovieActive(MoviePlayer* player)
++{
++    if (MoviePlayer::Instance && MoviePlayer::Instance != player)
++        MoviePlayer::Instance->StopAndClear();
++    MoviePlayer::Instance = player;
++}
++
  void MoviePlayer::PlayWithStopEventAllocated(int* args)
  {
++    MakeMovieActive(this);
 +    if (std::getenv("TOD_SCRIPT_TRACE"))
 +        std::fprintf(stderr, "[movie] PlayWithStopEventAllocated stopEvent=%d stopped=%d\n",
 +                     args[0], m_FrameInfo.m_MovieStopped ? 1 : 0);
      m_StopEventScriptId = args[0];
++    // PORT-SIDE FIX: a finished movie leaves m_PlayingMovie false without
++    // setting m_MovieStopped, so PlayAllocated would be a no-op and the new stop
++    // event would fire on the next update. Reset first when not playing.
++    if (!m_FrameInfo.m_PlayingMovie)
++        m_FrameInfo.Stop();
      m_FrameInfo.PlayAllocated();
 +    if (std::getenv("TOD_SCRIPT_TRACE"))
 +        std::fprintf(stderr, "[movie] PlayWithStopEventAllocated playing=%d\n",
@@ -11148,13 +11165,20 @@ index c731e5b..e29cd78 100644
  
  void MoviePlayer::PlayWithStopEvent(int* args)
  {
+-    Instance = this;
++    MakeMovieActive(this);
 +    if (std::getenv("TOD_SCRIPT_TRACE"))
 +        std::fprintf(stderr, "[movie] PlayWithStopEvent stopEvent=%d on '%s'\n",
 +                     args ? args[0] : -1, GetName() ? GetName() : "");
-     Instance = this;
      m_Flags.MovieClosed = true;
      m_StreamScriptId = -1;
-@@ -92,6 +241,8 @@ void MoviePlayer::PlayWithStopEvent(int* args)
+     m_StopEventScriptId = args[0];
+ 
++    // PORT-SIDE FIX: see PlayWithStopEventAllocated.
++    if (!m_FrameInfo.m_PlayingMovie)
++        m_FrameInfo.Stop();
+     m_FrameInfo.PlayAllocated();
+ }
  
  void MoviePlayer::Stop(int* args)
  {
@@ -11163,7 +11187,7 @@ index c731e5b..e29cd78 100644
      if (Scene::SceneInstance->m_PlayMode == Scene::MODE_STOP)
          TriggerGlobalScript(StopPressedCommand, nullptr);
  
-@@ -187,7 +338,12 @@ MoviePlayer::~MoviePlayer()
+@@ -187,7 +356,12 @@ MoviePlayer::~MoviePlayer()
  
  void MoviePlayer::Update()
  {
@@ -11177,7 +11201,7 @@ index c731e5b..e29cd78 100644
      {
          Scene::SceneInstance->FreeRewindBuffer();
          Scene::SceneInstance->ReleaseQuadTreeAndRenderlist();
-@@ -197,8 +353,14 @@ void MoviePlayer::Update()
+@@ -197,8 +371,14 @@ void MoviePlayer::Update()
          m_Flags.MovieClosed = false;
      }
  
@@ -11192,7 +11216,7 @@ index c731e5b..e29cd78 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -215,6 +377,9 @@ void MoviePlayer::Update()
+@@ -215,6 +395,9 @@ void MoviePlayer::Update()
          int stopeventid = m_StopEventScriptId;
          if (stopeventid >= 0)
          {
@@ -11202,7 +11226,7 @@ index c731e5b..e29cd78 100644
              m_StopEventScriptId = -1;
              TriggerGlobalScript(stopeventid, nullptr);
          }
-@@ -291,7 +456,9 @@ void MoviePlayer::Register()
+@@ -291,7 +474,9 @@ void MoviePlayer::Register()
      tMoviePlayer->PropagateProperties();
  
      StopPressedCommand = GetCommand("stop_pressed", true);
@@ -11213,7 +11237,7 @@ index c731e5b..e29cd78 100644
  }
  
  MoviePlayer::FrameInfo::FrameInfo()
-@@ -330,8 +497,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +515,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -11238,7 +11262,7 @@ index c731e5b..e29cd78 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +523,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +541,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -11312,7 +11336,7 @@ index c731e5b..e29cd78 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +626,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +644,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -11346,7 +11370,7 @@ index c731e5b..e29cd78 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +668,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +686,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -11354,7 +11378,7 @@ index c731e5b..e29cd78 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +686,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +704,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }

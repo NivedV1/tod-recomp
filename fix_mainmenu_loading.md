@@ -59,7 +59,8 @@ Record the commit, commands, scene names, inputs, and observed results in the po
 ## Retail PC flow correction (user-provided, 2026-12-08)
 
 The retail Windows build does not present a language selector or a main menu
-after the intro. After the Deadline Games A/S logo and the following
-cutscene(s), it enters the first jungle mission (`mm092_escapejungle`).
-The title-menu completion test in the introduction therefore does not apply to
-this build; the equivalent test is reaching the first jungle mission.
+after the intro. The movie order is `sci_vignette`, `deadline_vignette`,
+`intro_vignette`, then the first-mission video, after which it enters the first
+jungle mission (`mm092_escapejungle`). The title-menu completion test in the
+introduction therefore does not apply to this build; the equivalent test is
+reaching the first jungle mission.

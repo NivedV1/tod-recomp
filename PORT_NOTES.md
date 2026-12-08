@@ -5170,5 +5170,24 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   script is observed on `SCIIntro`, but the replay still delivers `1113`
   immediately because `PlayAllocated` does not restart the instance.
 - Result: multiple cutscenes now chain, but the intended order
-  (`sci_vignette`, then `intro_vignette`) and per-instance playback state are
-  not yet reproduced. A long run is capturing the full order.
+  and per-instance playback state are not yet reproduced.
+
+## 204. Full intro cutscene chain observed (M6, 2026-12-08)
+
+- User-provided retail PC order: `sci_vignette` -> `deadline_vignette` ->
+  `intro_vignette` -> first-mission video -> first jungle mission
+  (`mm092_escapejungle`), with no language selector or main menu.
+- Port trace after the stop-event bridge and single-owner movie fix:
+  `sci_vignette` (647 frames) -> an immediate `sci_vignette` replay ->
+  `deadline_vignette` (211) -> an immediate replay -> `intro_vignette` (3371)
+  -> an immediate replay -> `IntroMain` handler `0x725980`.
+  The order of first plays matches the retail order; each is followed by a
+  zero-length replay of the same movie before the next handler.
+- `MakeMovieActive` stops the previous active MoviePlayer before a new one
+  takes the shared Bink handle. This let `deadline_vignette` and
+  `intro_vignette` actually decode; before it they opened and never advanced.
+- The immediate replays come from the next queued `0x285` handler re-entering
+  the same movie. They deliver their stop event at once, so they do not add a
+  full second viewing, but they do restart the same stream/audio.
+- After `intro_vignette`, `Handler_725980` is a stub; the first-mission video
+  and mission entry are not driven yet. `0x725980` is the next unported body.
