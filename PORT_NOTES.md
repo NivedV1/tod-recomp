@@ -4243,3 +4243,22 @@ makes the pointer type available without pulling in `Camera.h`.
   TOD_NOISE) were not run this round: each is an ~130 s engine run and some
   need scene content; the two engine probes run today both exited only on
   timeout.
+
+## 162. Movie path prefix mismatch (M6, 2026-12-08)
+
+- Observed in a TOD_SCRIPT_TRACE run: MoviePlayer::OpenMovie requests
+  "/data_pcequences/cutsequence_final/..." for the intro/attractmode/deadline/
+  sci movies, then the engine tears down and no menu scripts run.
+- Cause (derived): the .main data stores those movie names as
+  "/Cutsequences/..." (found in blocks.naz), while
+  AssetManager::GetPlatformSpecificPath does `strcat(buff, res_dir + 5)`,
+  assuming a "/data" prefix. Stripping five characters from "/Cutsequences/"
+  yields "equences/". The videos00.naz entry is actually
+  "data/cutsequences/cutsequence_final/...".
+- Experiment: guarding the strip with `strncmp(res_dir,"/data",5)==0` caused a
+  SEGFAULT (exit 139) in the next engine probe during scene/light setup, so it
+  was reverted. The crash may be a second bug exposed by a now-matching lookup,
+  or the changed path may resolve to wrong data - not yet determined.
+- Next: establish the canonical path mapping (case, "/data" vs "/data_pc") and
+  investigate the crash before touching this code again. Do not blindly change
+  the +5.
