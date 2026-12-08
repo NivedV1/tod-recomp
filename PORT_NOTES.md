@@ -4296,3 +4296,14 @@ makes the pointer type available without pulling in `Camera.h`.
   size round-trip); `--script-selftest` still passes; tod_smoke runs.
 - Unknown/deferred: GetEntityDataBuffer body (VM), _874940, compression, and
   the bits 28-30 vs 23-25 id encoding.
+
+## 165. Intro scripts are never dispatched (M6, 2026-12-08)
+
+- Ran the engine with SDL_VIDEODRIVER=dummy (avoiding the Mesa EGL crash, §163)
+  and TOD_SCRIPT_TRACE. The run reaches init and exits only on timeout, but
+  there are ZERO traces from IntroMain or IntroInputCtrl state handlers.
+- Since State_727210 now performs real work when called, the absence means the
+  IntroMain script thread is never invoked at all - the menu scripts do not
+  run, which explains the empty menu. This is the next core M6 problem:
+  find how IntroMain is triggered from scene data and why no thread is created
+  or ticked.
