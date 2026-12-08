@@ -5205,8 +5205,11 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   states 16/17 fade the sound volume; states 19/20 pulse property `0x28`
   between 0.20 and 1.0. When the countdown expires it stops/deallocates the
   sound and stores `Handler_7239B0` (Attractmovie) as the continuation.
-- The `0x7227F0` VM thunk calls in that handler are documented no-ops for now;
-  their receiver order (local2, local3, local0, local1, StartScreen) is kept.
+- The `0x7227F0` VM thunk calls in that handler are documented no-ops; their
+  receiver order (local2, local3, local0, local1, StartScreen) is kept. A later
+  decode shows the island at `0x7227F6` jumps to the `0x476280` quantizer tail,
+  which reads no stack args at all, so the no-op is behaviourally equivalent
+  at these under-initialised call sites.
   An independent assembly review found no provable defects in the ported
   state machine, sound arguments or epilogue.
 - `Handler_7239B0` receiver bugs fixed against the assembly: property `0x945`
@@ -5276,3 +5279,40 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   Scene::Destroy <- UninitialiseGame`, invalid free in `free()`), a separate
   bug in destroying the gameplay scene's nodes; the intro scene's own
   destruction at the transition did not crash.
+
+## 207. Jungle-mission entry chain, first slices (M6, 2026-12-09)
+
+- Mission-load research: there is no second `LoadScene` for the mission.
+  `Overdose.scene` already contains the `MM092_EscapeJungle` mission Folder
+  (in `shared/overdose.main`); gameplay nodes live in
+  `shared/mm092_escapejungle.mission` and load only when that Folder is
+  activated by `master_mission_ctrl`. Chain: `init_cache` state 5 ->
+  MasterControl `-0x1E` (method `0x448`, cache setup `0x72AFC0`) -> local
+  `0x713440` (MasterControl `-15`, `SetLoadedBlock(StartMap)` +
+  `UpdateLoadedBlocks`, then `-13`, then `-7` with `{missionId, flag}`) ->
+  `master_mission_ctrl` method `0x208` (`0x788520`/`0x78EBD0`) activates the
+  mission entry. There is no `-7` in `init_cache` state 6 (earlier §194
+  mislabel corrected).
+- Ported in this batch: `init_cache` states 6, 9–13 and the `0x719070` /
+  `0x720C80` remainders (helpers `0x70F360`/`0x70F150` decoded; a few tail
+  helpers remain documented stubs); `master_control` `Proc_72BCE0` faithful
+  (port-aid removed), `0x72AFC0` prop-3 source corrected to `param[0x84]*0.5`,
+  and proof that `-7` invokes nothing (scan fails, as in native);
+  `master_mission_ctrl` `Proc_789900` ThreadMain, entry state `0x78CDA0`
+  (broadcast id `0x13b`), `Proc_788520`/`Proc_7886A0`/`Proc_788590` and the
+  small store-state handlers. Big machines (`0x78A7C0` mission start,
+  `0x789E20`, `0x78ED80`, table-walking states) remain documented stubs.
+- `Proc_713440` (the `StartMap` block loader) is still a stub; porting it and
+  decoding `master_control_load_ctrl` (`0x746C40`) are the next slices.
+- Verification: build passes; `--script-selftest` (14/14),
+  `--save-selftest` (42), `--dict-selftest` (16) pass. A 300 s
+  `TOD_SCENE=Overdose.scene` traced run now survives `Scene::Start` (previously
+  crashed in `FUN_00720C80` op-0xB writes, in `_48A1B0` dispatch, and in
+  `FillFastFindNodeVector` recursion — all fixed: list-capacity growth in
+  op 0xB, no direct `State_721820` call from `State_721B90`, child recursion
+  fix, plus `isKnownNode` guards on `MasterControl` param targets whose slots
+  are not yet populated). It times out cleanly except for a shutdown crash in
+  `ListType::Delete` while destroying gameplay-scene nodes (garbage list slot;
+  the `StringType` analogue is guarded). The `StartMap` load condition in
+  `0x713440` state 10 is not yet met (no `setloadedblock` ranks in the log),
+  so the mission is not active yet.
