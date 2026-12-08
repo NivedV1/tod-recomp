@@ -4494,3 +4494,64 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
 - Limitation: the original game cannot be run here, so this verifies the
   formula and layout consistency, not a pixel-for-pixel comparison with the
   retail build.
+
+## 175. Rewind collection/read-back slice in Scene::Update (M6, 2026-12-08)
+
+- **0x897F20 is not a function entry.** The procedure inventory places it
+  inside `Scene::Update` (0x897450..0x8980C0; the next procedure is
+  `Scene::Load` at 0x8980C0). The address is the tail of the
+  `Scene::SoundEmittersList` update loop (`0x89C050` per emitter); the rewind
+  code starts at 0x897F38. Observed by direct objdump.
+- **Rewind collection (0x897F38..0x89805D), observed.** Only when
+  `m_PlayMode == MODE_INGAME`, `RewindBuffer1DataPtr != 0` and
+  `GameTimeMs >= field_B4`:
+  - `field_B4` is `GameTimeMs + 200` (@0xA12080 = 200) and
+    `m_NextRewindUpdateTime` is `GameTimeMs + 2000` (@A12084 =
+    `RewindCollectInterval`). `field_BC`/`field_C0` store the previous
+    collection time.
+  - `_893A50(this, collectSecond)` runs before the buffers are committed
+    (`collectSecond` = "2000 ms elapsed").
+  - The staged offset is `(ptr - BufferData)/4 + _f20` when
+    `TransactionBuffer::_f20 != 0`, else `(ptr - BufferData)/4 - Size`
+    (@0x897F82..@0x897FA4). The same arithmetic is repeated for
+    `m_RewindBuffer2` (@0x897FD4..@0x897FF4).
+- **0x8AAE20 is VM-protected.** The commit call
+  `0x8AAE20(offset, 0, previousTime, GameTimeMs)` (@0x897FB8, @0x898007) is
+  entered by `jmp *0x12B0080`, a pointer into the `.securom` section, and its
+  body is obfuscated. The following `RewindBuffer*DataPtr = BufferData + Size`
+  resets (@0x897FCA, @0x89801A) therefore cannot be reproduced safely; the port
+  computes the offsets but leaves the commit and the reset as a TODO.
+- **@0x893A50 journal bookkeeping, observed + derived.** It iterates
+  `Node::NodesWithUpdateOrBlockingScripts` (raw NodeInfo flag bits 0x80000 and
+  0x40000, above the declared 16-bit union member): bit 0x80000 clears
+  `Entity::m_ScriptSlots[1..4]` and all but bit 0 of slot 0; bit 0x40000 (only
+  when the argument is set) clears slots 0/4 and runs
+  `andl $0xAAAAAAAA` over the parameter bookkeeping dwords, i.e. it clears the
+  bit-0 "recorded in rewind buffer" mark and keeps the bit-1 "recorded in save
+  point" mark set by `Node::_86B4B0`. The dword count comes from
+  Scriptbaked+0x44, identified as `m_PropertiesBlocksTotal` by layout/usage
+  (derived, medium-high confidence, not a symbol).
+- **0x89805F..0x8980A4 tail, observed.** `testb $0x20, Entity::m_Id` (bit 5 =
+  `m_Id._3 & 4`) triggers a subtree collision-cache drop: the scene itself is
+  cleared through `CollisionProbe::ClearCache_Impl` (@0x8B6130) when its script
+  type chain reaches `tCollisionProbe`, then every child is walked with
+  `@0x892F50` (a recursive subtree walk with the same type-chain test), and
+  finally bit 5 is cleared with `andb $0xDF, [scene+0x14]` (@0x8980A0).
+- **Read-back record decode, observed.** In the transaction-buffer consumer
+  @0x8AA855..@0x8AA87F the header written by `Node::_86A930`/`_86AA10`
+  (@0x86A94B..@0x86A981: raw id bits 8..22 << 8, block bits 28..30 biased by
+  -1 in header bits 12..15, property in bits 0..11) is decoded as
+  `block = ((header & 0xF000) + 0x1000) >> 12`, `index = (header >> 16) & 0x7FFF`,
+  `property = header & 0xFFF`. A 0x80000000 header is the chunk sentinel
+  written by `TransactionBuffer::_8AA1F0`.
+- **Port.** `Scene::UpdateRewindBuffers`, `Scene::GetRewindBufferWriteOffset`,
+  `Scene::ResetRewindJournalMarks`, `Scene::ClearJournalMarks`,
+  `Scene::ClearCollisionCacheFlag`, `Scene::ClearCollisionCachesInSubtree` and
+  `SceneSaveLoad::DecodeRewindJournalHeader` were added; the two Scene::Update
+  slices are called from the Linux path. `--save-selftest` grew from 17 to 30
+  assertions (journal write/read-back round trip, sentinel, offset branches,
+  mark clearing, EntityId bit clear); `--script-selftest` and `tod_smoke` are
+  unchanged.
+- **Unknown.** The VM-protected commit 0x8AAE20, the exact Scriptbaked+0x44
+  field identity, the bits 28..30 vs 23..25 id encoding (TODO in Entity.h), and
+  the producers of NodeInfo flag bits 0x40000/0x80000 (not ported).

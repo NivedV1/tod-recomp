@@ -8746,7 +8746,7 @@ index 1424435..f29039e 100644
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..99d475c 100644
+index 97ad82f..bc350bd 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,6 @@
@@ -8765,7 +8765,7 @@ index 97ad82f..99d475c 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -244,6 +246,110 @@ void Scene::Destroy()
+@@ -244,6 +246,115 @@ void Scene::Destroy()
  #pragma message(TODO_IMPLEMENTATION)
  void Scene::Update()
  {
@@ -8872,11 +8872,16 @@ index 97ad82f..99d475c 100644
 +    // MoviePlayer::Instance->Render().
 +    if (MoviePlayer::Instance)
 +        MoviePlayer::Instance->Update();
++
++    // @897F38..@89805D rewind collection bookkeeping and the @89805F tail
++    // (drop collision caches, then clear the m_Id flag bit).
++    UpdateRewindBuffers();
++    ClearCollisionCacheFlag(this);
 +#endif
  }
  
  void Scene::Render()
-@@ -280,11 +386,73 @@ void Scene::Render()
+@@ -280,11 +391,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -8897,9 +8902,7 @@ index 97ad82f..99d475c 100644
 +
 +        m_ActiveCamera->UpdateCameraMatrix();
 +        Camera::StoreActiveCameraPosition();
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        DirectX::XMMATRIX cameraMatrix;
 +        m_ActiveCamera->GetMatrix(cameraMatrix);
 +
@@ -8947,14 +8950,16 @@ index 97ad82f..99d475c 100644
 +                }
 +            }
 +        };
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        NodeRenderPass::Run(m_FirstChild);
 +    }
 +#endif
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +460,12 @@ void Scene::Render()
+@@ -292,10 +465,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -8969,7 +8974,7 @@ index 97ad82f..99d475c 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -819,10 +989,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +994,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -9063,7 +9068,7 @@ index 97ad82f..99d475c 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -873,7 +1125,11 @@ void Scene::Reset()
+@@ -873,7 +1130,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -9076,7 +9081,7 @@ index 97ad82f..99d475c 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1357,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1362,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -9087,7 +9092,7 @@ index 97ad82f..99d475c 100644
              }
          }
      }
-@@ -1172,20 +1430,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1435,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -9116,7 +9121,7 @@ index 97ad82f..99d475c 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1240,6 +1496,8 @@ void Scene::FreeRewindBuffer()
+@@ -1240,6 +1501,8 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -9125,15 +9130,196 @@ index 97ad82f..99d475c 100644
      }
  }
  
-@@ -1311,4 +1569,4 @@ void Scene::Register()
+@@ -1248,6 +1511,162 @@ void Scene::ResetRewindBuffer(bool)
+ {
+ }
+ 
++// Offset (in dwords) of 'dataPtr' inside a rewind TransactionBuffer. Native
++// Scene::Update computes it twice, @0x897F82 for m_RewindBuffer1 and
++// @0x897FD4 for m_RewindBuffer2: a wrapped chunk (_f20 != 0) is measured from
++// the previous chunk end, otherwise the buffer's committed size is subtracted.
++int Scene::GetRewindBufferWriteOffset(const TransactionBuffer* const buffer, const int* const dataPtr)
++{
++    if (!buffer)
++        return 0;
++
++    const int written = (int)(reinterpret_cast<const uint32_t*>(dataPtr) - buffer->BufferData);
++    return buffer->_f20 ? written + buffer->_f20 : written - (int)buffer->Size;
++}
++
++// @0x893A50: called from Scene::Update before each rewind collection interval
++// (arg 1 in the rewind-resume path @0x897D2E, arg = "2000 ms elapsed" at
++// @0x897F7D). It walks Node::NodesWithUpdateOrBlockingScripts and resets the
++// per-entity journal bookkeeping so the next interval records changes again.
++// The native allocates a 0x880-byte scratch object when MemoryManager::Released
++// is false; that allocation is only passed to a release routine and has no
++// observable effect here, so the port skips it.
++void Scene::ResetRewindJournalMarks(const bool clearSavePointMarks)
++{
++    for (size_t i = 0; i < Node::NodesWithUpdateOrBlockingScripts.size(); ++i)
++    {
++        Node::NodeInfo& info = Node::NodesWithUpdateOrBlockingScripts[i];
++        Node* const node = info.m_Node;
++        if (!node)
++            continue;
++
++        // NodeInfo::m_Flags is declared as a 16-bit union member, but the
++        // native tests raw dword bits 0x80000 and 0x40000 (@0x893AB8,
++        // @0x893AD6), which lie above the 16-bit m_Id field.
++        const uint32_t flags = *reinterpret_cast<uint32_t*>(&info.m_Flags);
++
++        if (flags & 0x80000)
++        {
++            // Native @0x893AC9: 'andl $1, [node+8]' keeps only bit 0 of
++            // m_ScriptSlots[0] and clears slots 1-3, then clears slot 4.
++            node->m_ScriptSlots[0] &= 1;
++            node->m_ScriptSlots[1] = 0;
++            node->m_ScriptSlots[2] = 0;
++            node->m_ScriptSlots[3] = 0;
++            node->m_ScriptSlots[4] = 0;
++        }
++
++        if (!clearSavePointMarks || (flags & 0x40000) == 0)
++            continue;
++
++        node->m_ScriptSlots[0] = 0;
++        node->m_ScriptSlots[4] = 0;
++
++        // Native reads Scriptbaked+0x44. It is identified here as
++        // m_PropertiesBlocksTotal (the dword count of Entity::m_Parameters):
++        // CopyScriptParameters allocates m_Parameters with m_ScriptSize dwords
++        // and zeroes m_PropertiesBlocksTotal of them, and the native loop
++        // iterates one 2-bit mark per property over that many dwords. This is
++        // derived from the Windows struct layout, not from a symbol.
++        const Scriptbaked* const script = node->m_ScriptEntity ? node->m_ScriptEntity->Script : nullptr;
++        if (!script || !node->m_Parameters)
++            continue;
++
++        ClearJournalMarks(node->m_Parameters, script->GetPropertiesBlocksTotal());
++    }
++}
++
++// @0x893B00: 'andl $0xAAAAAAAA' over every journal bookkeeping dword. The
++// 2-bit marks per property are set by Node::_86B4B0 (bit 0 = recorded in the
++// rewind buffer, bit 1 = recorded in the save-point buffer); this keeps bit 1.
++void Scene::ClearJournalMarks(uint32_t* const parameters, const int blockCount)
++{
++    if (!parameters)
++        return;
++
++    for (int i = 0; i < blockCount; ++i)
++        parameters[i] &= 0xAAAAAAAA;
++}
++
++// @0x89805F..@0x8980A4: tail of Scene::Update. A set bit 5 of m_Id (m_Id._3 bit
++// 2) marks a scene whose collision caches must be dropped; after the walk the
++// bit is cleared with 'andb $0xDF, [this+0x14]' (@0x8980A0).
++void Scene::ClearCollisionCacheFlag(Node* const scene)
++{
++    if (!scene || (scene->m_Id._3 & 4) == 0)
++        return;
++
++    EntityType* scriptEntity = scene->m_ScriptEntity;
++    while (scriptEntity && scriptEntity != tCollisionProbe)
++        scriptEntity = scriptEntity->Parent;
++
++    if (scriptEntity)
++        static_cast<CollisionProbe*>(scene)->ClearCache_Impl();
++
++    for (Node* child = scene->m_FirstChild; child; child = child->m_NextSibling)
++        ClearCollisionCachesInSubtree(child);
++
++    scene->m_Id._3 &= ~4u;
++}
++
++// @0x892F50: recursive subtree walk; any node whose script-type chain contains
++// tCollisionProbe gets its collision-probe cache cleared.
++void Scene::ClearCollisionCachesInSubtree(Node* node)
++{
++    for (; node; node = node->m_NextSibling)
++    {
++        EntityType* scriptEntity = node->m_ScriptEntity;
++        while (scriptEntity && scriptEntity != tCollisionProbe)
++            scriptEntity = scriptEntity->Parent;
++
++        if (scriptEntity)
++            static_cast<CollisionProbe*>(node)->ClearCache_Impl();
++
++        ClearCollisionCachesInSubtree(node->m_FirstChild);
++    }
++}
++
++// @0x897F38..@0x89805D: rewind journal collection inside Scene::Update.
++// Reads the two rewind TransactionBuffers and the staged data pointers, writes
++// the collection timestamps and (natively) commits each chunk through
++// @0x8AAE20. That helper is a SecuROM-VM entry ('jmp *0x12B0080', a pointer
++// into the .securom section), so the commit and the subsequent data-pointer
++// reset cannot be reconstructed statically. The pointer reset is therefore
++// deferred: resetting without the commit would let the next journal write
++// overwrite the staged chunk.
++void Scene::UpdateRewindBuffers()
++{
++    if (m_PlayMode != MODE_INGAME || !RewindBuffer1DataPtr || !m_RewindBuffer1)
++        return;
++
++    if (GameTimeMs < field_B4)
++        return;
++
++    const bool collectSecondBuffer = GameTimeMs >= m_NextRewindUpdateTime;
++    ResetRewindJournalMarks(collectSecondBuffer);
++
++    // TODO(save/rewind): native calls @0x8AAE20(offset1, 0, field_BC,
++    // GameTimeMs) at @0x897FB8, then sets RewindBuffer1DataPtr =
++    // m_RewindBuffer1->BufferData + Size (@0x897FCA). The callee is
++    // VM-protected; see PORT_NOTES.md section 175.
++    const int rewind1Offset = GetRewindBufferWriteOffset(m_RewindBuffer1, RewindBuffer1DataPtr);
++    (void)rewind1Offset;
++
++    if (collectSecondBuffer && RewindBuffer2DataPtr && m_RewindBuffer2)
++    {
++        // TODO(save/rewind): same for @0x8AAE20(offset2, 0, field_C0,
++        // GameTimeMs) at @0x898007 and the RewindBuffer2DataPtr reset.
++        const int rewind2Offset = GetRewindBufferWriteOffset(m_RewindBuffer2, RewindBuffer2DataPtr);
++        (void)rewind2Offset;
++
++        field_C0 = GameTimeMs;
++        m_NextRewindUpdateTime = GameTimeMs + RewindCollectInterval;
++    }
++
++    field_BC = GameTimeMs;
++    field_B4 = GameTimeMs + 200;   //  @0xA12080 (shorter rewind-buffer interval)
++}
++
+ #pragma message(TODO_IMPLEMENTATION)
+ void Scene::_896BA0()
+ {
+@@ -1311,4 +1730,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/Scene.h b/TOD1/Scene.h
+index 937d200..4a29615 100644
+--- a/TOD1/Scene.h
++++ b/TOD1/Scene.h
+@@ -132,6 +132,13 @@ public:
+     void            BuildSceneTree(); // @896BA0
+     void            FreeRewindBuffer(); // @896CD0
+     void            ResetRewindBuffer(bool); // @894A80
++    //  Scene::Update @0x897450 slices reconstructed against the unpacked EXE.
++    void            UpdateRewindBuffers();  //  @897F38..@89805D
++    static int      GetRewindBufferWriteOffset(const class TransactionBuffer* buffer, const int* dataPtr); // @897F82/@897FD4
++    static void     ResetRewindJournalMarks(const bool clearSavePointMarks);   //  @893A50
++    static void     ClearJournalMarks(uint32_t* parameters, const int blockCount);  //  @893B00
++    static void     ClearCollisionCacheFlag(Node* scene);   //  @89805F..@8980A4
++    static void     ClearCollisionCachesInSubtree(Node* node);  //  @892F50
+     void            _896BA0();  //  @896BA0
+     void            ReleaseQuadTreeAndRenderlist(); // @896C30
+     void            LoadResourceBlockIntoSceneBuffer(const char* assetname, AssetInfo::ActualAssetInfo* assetinfo); // @892E40
 diff --git a/TOD1/SceneSaveLoad.cpp b/TOD1/SceneSaveLoad.cpp
-index bb46bc6..260fbfe 100644
+index bb46bc6..693633d 100644
 --- a/TOD1/SceneSaveLoad.cpp
 +++ b/TOD1/SceneSaveLoad.cpp
 @@ -4,8 +4,13 @@
@@ -9203,12 +9389,29 @@ index bb46bc6..260fbfe 100644
              return (int*)&m_SaveInfo_1.m_TransactionBuffer->BufferData[m_SaveInfo_1.m_TransactionBuffer->Size + m_TransactionBufferSize];
          }
      }
-@@ -375,4 +402,131 @@ bool SceneSaveLoad::WriteSavePointFileData(class SavePoint* savepoint, SaveInfo*
+@@ -375,4 +402,243 @@ bool SceneSaveLoad::WriteSavePointFileData(class SavePoint* savepoint, SaveInfo*
  void SceneSaveLoad::Create()
  {
      g_SceneSaveLoad = new SceneSaveLoad;
 -}
 \ No newline at end of file
++}
++
++// Reconstructed from the TransactionBuffer read-back routine
++// @0x8AA855..@0x8AA87F: the record header packs the raw EntityId (bits 8..22),
++// the block number biased by -1 (header bits 12..15) and the property index
++// (header bits 0..11). Native derives the composite entity id as
++// ((header & 0xF000) + 0x1000) << 8 | ((header >> 16) & 0x7FFF).
++// TODO(save/rewind): the binary keeps the block in raw id bits 28..30, while
++// EntityId models it at bits 23..25 (PORT_NOTES.md section 149).
++SceneSaveLoad::RewindJournalEntry SceneSaveLoad::DecodeRewindJournalHeader(const uint32_t header)
++{
++    RewindJournalEntry entry;
++    entry.IsChunkEnd = (header & 0x80000000u) != 0;
++    entry.Block = (((header & 0xF000u) + 0x1000u) >> 12) & 7u;
++    entry.Index = (header >> 16) & 0x7FFFu;
++    entry.PropertyIndex = header & 0xFFFu;
++    return entry;
 +}
 +
 +#ifdef PLATFORM_LINUX
@@ -9285,6 +9488,101 @@ index bb46bc6..260fbfe 100644
 +    save->m_SaveInfo_1.m_TransactionBuffer = nullptr;
 +    delete readBuffer;
 +
++    // --- Rewind journal write -> read-back round trip ------------------
++    {
++        TransactionBuffer journal(32);
++        int* cursor = (int*)journal.BufferData;
++
++        // Header encoding of Node::_86A930/_86AA10 (@0x86A94B..@0x86A981):
++        // raw id bits 8..22 -> header bits 16..30, block bits 28..30 ->
++        // header bits 12..15 biased by -1, property index -> bits 0..11.
++        const auto encodeHeader = [](const uint32_t rawId, const unsigned int propertyIndex)
++        {
++            return ((rawId & 0x7FFF00u) << 8) |
++                   ((((rawId >> 16) & 0x7000u) - 1u) & 0xF000u) |
++                   (propertyIndex & 0xFFFu);
++        };
++
++        const uint32_t rawId1 = (0x1234u << 8) | (2u << 28); // index 0x1234, block 2
++        const uint32_t rawId2 = (0x0007u << 8) | (1u << 28); // index 7, block 1
++        *cursor++ = (int)encodeHeader(rawId1, 5);
++        *cursor++ = (int)0xDEADBEEFu;
++        *cursor++ = (int)encodeHeader(rawId2, 0x10);
++        *cursor++ = (int)0x12345678u;
++
++        Scene::RewindBuffer1DataPtr = cursor;
++        journal._8AA1F0(&Scene::RewindBuffer1DataPtr);
++
++        SaveTestAssert(journal._f20 == 5, "_8AA1F0 records the chunk length in _f20");
++        SaveTestAssert(Scene::RewindBuffer1DataPtr == (int*)journal.BufferData, "_8AA1F0 resets the journal pointer");
++        SaveTestAssert(journal.BufferData[4] == 0x80000000u, "_8AA1F0 writes the 0x80000000 chunk sentinel");
++        SaveTestAssert(Scene::GetRewindBufferWriteOffset(&journal, Scene::RewindBuffer1DataPtr) == 5,
++            "write offset uses the wrapped-chunk (_f20) branch");
++
++        journal._f20 = 0;
++        journal.Size = 3;
++        SaveTestAssert(Scene::GetRewindBufferWriteOffset(&journal, (const int*)journal.BufferData) == -3,
++            "write offset subtracts the committed size when _f20 is 0");
++
++        const int* record = (const int*)journal.BufferData;
++        const SceneSaveLoad::RewindJournalEntry entry1 = SceneSaveLoad::DecodeRewindJournalHeader((uint32_t)*record++);
++        const uint32_t value1 = (uint32_t)*record++;
++        const SceneSaveLoad::RewindJournalEntry entry2 = SceneSaveLoad::DecodeRewindJournalHeader((uint32_t)*record++);
++        const uint32_t value2 = (uint32_t)*record++;
++
++        SaveTestAssert(entry1.Index == 0x1234 && entry1.Block == 2 && entry1.PropertyIndex == 5,
++            "read-back decodes entity 1 (index/block/property)");
++        SaveTestAssert(value1 == 0xDEADBEEFu, "read-back restores value 1");
++        SaveTestAssert(entry2.Index == 7 && entry2.Block == 1 && entry2.PropertyIndex == 0x10,
++            "read-back decodes entity 2 (index/block/property)");
++        SaveTestAssert(value2 == 0x12345678u, "read-back restores value 2");
++        SaveTestAssert(SceneSaveLoad::DecodeRewindJournalHeader((uint32_t)*record).IsChunkEnd,
++            "read-back stops at the chunk sentinel");
++
++        // Marks are 2-bit per property: bit 0 = recorded in the rewind buffer
++        // (Node::_86A930), bit 1 = recorded in the save-point buffer (_86AA10).
++        uint32_t parameterBlocks[2] = { 0xFFFFFFFFu, 0x00000003u };
++        Scene::ClearJournalMarks(parameterBlocks, 2);
++        SaveTestAssert(parameterBlocks[0] == 0xAAAAAAAAu && parameterBlocks[1] == 0x00000002u,
++            "read-back clears the rewind mark and keeps the save-point mark");
++    }
++
++    // --- Journal bookkeeping reset (@0x893A50) -------------------------
++    {
++        Node markedNode(0);
++        markedNode.m_ScriptSlots[0] = (char)0xFF;
++        markedNode.m_ScriptSlots[1] = (char)0xFF;
++        markedNode.m_ScriptSlots[2] = (char)0xFF;
++        markedNode.m_ScriptSlots[3] = (char)0xFF;
++        markedNode.m_ScriptSlots[4] = (char)0xFF;
++
++        Node::NodeInfo info = {};
++        info.m_Node = &markedNode;
++        *reinterpret_cast<uint32_t*>(&info.m_Flags) = 0x80000u;
++        Node::NodesWithUpdateOrBlockingScripts.push_back(info);
++
++        Scene::ResetRewindJournalMarks(false);
++        SaveTestAssert(markedNode.m_ScriptSlots[0] == 1 &&
++                       markedNode.m_ScriptSlots[1] == 0 && markedNode.m_ScriptSlots[2] == 0 &&
++                       markedNode.m_ScriptSlots[3] == 0 && markedNode.m_ScriptSlots[4] == 0,
++            "ResetRewindJournalMarks clears script slots except slot 0 bit 0");
++
++        Node::NodesWithUpdateOrBlockingScripts.clear();
++    }
++
++    // --- EntityId flag clear (@0x89805F) ------------------------------
++    {
++        Node flaggedScene(0);
++        Node child(0);
++        flaggedScene.m_FirstChild = &child;
++        flaggedScene.m_Id._3 = 0x1F; // includes bit 2 (0x20 overall)
++
++        Scene::ClearCollisionCacheFlag(&flaggedScene);
++        SaveTestAssert((flaggedScene.m_Id._3 & 4) == 0, "ClearCollisionCacheFlag clears m_Id bit 5 (0x20)");
++
++        flaggedScene.m_FirstChild = nullptr;
++    }
++
 +    // --- ScriptThread snapshot round-trip ------------------------------
 +    Node node(0);
 +    EntityType* const entityType = new EntityType("SaveSelfTestEntity");
@@ -9338,7 +9636,7 @@ index bb46bc6..260fbfe 100644
 +}
 +#endif
 diff --git a/TOD1/SceneSaveLoad.h b/TOD1/SceneSaveLoad.h
-index 6270739..f4c76cd 100644
+index 6270739..fdf71d4 100644
 --- a/TOD1/SceneSaveLoad.h
 +++ b/TOD1/SceneSaveLoad.h
 @@ -53,6 +53,8 @@ private:
@@ -9350,10 +9648,23 @@ index 6270739..f4c76cd 100644
  public:
      SceneSaveLoad(); // @874510
      ~SceneSaveLoad();
-@@ -85,6 +87,12 @@ public:
+@@ -85,6 +87,25 @@ public:
      static int          UncompressSaveDataBuffer(char* outBuffer, const int size);  //  @873B40
      static void         Create();   //  @8748D0
  
++    // One record header of the rewind journal as written by
++    // Node::_86A930/_86AA10. Decoded from the read-back routine
++    // @0x8AA855..@0x8AA87F (TransactionBuffer read-back in Scene::Update).
++    struct RewindJournalEntry
++    {
++        unsigned int    Index;          //  entity index, id bits 8..22
++        unsigned int    Block;          //  block number 0..7, id bits 28..30
++        unsigned int    PropertyIndex;  //  property slot 0..0xFFF
++        bool            IsChunkEnd;     //  0x80000000 sentinel written by _8AA1F0
++    };
++
++    static RewindJournalEntry DecodeRewindJournalHeader(const uint32_t header); // @8AA855..@8AA87F
++
 +#ifdef PLATFORM_LINUX
 +    // --save-selftest: ctor layout, per-mode GetEntityDataBuffer arithmetic and
 +    // a ScriptThread snapshot round-trip. Returns nonzero on failure.
@@ -10842,7 +11153,7 @@ index e2b4fec..96ead8f 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
-index bc9fc0a..04e2631 100644
+index bc9fc0a..1fe34e8 100644
 --- a/TOD1/ScriptDatabase.h
 +++ b/TOD1/ScriptDatabase.h
 @@ -20,7 +20,7 @@
@@ -10862,18 +11173,20 @@ index bc9fc0a..04e2631 100644
  class ScriptThread;
  
  //  NOTE: this is here, because both ScriptThread nad Entity classes are dependant on this header.
-@@ -196,6 +197,10 @@ public:
+@@ -196,6 +197,12 @@ public:
  
      EntityType*                 AssignScriptToEntity(EntityType * parent); // @48A3F0
  
 +    // Read-only accessors used by the re-registration self-test.
 +    const char*                 GetScriptName() const { return m_Name.m_Str; }
 +    int                         GetScriptSize() const { return m_ScriptSize; }
++    // Number of dwords in Entity::m_Parameters (the journal bookkeeping words).
++    int                         GetPropertiesBlocksTotal() const { return m_PropertiesBlocksTotal; }
 +
      static Scriptbaked*         GetGlobalScriptByName(const char* name); // @48C590
      static Scriptbaked*         GetGlobalScriptById(const unsigned int id); // @48C580
      static int                  GetScriptIdByName(const char* const name); // @48C910
-@@ -230,6 +235,7 @@ extern int GetPropertyIdByName(const char* const propertyname); // @8732C0
+@@ -230,6 +237,7 @@ extern int GetPropertyIdByName(const char* const propertyname); // @8732C0
  extern int GetCommandByName_Impl(const char* const commandname); // @872360
  extern int GetCommandByName(const char* const commandname); // @872410
  extern short GetProperty(const char* const propertyname, bool existingProperty); // @8736B0
