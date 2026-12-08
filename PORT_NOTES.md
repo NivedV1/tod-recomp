@@ -4927,15 +4927,14 @@ Scripts / UI / gameplay:
   writes are reconstructed. Ported fully in scripts/master_game_time_ctrl.h.
 - `0x788420` (state handler, stdcall): `CurrentScriptNode->_86B4B0(0)`, then
   `node->m_Parameters[1] = *(uint32_t*)args` (node+0x18 is Entity::m_Parameters),
-  then `DecreaseStateMessageCount`. Only `DecreaseStateMessageCount` is ported.
-  The parameter write needs the native 2nd argument, which the port's
-  one-argument `void(ScriptThread*)` state-handler thunk does not pass. The
-  `_86B4B0(0)` call is omitted too: the native 0x86B4B0 wrapper first tests a
-  bit-packed property-presence array and returns early when the property is
-  absent, but the port's `Node::_86B4B0` indexes `m_PropertiesList[propertyId]`
-  directly -- calling it here crashed `--script-selftest`. This is a real gap
-  in `Node::_86B4B0` (missing presence check), documented rather than papered
-  over.
+  then `DecreaseStateMessageCount`. The `_86B4B0(0)` call is ported; the
+  parameter write is not, because it needs the native 2nd argument, which the
+  port's one-argument `void(ScriptThread*)` state-handler thunk does not pass.
+- `Node::_86B4B0` now performs the native 2-bit property-presence test before
+  indexing `m_PropertiesList[propertyId]`: a field value of 3 means the
+  property is absent and the call returns. This was the missing guard that
+  previously crashed `--script-selftest`; port-side null and range checks were
+  added for safety (the native code has none).
 - 0x719070 (init_cache state 4) spans to 0x71C214 (thousands of bytes of cache
   property writes through _86B4B0) and 0x720C80 (state 7) is comparably large;
   both write the cache parameters that section 193 found have no evidenced
