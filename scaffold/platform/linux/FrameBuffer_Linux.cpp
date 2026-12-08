@@ -64,6 +64,24 @@ void FrameBuffer::_436BF0()
     m_Flags.m_FlagBits._4 = 1;
 }
 
+// Additional FrameBuffer members used by ported render code (SkyBox::Render).
+// Same semantics as the D3D9 FrameBuffer.cpp implementations.
+bool FrameBuffer::_436030()
+{
+    m_Flags.m_FlagBits._4 = 0;
+    return true;
+}
+
+void FrameBuffer::_431510()
+{
+    m_Flags.m_FlagBits._4 = 1;
+}
+
+void FrameBuffer::UpdateMatrixAtIndex(const DirectX::XMMATRIX& mat, const unsigned int index)
+{
+    m_RenderBuffer[0].PushMatrix(mat, index);
+}
+
 void FrameBuffer::SubmitRenderFullscreenTextureCommand(Texture* tex)
 {
     // Native @0x4320E0 queues one pointer argument. The Linux executor

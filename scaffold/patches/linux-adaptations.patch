@@ -409,7 +409,7 @@ index 65a81fe..34aa345 100644
      static void         Register(); //  @905EA0
      static AnimSlot*    Create(AllocatorIndex); //  @905E60
 diff --git a/TOD1/AnimationAsset.cpp b/TOD1/AnimationAsset.cpp
-index adac02a..5e41d2d 100644
+index adac02a..ad1588d 100644
 --- a/TOD1/AnimationAsset.cpp
 +++ b/TOD1/AnimationAsset.cpp
 @@ -1,6 +1,66 @@
@@ -479,16 +479,39 @@ index adac02a..5e41d2d 100644
  AssetInstance* AnimationAsset::Instance;
  const char* const AnimationAsset::Bones[] =
  {
-@@ -23,7 +83,7 @@ AnimationAsset::AnimationAsset() : Asset(false)
+@@ -22,9 +82,29 @@ AnimationAsset::AnimationAsset() : Asset(false)
+     MESSAGE_CLASS_CREATED(AnimationAsset);
  }
  
- #pragma message(TODO_IMPLEMENTATION)
+-#pragma message(TODO_IMPLEMENTATION)
 -void AnimationAsset::GetPivotInformation_Impl(const uint32_t pivotIndex, const uint32_t startFrame, const uint32_t startNextFrame, const float_t frameDelta, Orientation& orientation) const
 +void AnimationAsset::GetPivotInformation_Impl(const uint32_t pivotIndex, const uint32_t startFrame, const uint32_t startNextFrame, const float frameDelta, Orientation& orientation) const
  {
++    //  The native function fills a 32-byte pivot-info record: the interpolated
++    //  pivot position (Vector4f) followed by the interpolated pivot orientation
++    //  (Orientation). The port's Orientation is only 16 bytes, so this returns
++    //  the orientation half; the position is available through GetPivotPos.
++    if (frameDelta == 0.f)
++    {
++        GetPivotOrient(orientation, pivotIndex, startFrame);
++        return;
++    }
++
++    Orientation currentOrient;
++    Orientation nextOrient;
++    GetPivotOrient(currentOrient, pivotIndex, startFrame);
++    GetPivotOrient(nextOrient, pivotIndex, startNextFrame);
++
++    //  Slerp is invariant under component permutation, so the port's field
++    //  order does not matter as long as loading and storing are symmetric.
++    const DirectX::XMVECTOR currentVec = DirectX::XMVectorSet(currentOrient.w, currentOrient.x, currentOrient.y, currentOrient.z);
++    const DirectX::XMVECTOR nextVec = DirectX::XMVectorSet(nextOrient.w, nextOrient.x, nextOrient.y, nextOrient.z);
++
++    orientation = Orientation(DirectX::XMQuaternionSlerp(currentVec, nextVec, frameDelta));
  }
  
-@@ -37,6 +97,24 @@ AssetInstance* AnimationAsset::GetInstancePtr() const
+ AnimationAsset::~AnimationAsset()
+@@ -37,6 +117,24 @@ AssetInstance* AnimationAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -513,7 +536,7 @@ index adac02a..5e41d2d 100644
  void AnimationAsset::DestroyResource()
  {
      FramesTotal = 0;
-@@ -102,12 +180,12 @@ void AnimationAsset::GetPivotPos(Vector4f& pos, const uint32_t pivotIndex, const
+@@ -102,12 +200,12 @@ void AnimationAsset::GetPivotPos(Vector4f& pos, const uint32_t pivotIndex, const
      pos.a = 0.f;
  }
  
@@ -528,7 +551,7 @@ index adac02a..5e41d2d 100644
      if (frameNumber < FOVList.size())
          return FOVList[frameNumber];
  
-@@ -117,7 +195,7 @@ const float_t AnimationAsset::GetFOVForFrame(const float_t frame) const
+@@ -117,7 +215,7 @@ const float_t AnimationAsset::GetFOVForFrame(const float_t frame) const
      return 0.f;
  }
  
@@ -537,7 +560,7 @@ index adac02a..5e41d2d 100644
  {
      uint32_t endFrame, endFrame_1;
      if ((field_5C[pivotIndex].field_4 & 0xFFFFFF) != 0)
-@@ -133,9 +211,9 @@ void AnimationAsset::GetPivotInformation(const uint32_t pivotIndex, const float_
+@@ -133,9 +231,9 @@ void AnimationAsset::GetPivotInformation(const uint32_t pivotIndex, const float_
      if (endFrame <= endFrame_1)
          endFrame = endFrame_1;
  
@@ -549,7 +572,7 @@ index adac02a..5e41d2d 100644
  
      if ((a6 & (a5 != startFramePosInt)) != 0)
          frameDelta = startFramePos - startFramePosInt;
-@@ -186,4 +264,4 @@ int32_t AnimationAsset::BoneIndexByName(const char* const boneName)
+@@ -186,4 +284,4 @@ int32_t AnimationAsset::BoneIndexByName(const char* const boneName)
              return -1;
  
      return i;
@@ -4670,7 +4693,7 @@ index 53908e0..48e79b7 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(GfxInternal, 72);
 diff --git a/TOD1/GfxInternal_Dx9.cpp b/TOD1/GfxInternal_Dx9.cpp
-index 9e70298..f438d7b 100644
+index 9e70298..34b8e48 100644
 --- a/TOD1/GfxInternal_Dx9.cpp
 +++ b/TOD1/GfxInternal_Dx9.cpp
 @@ -743,7 +743,7 @@ void GfxInternal_Dx9::RenderTriangle_2(const Vector3<float>& top, const Vector3<
@@ -4682,8 +4705,253 @@ index 9e70298..f438d7b 100644
  
      triangleVertexData.m_Top = top;
      triangleVertexData.m_TopColor = color[0];
+@@ -1005,16 +1005,18 @@ void GfxInternal_Dx9::EndParticleSystem(bool a1)
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  NOTE: @454D70. Renders one particle quad (~21 KB / 4159 instructions of
++//  straight-line code with only four direct calls; every matrix and vector
++//  operation is inlined). It starts from ParticlesEnabled, then uses
++//  m_ParticleSize, m_ParticleOrient and m_ParticleAlign: it builds orthonormal
++//  bases from the particle orientation quaternion and transforms the quad
++//  corners through the world/view/projection matrices, doing the colour/UV
++//  vertex assembly inline. The decompiled body is ~38 KB of untyped stack
++//  temporaries, so it was not reconstructed.
+ void GfxInternal_Dx9::RenderParticle(const Vector3f& pos)
+ {
+-    //  NOTE: First there goes a shitton of code to transform particle coords into active layer view matrix.
+     if (!ParticlesEnabled)
+         return;
+-
+-    //  TODO: ...
+-    DirectX::XMMATRIX worldMatrix;
+-    SetWorldMatrix(&worldMatrix);
+ }
+ 
+ void GfxInternal_Dx9::DrawBrightness(const float brightness)
+@@ -1096,9 +1098,199 @@ void GfxInternal_Dx9::DrawSaturation(const float sat)
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-void GfxInternal_Dx9::DrawVignette(const Texture*, const Vector3<float>&, float, float, float)
++void GfxInternal_Dx9::_4516A0(const Vector2<float>& topleft, const Vector2<float>& bottomleft, const Vector2<float>& topright, const Vector2<float>& bottomright, const ColorRGB& clr, float texvtop, float texvbottom)
+ {
++    //  @4516A0: emits one pre-transformed (XYZRHW) textured quad into the shared
++    //  2D vertex buffer and draws it, with z-testing temporarily disabled.
++    struct QuadTexturedVertex
++    {
++        Vector2f                    m_Position;
++        float                       m_Z;
++        float                       m_W;
++        unsigned int                m_Color;
++        Vector2f                    m_UV;
++    };
++
++    QuadTexturedVertex quad[4];
++
++    const unsigned int color = D3DCOLOR_DWORD(clr.r, clr.g, clr.b, clr.a);
++
++    //  NOTE: the native code fills the corners in the order bottomright, topleft,
++    //  topright, bottomleft; the first two share texvtop, the last two texvbottom.
++    quad[0].m_Position = bottomright;
++    quad[1].m_Position = topleft;
++    quad[2].m_Position = topright;
++    quad[3].m_Position = bottomleft;
++
++    quad[0].m_UV = { 0, texvtop };
++    quad[1].m_UV = { 0, texvtop };
++    quad[2].m_UV = { 0, texvbottom };
++    quad[3].m_UV = { 0, texvbottom };
++
++    for (unsigned int i = 0; i < 4; ++i)
++    {
++        quad[i].m_Z = 0;
++        quad[i].m_W = 1.0f;
++        quad[i].m_Color = color;
++    }
++
++    const int vertstart = m_VertexBuffer[3]->SetData(4, quad, nullptr);
++
++    m_Direct3DDevice->SetStreamSource(0, m_VertexBuffer[3]->m_Direct3DVertexBuffer, 0, m_VertexBuffer[3]->m_Stride);
++
++    if (m_FVF != m_VertexBuffer[3]->m_FVF)
++    {
++        m_Direct3DDevice->SetFVF(m_VertexBuffer[3]->m_FVF);
++        m_FVF = m_VertexBuffer[3]->m_FVF;
++        m_Direct3DVertexDeclaration = nullptr;
++    }
++
++    m_CurrentVertexBuffer = m_VertexBuffer[3];
++
++    const bool ztest = m_TexProperties[0].m_ZTest;
++    m_TexProperties[0].m_ZTest = false;
++    m_TexProperties[0].field_8A = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
++
++    ResetTextures();
++    m_Direct3DDevice->DrawPrimitive(D3DPT_TRIANGLEFAN, vertstart, 2);
++
++    m_TexProperties[0].m_ZTest = ztest;
++    m_TexProperties[0].field_8A = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetRenderState(D3DRS_ZENABLE, ztest);
++}
++
++//  NOTE: signed power used by the vignette ring: keeps the sign of the input.
++static inline float SignedPow(const float value, const float exponent)
++{
++    if (value < 0)
++        return -powf(-value, exponent);
++
++    return powf(value, exponent);
++}
++
++void GfxInternal_Dx9::DrawVignette(const Texture* tex, const Vector3<float>& color, float intensity, float shape, float size)
++{
++    //  @45AE60: draws the vignette as a ring of 32 angular segments, each split
++    //  into 4 radial quads (128 quads / 512 vertices in total). The outer edge
++    //  follows a superellipse |cos|/|sin| raised to 0.02, the inner edge an
++    //  ellipse raised to 2/shape; the two edges are linearly interpolated.
++    const float resx = (float)m_ViewportResolution.x;
++    const float resy = (float)m_ViewportResolution.y;
++    const float centerx = resx * 0.5f;
++    const float centery = resy * 0.5f;
++    const float outerx = resx * 0.505f;
++    const float outery = resy * 0.505f;
++    const float innerx = resx * (1.0f - size) * 0.5f;
++    const float innery = resy * (1.0f - size) * 0.5f;
++    const float innerExp = 2.0f / shape;
++    const ColorRGB clr = { color.x, color.y, color.z, intensity };
++
++    if (m_TexturesArray_2[0] != (Texture*)tex)
++    {
++        m_TextureStageActive[0] = true;
++        m_TexturesArray_2[0] = (Texture*)tex;
++    }
++
++    m_TextureAddressModes[0] = 1;
++    m_TexProperties[0].m_Sampler[0].m_AddressModeU = 1;
++    m_TexProperties[0].m_Sampler[0].field_D = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetSamplerState(m_TexProperties[0].m_Sampler[0].m_Sampler, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
++
++    m_TexProperties[0].m_Sampler[0].m_AddressModeV = 1;
++    m_TexProperties[0].m_Sampler[0].field_D = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetSamplerState(m_TexProperties[0].m_Sampler[0].m_Sampler, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
++
++    m_TexProperties[0].field_8 = 4;
++    m_TexProperties[0].field_24 = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetTextureStageState(m_TexProperties[0].TextureStageIndex, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
++
++    m_TexProperties[0].AlphaArg2 = 0;
++    m_TexProperties[0].field_24 = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetTextureStageState(m_TexProperties[0].TextureStageIndex, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
++
++    m_Direct3DDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
++    m_Direct3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
++
++    m_TexProperties[0].m_LightingEnabled = false;
++    m_TexProperties[0].field_8A = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetRenderState(D3DRS_LIGHTING, FALSE);
++
++    float prevOuterX = centerx + outerx;
++    float prevOuterY = centery;
++    float prevInnerX = centerx + innerx;
++    float prevInnerY = centery;
++
++    for (unsigned int segment = 1; segment <= 32; ++segment)
++    {
++        const float angle = (float)segment * 6.2831855f * 0.03125f;
++        const float sinAngle = sinf(angle);
++        const float cosAngle = cosf(angle);
++
++        const float outerX = centerx + outerx * SignedPow(cosAngle, 0.02f);
++        const float outerY = centery + outery * SignedPow(sinAngle, 0.02f);
++        const float innerX = centerx + innerx * SignedPow(cosAngle, innerExp);
++        const float innerY = centery + innery * SignedPow(sinAngle, innerExp);
++
++        for (unsigned int i = 0; i < 4; ++i)
++        {
++            const float t0 = (float)i * 0.25f;
++            const float t1 = (float)(i + 1) * 0.25f;
++
++            const Vector2f p1 = { prevOuterX + (prevInnerX - prevOuterX) * t0, prevOuterY + (prevInnerY - prevOuterY) * t0 };
++            const Vector2f p2 = { prevOuterX + (prevInnerX - prevOuterX) * t1, prevOuterY + (prevInnerY - prevOuterY) * t1 };
++            const Vector2f p3 = { outerX + (innerX - outerX) * t1, outerY + (innerY - outerY) * t1 };
++            const Vector2f p4 = { outerX + (innerX - outerX) * t0, outerY + (innerY - outerY) * t0 };
++
++            _4516A0(p1, p2, p3, p4, clr, t0, t1);
++        }
++
++        prevOuterX = outerX;
++        prevOuterY = outerY;
++        prevInnerX = innerX;
++        prevInnerY = innerY;
++    }
++
++    m_TexProperties[0].AlphaArg2 = 3;
++    m_TexProperties[0].field_24 = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetTextureStageState(m_TexProperties[0].TextureStageIndex, D3DTSS_ALPHAARG2, D3DTA_TFACTOR);
++
++    m_TexProperties[0].m_LightingEnabled = m_LightingEnabled;
++    m_TexProperties[0].field_8A = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetRenderState(D3DRS_LIGHTING, m_LightingEnabled);
++
++    EnableAlphaChannel(m_AlphaChannelEnabled);
++
++    m_TextureAddressModes[0] = 0;
++    m_TexProperties[0].m_Sampler[0].m_AddressModeU = 0;
++    m_TexProperties[0].m_Sampler[0].field_D = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetSamplerState(m_TexProperties[0].m_Sampler[0].m_Sampler, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
++
++    m_TexProperties[0].m_Sampler[0].m_AddressModeV = 0;
++    m_TexProperties[0].m_Sampler[0].field_D = 1;
++
++    if (m_FlushDirectly)
++        g_Direct3DDevice->SetSamplerState(m_TexProperties[0].m_Sampler[0].m_Sampler, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+ }
+ 
+ void GfxInternal_Dx9::SetupFullScreenRenderer(unsigned int width, unsigned int height)
+@@ -1954,7 +2146,16 @@ void GfxInternal_Dx9::_45C790(float a1)
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  NOTE: @45C9A0. Multi-pass light-bleeding/bloom blur (~2.8 KB, 719
++//  instructions). Gated on a byte member (this+0x3c); it copies the active
++//  viewport texture into m_ViewportTexturesArray[2] with RenderTexturedQuad2D_2,
++//  ping-pongs RenderTexturedQuad2D_4 between the half-resolution textures
++//  [2]/[3], adds two pairs of full-screen additive triangles through
++//  RenderTriangle2D and runs a mip-level loop (while (height >> level) > 0x40)
++//  that accumulates a 4x4 grid of offset quads per level, then composites the
++//  result over the backbuffer and restores the filter/lighting/alpha state.
++//  The per-pass geometry, blend factors and mip arithmetic are spread over
++//  hundreds of instructions and were not reconstructed.
+ void GfxInternal_Dx9::DrawLightBleeding(const float clr)
+ {
+ }
 diff --git a/TOD1/GfxInternal_Dx9.h b/TOD1/GfxInternal_Dx9.h
-index a60b197..e1ab561 100644
+index a60b197..214df7f 100644
 --- a/TOD1/GfxInternal_Dx9.h
 +++ b/TOD1/GfxInternal_Dx9.h
 @@ -7,7 +7,7 @@
@@ -4695,6 +4963,15 @@ index a60b197..e1ab561 100644
  #include <vector>
  
  #define D3DFVF_3DNUV (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ)
+@@ -418,7 +418,7 @@ public:
+     void                            CreateRenderDevice(); // @451110
+     void                            RenderLine2D(const Vector2<float>& start, const Vector2<float>& end, const ColorRGB& clr); // @451270
+     void                            RenderLine(const Vector3<float>& start, const Vector3<float>& end, const ColorRGB& clr); // @4514B0
+-    void                            _4516A0(const Vector2<float>&, const Vector2<float>&, const Vector2<float>&, const Vector2<float>&, const Vector3<float>&, unsigned int, unsigned int); // @4516A0
++    void                            _4516A0(const Vector2<float>&, const Vector2<float>&, const Vector2<float>&, const Vector2<float>&, const ColorRGB&, float, float); // @4516A0
+     void                            RenderTriangle2D(const Vector2<float>& top, const Vector2<float>& bottomleft, const Vector2<float>& bottomright, const ColorRGB& clr); // @451920
+     void                            RenderTriangle_2(const Vector3<float>&, const Vector3<float>&, const Vector3<float>&, const ColorRGB&, const ColorRGB&, const ColorRGB&); // @451BC0
+     void                            RenderTexturedTriangle(const Texture* tex, const Vector3<float>& top, const Vector3<float>& bottomleft, const Vector3<float>& bottomright, const Vector2<float>& textop, const Vector2<float>& texbottomleft, const Vector2<float>& texbottomright, const ColorRGB& clrtop, const ColorRGB& clrbottomleft, const ColorRGB& clrbottomright); // @451E90
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
 index a936785..c78ed50 100644
 --- a/TOD1/GfxInternal_OGL.cpp
@@ -6409,7 +6686,7 @@ index e544623..3ebeb82 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..f7aa734 100644
+index dd6b912..e4d2b6d 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -6424,7 +6701,15 @@ index dd6b912..f7aa734 100644
  #include "AssetManager.h"
  #include "DataType.h"
  #include "Scratchpad.h"
-@@ -77,12 +83,321 @@
+@@ -24,6 +30,7 @@
+ #include "NodeLogical.h"
+ #include "Model.h"
+ #include "CollisionProbe.h"
++#include "Probes.h"
+ #include "VirtualHud.h"
+ #include "LoadScreenNode.h"
+ #include "SkyBox.h"
+@@ -77,12 +84,321 @@
  #include "ProfilerInput.h"
  #include "RealtimeFolder.h"
  #include "BuiltinType.h"
@@ -6748,7 +7033,7 @@ index dd6b912..f7aa734 100644
  
  namespace Script
  {
-@@ -563,6 +878,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -563,6 +879,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -6769,7 +7054,7 @@ index dd6b912..f7aa734 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +961,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +962,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -6784,7 +7069,7 @@ index dd6b912..f7aa734 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +1002,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +1003,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -6908,7 +7193,7 @@ index dd6b912..f7aa734 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +1127,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +1128,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -6922,7 +7207,7 @@ index dd6b912..f7aa734 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1200,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1201,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -6968,7 +7253,7 @@ index dd6b912..f7aa734 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,6 +1282,11 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,12 +1283,23 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -6980,7 +7265,20 @@ index dd6b912..f7aa734 100644
      return true;
  }
  
-@@ -862,7 +1366,105 @@ bool KapowEngineClass::UpdateGame()
+-#pragma message(TODO_IMPLEMENTATION)
+ void KapowEngineClass::CreateProbes()
+ {
++    //  @93D360: five global probe handles. Each one is only allocated while the
++    //  memory manager is alive; otherwise the handle is cleared.
++    _A3DE04 = MemoryManager::Released ? nullptr : new Probe(&BoxProbe::Create);
++    _A3DE08 = MemoryManager::Released ? nullptr : new Probe(&BoxProbeEx::Create);
++    _A3DFB0 = MemoryManager::Released ? nullptr : new Probe(&SphereProbe::Create);
++    _A3DE10 = MemoryManager::Released ? nullptr : new Probe(&UnknownProbe1::Create);
++    _A3DE14 = MemoryManager::Released ? nullptr : new Probe(&UnknownProbe2::Create);
+ }
+ 
+ void KapowEngineClass::ReloadScripts()
+@@ -862,7 +1373,105 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -7086,7 +7384,7 @@ index dd6b912..f7aa734 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1489,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1496,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -7102,7 +7400,7 @@ index dd6b912..f7aa734 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1514,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1521,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -7110,7 +7408,7 @@ index dd6b912..f7aa734 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1522,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1529,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -7119,7 +7417,7 @@ index dd6b912..f7aa734 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2023,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2030,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -7934,10 +8232,10 @@ index 6ed6d92..75c092b 100644
      std::vector<int> field_54;
  
 diff --git a/TOD1/MockupBox.cpp b/TOD1/MockupBox.cpp
-index ec443df..210d801 100644
+index ec443df..caf1b8a 100644
 --- a/TOD1/MockupBox.cpp
 +++ b/TOD1/MockupBox.cpp
-@@ -1,5 +1,7 @@
+@@ -1,11 +1,16 @@
  #include "MockupBox.h"
  #include "BuiltinType.h"
 +#include "../gfx/Texture_OGL.h"
@@ -7945,7 +8243,16 @@ index ec443df..210d801 100644
  #include "Mesh.h"
  #include "IntegerType.h"
  #include "NumberType.h"
-@@ -142,18 +144,119 @@ Vector4f* MockupBox::GetBounds(Vector4f& bounds)
+ #include "StringType.h"
+ #include "TruthType.h"
+ #include "Light.h"
++#include "GfxInternal.h"
++#include "MeshBuffer_Dx9.h"
++#include "CollisionList.h"
+ 
+ unsigned int MockupBox::TotalCreated;
+ MeshBuffer* MockupBox::MeshBufferPtr;
+@@ -142,24 +147,260 @@ Vector4f* MockupBox::GetBounds(Vector4f& bounds)
      return &bounds;
  }
  
@@ -7994,27 +8301,37 @@ index ec443df..210d801 100644
  void MockupBox::Render()
  {
 -    if (!m_QuadTree || m_QuadTree->m_Lod >= 6 || (m_QuadTree->m_LodFade * (float)(1 / 255)) == 0)
-+    if (!m_QuadTree || m_QuadTree->m_Lod >= 6 || (m_QuadTree->m_LodFade * (1.0f / 255.0f)) == 0.f)
++    //  @8CE939..@8CE975: skip rendering when the quad tree is gone, its LOD is
++    //  past the threshold or the LOD fade (0..255 scaled by 1/255 @9B38E8) is 0.
++    if (!m_QuadTree || m_QuadTree->m_Lod >= 6 ||
++        ((float)(unsigned char)m_QuadTree->m_LodFade * (1.f / 255.f)) == 0.f)
      {
++        //  @8CF65E: release the frame buffer and flag the entity for a refresh.
          delete m_FrameBuffer;
 +        m_FrameBuffer = nullptr;
  
-         m_Id._3 = true;
+-        m_Id._3 = true;
++        m_Id._3 |= 1u;
          return;
      }
  
 -    // TODO: actually submit commands to render buffer.
-+    if (!MeshBufferPtr)
-+        return;
+-}
++    //  @8CE9AC..@8CEA13: gather the lights for this node. The native code calls
++    //  Light::GetGlobalList()->_881CE0(this, m_Dimensions, flags, nullptr); the
++    //  lights-list methods are not part of the port yet, so no lights are
++    //  gathered and the native return value is assumed to be false.
++    const bool hasLights = false;
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-char MockupBox::ProcessCollision(int, int)
+-{
+-    return 0;
++    //  Bit 3 of the entity id dword (first bit of m_Id._3) marks a dirty box.
++    const bool dirty = (m_Id._3 & 1u) != 0;
 +
-+    if (!m_FrameBuffer)
-+        m_FrameBuffer = new FrameBuffer(0, 36, 2);
-+
-+    m_FrameBuffer->Reset();
-+
-+    DirectX::XMMATRIX worldMatrix;
-+    GetWorldMatrix(worldMatrix);
-+    m_FrameBuffer->SubmitSetModelMatrixCommand(worldMatrix);
++    TextureAsset* const textureAsset = m_TextureAsset.GetAsset<TextureAsset>();
++    Texture* texture = textureAsset ? (Texture*)ALIGN_4BYTES(textureAsset->m_Texture_1) : nullptr;
 +
 +    // Material resolution lives in Render: a fixture-provided material takes
 +    // precedence, then the authored texture asset. The fixture path lets a
@@ -8022,12 +8339,14 @@ index ec443df..210d801 100644
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_CAM_DEBUG"))
 +    {
++        DirectX::XMMATRIX debugWorld;
++        GetWorldMatrix(debugWorld);
 +        static int n = 0;
 +        if (n++ < 4)
 +            LogDump::LogA("BOX '%s' pos=(%.1f %.1f %.1f) scale=(%.2f %.2f %.2f)\n",
 +                m_Name?m_Name:"-",
-+                XMMatrixComp(worldMatrix,3,0), XMMatrixComp(worldMatrix,3,1), XMMatrixComp(worldMatrix,3,2),
-+                XMMatrixComp(worldMatrix,0,0), XMMatrixComp(worldMatrix,1,1), XMMatrixComp(worldMatrix,2,2));
++                XMMatrixComp(debugWorld,3,0), XMMatrixComp(debugWorld,3,1), XMMatrixComp(debugWorld,3,2),
++                XMMatrixComp(debugWorld,0,0), XMMatrixComp(debugWorld,1,1), XMMatrixComp(debugWorld,2,2));
 +    }
 +
 +    static const bool fixtureChecker = std::getenv("TOD_FIXTURE_CHECKER") != nullptr;
@@ -8052,19 +8371,154 @@ index ec443df..210d801 100644
 +        }
 +        SetFixtureMaterial(this, wrapper);
 +    }
++
++    if (Texture* const fixtureMaterial = GetFixtureMaterial(this))
++        texture = fixtureMaterial;
 +#endif
 +
-+    Texture* texture = nullptr;
-+#ifdef PLATFORM_LINUX
-+    texture = GetFixtureMaterial(this);
-+#endif
-+    if (!texture && m_TextureAsset.m_AssetPtr)
-+        texture = ((TextureAsset*)m_TextureAsset.m_AssetPtr)->m_Texture_1;
++    if (m_MetricTextureMode)
++    {
++        //  @8CE9B7: nothing to do without a pending update or lights.
++        if (!dirty && !hasLights)
++        {
++            if (m_FrameBuffer)
++                m_FrameBuffer->_436040(2, 0.f);
++
++            return;
++        }
++
++        if (!m_FrameBuffer)
++        {
++            m_FrameBuffer = new FrameBuffer(0x20, 0x46, 2);
++            if (!m_FrameBuffer)
++            {
++                g_GfxInternal->SetRenderBufferIsEmpty(true);
++                return;
++            }
++        }
++
++        m_FrameBuffer->Reset();
++
++        //  @8CEA02: Light::GetGlobalList()->_880E70(m_Dimensions, m_FrameBuffer); not ported.
++
++        DirectX::XMMATRIX world;
++        GetWorldMatrix(world);
++        m_FrameBuffer->SubmitSetModelMatrixCommand(world);
++        m_FrameBuffer->SubmitSetCurrentTextureCommand(texture, 0);
++
++        //  @8CEA46: submit opacity below the 0.99 threshold (@9B3BE4).
++        if (m_Opacity < 0.99f)
++            m_FrameBuffer->SubmitSetOpacityCommand(m_Opacity, nullptr);
++
++        m_FrameBuffer->SubmitRenderMeshBufferCommand_1((const MeshBuffer_Dx9*)m_MeshBuffer);
++
++        //  @8CEA6E: Light::GetGlobalList()->_880EE0(m_Dimensions, m_FrameBuffer); not ported.
++
++        m_FrameBuffer->_436BF0();
++        m_Id._3 &= ~1u;
++        m_FrameBuffer->_436040(2, 0.f);
++        return;
++    }
++
++    //  @8CEAA0: the plain mockup uses the shared unit-cube mesh buffer.
++    if (!MeshBufferPtr)
++        return;
++
++    if (!dirty && !hasLights)
++    {
++        if (m_FrameBuffer)
++            m_FrameBuffer->_436040(2, 0.f);
++
++        return;
++    }
++
++    if (!m_FrameBuffer)
++    {
++        m_FrameBuffer = new FrameBuffer(0x20, 0x46, 2);
++        if (!m_FrameBuffer)
++        {
++            g_GfxInternal->SetRenderBufferIsEmpty(true);
++            return;
++        }
++    }
++
++    m_FrameBuffer->Reset();
++
++    //  @8CEB07: Light::GetGlobalList()->_880E70(m_Dimensions, m_FrameBuffer); not ported.
++
++    if (m_Collision && m_Collision->m_Owner == this)
++    {
++        //  @8CEB2C..@8CF612: when this node owns its collision volume the native
++        //  code rebuilds an oriented matrix from the world matrix and the
++        //  m_Left/m_Right/m_Front/m_Back/m_Height extents (the unit cube is
++        //  scaled to the configured box) and submits it. The inlined matrix
++        //  assembly is not reproduced here; the world matrix is submitted.
++        DirectX::XMMATRIX world;
++        GetWorldMatrix(world);
++        m_FrameBuffer->SubmitSetModelMatrixCommand(world);
++    }
++
++    //  @8CF617: bind the texture and opacity for the shared mesh.
 +    m_FrameBuffer->SubmitSetCurrentTextureCommand(texture, 0);
 +
++    if (m_Opacity < 0.99f)
++        m_FrameBuffer->SubmitSetOpacityCommand(m_Opacity, nullptr);
++
++    //  @8CF647 tail-jumps to @834F99 (outside the dumped range). The known
++    //  continuation flushes the light list (@880EE0), commits the frame buffer
++    //  and selects the final layer; the shared mesh is submitted before it.
 +    m_FrameBuffer->SubmitRenderMeshBufferCommand(MeshBufferPtr, m_Opacity);
 +    m_FrameBuffer->_436BF0();
-+    m_FrameBuffer->_436040(2, 0);
++    m_Id._3 &= ~1u;
++    m_FrameBuffer->_436040(2, 0.f);
++}
++
++char MockupBox::ProcessCollision(int minBoundsPtr, int maxBoundsPtr)
++{
++    //  REA: 0x8CF6A0 (MockupBox::ProcessCollision). Observed: bail when the node
++    //  has no aux quad tree; otherwise build the world matrix (@4842C0), run the
++    //  8-entry query @88AA00 (the caller prepares an output list with capacity 8)
++    //  and expand both passed accumulators with every 16-byte entry: the first
++    //  keeps the component-wise minimum, the second the maximum (x/y/z only).
++    //  Returns 1 when the query produced entries, 0 otherwise.
++    if (!m_QuadTree)
++        return 0;
++
++    DirectX::XMMATRIX world;
++    GetWorldMatrix(world);
++
++    float* const minBounds = (float*)minBoundsPtr;
++    float* const maxBounds = (float*)maxBoundsPtr;
++    if (!minBounds || !maxBounds)
++        return 0;
++
++    //  @88AA00 transforms the eight corners of the box (built from the five
++    //  extents kept by the quad-tree collision data) into world space. That
++    //  helper is not ported, so the corners are rebuilt from the box extents:
++    //  x in [m_Left, m_Right], y in [0, m_Height], z in [m_Front, m_Back].
++    const float xs[2] = { m_Left, m_Right };
++    const float ys[2] = { 0.f, m_Height };
++    const float zs[2] = { m_Front, m_Back };
++
++    for (int i = 0; i < 8; ++i)
++    {
++        const DirectX::XMVECTOR corner = DirectX::XMVectorSet(xs[i & 1], ys[(i >> 1) & 1], zs[(i >> 2) & 1], 1.f);
++        const DirectX::XMVECTOR worldCorner = DirectX::XMVector3TransformCoord(corner, world);
++
++        const float x = DirectX::XMVectorGetX(worldCorner);
++        const float y = DirectX::XMVectorGetY(worldCorner);
++        const float z = DirectX::XMVectorGetZ(worldCorner);
++
++        if (x < minBounds[0]) minBounds[0] = x;
++        if (y < minBounds[1]) minBounds[1] = y;
++        if (z < minBounds[2]) minBounds[2] = z;
++
++        if (x > maxBounds[0]) maxBounds[0] = x;
++        if (y > maxBounds[1]) maxBounds[1] = y;
++        if (z > maxBounds[2]) maxBounds[2] = z;
++    }
++
++    return 1;
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -9342,10 +9796,19 @@ index b7ef47a..46dee4a 100644
      void                    DeallocateStream(int* args);    //  @88B830
      void                    AllocateStream(int* args);  //  @88B7E0
 diff --git a/TOD1/Navigator.cpp b/TOD1/Navigator.cpp
-index 6ba2d75..95acef8 100644
+index 6ba2d75..1e0cf8b 100644
 --- a/TOD1/Navigator.cpp
 +++ b/TOD1/Navigator.cpp
-@@ -50,7 +50,7 @@ void Navigator::Update()
+@@ -7,6 +7,8 @@
+ #include "BuiltinType.h"
+ #include "Scene.h"
+ #include "CollisionProbe.h"
++#include "SignPost.h"
++#include <algorithm>
+ 
+ EntityType* tNavigator;
+ DataType* Navigator::VectorList;
+@@ -50,7 +52,7 @@ void Navigator::Update()
      UpdateTarget(m_MaxLookAhead);
      m_Parent->GetWorldMatrix(mat);
  
@@ -9354,7 +9817,7 @@ index 6ba2d75..95acef8 100644
      if (!m_Flags.Looping)
      {
          if (m_MaxLookAhead >= distanceVec.Magnitude() && m_PathPoint + 1 >= m_PathList.size())
-@@ -90,12 +90,12 @@ bool Navigator::UpdateTarget(const float maxLookAhead)
+@@ -90,12 +92,12 @@ bool Navigator::UpdateTarget(const float maxLookAhead)
      DirectX::XMMATRIX mat;
      m_Parent->GetWorldMatrix(mat);
  
@@ -9371,7 +9834,7 @@ index 6ba2d75..95acef8 100644
      if (targetDistanceVec.Magnitude() > 3.5f)
          return false;
  
-@@ -122,7 +122,7 @@ const Vector4f& Navigator::CheckObstacle(const Vector4f& position)
+@@ -122,7 +124,7 @@ const Vector4f& Navigator::CheckObstacle(const Vector4f& position)
      DirectX::XMMATRIX mat;
      m_Parent->m_Parent->GetWorldMatrix(mat);
  
@@ -9380,7 +9843,7 @@ index 6ba2d75..95acef8 100644
      const float positionDistanceVecMag = Vector3f(position.x - positionVec.x, position.y - positionVec.y, position.z - positionVec.z).Magnitude();
      if (positionDistanceVecMag < BuiltinType::Epsilon)
          return position;
-@@ -211,8 +211,8 @@ bool Navigator::ShouldTurn(const Vector4f& position) const
+@@ -211,8 +213,8 @@ bool Navigator::ShouldTurn(const Vector4f& position) const
      m_Parent->GetWorldMatrix(mat);
      m_Parent->GetLocalSpaceDirection(localDir, BuiltinType::InVector);
  
@@ -9391,7 +9854,7 @@ index 6ba2d75..95acef8 100644
  
      if ((deltaX * deltaX) + (deltaZ * deltaZ) < 0.009f)
          return true;
-@@ -580,7 +580,7 @@ void Navigator::GoToPoint_Impl(const Vector4f& point, const int finishedEvent)
+@@ -580,7 +582,7 @@ void Navigator::GoToPoint_Impl(const Vector4f& point, const int finishedEvent)
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -9400,15 +9863,261 @@ index 6ba2d75..95acef8 100644
      const Vector4f targetPositionRelative(point.x, point.y + (m_ProbeLineThickness + m_f70), point.z, point.a);
      AddPointToPathList(currentPosition);
      AddPointToPathList(targetPositionRelative);
-@@ -644,7 +644,7 @@ bool Navigator::PathFind_Impl(const Vector4f& point, const int finishedEvent)
+@@ -635,36 +637,242 @@ void Navigator::SetWayPointPath_Impl(Node* waypoint, const bool looping, const b
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-//  NOTE: this code pretty much doesn't work, since 'FindNearestSignPost' method has no code.
++//  SignPost's graph and A* scratch members are protected and SignPost.h is not
++//  part of this port change, so they are viewed through a mirror of the port's
++//  SignPost layout (see SignPost.h). The first connection list is public via
++//  GetConnections(); field_64 is the second one, and field_78/field_7C/field_80/
++//  field_84 hold the A* g cost, f cost, parent and expanded flag.
++struct SignPostSearchView
++{
++    std::vector<int>*   m_ConnectionsList;
++    std::vector<int>    field_54;
++    std::vector<int>    field_64;
++    int                 field_74;
++    float               field_78;
++    float               field_7C;
++    SignPost*           field_80;
++    bool                field_84;
++};
++
++static_assert(sizeof(SignPostSearchView) == sizeof(SignPost) - sizeof(Node), "SignPost layout changed");
++
++static SignPostSearchView* GetSearchView(SignPost* signPost)
++{
++    return reinterpret_cast<SignPostSearchView*>((unsigned char*)signPost + sizeof(Node));
++}
++
++static Vector4f NodeWorldPosition(Node* node)
++{
++    DirectX::XMMATRIX mat;
++    node->GetWorldMatrix(mat);
++    return Vector4f(XMMatrixComp(mat, 3, 0), XMMatrixComp(mat, 3, 1), XMMatrixComp(mat, 3, 2), XMMatrixComp(mat, 3, 3));
++}
++
++//  3D distance (the native code ignores the w component).
++static float NodePositionDistance(const Vector4f& from, const Vector4f& to)
++{
++    const float dx = to.x - from.x;
++    const float dy = to.y - from.y;
++    const float dz = to.z - from.z;
++    return sqrtf((dx * dx) + (dy * dy) + (dz * dz));
++}
++
++//  @91F130: A* over the SignPost graph. Returns the path start..end on success.
++static bool FindSignPostPath(SignPost* start, SignPost* end, std::vector<SignPost*>& outPath)
++{
++    //  @91F290: reset the search state of every registered sign post.
++    for (size_t i = 0; i < SignPost::SignPostList.size(); ++i)
++    {
++        SignPostSearchView* view = GetSearchView(SignPost::SignPostList[i]);
++        view->field_78 = 0.f;
++        view->field_7C = 0.f;
++        view->field_80 = nullptr;
++        view->field_84 = false;
++    }
++
++    //  @91F14E: seed the start node with g = 0 and h = distance to the target.
++    const Vector4f startPosition = NodeWorldPosition(start);
++    const Vector4f endPosition = NodeWorldPosition(end);
++    GetSearchView(start)->field_78 = 0.f;
++    GetSearchView(start)->field_7C = NodePositionDistance(startPosition, endPosition);
++    GetSearchView(start)->field_80 = nullptr;
++
++    //  The native open set is ordered by f; a plain list with a linear minimum
++    //  lookup reproduces the same pop order.
++    std::vector<SignPost*> openList;
++    openList.push_back(start);
++
++    while (!openList.empty())
++    {
++        size_t bestIndex = 0;
++        for (size_t i = 1; i < openList.size(); ++i)
++        {
++            if (GetSearchView(openList[i])->field_7C < GetSearchView(openList[bestIndex])->field_7C)
++                bestIndex = i;
++        }
++
++        SignPost* current = openList[bestIndex];
++        openList.erase(openList.begin() + bestIndex);
++
++        if (current == end)
++        {
++            //  @91F691: walk the parent chain backwards and store it start..end.
++            outPath.clear();
++            for (SignPost* node = end; node; node = GetSearchView(node)->field_80)
++                outPath.push_back(node);
++            std::reverse(outPath.begin(), outPath.end());
++            return true;
++        }
++
++        GetSearchView(current)->field_84 = true;    //  @91F2E4: expanded.
++
++        const Vector4f currentPosition = NodeWorldPosition(current);
++        const std::vector<int>& connections = *current->GetConnections();
++        const std::vector<int>& secondConnections = GetSearchView(current)->field_64;
++        const size_t connectionCount = connections.size();
++
++        for (size_t i = 0; i < connectionCount + secondConnections.size(); ++i)
++        {
++            SignPost* neighbour = (SignPost*)(i < connectionCount ? connections[i] : secondConnections[i - connectionCount]);
++            SignPostSearchView* neighbourView = GetSearchView(neighbour);
++
++            if (neighbourView->field_84)    //  @91F30D: already expanded.
++                continue;
++
++            //  @91F31F: skip disabled nodes (Node flags bit 0 or bit 16).
++            if (neighbour->m_Flags.Disable || neighbour->m_Flags._16)
++                continue;
++
++            //  @91F332: during cutscenes, skip DisabledOnCutscene nodes unless
++            //  cutscene_disable_aware is set. The cutscene-active global
++            //  (@A3D891) is not declared in this port, so only the second half
++            //  of the native condition can be reproduced.
++            if (neighbour->m_Flags.DisabledOnCutscene && Script::CutsceneDisableAware)
++                continue;
++
++            const Vector4f neighbourPosition = NodeWorldPosition(neighbour);
++            const float tentativeG = GetSearchView(current)->field_78 + NodePositionDistance(currentPosition, neighbourPosition);
++
++            if (neighbour == start) //  @91F47D
++                continue;
++
++            if (neighbourView->field_80 && neighbourView->field_78 <= tentativeG)   //  @91F483
++                continue;
++
++            //  @91F49D: shorter route found - update g, f and the parent.
++            neighbourView->field_78 = tentativeG;
++            neighbourView->field_7C = tentativeG + NodePositionDistance(neighbourPosition, endPosition);
++            neighbourView->field_80 = current;
++
++            //  The native set holds one entry per node; drop the old one so the
++            //  node is not expanded twice.
++            for (size_t j = 0; j < openList.size(); ++j)
++            {
++                if (openList[j] == neighbour)
++                {
++                    openList.erase(openList.begin() + j);
++                    break;
++                }
++            }
++            openList.push_back(neighbour);
++        }
++    }
++
++    return false;
++}
++
+ bool Navigator::PathFind_Impl(const Vector4f& point, const int finishedEvent)
+ {
+     StoreProperty(22, &m_NextObstacleCheckTime, tINTEGER);
+     m_NextObstacleCheckTime = 0;
  
      DirectX::XMMATRIX mat;
-     GetWorldMatrix(mat);
+-    GetWorldMatrix(mat);
 -    const Vector4f& startPos = *(Vector4f*)(&mat.r[3].m128_f32[0]);
-+    const Vector4f& startPos = *(Vector4f*)(&XMMatrixComp(mat, 3, 0));
-     const Vector4f endPos(point.x, point.y + (m_ProbeLineThickness + m_f70), point.z, point.a);
+-    const Vector4f endPos(point.x, point.y + (m_ProbeLineThickness + m_f70), point.z, point.a);
++    m_Parent->GetWorldMatrix(mat);
++
++    const float heightOffset = m_ProbeLineThickness + m_f70;
++    const Vector4f startPos(XMMatrixComp(mat, 3, 0), XMMatrixComp(mat, 3, 1), XMMatrixComp(mat, 3, 2), XMMatrixComp(mat, 3, 3));
++    const Vector4f endPos(point.x, point.y + heightOffset, point.z, point.a);
  
++    //  NOTE: FindNearestSignPost_Impl is an empty stub in the reference image
++    //  (@920CA0 is just "return 0"), so this search is unreachable in the
++    //  original game as well.
      SignPost* startSignPost = FindNearestSignPost_Impl(startPos, 50.f);
+     SignPost* endSignPost = FindNearestSignPost_Impl(endPos, 50.f);
+ 
+-    if (startSignPost)
++    if (!startSignPost)
+     {
+-        ;
++        LogDump::LogA("navigator: pathfind: cant find signpost near start point!\n");
++        if (!endSignPost)
++            LogDump::LogA("navigator: pathfind: cant find signpost near target point!\n");
++        return false;
+     }
+ 
+-    LogDump::LogA("navigator: pathfind: cant find signpost near start point!\n");
+-
+     if (!endSignPost)
++    {
+         LogDump::LogA("navigator: pathfind: cant find signpost near target point!\n");
++        return false;
++    }
+ 
+-    return false;
++    //  @91F8EA: sign posts sharing a parent grid can be reached directly.
++    const bool sameParent = startSignPost->m_Parent == endSignPost->m_Parent;
++
++    StoreAndClearProperties();
++    AddPointToPathList(startPos);
++
++    const Vector4f targetPos(point.x, point.y + heightOffset, point.z, point.a);
++    if (sameParent && !IsPointOccluded(startPos, targetPos))
++    {
++        AddPointToPathList(targetPos);
++        StoreProperty(21, &m_PathFinishedEvent, tINTEGER);
++        m_PathFinishedEvent = finishedEvent;
++        return true;
++    }
++
++    std::vector<SignPost*> path;
++    if (!FindSignPostPath(startSignPost, endSignPost, path))
++    {
++        LogDump::LogA("navigator: pathfind: start-grid and target-grid not connected!\n");
++
++        const bool activeFlag = m_Flags.Active;
++        StoreProperty(11, &activeFlag, tTRUTH);
++        m_Flags.Active = false;
++        return false;
++    }
++
++    //  @91FA34: drop the start node when the next one already reaches the target.
++    if (path.size() > 1 && path[1]->m_Parent == startSignPost->m_Parent)
++    {
++        const Vector4f nextPos = NodeWorldPosition(path[1]);
++        if (!IsPointOccluded(Vector4f(nextPos.x, nextPos.y + heightOffset, nextPos.z, nextPos.a), targetPos))
++            path.erase(path.begin());
++    }
++
++    //  @91FAE1: drop the end node when the one before it already reaches the target.
++    if (path.size() > 1 && path[path.size() - 2]->m_Parent == endSignPost->m_Parent)
++    {
++        const Vector4f prevPos = NodeWorldPosition(path[path.size() - 2]);
++        if (!IsPointOccluded(Vector4f(prevPos.x, prevPos.y + heightOffset, prevPos.z, prevPos.a), targetPos))
++            path.pop_back();
++    }
++
++    //  @91FBE7: append every remaining sign post, then the final target.
++    for (size_t i = 0; i < path.size(); ++i)
++    {
++        const Vector4f signPostPos = NodeWorldPosition(path[i]);
++        AddPointToPathList(Vector4f(signPostPos.x, signPostPos.y + heightOffset, signPostPos.z, signPostPos.a));
++    }
++
++    AddPointToPathList(targetPos);
++    StoreProperty(21, &m_PathFinishedEvent, tINTEGER);
++    m_PathFinishedEvent = finishedEvent;
++    return true;
+ }
+ 
+ SignPost* Navigator::FindNearestSignPost_Impl(const Vector4f& pos, const float radius)
+ {
+-    //  TODO: no code is left. Maybe look somewhere for implementation?
++    //  @920CA0 in the reference image is an empty stub ("xor eax,eax; ret"),
++    //  so there is nothing to reconstruct here.
++    UNREFERENCED_PARAMETER(pos);
++    UNREFERENCED_PARAMETER(radius);
+     return nullptr;
+ }
+\ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
 index 5cb12f7..19976c1 100644
 --- a/TOD1/Node.cpp
@@ -10531,6 +11240,326 @@ index 4061c9c..407c790 100644
  }
  
  PlaceHolder* PlaceHolder::Create(AllocatorIndex)
+diff --git a/TOD1/Probes.cpp b/TOD1/Probes.cpp
+index 96bd657..0e3ae3d 100644
+--- a/TOD1/Probes.cpp
++++ b/TOD1/Probes.cpp
+@@ -2,6 +2,12 @@
+ 
+ std::vector<Probe*>  Probe::List;
+ 
++Probe* _A3DE04 = nullptr;
++Probe* _A3DE08 = nullptr;
++Probe* _A3DFB0 = nullptr;
++Probe* _A3DE10 = nullptr;
++Probe* _A3DE14 = nullptr;
++
+ IProbe::IProbe()
+ {
+     MESSAGE_CLASS_CREATED(IProbe);
+@@ -19,6 +25,130 @@ IProbe::IProbe()
+     field_20 &= ~0x2000000u;
+ }
+ 
++BoxProbe::BoxProbe(const Vector3f& extents)
++    : IProbe()
++{
++    MESSAGE_CLASS_CREATED(BoxProbe);
++
++    field_28 = extents.x;
++    field_2C = extents.y;
++    field_30 = extents.z;
++}
++
++IProbe* BoxProbe::Create()
++{
++    if (MemoryManager::Released)
++        return nullptr;
++
++    return new BoxProbe(Vector3f(0.f, 0.f, 0.f));
++}
++
++void* BoxProbe::GetInstance()
++{
++    return _A3DE04;
++}
++
++BoxProbeEx::BoxProbeEx(const Vector3f& extents)
++    : BoxProbe(extents)
++{
++    MESSAGE_CLASS_CREATED(BoxProbeEx);
++
++    field_34 = 0.f;
++    field_38 = 0.f;
++    field_3C = 0.f;
++
++    //  field_40..field_4C are not touched by the reference constructor.
++}
++
++IProbe* BoxProbeEx::Create()
++{
++    if (MemoryManager::Released)
++        return nullptr;
++
++    return new BoxProbeEx(Vector3f(0.f, 0.f, 0.f));
++}
++
++void* BoxProbeEx::GetInstance()
++{
++    return _A3DE08;
++}
++
++SphereProbe::SphereProbe(const Vector3f& centre, const float radius)
++    : IProbe()
++{
++    MESSAGE_CLASS_CREATED(SphereProbe);
++
++    field_28 = centre.x;
++    field_2C = centre.y;
++    field_30 = centre.z;
++    m_Radius = radius;
++}
++
++IProbe* SphereProbe::Create()
++{
++    if (MemoryManager::Released)
++        return nullptr;
++
++    return new SphereProbe(Vector3f(0.f, 0.f, 0.f), 0.f);
++}
++
++void* SphereProbe::GetInstance()
++{
++    return _A3DFB0;
++}
++
++UnknownProbe1::UnknownProbe1()
++    : IProbe()
++{
++    MESSAGE_CLASS_CREATED(UnknownProbe1);
++
++    //  The reference constructor is SecuROM-protected; only the IProbe base
++    //  fields and the 0x4C object size are known.
++    for (int i = 0; i < 6; i++)
++        field_34[i] = 0;
++}
++
++IProbe* UnknownProbe1::Create()
++{
++    if (MemoryManager::Released)
++        return nullptr;
++
++    return new UnknownProbe1();
++}
++
++void* UnknownProbe1::GetInstance()
++{
++    return _A3DE10;
++}
++
++UnknownProbe2::UnknownProbe2()
++    : IProbe()
++{
++    MESSAGE_CLASS_CREATED(UnknownProbe2);
++
++    field_34 = 0;
++    field_38 = 0;
++    field_3C = 0;
++    field_40 = 0;
++    field_44 = 0;
++    field_48 = 0x1BB00;
++    field_4C = 0;
++    field_50 = 0;
++}
++
++IProbe* UnknownProbe2::Create()
++{
++    if (MemoryManager::Released)
++        return nullptr;
++
++    return new UnknownProbe2();
++}
++
++void* UnknownProbe2::GetInstance()
++{
++    return _A3DE14;
++}
++
+ Probe::Probe(ProbeConstructorType constructorPtr)
+ {
+     MESSAGE_CLASS_CREATED(Probe);
+diff --git a/TOD1/Probes.h b/TOD1/Probes.h
+index 50a4fb9..151c22f 100644
+--- a/TOD1/Probes.h
++++ b/TOD1/Probes.h
+@@ -1,10 +1,14 @@
+ #pragma once
+ #include "stdafx.h"
++#include "MemoryManager.h"
++#include "Types.h"
+ #include <vector>
+ 
++class Probe;
++
+ class IProbe
+ {
+-private:
++protected:
+     float field_4;
+     float field_8;
+     float field_C;
+@@ -21,6 +25,17 @@ private:
+ public:
+     IProbe();   //  @8C4CD0
+ 
++    void* operator new (size_t size)
++    {
++        return MemoryManager::Released ? nullptr : MemoryManager::AllocatorsList[DEFAULT]->Allocate(size, __FILE__, __LINE__);
++    }
++    void operator delete(void* ptr)
++    {
++        if (ptr)
++            MemoryManager::ReleaseMemory(ptr, 0);
++        ptr = nullptr;
++    }
++
+     //  VMT@0x9D0A08
+     virtual ~IProbe() = default;
+     virtual void    stub2() {};
+@@ -31,13 +46,98 @@ public:
+     virtual void    stub7() {};
+     virtual void    stub8() {};
+     virtual void    stub9() {};
+-    virtual void    GetInstance() {};
++    virtual void*   GetInstance() { return nullptr; };
+ 
+     virtual void    InstantiateAsset() {};
+ };
+ 
+ typedef IProbe* (* ProbeConstructorType)();
+ 
++//  The five IProbe singletons registered by KapowEngineClass::CreateProbes()
++//  (@93D360). The original class names are not present in the reference image,
++//  so they are named after what their vtables operate on; every vtable address
++//  and factory address is documented next to the class.
++
++//  Vtable @0x9D02A0, factory @0x93F4B0. Vtable methods build the eight corners
++//  of a box from field_28..field_30 (half extents).
++class BoxProbe : public IProbe
++{
++public:
++    BoxProbe(const Vector3f& extents);   //  inlined @93F4B0
++    static IProbe* Create();            //  @93F4B0
++    void* GetInstance() override;       //  @8AE7C0
++};
++
++//  Vtable @0x9D02CC, factory @0x93F510, constructor @0x8AE7D0. Derives from
++//  BoxProbe and adds three floats at 0x34..0x3C (initialised to zero) plus four
++//  more at 0x40..0x4C that its vtable methods read but this constructor does not
++//  initialise.
++class BoxProbeEx : public BoxProbe
++{
++public:
++    BoxProbeEx(const Vector3f& extents); //  @8AE7D0
++    static IProbe* Create();           //  @93F510
++    void* GetInstance() override;      //  @8AE830
++
++protected:
++    float field_34;
++    float field_38;
++    float field_3C;
++    int   field_40;
++    int   field_44;
++    int   field_48;
++    int   field_4C;
++};
++
++//  Vtable @0x9D04EC, factory @0x93F5A0. Radius @0x34; its vtable methods compute
++//  support points from field_14..field_1C (direction), field_28..field_30
++//  (centre) and the radius.
++class SphereProbe : public IProbe
++{
++public:
++    SphereProbe(const Vector3f& centre, const float radius); //  inlined @93F5A0
++    static IProbe* Create();           //  @93F5A0
++    void* GetInstance() override;      //  @8B5B00
++
++protected:
++    float m_Radius;
++};
++
++//  Factory @0x93F610. The constructor is routed through a SecuROM-protected
++//  import (@93F410 -> IAT 0x12B06E0, .securom @0x1316870), so only the 0x4C
++//  allocation size and the three float references passed to it are known.
++class UnknownProbe1 : public IProbe
++{
++public:
++    UnknownProbe1();                  //  SecuROM-protected @93F410
++    static IProbe* Create();          //  @93F610
++    void* GetInstance() override;     //  @93F470
++
++protected:
++    int field_34[6];
++};
++
++//  Vtable @0x9D05A0, factory @0x93F650, constructor @0x8BDCB0. 0x34/0x38 are
++//  tagged pointers that the constructor wires to a 0x10-byte helper object via
++//  the unported @8B5120/@8B3590; 0x48 is a flags word set to 0x1BB00.
++class UnknownProbe2 : public IProbe
++{
++public:
++    UnknownProbe2();                  //  @8BDCB0
++    static IProbe* Create();          //  @93F650
++    void* GetInstance() override;     //  @8BDD90
++
++protected:
++    int field_34;
++    int field_38;
++    int field_3C;
++    int field_40;
++    int field_44;
++    int field_48;
++    int field_4C;
++    int field_50;
++};
++
+ class Probe
+ {
+ private:
+@@ -48,5 +148,31 @@ private:
+ public:
+     Probe(ProbeConstructorType constructorPtr); //  @8C4D70
+ 
++    void* operator new (size_t size)
++    {
++        return MemoryManager::Released ? nullptr : MemoryManager::AllocatorsList[DEFAULT]->Allocate(size, __FILE__, __LINE__);
++    }
++    void operator delete(void* ptr)
++    {
++        if (ptr)
++            MemoryManager::ReleaseMemory(ptr, 0);
++        ptr = nullptr;
++    }
++
+     static std::vector<Probe*>  List;   //  @A12580
+-};
+\ No newline at end of file
++};
++
++//  Probe handles filled by KapowEngineClass::CreateProbes().
++extern Probe* _A3DE04;   //  BoxProbe        @A3DE04
++extern Probe* _A3DE08;   //  BoxProbeEx      @A3DE08
++extern Probe* _A3DFB0;   //  SphereProbe     @A3DFB0
++extern Probe* _A3DE10;   //  UnknownProbe1   @A3DE10
++extern Probe* _A3DE14;   //  UnknownProbe2   @A3DE14
++
++ASSERT_CLASS_SIZE(IProbe, 52);
++ASSERT_CLASS_SIZE(BoxProbe, 52);
++ASSERT_CLASS_SIZE(BoxProbeEx, 80);
++ASSERT_CLASS_SIZE(SphereProbe, 56);
++ASSERT_CLASS_SIZE(UnknownProbe1, 76);
++ASSERT_CLASS_SIZE(UnknownProbe2, 84);
++ASSERT_CLASS_SIZE(Probe, 12);
 diff --git a/TOD1/QuadTree.cpp b/TOD1/QuadTree.cpp
 index 5251329..2f1abc3 100644
 --- a/TOD1/QuadTree.cpp
@@ -10556,7 +11585,7 @@ index 5251329..2f1abc3 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/QuaternionType.cpp b/TOD1/QuaternionType.cpp
-index 9d6f34b..8f30173 100644
+index 9d6f34b..3dc87ce 100644
 --- a/TOD1/QuaternionType.cpp
 +++ b/TOD1/QuaternionType.cpp
 @@ -85,20 +85,36 @@ int QuaternionType::MakeFromString(const char* const input, char* const outdata)
@@ -10600,7 +11629,15 @@ index 9d6f34b..8f30173 100644
  }
  
  bool QuaternionType::NotEqualTo(const void* const arg1, const void* const arg2) const
-@@ -379,7 +395,7 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
+@@ -291,7 +307,6 @@ void QuaternionType::ParseOperationString(const char* const operation, int* outo
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void QuaternionType::PerformOperation(int operationId, void* params) const
+ {
+     switch (operationId)
+@@ -379,7 +394,7 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
          float t = *((float*)params + tQUATERNION->Size * 2);
          DirectX::XMVECTOR outquat = DirectX::XMQuaternionSlerp(*firstvec, *secondvec, t);
  
@@ -10609,7 +11646,7 @@ index 9d6f34b..8f30173 100644
      }
      break;
      case 9:
-@@ -412,13 +428,11 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
+@@ -412,13 +427,11 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
          Orientation* firstvec = (Orientation*)((float*)params + tQUATERNION->Size);
          Orientation* secondvec = (Orientation*)((float*)params + tQUATERNION->Size + tVECTOR->Size);
          Orientation* thirdvec = (Orientation*)((float*)params + (tVECTOR->Size * 2) + tQUATERNION->Size);
@@ -10628,6 +11665,55 @@ index 9d6f34b..8f30173 100644
  
          *(DirectX::XMVECTOR*)params = DirectX::XMQuaternionRotationMatrix(mat);
      }
+@@ -441,13 +454,45 @@ void QuaternionType::PerformOperation(int operationId, void* params) const
+             *(Orientation*)params = BuiltinType::Orient;
+         else
+         {
+-            // TODO: ...
++            const float a = firstvec->w * delim;
++            const float b = firstvec->x * delim;
++            const float c = firstvec->y * delim;
++            const float inv = 1.f / sqrtf(a * a + c * c);
++            const float angle = acosf(b) * -0.5f;
++            const float sinAngle = sinf(angle);
++            const float cosAngle = cosf(angle);
++            const float sinHalf = fabsf(sinAngle) >= std::numeric_limits<float>::epsilon() ? sinAngle : 0.f;
++            const float cosHalf = fabsf(cosAngle) >= std::numeric_limits<float>::epsilon() ? cosAngle : 0.f;
++
++            *(Orientation*)params = { c * inv * sinHalf, 0.f, -(a * inv) * sinHalf, cosHalf };
+         }
+     }
+     break;
+     case 16:
+-        // TODO: ...
+-        break;
++    {
++        Orientation* firstvec = (Orientation*)((float*)params + tQUATERNION->Size);
++        float delim = 1.f / sqrtf(firstvec->w * firstvec->w + firstvec->y * firstvec->y + firstvec->x * firstvec->x);
++
++        if (delim * firstvec->y >= 0.99999899f)
++            *(Orientation*)params = BuiltinType::Orient;
++        else if (delim * firstvec->y <= -0.99999899f)
++            *(Orientation*)params = { 0.f, -1.f, 0.f, 0.f }; //  NOTE: reference computes sin/cos of -PI/2 here; only the sine reaches the result.
++        else
++        {
++            const float a = firstvec->w * delim;
++            const float b = firstvec->x * delim;
++            const float c = firstvec->y * delim;
++            const float inv = 1.f / sqrtf(a * a + b * b);
++            const float angle = acosf(c) * -0.5f;
++            const float sinAngle = sinf(angle);
++            const float cosAngle = cosf(angle);
++            const float sinHalf = fabsf(sinAngle) >= std::numeric_limits<float>::epsilon() ? sinAngle : 0.f;
++            const float cosHalf = fabsf(cosAngle) >= std::numeric_limits<float>::epsilon() ? cosAngle : 0.f;
++
++            *(Orientation*)params = { -(b * inv) * sinHalf, a * inv * sinHalf, 0.f, cosHalf };
++        }
++    }
++    break;
+     case 17:
+         *(float*)params = *((float*)params + tNUMBER->Size + 3);
+         break;
 diff --git a/TOD1/RenderList.cpp b/TOD1/RenderList.cpp
 index 1424435..f29039e 100644
 --- a/TOD1/RenderList.cpp
@@ -14700,6 +15786,183 @@ index aa23064..a53ec56 100644
  
  public:
      Shadow(); // @8EE3B0
+diff --git a/TOD1/SkyBox.cpp b/TOD1/SkyBox.cpp
+index b4984ba..ddff6f8 100644
+--- a/TOD1/SkyBox.cpp
++++ b/TOD1/SkyBox.cpp
+@@ -1,4 +1,8 @@
+ #include "SkyBox.h"
++#include "MeshBuffer.h"
++#include "ModelAsset.h"
++#include "Scene.h"
++#include "GfxInternal.h"
+ 
+ EntityType* tSkyBox;
+ int* SkyBox::StaticMesh[5];
+@@ -46,7 +50,7 @@ SkyBox::SkyBox() : Model()
+ 
+     m_QuadTree->m_UserType = m_QuadTree->m_UserType & 0xFFFFFF | m_QuadTree->m_UserType & 0xFF000000 | 0x80000000;
+ 
+-    if (!StaticMesh)
++    if (!StaticMesh[0])
+         CreateStaticMesh();
+ }
+ 
+@@ -58,9 +62,101 @@ SkyBox::~SkyBox()
+         delete m_FrameBuffer[i];
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void SkyBox::Render()
+ {
++    //  @8F1E10: without a loaded model there is nothing to draw - release the
++    //  sky frame buffer and bail out.
++    if (!m_ModelRes.m_AssetPtr)
++    {
++        delete m_FrameBuffer[0];
++        m_FrameBuffer[0] = nullptr;
++        return;
++    }
++
++    //  @8F1E56: lazily allocate the frame buffer the sky is rendered into. The
++    //  native size is 7 * ([asset+0x30] -> [+0x28]) + 0x1D entries, 0x44 and
++    //  type 2; the field chain is a pivot/skinned-mesh count, reconstructed
++    //  here from the pivot list. Bit 3 of the m_Id dword (first bit of
++    //  m_Id._3) marks the buffer as needing its render commands recorded again.
++    if (!m_FrameBuffer[0])
++    {
++        ModelAsset* modelAsset = m_ModelRes.GetAsset<ModelAsset>();
++        const unsigned int pivots = modelAsset ? (unsigned int)modelAsset->m_PivotsList.size() : 0;
++
++        m_FrameBuffer[0] = new FrameBuffer(pivots * 7 + 0x1d, 0x44, 2);
++        m_Id._3 |= 1;
++
++        if (!m_FrameBuffer[0])
++        {
++            g_GfxInternal->SetRenderBufferIsEmpty(true);
++            return;
++        }
++    }
++
++    //  @8F1EBC: identity matrix whose translation row is taken from the active
++    //  camera (the native code pre-fills it with BuiltinType::Orient @9B70D4,
++    //  which is (0,0,0,1), and adds the camera matrix' fourth row on top).
++    DirectX::XMMATRIX modelMatrix = DirectX::XMMatrixIdentity();
++    if (Scene::SceneInstance && Scene::SceneInstance->m_ActiveCamera)
++    {
++        DirectX::XMMATRIX cameraMatrix;
++        Scene::SceneInstance->m_ActiveCamera->GetMatrix(cameraMatrix);
++        modelMatrix.r[3] = cameraMatrix.r[3];
++    }
++
++    if (m_Id._3 & 1)
++    {
++        //  @8F1FBA: re-record the whole sky render pass.
++        m_Id._3 &= ~1;
++
++        m_FrameBuffer[0]->Reset();
++        m_ModelMatrixIndex = (int)m_FrameBuffer[0]->SubmitSetModelMatrixCommand(modelMatrix);
++
++        m_FrameBuffer[0]->SubmitEnableZWriteCommand(false);
++        m_FrameBuffer[0]->SubmitEnableZTestCommand(false);
++        m_FrameBuffer[0]->SubmitEnableLightingCommand(true);
++        m_FrameBuffer[0]->SubmitEnableLightingCommand(false);
++        m_FrameBuffer[0]->SubmitSetTextureAddressModeCommand(1, 0);
++        m_FrameBuffer[0]->SubmitSetCullModeCommand(0);
++
++        for (int i = 0; i < 5; ++i)
++        {
++            //  @8F2010: the native texture lookup is @856EC0, an import thunk
++            //  with no recoverable body. Use the closest ported equivalent,
++            //  ModelAsset::GetPivotMeshTexture, with the same leading
++            //  (pivot 0, mesh i, texture set 0) arguments.
++            Texture* texture = nullptr;
++            ModelAsset* modelAsset = m_ModelRes.GetAsset<ModelAsset>();
++            if (modelAsset && modelAsset->m_PivotsList.size() &&
++                modelAsset->m_PivotsList[0].m_SkinnedMeshesList.size() > (size_t)i)
++            {
++                texture = modelAsset->GetPivotMeshTexture(0, i, 0);
++            }
++
++            m_FrameBuffer[0]->SubmitSetCurrentTextureCommand(texture, 0);
++            m_FrameBuffer[0]->SubmitRenderMeshBufferCommand_1((MeshBuffer_Dx9*)StaticMesh[i]);
++        }
++
++        m_FrameBuffer[0]->SubmitSetTextureAddressModeCommand(0, 0);
++        m_FrameBuffer[0]->_436BF0();
++    }
++    else
++    {
++        //  @8F2050: the recorded pass is still valid - only refresh the model
++        //  matrix it stored, unless the render buffer was invalidated.
++        if (!m_FrameBuffer[0]->_436030())
++        {
++            m_Id._3 |= 1;
++            return;
++        }
++
++        m_FrameBuffer[0]->UpdateMatrixAtIndex(modelMatrix, m_ModelMatrixIndex);
++        m_FrameBuffer[0]->_431510();
++    }
++
++    //  @8F2085: hand the sky buffer over to the scene renderer.
++    m_FrameBuffer[0]->_436040(0, 0.f);
++    g_GfxInternal->SetClearFlagsForBufferIndex(2, 0);
+ }
+ 
+ void SkyBox::Register()
+@@ -72,9 +168,50 @@ void SkyBox::Register()
+     tSkyBox->PropagateProperties();
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void SkyBox::CreateStaticMesh() const
+ {
++    //  @8F20B0: build the five static sky quads. Each 0x80-byte block of
++    //  StaticMeshInfo holds four 8-float vertex records laid out as
++    //  { vPrev, x, y, z, nx, ny, nz, u }. The native loop walks a pointer over
++    //  the table and reads the eight floats *ending* at the current record, so
++    //  a vertex takes (x,y,z, nx,ny,nz, u) from its record and v from the next
++    //  record's leading vPrev. The first vertex of the first quad reads the
++    //  record preceding the table; it is the missing (-1,-1,1) corner of the
++    //  +Z face and is reconstructed below (its vPrev is never read).
++    const float* const table = (const float*)StaticMeshInfo;
++    const float firstVertexRecord[8] = { 0.f, -1.f, -1.f, 1.f, 0.f, 0.f, 1.f, 1.f };
++
++    for (int meshIndex = 0; meshIndex < 5; ++meshIndex)
++    {
++        Mesh mesh(1, false, 0);
++
++        for (int vertexIndex = 0; vertexIndex < 4; ++vertexIndex)
++        {
++            const int recordIndex = meshIndex * 4 + vertexIndex;
++            const float* const record = recordIndex ? &table[(recordIndex - 1) * 8] : firstVertexRecord;
++            const float* const nextRecord = &table[recordIndex * 8];
++
++            //  @8F20EB: the first two vertices of the first four meshes take
++            //  their Y and V scales from @9B6634/@9D2EE0 instead of @9B33EC.
++            //  @9B33EC is 1.0; @9B6634 is 0x3EAAAAAB (1/3) and @9D2EE0 is
++            //  0x3F2AAAAB (2/3), as read from our unpacked EXE (the reference
++            //  port used 1.0 for all three because its data section was
++            //  truncated).
++            const bool scaled = meshIndex < 4 && vertexIndex < 2;
++            const float scaleY = scaled ? (1.f / 3.f) : 1.f;
++            const float scaleV = scaled ? (2.f / 3.f) : 1.f;
++
++            mesh.AddVertex(vertexIndex,
++                { record[1], record[2] * scaleY, record[3] },
++                { record[4], record[5], record[6] },
++                { record[7], nextRecord[0] * scaleV });
++        }
++
++        for (int index = 0; index < 6; ++index)
++            mesh.SetVertexIndex(index, (unsigned short)StaticMeshIndicies[index]);
++
++        StaticMesh[meshIndex] = (int*)new MeshBuffer(&mesh, 0);
++    }
+ }
+ 
+ SkyBox* SkyBox::Create(AllocatorIndex)
 diff --git a/TOD1/SoundAsset.cpp b/TOD1/SoundAsset.cpp
 index da9d773..b0a5b63 100644
 --- a/TOD1/SoundAsset.cpp

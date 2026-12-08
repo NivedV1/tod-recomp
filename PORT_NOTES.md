@@ -4973,3 +4973,30 @@ parent integrated them and fixed cross-file issues:
   (`SetTimeMultiplier` is `Scene::@70EE70`), not `Node*`.
 Result: full build links, `--script-selftest` passes, and `tod_native --engine`
 reaches `Game init complete!`.
+
+## 197. Parallel batch 1: 8 more reference commits ported (2026-12-08)
+
+Eight subagents ported one NivedV1/tod_tools (linux-port) commit each into
+disjoint scopes; the parent integrated. All validated with objdump (REA still
+times out on this EXE; no ev_ ids):
+- 2513eee5 ScriptDatabase dispatch: NO edit - our `_48A7E0` is already a full
+  local re-derivation and matches the binary more closely than the reference
+  (correct false-on-no-dispatch return, null m_MethodPtr handling).
+- 2f9ec8e7 CreateProbes (KapowEngineClass) + Probes.h/Probes.cpp classes; the
+  Probes hunks were applied by the parent since they were out of the agent's
+  scope.
+- 05e18ae3 MockupBox render/collision (model matrix now collision-owner gated).
+- 452d6cfb SkyBox render pass + static mesh creation; the parent switched the
+  truncated-data 1.0 placeholders to the observed @9B6634=1/3, @9D2EE0=2/3 for
+  meshIndex<4 && vertexIndex<2.
+- ba505bc3 GfxInternal_Dx9 DrawVignette + _4516A0 quad emitter; the two heavy
+  passes are documented, not stubbed.
+- b93bc5d2 Navigator PathFind_Impl + A* core (cutscene-active global A3D891
+  still undeclared, documented).
+- b220e498 AnimationAsset pivot lookup (slerp).
+- c1cc00a7 QuaternionType rotatey/rotatez-into-vector.
+- FrameBuffer_Linux (scaffold): added _436030, _431510, UpdateMatrixAtIndex
+  that SkyBox links against.
+Result: full build links, --script-selftest passes, --engine reaches
+Game init complete! (gfx_smoke needs a real GL context; not runnable under the
+dummy driver).
