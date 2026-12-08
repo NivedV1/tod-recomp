@@ -5131,6 +5131,11 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `TriggerGlobalScript` dispatch has no effect and the cutscene thread does
   not advance. With the bootstrap movie playing, the Linux fallback still
   calls `StopAndClear` and requests `Overdose.scene` at end of stream.
+- An independent assembly review of the two functions found two fidelity
+  details, now corrected: `StoreMethodInformation` is called with phase `-1`
+  (wrapper `0x48CDF0`, not the `0x48CE10` wrapper used by `State_727210`), and
+  the language row is re-derived after the `_86B4B0` journal calls instead of
+  reusing the earlier pointer.
 - Open: the 1112 handler (or the script data that binds it), the
   language-screen input path, and replacing the fallback transition with the
   authored handoff. The interactive title menu has not been reached.

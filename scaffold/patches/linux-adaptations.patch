@@ -24607,10 +24607,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..787de63 100644
+index 4993749..b49b228 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1386 @@
+@@ -1,16 +1,1390 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -25724,7 +25724,10 @@ index 4993749..787de63 100644
 +                {
 +                    currentNode->_86B4B0(0x11);
 +                    currentNode->_86B4B0(0x14);
-+                    params[0x5C / 4] = (uint32_t)row->m_Language;
++                    // The binary re-derives the row after the journal calls
++                    // (0x723d69) instead of reusing the earlier pointer.
++                    params[0x5C / 4] = (uint32_t)MenuBuilder_LanguageRow(
++                        params, stride * (int)params[0xAC / 4])->m_Language;
 +                    t->ParameterSlot(1) = 1;
 +                }
 +
@@ -25745,7 +25748,8 @@ index 4993749..787de63 100644
 +                LogDump::LogA(line);
 +            }
 +
-+            t->StoreMethodInformation(&Proc_723C30, 0, &Handler_7235F0,
++            // 0x48CDF0 pushes -1 for the MethodStruct phase field.
++            t->StoreMethodInformation(&Proc_723C30, -1, &Handler_7235F0,
 +                                      currentNode,
 +                                      Scriptbaked::GetGlobalScriptById(0x9a));
 +        }
