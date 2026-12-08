@@ -55,3 +55,11 @@ Give the game window focus. Trace one Down press from the SDL event through the 
 | Run regressions | Clean-configure and build, run the platform smoke and the script self-test with the game directory supplied, then repeat both movie paths. Check CI after pushing. |
 
 Record the commit, commands, scene names, inputs, and observed results in the port notes. Update the dashboard and port plan after runtime verification. The earlier collision fix and build checks are documented in [PORT_NOTES.md, sections 177–190 and 201](PORT_NOTES.md). The build and milestone criteria are in [LINUX_PORT_STEPS.md](LINUX_PORT_STEPS.md).
+
+## Retail PC flow correction (user-provided, 2026-12-08)
+
+The retail Windows build does not present a language selector or a main menu
+after the intro. After the Deadline Games A/S logo and the following
+cutscene(s), it enters the first jungle mission (`mm092_escapejungle`).
+The title-menu completion test in the introduction therefore does not apply to
+this build; the equivalent test is reaching the first jungle mission.
