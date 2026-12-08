@@ -5234,3 +5234,45 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   omitted (their `FindNode` cannot match, as in `MenuBuilder_InputCtrlChildren`).
   Runtime input verification of this path is still pending; the select handler
   `0x7273E0` remains a stub.
+
+## 206. Scripted input polling fixed (M6, 2026-12-09)
+
+- `IntroInputCtrl` captured control ids `-1` for all five controls, so
+  select/fast-forward could never fire. Root causes, in order:
+  1. `DataType::GetTypeByName` did a prefix match, so querying `"Control"`
+     returned the earlier-registered `"ControlSetup"`; every control leaf was
+     mistyped and `ControlSetup::Start_Impl` (which walks type parents looking
+     for `tControl`) found nothing. The match is now exact (case-insensitive).
+  2. `ControlSetup::GetControlId_Impl` returned `NULL` (0) instead of `-1` on
+     no match in a non-empty list (native `or eax,-1` @0x925155), collapsing
+     every distinct control name onto entry 0. Fixed.
+  3. `ControlSetup::GetControlPressForce_Impl` returned early for valid ids
+     (`controlid < size`); native @0x925241 returns for `controlid >= size`.
+     Fixed.
+  4. `IntroInputCtrl::Method_13A` can run before `ControlSetup::Start`
+     populates the list (Scene::Start traversal order). It now populates via
+     `PopulateControlsForScript` first; `Start()` still clears/rebuilds later.
+- With those fixed, leaves type as `Control`, `Start_Impl` finds all 10 leaf
+  nodes, and Method_13A captures ids `4,3,2,0,1` for
+  up/down/select/fast-forward/freeblocks.
+- Typing leaves correctly exposed a load crash in `Control::SetKeyStr`:
+  the Linux keyboard-name table was a 16-entry placeholder, so native key
+  names (`ESCAPE`, `RETURN`, `SPACE`, `UP`, ...) never matched and the
+  fall-through loops called `strcmp` on `nullptr` returns from the
+  gamepad/DPad helpers. The Linux `KeyboardButtonToStr` now uses the full
+  native DIK name table extracted from the EXE (@43A7D0: byte table
+  0x43ACA0 + jump table 0x43AAC0 stubs; out-of-range returns `""`), and
+  `SetKeyStr` guards every comparison against null.
+- The `TOD_INJECT_KEY` diagnostic now also sets the pressed-edge bit (`0x81`)
+  that `Control::GetStateInfo` reports, not just the held bit.
+- Runtime verification (700 s traced run, Space injected in the start-screen
+  window, `TOD_NO_MOVIE_FALLBACK=1`): `[inject] set DIK 0x39` is followed
+  immediately by the `StartScreenClick` trigger (State_727290) and `LoadingTB`
+  (Proc_726E80), and the log then shows a second
+  `Scene instantiate all completed.` — the authored path
+  `0x451 -> State_727290 -> Proc_726E80 -> LoadScene(Overdose.scene)` works.
+  The run later segfaults during shutdown destruction
+  (`StringType::Delete <- ClearEntityProperties <- Entity::~Entity <-
+  Scene::Destroy <- UninitialiseGame`, invalid free in `free()`), a separate
+  bug in destroying the gameplay scene's nodes; the intro scene's own
+  destruction at the transition did not crash.

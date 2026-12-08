@@ -3053,11 +3053,88 @@ index 9b1fa3a..c7c9fd7 100644
  #include "EntityType.h"
  #include "BuiltinType.h"
  #include "NumberType.h"
+diff --git a/TOD1/Control.cpp b/TOD1/Control.cpp
+index 3964d7c..6fa960d 100644
+--- a/TOD1/Control.cpp
++++ b/TOD1/Control.cpp
+@@ -220,9 +220,15 @@ void Control::SetKeyStr(const char* args)
+     m_Key = -1;
+     m_ControlType = NONE;
+ 
++    // Several ToStr helpers return nullptr outside their tables; never pass
++    // that to strcmp.
++    auto keyEquals = [&](const char* name) {
++        return name != nullptr && args != nullptr && strcmp(name, args) == 0;
++    };
++
+     for (unsigned int i = 0; i < 255; ++i)
+     {
+-        if (strcmp(Input::Keyboard::KeyboardButtonToStr(i), args) == NULL)
++        if (keyEquals(Input::Keyboard::KeyboardButtonToStr(i)))
+         {
+             m_Key = i;
+             m_ControlType = KEYBOARD;
+@@ -233,7 +239,7 @@ void Control::SetKeyStr(const char* args)
+ 
+     for (unsigned int i = 0; i < 2; ++i)
+     {
+-        if (strcmp(Input::Mouse::MousePositionTostr(i), args) == NULL)
++        if (keyEquals(Input::Mouse::MousePositionTostr(i)))
+         {
+             m_Key = i;
+             m_ControlType = MOUSE;
+@@ -244,7 +250,7 @@ void Control::SetKeyStr(const char* args)
+ 
+     for (unsigned int i = 0; i < 10; ++i)
+     {
+-        if (strcmp(Input::Mouse::MouseButtonToStr(i), args) == NULL)
++        if (keyEquals(Input::Mouse::MouseButtonToStr(i)))
+         {
+             m_Key = i;
+             m_ControlType = MOUSE_BUTTON;
+@@ -255,7 +261,7 @@ void Control::SetKeyStr(const char* args)
+ 
+     for (unsigned int i = 0; i < 255; ++i)
+     {
+-        if (strcmp(Input::Gamepad::GamepadButtonToString(i), args) == NULL)
++        if (keyEquals(Input::Gamepad::GamepadButtonToString(i)))
+         {
+             m_Key = i;
+             m_ControlType = GAMEPAD;
+@@ -266,7 +272,7 @@ void Control::SetKeyStr(const char* args)
+ 
+     for (unsigned int i = 0; i < 255; ++i)
+     {
+-        if (strcmp(DPadKeyToStr(i), args) == NULL)
++        if (keyEquals(DPadKeyToStr(i)))
+         {
+             m_Key = i;
+             m_ControlType = DPAD;
 diff --git a/TOD1/ControlSetup.cpp b/TOD1/ControlSetup.cpp
-index b1cf726..4680c70 100644
+index b1cf726..c211ef4 100644
 --- a/TOD1/ControlSetup.cpp
 +++ b/TOD1/ControlSetup.cpp
-@@ -254,6 +254,20 @@ void ControlSetup::Start(const int* args)
+@@ -26,7 +26,8 @@ const int ControlSetup::GetControlId_Impl(const char* const controlname) const
+         if (strcmp(m_ControlsList[i].m_Name.m_Str, controlname) == NULL)
+             return i;
+ 
+-    return NULL;
++    // Native @925152: `or eax,-1` on no match.
++    return -1;
+ }
+ 
+ void ControlSetup::IsControlDown(int* args) const
+@@ -56,7 +57,8 @@ void ControlSetup::GetControlPressForce_Impl(const float controlid, float* press
+     *pressed = false;
+     *released = false;
+ 
+-    if (controlid < 0.f || (size_t)controlid < m_ControlsList.size())
++    // Native @925241: cmp eax,[ecx+0x54]; jge return — out-of-range ids return.
++    if (controlid < 0.f || (size_t)controlid >= m_ControlsList.size())
+         return;
+ 
+     if (m_ControlsList.begin() + (size_t)controlid == m_ControlsList.end())
+@@ -254,6 +256,20 @@ void ControlSetup::Start(const int* args)
  {
      m_ControlsList.clear();
      Start_Impl(this);
@@ -3078,11 +3155,22 @@ index b1cf726..4680c70 100644
  }
  
  void ControlSetup::Start_Impl(Node* node)
+@@ -283,6 +299,10 @@ void ControlSetup::Start_Impl(Node* node)
+ 
+         if (controlNode)
+         {
++            if (std::getenv("TOD_SCRIPT_TRACE"))
++                std::fprintf(stderr, "[controls] found '%s' type='%s'\n",
++                             controlNode->m_Name ? controlNode->m_Name : "",
++                             controlNode->m_ScriptEntity ? controlNode->m_ScriptEntity->TypeName.m_Str : "(none)");
+             int controlId = GetControlId_Impl(controlNode->m_Name);
+             if (controlId < 0)
+             {
 diff --git a/TOD1/ControlSetup.h b/TOD1/ControlSetup.h
-index 4a3beb7..cdabef6 100644
+index 4a3beb7..f347862 100644
 --- a/TOD1/ControlSetup.h
 +++ b/TOD1/ControlSetup.h
-@@ -84,6 +84,20 @@ private:
+@@ -84,6 +84,26 @@ private:
      static void             SetWaitForControllerText_Impl(TextSlot* textslot, const int textindex);  //  @9252F0
  
  public:
@@ -3092,6 +3180,12 @@ index 4a3beb7..cdabef6 100644
 +    bool                    IsControlPressedForScript(const float control) const
 +    {
 +        return IsControlPressed_Impl(control);
++    }
++    // Populate the control list if Scripted binding happens before Start().
++    void                    PopulateControlsForScript(Node* node)
++    {
++        if (m_ControlsList.empty())
++            Start_Impl(node);
 +    }
 +    // Public binding query used by IntroInputCtrl's method 0x13a
 +    // (native FUN_007233e0 calls GetControlId_Impl for five control names).
@@ -3104,7 +3198,7 @@ index 4a3beb7..cdabef6 100644
      static bool             WaitForController; // @A3E168
      static short*           WaitForControllerText; // @A3E164
 diff --git a/TOD1/DataType.cpp b/TOD1/DataType.cpp
-index dc696e6..77cfac0 100644
+index dc696e6..9c5a72a 100644
 --- a/TOD1/DataType.cpp
 +++ b/TOD1/DataType.cpp
 @@ -81,34 +81,8 @@ int DataType::MakeCopy(char* a1)
@@ -3188,7 +3282,19 @@ index dc696e6..77cfac0 100644
  }
  
  void DataType::RemoveTypeFromList(const char* const name)
-@@ -506,7 +473,15 @@ void DataType::ClearScriptLists()
+@@ -375,7 +342,10 @@ DataType* DataType::GetTypeByName(const char* name)
+                 break;
+         }
+ 
+-        if (j == nameLen)
++        // Exact (case-insensitive) match only: a plain prefix test returns
++        // "ControlSetup" for the query "Control" when ControlSetup is
++        // registered first, which mistypes every Control leaf node.
++        if (j == nameLen && TypesList[i]->TypeName.m_Length == nameLen)
+             return TypesList[i];
+     }
+ 
+@@ -506,7 +476,15 @@ void DataType::ClearScriptLists()
      GlobalCommand::ClearGlobalCommands();
      GlobalProperty::ClearGlobalProperties();
  
@@ -14355,7 +14461,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..d434111 100644
+index 97ad82f..f1aaec1 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -14393,7 +14499,7 @@ index 97ad82f..d434111 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -241,9 +248,322 @@ void Scene::Destroy()
+@@ -241,9 +248,324 @@ void Scene::Destroy()
      }
  }
  
@@ -14564,7 +14670,9 @@ index 97ad82f..d434111 100644
 +                injectUpdateFrames < (unsigned long)(injectFrame + injectFrames))
 +            {
 +                g_InputKeyboard->m_Acquired = true;
-+                g_InputKeyboard->m_ButtonStates[injectKey] = 0x80;
++                // 0x80 = held (current buffer); bit 0 = pressed edge, which is
++                // what Control::GetStateInfo reports as "pressed".
++                g_InputKeyboard->m_ButtonStates[injectKey] = 0x81;
 +                g_InputKeyboard->m_ButtonStates_1[injectKey] = 0x80;
 +                if (injectUpdateFrames == (unsigned long)injectFrame)
 +                    std::fprintf(stderr, "[inject] frame=%lu set DIK 0x%02x for %d frames\n",
@@ -14717,7 +14825,7 @@ index 97ad82f..d434111 100644
  }
  
  void Scene::Render()
-@@ -280,11 +600,73 @@ void Scene::Render()
+@@ -280,11 +602,73 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -14795,7 +14903,7 @@ index 97ad82f..d434111 100644
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +674,12 @@ void Scene::Render()
+@@ -292,10 +676,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -14810,7 +14918,7 @@ index 97ad82f..d434111 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -304,10 +688,10 @@ void Scene::Render()
+@@ -304,10 +690,10 @@ void Scene::Render()
      if (m_CollisionListList.size())
      {
          void* scratchpadMemory = MemoryManager::AllocatorsList[SCRATCHPAD]->AllocateAligned(ALIGN_4BYTES(4 * m_CollisionListList.size() + 127), 64, __FILE__, __LINE__);
@@ -14824,7 +14932,7 @@ index 97ad82f..d434111 100644
          }
  
          MemoryManager::ReleaseMemory(scratchpadMemory, true);
-@@ -318,9 +702,10 @@ void Scene::Render()
+@@ -318,9 +704,10 @@ void Scene::Render()
      const DWORD64 endTime = __rdtsc();
  }
  
@@ -14836,7 +14944,7 @@ index 97ad82f..d434111 100644
      if (!MainQuadTree)
      {
          LogDump::LogA("quadtrees and renderlists not allocated\n");
-@@ -433,11 +818,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
+@@ -433,11 +820,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
      m_SaveLoadState = STATE_DONE;
  }
  
@@ -14850,7 +14958,7 @@ index 97ad82f..d434111 100644
  }
  
  void Scene::ClearNodesLists()
-@@ -457,9 +842,60 @@ void Scene::ClearNodesLists()
+@@ -457,9 +844,60 @@ void Scene::ClearNodesLists()
      NodesList.clear();
  }
  
@@ -14912,7 +15020,7 @@ index 97ad82f..d434111 100644
  }
  
  Folder_* Scene::GetLoadedBlockByIndex(const unsigned int index) const
-@@ -662,33 +1098,63 @@ void Scene::InstantiateAssetsToLists()
+@@ -662,33 +1100,63 @@ void Scene::InstantiateAssetsToLists()
  
  void Scene::AddCollisionList(CollisionInfo* list)
  {
@@ -14992,7 +15100,7 @@ index 97ad82f..d434111 100644
  }
  
  float Scene::GetTimeMultiplier() const
-@@ -741,14 +1207,8 @@ float Scene::GetWindSize() const
+@@ -741,14 +1209,8 @@ float Scene::GetWindSize() const
  
  void Scene::_894810(const int index, const bool enabled)
  {
@@ -15009,7 +15117,7 @@ index 97ad82f..d434111 100644
  }
  
  const int Scene::GetPlaymode() const
-@@ -819,10 +1279,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +1281,92 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -15103,7 +15211,7 @@ index 97ad82f..d434111 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1377,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1379,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -15116,7 +15224,7 @@ index 97ad82f..d434111 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1417,11 @@ void Scene::Reset()
+@@ -873,7 +1419,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -15129,7 +15237,7 @@ index 97ad82f..d434111 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1649,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1651,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -15140,7 +15248,7 @@ index 97ad82f..d434111 100644
              }
          }
      }
-@@ -1172,20 +1722,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1724,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -15169,7 +15277,7 @@ index 97ad82f..d434111 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1768,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1770,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -15222,7 +15330,7 @@ index 97ad82f..d434111 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1821,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1823,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -15410,7 +15518,7 @@ index 97ad82f..d434111 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2066,4 @@ void Scene::Register()
+@@ -1311,4 +2068,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -24463,10 +24571,10 @@ index 1f30ba0..8d327f5 100644
 \ No newline at end of file
 +IntroCommon::Create();
 diff --git a/TOD1/scripts/IntroInputCtrl.h b/TOD1/scripts/IntroInputCtrl.h
-index 03b8295..ab5b878 100644
+index 03b8295..a553a4c 100644
 --- a/TOD1/scripts/IntroInputCtrl.h
 +++ b/TOD1/scripts/IntroInputCtrl.h
-@@ -1,16 +1,242 @@
+@@ -1,16 +1,248 @@
 +// IntroInputCtrl script class.
 +//
 +// Constructor FUN_00723500 (REA ev_cb42b83010b85903c75e1ea06dd3da8e1b70053360847da14c149ce8187d280b):
@@ -24654,6 +24762,12 @@ index 03b8295..ab5b878 100644
 +        params[1] = (uint32_t)(uintptr_t)setupNode;
 +
 +        ControlSetup* const setup = (ControlSetup*)setupNode;
++        // PORT-SIDE FIX: Method_13A can run before ControlSetup::Start has
++        // populated the control list (Scene::Start traversal order), leaving
++        // every id at -1. Populate it here if needed; Start() clears and
++        // rebuilds the list again when it runs.
++        if (setup)
++            setup->PopulateControlsForScript(setupNode);
 +        static const char* const controlNames[5] = {
 +            "menu_up", "menu_down", "menu_select", "cutscene_fast_fwd", "menu_freeblocks"
 +        };

@@ -55,8 +55,34 @@ namespace
 }
 
 const char* Input::Keyboard::KeyboardButtons[] = {
-    "KEY_0", "KEY_1", "KEY_2", "KEY_3", "KEY_4", "KEY_5", "KEY_6", "KEY_7",
-    "KEY_8", "KEY_9", "KEY_A", "KEY_B", "KEY_C", "KEY_D", "KEY_E", "KEY_F",
+    "", "ESCAPE", "1", "2", "3", "4", "5", "6",
+    "7", "8", "9", "0", "-", "=", "BACKSPACE", "TAB",
+    "Q", "W", "E", "R", "T", "Y", "U", "I",
+    "O", "P", "[", "]", "RETURN", "LCONTROL", "A", "S",
+    "D", "F", "G", "H", "J", "K", "L", ";",
+    "'", "\xb4", "LSHIFT", "\\", "Z", "X", "C", "V",
+    "B", "N", "M", ",", ".", "/", "RSHIFT", "NUMPAD*",
+    "LALT", "SPACE", "CAPSLOCK", "F1", "F2", "F3", "F4", "F5",
+    "F6", "F7", "F8", "F9", "F10", "NUMLOCK", "SCROLLOCK", "NUMPAD7",
+    "NUMPAD8", "NUMPAD9", "NUMPAD-", "NUMPAD4", "NUMPAD5", "NUMPAD6", "NUMPAD+", "NUMPAD1",
+    "NUMPAD2", "NUMPAD3", "NUMPAD0", "NUMPAD.", "", "", "OEM102", "F11",
+    "F12", "", "", "", "", "", "", "",
+    "", "", "", "", "F13", "F14", "F15", "",
+    "", "", "", "", "", "", "", "",
+    "KANA", "", "", "", "", "", "", "",
+    "", "CONVERT", "", "NOCONVERT", "", "YEN", "", "",
+    "", "", "", "", "", "", "", "",
+    "", "", "", "", "", "NUMPAD=", "", "",
+    "", "AT", "COLON", "", "KANJI", "", "AX", "UNLABELED",
+    "", "", "", "", "NUMPADENTER", "RCONTROL", "", "",
+    "", "", "", "", "", "", "", "",
+    "", "", "", "", "", "", "", "",
+    "", "", "", "NUMPAD,", "", "NUMPAD/", "", "SYSRQ",
+    "RALT", "", "", "", "", "", "", "",
+    "", "", "", "", "", "PAUSE", "", "HOME",
+    "UP", "PAGEUP", "", "LEFT", "", "RIGHT", "", "END",
+    "DOWN", "PAGEDOWN", "INSERT", "DELETE", "", "", "", "",
+    "", "", "", "LWIN", "RWIN", "",
 };
 
 Input::Keyboard::Keyboard()
@@ -125,7 +151,9 @@ void Input::Keyboard::UnacquireAndResetKeyboard()
 
 const char* Input::Keyboard::KeyboardButtonToStr(int keyCode)
 {
-    if (keyCode >= 0 && keyCode < 16)
+    // Native @43A7D0: byte-table + jump-table lookup over the DIK code;
+    // out-of-range codes return the empty string (0x9B3356).
+    if (keyCode >= 0 && keyCode < 222)
         return KeyboardButtons[keyCode];
-    return "KEY_UNKNOWN";
+    return "";
 }
