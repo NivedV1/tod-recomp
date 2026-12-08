@@ -4896,3 +4896,17 @@ Scripts / UI / gameplay:
   parameters at 0x80-0xA0. master_control_rewind_ctrl (0x767750) reads other
   offsets (+0x254, +0x2B0, +0x3F0, +0x3FC). Whether the 0x80/0x84 values are
   consumed through a generic property API, VM code, or not at all is unknown.
+
+## 194. init_cache states 6-13 walked (M6, 2026-12-08)
+
+- State 6 is ported in shape: it triggers MasterControl->TriggerGlobalScript
+  (-7), which resolves to master_control method 0x183 (handler 0x72C650).
+  No thread is created: master_control's field_60 is 0x72BCE0 and no handler
+  in that method group equals it (derived from _48A1B0's check); the run shows
+  no 0x183 stub line.
+- States 7-10 are trace stubs (blocked by 0x720C80, local 0x713440,
+  0x48CDF0); 11-13 are parked to keep the entry controller observable.
+- Both existing controller threads stay stable (threads=2 ticked=2) for
+  ~54k frames. No HUD text change.
+- Blockers: 0x719070 (state 4 cache setup), 0x720C80 (state 7),
+  0x48CDF0 (states 9/10), 0x62E110 and the state-6 property setters.

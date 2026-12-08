@@ -23101,10 +23101,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..e529f16 100644
+index c9ef5cc..002050e 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,238 @@
+@@ -1,16 +1,276 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -23274,6 +23274,44 @@ index c9ef5cc..e529f16 100644
 +                state = 6;
 +                t->SetCurrentStackState(state);
 +                break;
++            case 6:
++                // 0x7219A1: TriggerGlobalScript(MasterControl, -7), then
++                // property setters on MasterControl/UberBlackScreen and
++                // 0x62E110. Only the trigger shape is ported.
++                if (MasterControlNode())
++                    MasterControlNode()->TriggerGlobalScript(-7, nullptr);
++                TodScriptStub(t, "init_cache", 0x7219a1, false);
++                state = 7;
++                t->SetCurrentStackState(state);
++                break;
++            case 7:
++                // 0x721A42: FUN_00720C80(thread, 0) cache setup, not ported.
++                TodScriptStub(t, "init_cache", 0x721a42, false);
++                state = 8;
++                t->SetCurrentStackState(state);
++                break;
++            case 8:
++                // 0x721A75: pushes local 0x713440, then returns.
++                Proc_713440(t);
++                state = 9;
++                t->SetCurrentStackState(state);
++                break;
++            case 9:
++            case 10:
++                // 0x721ABC: FUN_0048CDF0(thread, 0x721820, 0x713BF0, node,
++                // DAT_00a3bc7c); not ported.
++                TodScriptStub(t, "init_cache", 0x721abc, false);
++                state = 11;
++                t->SetCurrentStackState(state);
++                break;
++            case 11:
++            case 12:
++            case 13:
++                // 0x721AEF / 0x721B27: native eventually pops the frame. Keep
++                // the thread parked so the entry controller stays observable.
++                TodScriptStub(t, "init_cache", 0x721b27, false);
++                Park(t);
++                return;
 +            default:
 +                Park(t);
 +                return;
