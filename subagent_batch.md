@@ -111,7 +111,7 @@ Results: 5.1 mapped earlier; 5.2 §138; 5.3 §139; 5.4 §140.
 
 ---
 
-## Batch 6 — Intro chain end-to-end  🔄
+## Batch 6 — Intro chain end-to-end  ✅
 
 Depends on: Batch 4, Batch 5.
 
@@ -133,8 +133,11 @@ menu is populated ("Please Select Language", English/French/Italien/German/
 Spanish/Danish) and a 800x600 frame is captured; it is text-only because the
 background/art renderer paths are still stubs (`PORT_NOTES.md` §169).
 
-Future work: verify the six language rows' on-screen positions/sizes against
-the original game, and restore the missing background/decoration art.
+Row layout verified at runtime (§174): flags at x=280, y=180+54*i, text at
+x=376, 80x42 sprites, evenly spaced and inside the 800x600 design area. The
+background art is the intro movie frame (§172) - with the movie enabled the
+capture is 33.33% non-black. Exit criterion met: the language menu is reached
+and rendered in a local run, with traces as evidence.
 
 ---
 
