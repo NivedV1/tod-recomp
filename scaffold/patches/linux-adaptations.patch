@@ -6187,6 +6187,20 @@ index c387d21..e7fecee 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/FrameBuffer.cpp b/TOD1/FrameBuffer.cpp
+index 12b85d2..28dcbae 100644
+--- a/TOD1/FrameBuffer.cpp
++++ b/TOD1/FrameBuffer.cpp
+@@ -71,6 +71,9 @@ void FrameBuffer::_431510()
+ 
+ void FrameBuffer::UpdateMatrixAtIndex(const DirectX::XMMATRIX& mat, const unsigned int index)
+ {
++    // Port-side guard: an out-of-range index writes past the params array.
++    if (index >= m_RenderBuffer[0].m_MaxParams)
++        return;
+     m_RenderBuffer[0].PushMatrix(mat, index);
+ }
+ 
 diff --git a/TOD1/GfxInternal.h b/TOD1/GfxInternal.h
 index 53908e0..48e79b7 100644
 --- a/TOD1/GfxInternal.h
@@ -6530,10 +6544,10 @@ index a60b197..214df7f 100644
      void                            RenderTriangle_2(const Vector3<float>&, const Vector3<float>&, const Vector3<float>&, const ColorRGB&, const ColorRGB&, const ColorRGB&); // @451BC0
      void                            RenderTexturedTriangle(const Texture* tex, const Vector3<float>& top, const Vector3<float>& bottomleft, const Vector3<float>& bottomright, const Vector2<float>& textop, const Vector2<float>& texbottomleft, const Vector2<float>& texbottomright, const ColorRGB& clrtop, const ColorRGB& clrbottomleft, const ColorRGB& clrbottomright); // @451E90
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..c78ed50 100644
+index a936785..e61a8ef 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,1267 @@
+@@ -1,3 +1,1282 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -7436,6 +7450,16 @@ index a936785..c78ed50 100644
 +    else
 +        glDisable(GL_TEXTURE_2D);
 +
++    // The D3D9 textured-quad path alpha-blends (vertex colour alpha times
++    // texture alpha); without it, transparent texels of e.g. the license
++    // plate draw as opaque black and cover the artwork beneath.
++    GLint blendSrc = GL_ONE, blendDst = GL_ZERO;
++    glGetIntegerv(GL_BLEND_SRC, &blendSrc);
++    glGetIntegerv(GL_BLEND_DST, &blendDst);
++    const bool blendWasEnabled = glIsEnabled(GL_BLEND) == GL_TRUE;
++    glEnable(GL_BLEND);
++    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++
 +    glColor4f(color.r, color.g, color.b, color.a);
 +    glBegin(GL_QUADS);
 +    glTexCoord2f(textl.x, textl.y); glVertex2f(tl.x, tl.y);
@@ -7443,6 +7467,11 @@ index a936785..c78ed50 100644
 +    glTexCoord2f(texbr.x, texbr.y); glVertex2f(br.x, br.y);
 +    glTexCoord2f(textr.x, textr.y); glVertex2f(tr.x, tr.y);
 +    glEnd();
++
++    if (blendWasEnabled)
++        glBlendFunc(static_cast<GLenum>(blendSrc), static_cast<GLenum>(blendDst));
++    else
++        glDisable(GL_BLEND);
 +
 +    glDisable(GL_TEXTURE_2D);
 +
@@ -14864,7 +14893,7 @@ index 9d6f34b..3dc87ce 100644
          *(float*)params = *((float*)params + tNUMBER->Size + 3);
          break;
 diff --git a/TOD1/RenderList.cpp b/TOD1/RenderList.cpp
-index 1424435..f29039e 100644
+index 1424435..a686261 100644
 --- a/TOD1/RenderList.cpp
 +++ b/TOD1/RenderList.cpp
 @@ -87,7 +87,7 @@ void RenderList::PushModelMatrix(const DirectX::XMMATRIX& mat)
@@ -14891,6 +14920,18 @@ index 1424435..f29039e 100644
  
      m_PrevParamIndex += matargsize;
      m_CurrentParamIndex -= matargsize;
+@@ -245,6 +245,11 @@ void RenderList::PushVector2f(const Vector2f& vec)
+ 
+ void RenderList::PushMatrix(const DirectX::XMMATRIX& mat, const unsigned int ind)
+ {
++    // Port-side guard: a garbage index (uninitialized member or heap
++    // overwrite) must not write past the params array.
++    if (ind >= m_MaxParams || ind > 0x100000)
++        return;
++
+     DirectX::XMMATRIX& matarr = *(DirectX::XMMATRIX*)&m_ParamsArray[ind];
+ 
+     matarr.r[0] = mat.r[0];
 diff --git a/TOD1/RenderList.h b/TOD1/RenderList.h
 index 82305fa..4cdec42 100644
 --- a/TOD1/RenderList.h
@@ -14908,7 +14949,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..4a342bb 100644
+index 97ad82f..a32db38 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -15593,7 +15634,7 @@ index 97ad82f..4a342bb 100644
  }
  
  const int Scene::GetPlaymode() const
-@@ -819,10 +1310,92 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +1310,104 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -15610,12 +15651,12 @@ index 97ad82f..4a342bb 100644
 +    if (!loadBlocksOpt || loadBlocksOpt[0] != '1')
 +        return;
 +
-+    // Without a script tick the desired state never changes; load the default
-+    // working set once only. A second call would attempt a duplicate block
-+    // allocation before the first block has been registered.
++    // The default working set is selected once only; later calls just load
++    // any slots the script has since marked desired via LoadMap (e.g. the
++    // mission block in slot 2 from master_control_load_ctrl 0x74A8F0).
++    // hasBlockData below makes reloading an already-loaded folder a no-op.
 +    static bool workingSetLoaded = false;
-+    if (workingSetLoaded)
-+        return;
++    const bool firstCall = !workingSetLoaded;
 +    workingSetLoaded = true;
 +
 +    // No baked script tick exists yet to call LoadMap, so nothing is marked as
@@ -15659,13 +15700,20 @@ index 97ad82f..4a342bb 100644
 +        m_LoadedBlocks[index] = folder;
 +        field_1D0[index] = 1;
 +    };
-+    select(mapFolder, 0, 1);
-+    select(submapFolder, 1, 2);
++    if (firstCall)
++    {
++        select(mapFolder, 0, 1);
++        select(submapFolder, 1, 2);
++    }
 +
-+    for (int index = 0; index < 2; ++index)
++    // hasBlockData is not reliably set by LoadFragment, so also remember
++    // which folder pointer was loaded per slot and never load it twice.
++    static Folder_* loadedBlockFolders[8] = {};
++    bool loadedAny = false;
++    for (int index = 0; index < 8; ++index)
 +    {
 +        Folder_* folder = static_cast<Folder_*>(m_LoadedBlocks[index]);
-+        if (!folder || hasBlockData(folder))
++        if (!folder || hasBlockData(folder) || loadedBlockFolders[index] == folder)
 +            continue;
 +
 +        LogDump::LogA("BLOCK LOAD: (%d) %s\n", folder->GetBlockId(),
@@ -15674,20 +15722,25 @@ index 97ad82f..4a342bb 100644
 +        g_AssetManager->_878030();
 +        folder->LoadFragment();
 +        g_AssetManager->MakeSpaceForAssetsList();
++        loadedBlockFolders[index] = folder;
++        loadedAny = true;
 +    }
 +
-+    g_AssetManager->_878030();
-+    g_AssetManager->InstantiateAssetsAndClearAssetsList();
-+    g_AssetManager->MakeSpaceForAssetsList();
-+    _896BA0();
-+    InstantiateAssetsToLists();
++    if (loadedAny || firstCall)
++    {
++        g_AssetManager->_878030();
++        g_AssetManager->InstantiateAssetsAndClearAssetsList();
++        g_AssetManager->MakeSpaceForAssetsList();
++        _896BA0();
++        InstantiateAssetsToLists();
++    }
 +#endif
 +    (void)dummy;
 +    (void)callbackEntity;
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1408,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1420,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -15700,7 +15753,7 @@ index 97ad82f..4a342bb 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1448,11 @@ void Scene::Reset()
+@@ -873,7 +1460,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -15713,7 +15766,7 @@ index 97ad82f..4a342bb 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1680,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1692,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -15724,7 +15777,7 @@ index 97ad82f..4a342bb 100644
              }
          }
      }
-@@ -1172,20 +1753,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1765,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -15753,7 +15806,7 @@ index 97ad82f..4a342bb 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1799,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1811,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -15806,7 +15859,7 @@ index 97ad82f..4a342bb 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1852,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1864,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -15994,7 +16047,7 @@ index 97ad82f..4a342bb 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2097,4 @@ void Scene::Register()
+@@ -1311,4 +2109,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -16439,7 +16492,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..29392e8 100644
+index e2b4fec..e5da33b 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -17890,7 +17943,7 @@ index e2b4fec..29392e8 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3166,11 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3166,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -17899,11 +17952,17 @@ index e2b4fec..29392e8 100644
 +    // (MakeFromString) nor a fresh value (ReturnNew) must read back as
 +    // null/0, not as recycled heap contents that ClearEntityProperties
 +    // would later hand to a typed Delete.
-+    uint32_t* parameters = new uint32_t[m_ScriptSize]();
++    // Port-side slack: init_cache ported stores use native parameter
++    // offsets (up to word 528) while the ported cache script has only
++    // 366 words and common has 0. The extra zeroed words keep those
++    // stores/reads in-bounds; typed deletes only visit real property
++    // offsets. Follow-up: reconstruct the native cache/common member
++    // lists so port blocks match native offsets.
++    uint32_t* parameters = new uint32_t[m_ScriptSize + 1024]();
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3219,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3225,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -17918,7 +17977,7 @@ index e2b4fec..29392e8 100644
      else
          return -1;
  }
-@@ -2208,9 +3260,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3266,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -17935,7 +17994,7 @@ index e2b4fec..29392e8 100644
      }
      else
      {
-@@ -2266,7 +3323,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3329,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -17944,7 +18003,7 @@ index e2b4fec..29392e8 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3399,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3405,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -18039,7 +18098,7 @@ index e2b4fec..29392e8 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3466,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3472,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -18070,7 +18129,7 @@ index e2b4fec..29392e8 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3553,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3559,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -18120,7 +18179,7 @@ index bc9fc0a..1fe34e8 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..f7d7a93 100644
+index 3deffde..ee6d83a 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,28 +2,71 @@
@@ -18493,9 +18552,19 @@ index 3deffde..f7d7a93 100644
  }
  
  void ScriptThread::_48E8A0()
-@@ -334,17 +431,36 @@ void ScriptThread::ResetCallStack()
-             Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
+@@ -331,20 +428,45 @@ void ScriptThread::ResetCallStack()
+     {
+         do
+         {
+-            Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
++            // LatestScriptDataCacheIndex is a count: valid entries occupy
++            // 0..count-1 (see RunRestAndReset). Read the defragmentator
++            // from the entry being released, after the pre-decrement;
++            // reading it from ScriptDataCache[count] (the old order) took
++            // the next/empty slot's allocator (out of bounds at count==6)
++            // and paired slot count-1's data with the wrong owner.
              LatestScriptDataCacheIndex--;
++            Defragmentator* defrag = ScriptDataCache[LatestScriptDataCacheIndex].m_Defragmentator;
  
 -            unsigned int chunkind = ((unsigned __int64)(0x2AAAAAAB * ((char*)ScriptDataCache[LatestScriptDataCacheIndex].m_ScriptData - (char*)defrag->m_AllocatedSpace)) >> 32) >> 1;
 -            defrag->Deallocate(chunkind + (chunkind >> 31));
@@ -18535,7 +18604,7 @@ index 3deffde..f7d7a93 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +495,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +501,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -18549,7 +18618,7 @@ index 3deffde..f7d7a93 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -421,24 +542,26 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -421,24 +548,26 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
      }
  
      outInformation = stackInfoPtr;
@@ -18581,7 +18650,7 @@ index 3deffde..f7d7a93 100644
                      outInformation += newTypeSize;
                      stackOffset += argumentsList[j]->Size;
                      dataOffset += newTypeSize;
-@@ -447,10 +570,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -447,10 +576,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
          }
      }
  
@@ -18597,7 +18666,7 @@ index 3deffde..f7d7a93 100644
      *outInformation++ = m_ThreadFlags.Priority;
      *outInformation++ = m_ThreadFlags.Suspended;
      dataOffset += 6;
-@@ -483,7 +608,8 @@ void ScriptThread::RunRestAndReset()
+@@ -483,7 +614,8 @@ void ScriptThread::RunRestAndReset()
      while (m_CallStackRef)
      {
          m_ThreadFlags.Sleeping = false;
@@ -18607,7 +18676,7 @@ index 3deffde..f7d7a93 100644
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +619,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +625,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -18651,7 +18720,7 @@ index 3deffde..f7d7a93 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -523,7 +665,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -523,7 +671,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
      while (true)
      {
          size_t paramInd = 0;
@@ -18661,7 +18730,7 @@ index 3deffde..f7d7a93 100644
          if (m_CallStack[i].m_OnParameterOffset < 0)
          {
              m_CallStack[i].m_NodePtr->m_ScriptEntity->Script->GetMethodParams(m_CallStack[i].m_FuncPtr, params);
-@@ -538,6 +681,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -538,6 +687,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
                      }
  
                      argOffset += params[paramInd]->Size;
@@ -18669,7 +18738,7 @@ index 3deffde..f7d7a93 100644
                  } while (paramInd < params.size());
              }
          }
-@@ -575,4 +719,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +725,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -19592,7 +19661,7 @@ index 61c8254..63ad513 100644
  
  void SignPost::Register()
 diff --git a/TOD1/SkyBox.cpp b/TOD1/SkyBox.cpp
-index b4984ba..ddff6f8 100644
+index b4984ba..c97cb22 100644
 --- a/TOD1/SkyBox.cpp
 +++ b/TOD1/SkyBox.cpp
 @@ -1,4 +1,8 @@
@@ -19613,7 +19682,7 @@ index b4984ba..ddff6f8 100644
          CreateStaticMesh();
  }
  
-@@ -58,9 +62,101 @@ SkyBox::~SkyBox()
+@@ -58,9 +62,155 @@ SkyBox::~SkyBox()
          delete m_FrameBuffer[i];
  }
  
@@ -19634,9 +19703,51 @@ index b4984ba..ddff6f8 100644
 +    //  type 2; the field chain is a pivot/skinned-mesh count, reconstructed
 +    //  here from the pivot list. Bit 3 of the m_Id dword (first bit of
 +    //  m_Id._3) marks the buffer as needing its render commands recorded again.
++    // Port-side guard: an unresolved serialized offset can pass the
++    // m_AssetPtr null check above while pointing at garbage (same failure
++    // mode as TextAsset's dictionary root). Treat implausibly small
++    // pointers as no asset instead of dereferencing them.
++    // A placeholder asset can pass the pointer check above while its
++    // vector members still hold serialized bytes: validate the vector
++    // storage words (libstdc++ -m32: begin/end/capacity_end) before any
++    // size()/index call touches them.
++    const auto vectorWordsPlausible = [](const void* vecObj) -> bool
++    {
++        const uintptr_t* w = static_cast<const uintptr_t*>(vecObj);
++        const uintptr_t b = w[0], e = w[1], c = w[2];
++        if (b > e || e > c)
++            return false;
++        if (b == e)
++            return true; // empty; begin may legitimately be null
++        return b >= 0x100000;
++    };
++    const auto checkedModelAsset = [&]() -> ModelAsset*
++    {
++        ModelAsset* asset = m_ModelRes.GetAsset<ModelAsset>();
++        if (!asset || reinterpret_cast<uintptr_t>(asset) < 0x1000000)
++            return nullptr;
++        if (!vectorWordsPlausible(&asset->m_PivotsList))
++            return nullptr;
++        return asset;
++    };
++
++    // Port-side guards: fragment-created SkyBox nodes can carry garbage
++    // frame-buffer/index fields (serialized bytes, never constructed).
++    // Without a plausible model asset there is nothing safe to draw, and
++    // an implausible stored matrix index means the frame buffer pointer
++    // cannot be trusted either — discard it (do not delete garbage) and
++    // let the recording branch below allocate a real one.
++    if (!checkedModelAsset())
++    {
++        m_FrameBuffer[0] = nullptr;
++        return;
++    }
++    if (m_FrameBuffer[0] && (m_ModelMatrixIndex < 0 || m_ModelMatrixIndex > 0x10000))
++        m_FrameBuffer[0] = nullptr;
++
 +    if (!m_FrameBuffer[0])
 +    {
-+        ModelAsset* modelAsset = m_ModelRes.GetAsset<ModelAsset>();
++        ModelAsset* modelAsset = checkedModelAsset();
 +        const unsigned int pivots = modelAsset ? (unsigned int)modelAsset->m_PivotsList.size() : 0;
 +
 +        m_FrameBuffer[0] = new FrameBuffer(pivots * 7 + 0x1d, 0x44, 2);
@@ -19682,8 +19793,10 @@ index b4984ba..ddff6f8 100644
 +            //  ModelAsset::GetPivotMeshTexture, with the same leading
 +            //  (pivot 0, mesh i, texture set 0) arguments.
 +            Texture* texture = nullptr;
-+            ModelAsset* modelAsset = m_ModelRes.GetAsset<ModelAsset>();
-+            if (modelAsset && modelAsset->m_PivotsList.size() &&
++            ModelAsset* modelAsset = checkedModelAsset();
++            if (modelAsset && modelAsset->m_PivotsList.size() <= 64 &&
++                modelAsset->m_PivotsList.size() &&
++                vectorWordsPlausible(&modelAsset->m_PivotsList[0].m_SkinnedMeshesList) &&
 +                modelAsset->m_PivotsList[0].m_SkinnedMeshesList.size() > (size_t)i)
 +            {
 +                texture = modelAsset->GetPivotMeshTexture(0, i, 0);
@@ -19706,6 +19819,16 @@ index b4984ba..ddff6f8 100644
 +            return;
 +        }
 +
++        // Port-side guard: a garbage stored index (uninitialized member or
++        // heap overwrite) would write far past the params array. Force a
++        // re-record instead. (Upper bound is checked in
++        // FrameBuffer::UpdateMatrixAtIndex; m_RenderBuffer is protected.)
++        if (m_ModelMatrixIndex < 0)
++        {
++            m_Id._3 |= 1;
++            return;
++        }
++
 +        m_FrameBuffer[0]->UpdateMatrixAtIndex(modelMatrix, m_ModelMatrixIndex);
 +        m_FrameBuffer[0]->_431510();
 +    }
@@ -19716,7 +19839,7 @@ index b4984ba..ddff6f8 100644
  }
  
  void SkyBox::Register()
-@@ -72,9 +168,50 @@ void SkyBox::Register()
+@@ -72,9 +222,50 @@ void SkyBox::Register()
      tSkyBox->PropagateProperties();
  }
  
@@ -20718,26 +20841,79 @@ index 0df6dfb..47d3af7 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..5404a4a 100644
+index 17d947a..576ea74 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #include "Sprite.h"
 +#include <algorithm>
++#include <cstring>
  #include "GfxInternal.h"
  #include "GfxInternal_Dx9.h"
  #include "InputMouse.h"
-@@ -8,6 +9,9 @@
+@@ -8,6 +10,15 @@
  #include "IntegerType.h"
  #include "TruthType.h"
  #include "FrameBuffer.h"
 +#ifdef PLATFORM_LINUX
 +#include "TextureAsset.h"
++#include "AssetManager.h"
++#include <cstdio>
++#include <cstdlib>
++#include <strings.h>
++#include <unordered_map>
++#include <unordered_set>
 +#endif
  
  std::vector<Sprite*>* Sprite::SpritesList;
  int Sprite::OnMouseEnterCommand = -1;
-@@ -646,7 +650,13 @@ void Sprite::TriggerMouseCallbacks()
+@@ -24,6 +35,7 @@ Sprite::Sprite() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
+     m_SpriteSize_X = 64.0f;
+     m_SpriteFlags.ColorsAllSame = true;
+     m_FrameBuffer = nullptr;
++    m_TextureName = nullptr;
+     m_SpriteSize_Y = 64.0f;
+     m_SpriteFlags.SpriteIndex = SpritesTotal++;
+     m_Opacity = -1;
+@@ -60,6 +72,7 @@ Sprite::~Sprite()
+     auto spriteListPos = std::find(SpritesList->begin(), SpritesList->end(), this);
+     SpritesList->erase(spriteListPos);
+ 
++    delete[] m_TextureName;
+     delete m_FrameBuffer;
+ }
+ 
+@@ -70,6 +83,14 @@ const char* const Sprite::GetTexture() const
+ 
+ void Sprite::SetTexture(const char* const texture)
+ {
++    delete[] m_TextureName;
++    m_TextureName = nullptr;
++    if (texture && texture[0])
++    {
++        m_TextureName = new char[strlen(texture) + 1];
++        memcpy(m_TextureName, texture, strlen(texture) + 1);
++    }
++
+     m_Texture = AssetLoader(texture);
+     m_Id._3 = 1;
+ }
+@@ -578,6 +599,14 @@ void Sprite::SetTextureFromSprite(int* args)
+         return;
+ 
+     m_Texture.m_AssetPtr = (Asset*)((Sprite*)args[0])->m_Texture.m_AssetPtr;
++    delete[] m_TextureName;
++    m_TextureName = nullptr;
++    if (((Sprite*)args[0])->m_TextureName)
++    {
++        const char* srcName = ((Sprite*)args[0])->m_TextureName;
++        m_TextureName = new char[strlen(srcName) + 1];
++        memcpy(m_TextureName, srcName, strlen(srcName) + 1);
++    }
+     m_Id._3 = 1;
+ }
+ 
+@@ -646,7 +675,13 @@ void Sprite::TriggerMouseCallbacks()
      if (OnMouseOverCommand == -1)
          OnMouseOverCommand = GetCommandByName("OnMouseOver");
  
@@ -20751,7 +20927,7 @@ index 17d947a..5404a4a 100644
      ScreenResolution screenres;
      g_GfxInternal->GetScreenResolution(screenres);
      screenres =
-@@ -690,4 +700,90 @@ void Sprite::TriggerMouseCallbacks()
+@@ -690,4 +725,200 @@ void Sprite::TriggerMouseCallbacks()
              }
          }
      }
@@ -20762,24 +20938,115 @@ index 17d947a..5404a4a 100644
 +#ifdef PLATFORM_LINUX
 +void Sprite::Render()
 +{
-+    // NOTE: fragment-authored UI sprites (e.g. StartScreen) carry flags=1
-+    // (Disable) and rely on script triggers to become visible; the native
-+    // _88C310 gate handles disable elsewhere. The Linux render pass calls
-+    // Render() directly, so only Invisible gates here.
-+    if (m_Flags.Invisible)
++    // Native _88C310 skips disabled/invisible nodes. Fragment UI nodes
++    // start with Disable set; the owning script handler clears it when
++    // the node becomes visible (see Handler_725980 for StartScreen).
++    if (m_Flags.Disable || m_Flags.Invisible)
 +        return;
 +
-+    if (!m_Texture || !m_Texture.m_AssetPtr)
-+        return;
++    // Diagnostic probe: TOD_SPRITE_SKIP=<substring> hides matching sprites
++    // (e.g. a full-screen plate covering the artwork beneath it).
++    {
++        static const char* const skipName = std::getenv("TOD_SPRITE_SKIP");
++        if (skipName && skipName[0] && GetName() && std::strstr(GetName(), skipName))
++            return;
++    }
 +
-+    TextureAsset* texAsset = m_Texture.GetAsset<TextureAsset>();
-+    Texture* tex = texAsset ? texAsset->m_Texture_1 : nullptr;
-+    if (!tex || !tex->m_Texture)
++    // Env-gated one-shot diagnostics (TOD_SPRITE_TRACE=1): report why this
++    // sprite does or does not submit its quad, once per sprite instance.
++    static const bool spriteTraceEnabled = std::getenv("TOD_SPRITE_TRACE") != nullptr;
++    static std::unordered_set<const Sprite*> tracedSprites;
++    const bool traceNew = spriteTraceEnabled && tracedSprites.insert(this).second;
++    const auto traceState = [&](const char* stage, const Texture* resolved)
++    {
++        if (!traceNew)
++            return;
++        const TextureAsset* asset = (m_Texture && m_Texture.m_AssetPtr)
++            ? m_Texture.GetAsset<TextureAsset>() : nullptr;
++        std::fprintf(stderr,
++            "[sprite-trace] node='%s' stage=%s assetPtr=%p assetTex=%p deviceTex=%p resolvedTex=%p "
++            "texName='%s' size=(%.1f,%.1f) screenRel=%d is3d=%d prio=%d opacityByte=%d colorA1=%.3f "
++            "uv1=(%.2f,%.2f) uv2=(%.2f,%.2f) uv3=(%.2f,%.2f) uv4=(%.2f,%.2f)\n",
++            GetName() ? GetName() : "(null)", stage,
++            (void*)m_Texture.m_AssetPtr,
++            asset ? (void*)asset->m_Texture_1 : nullptr,
++            (asset && asset->m_Texture_1) ? (void*)asset->m_Texture_1->m_Texture : nullptr,
++            (void*)resolved,
++            m_TextureName ? m_TextureName : "(null)",
++            m_SpriteSize_X, m_SpriteSize_Y,
++            m_SpriteFlags.IsScreenRelative ? 1 : 0,
++            m_SpriteFlags.Is3D ? 1 : 0,
++            static_cast<int>(m_SpriteFlags.PriorityLayer),
++            static_cast<int>(static_cast<unsigned char>(m_Opacity)),
++            static_cast<float>(m_ColorRGB_1.Alpha) / 255.0f,
++            m_v1u, m_v1v, m_v2u, m_v2v, m_v3u, m_v3v, m_v4u, m_v4v);
++    };
++
++    Texture* tex = nullptr;
++    TextureAsset* texAsset = (m_Texture && m_Texture.m_AssetPtr)
++        ? m_Texture.GetAsset<TextureAsset>() : nullptr;
++    if (texAsset && texAsset->m_Texture_1 && texAsset->m_Texture_1->m_Texture)
++        tex = texAsset->m_Texture_1;
++
++    if (!tex)
++    {
++        // The AssetLoader captured at property-apply time can be empty or
++        // point at an instance that never received pixel data: fragment
++        // paths omit the "/data" prefix that instantiated assets carry
++        // (e.g. authored "/Textures/..." vs loaded "/data/Textures/..."),
++        // and once the defragmentator index exists FindLoadedAsset searches
++        // only that index. Re-resolve the stored path against the loaded
++        // asset set at render time, as Model::ResolveModelTexture and
++        // LoadScreenInfo already do for the same failure mode. Successes
++        // are memoised per sprite; failures retry next frame (the owning
++        // block may simply not be instantiated yet).
++        const char* wantedName = m_TextureName;
++        if (!wantedName && texAsset && texAsset->m_ResourcePath)
++            wantedName = texAsset->m_ResourcePath;
++
++        if (wantedName && g_AssetManager)
++        {
++            static std::unordered_map<const Sprite*, Texture*> resolvedTextures;
++            auto cached = resolvedTextures.find(this);
++            if (cached != resolvedTextures.end() && cached->second && cached->second->m_Texture)
++                tex = cached->second;
++            else
++            {
++                const size_t nameLen = strlen(wantedName);
++                for (Asset* ass : g_AssetManager->m_ResourcesInstancesList)
++                {
++                    if (!ass || !ass->m_ResourcePath)
++                        continue;
++                    const char* path = ass->m_ResourcePath;
++                    const size_t pathLen = strlen(path);
++                    const bool matches = strcasecmp(path, wantedName) == 0 ||
++                        (pathLen > nameLen && strcasecmp(path + pathLen - nameLen, wantedName) == 0);
++                    if (!matches)
++                        continue;
++                    TextureAsset* candidate = static_cast<TextureAsset*>(ass);
++                    if (candidate->m_Texture_1 && candidate->m_Texture_1->m_Texture)
++                    {
++                        tex = candidate->m_Texture_1;
++                        resolvedTextures[this] = tex;
++                        break;
++                    }
++                }
++            }
++        }
++    }
++
++    if (!tex)
++    {
++        traceState("unresolved-texture", nullptr);
 +        return;
++    }
 +
 +    const float opacity = static_cast<float>(static_cast<unsigned char>(m_Opacity)) / 255.0f;
 +    if (opacity < 0.1f)
++    {
++        traceState("opacity", tex);
 +        return;
++    }
 +
 +    if (!m_FrameBuffer)
 +        m_FrameBuffer = new FrameBuffer(70, 70, 2);
@@ -20837,6 +21104,25 @@ index 17d947a..5404a4a 100644
 +            Vector2f(m_v1u, m_v1v), Vector2f(m_v2u, m_v2v),
 +            Vector2f(m_v4u, m_v4v), Vector2f(m_v3u, m_v3v),
 +            clr);
++
++        if (traceNew)
++        {
++            Vector4f pos{};
++            GetPos(pos);
++            std::fprintf(stderr,
++                "[sprite-trace] node='%s' stage=submitted pos=(%.1f,%.1f) scale=(%.4f,%.4f) "
++                "tl=(%.1f,%.1f) bl=(%.1f,%.1f) tr=(%.1f,%.1f) br=(%.1f,%.1f) layer=%d "
++                "tex=%p texName='%s' clrA=%.3f uv1=(%.3f,%.3f) uv2=(%.3f,%.3f) uv3=(%.3f,%.3f) uv4=(%.3f,%.3f)\n",
++                GetName() ? GetName() : "(null)", pos.x, pos.y, scaleX, scaleY,
++                tl.x, tl.y, bl.x, bl.y, tr.x, tr.y, br.x, br.y,
++                21 + std::min(static_cast<int>(m_SpriteFlags.PriorityLayer), 4),
++                (void*)tex, m_TextureName ? m_TextureName : "(null)", clr.a,
++                m_v1u, m_v1v, m_v2u, m_v2v, m_v3u, m_v3v, m_v4u, m_v4v);
++        }
++    }
++    else if (traceNew)
++    {
++        traceState("is3d-noquad", tex);
 +    }
 +
 +    m_FrameBuffer->_436BF0();
@@ -20846,10 +21132,23 @@ index 17d947a..5404a4a 100644
 +#endif
 \ No newline at end of file
 diff --git a/TOD1/Sprite.h b/TOD1/Sprite.h
-index 1772852..2ec0e28 100644
+index 1772852..b747da1 100644
 --- a/TOD1/Sprite.h
 +++ b/TOD1/Sprite.h
-@@ -118,6 +118,9 @@ protected:
+@@ -75,6 +75,12 @@ protected:
+     float               m_SpriteSize_X;
+     float               m_SpriteSize_Y;
+     AssetLoader         m_Texture;
++    //  Authored texture path from SetTexture. The AssetLoader alone cannot
++    //  recover it when the lookup misses at property-apply time (fragment
++    //  paths omit the "/data" VFS prefix carried by instantiated assets), so
++    //  Render() needs it to re-resolve the populated instance. Owned copy,
++    //  plain new[]/delete[] (the class size assert is a no-op on Linux).
++    char               *m_TextureName;
+     float               m_Angle;
+     FrameBuffer        *m_FrameBuffer;
+     char                m_Opacity;
+@@ -118,6 +124,9 @@ protected:
  public:
      Sprite(); // @8F6AA0
      virtual ~Sprite();  //  @8F6C30
@@ -22482,7 +22781,7 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..29303dd 100644
+index 9a2c0fd..72784c1 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
 @@ -9,6 +9,11 @@
@@ -22539,7 +22838,7 @@ index 9a2c0fd..29303dd 100644
      m_Id._3 = 1;
      *m_Text = text;
  
-@@ -772,4 +786,98 @@ void TextBox::Register()
+@@ -772,4 +786,97 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -22550,9 +22849,8 @@ index 9a2c0fd..29303dd 100644
 +#ifdef PLATFORM_LINUX
 +void TextBox::Render()
 +{
-+    // See Sprite::Render: fragment UI textboxes carry flags=1 (Disable);
-+    // only Invisible gates here.
-+    if (Node::m_Flags.Invisible)
++    // See Sprite::Render: native _88C310 gate on Disable/Invisible.
++    if (Node::m_Flags.Disable || Node::m_Flags.Invisible)
 +        return;
 +
 +    if (!m_FontAsset || !m_FontAsset.m_AssetPtr)
@@ -22823,10 +23121,10 @@ index 7134d00..652b768 100644
  
  void Texture::InitTexturesMap()
 diff --git a/TOD1/TextureAsset.cpp b/TOD1/TextureAsset.cpp
-index ce24c51..670166d 100644
+index ce24c51..d42be16 100644
 --- a/TOD1/TextureAsset.cpp
 +++ b/TOD1/TextureAsset.cpp
-@@ -1,5 +1,298 @@
+@@ -1,5 +1,300 @@
  #include "TextureAsset.h"
  #include "GfxInternal.h"
 +#include "../gfx/Texture_OGL.h"
@@ -22834,6 +23132,8 @@ index ce24c51..670166d 100644
 +#ifdef PLATFORM_LINUX
 +#include <algorithm>
 +#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
 +#include <cstring>
 +#include <vector>
 +
@@ -23125,7 +23425,7 @@ index ce24c51..670166d 100644
  
  AssetInstance* TextureAsset::Instance;
  
-@@ -7,7 +300,15 @@ TextureAsset::TextureAsset() : Asset(false)
+@@ -7,7 +302,15 @@ TextureAsset::TextureAsset() : Asset(false)
  {
      MESSAGE_CLASS_CREATED(TextureAsset);
  
@@ -23141,7 +23441,7 @@ index ce24c51..670166d 100644
      m_Texture_1 = nullptr;
  
      SetReferenceCount(1);
-@@ -17,8 +318,18 @@ TextureAsset::~TextureAsset()
+@@ -17,8 +320,18 @@ TextureAsset::~TextureAsset()
  {
      MESSAGE_CLASS_DESTROYED(TextureAsset);
  
@@ -23160,7 +23460,7 @@ index ce24c51..670166d 100644
  }
  
  AssetInstance* TextureAsset::GetInstancePtr() const
-@@ -50,6 +361,60 @@ void TextureAsset::GetResourcesDir(String& outDir, PlatformId platformId) const
+@@ -50,6 +363,83 @@ void TextureAsset::GetResourcesDir(String& outDir, PlatformId platformId) const
  #pragma message(TODO_IMPLEMENTATION)
  void TextureAsset::ApplyAssetData(CompiledAssetInfo* assetdata)
  {
@@ -23199,6 +23499,29 @@ index ce24c51..670166d 100644
 +            texture->m_Format,
 +            static_cast<unsigned int>(static_cast<unsigned char>(texture->m_BitsPerPixel)));
 +
++        // Diagnostic: TOD_TEX_TRACE=1 reports decoded alpha content.
++        {
++            static const bool texTrace = std::getenv("TOD_TEX_TRACE") != nullptr;
++            if (texTrace)
++            {
++                size_t alpha0 = 0, blackOpaque = 0;
++                for (size_t i = 0; i + 3 < rgba.size(); i += 4)
++                {
++                    if (rgba[i + 3] == 0)
++                        ++alpha0;
++                    else if (rgba[i] == 0 && rgba[i + 1] == 0 && rgba[i + 2] == 0)
++                        ++blackOpaque;
++                }
++                const size_t pixels = static_cast<size_t>(width) * height;
++                std::fprintf(stderr,
++                             "[tex-trace] '%s' fmt=%u %ux%u alpha0=%.1f%% blackOpaque=%.1f%%\n",
++                             m_ResourcePath ? m_ResourcePath : "(null)",
++                             texture->m_Format, width, height,
++                             pixels ? 100.0 * alpha0 / pixels : 0.0,
++                             pixels ? 100.0 * blackOpaque / pixels : 0.0);
++            }
++        }
++
 +        Texture_OGL* ogl = new Texture_OGL();
 +        if (ogl->Create(width, height, rgba.data()))
 +        {
@@ -23221,7 +23544,7 @@ index ce24c51..670166d 100644
  }
  
  char TextureAsset::SetResourcePlaceholder()
-@@ -88,4 +453,4 @@ TextureAsset* TextureAsset::Create()
+@@ -88,4 +478,4 @@ TextureAsset* TextureAsset::Create()
  TextureAsset::Tex::~Tex()
  {
      MESSAGE_CLASS_DESTROYED(Tex);
@@ -25514,10 +25837,10 @@ index 03b8295..a553a4c 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..f74ce10 100644
+index 4993749..ab3bc29 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,2520 @@
+@@ -1,16 +1,2531 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -26697,6 +27020,10 @@ index 4993749..f74ce10 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++            // Port bridge: native activation clears Disable on the
++            // start-screen textboxes here (mechanism not yet identified;
++            // end state matches retail visibility).
++            receiver->m_Flags.Disable = 0;
 +        }
 +    state7:
 +        if (gate(7)) return;
@@ -26704,6 +27031,7 @@ index 4993749..f74ce10 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++            receiver->m_Flags.Disable = 0; // see state6 port bridge
 +        }
 +    state8:
 +        if (gate(8)) return;
@@ -26711,6 +27039,7 @@ index 4993749..f74ce10 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++            receiver->m_Flags.Disable = 0; // see state6 port bridge
 +        }
 +    state9:
 +        if (gate(9)) return;
@@ -26718,6 +27047,7 @@ index 4993749..f74ce10 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
++            receiver->m_Flags.Disable = 0; // see state6 port bridge
 +        }
 +    state10:
 +        if (gate(10)) return;
@@ -26766,6 +27096,10 @@ index 4993749..f74ce10 100644
 +                receiver->CallPropertySetter(0x28, &one);
 +            currentNode->_86B4B0(0x26);
 +            params[0xa4 / 4] = 0;
++            // Port bridge: enable the StartScreen artwork sprite (see
++            // state6 note); License_UK and other plates stay disabled.
++            if (Node* const sprite = (Node*)(uintptr_t)params[0x6c / 4])
++                sprite->m_Flags.Disable = 0;
 +            startScreenThunk((Node*)(uintptr_t)params[0x6c / 4]);
 +        }
 +    state15:
@@ -32263,10 +32597,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..0099228 100644
+index c9ef5cc..3293e15 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,1526 @@
+@@ -1,16 +1,1530 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -33747,6 +34081,10 @@ index c9ef5cc..0099228 100644
 +            Node* const target = (Node*)(uintptr_t)nodeParam(master, 0x60);
 +            const uint32_t uber = cacheParam(0x314);
 +            uint32_t args[4] = { uber, FloatBits(0.5f), FloatBits(0.3f), uber };
++            if (std::getenv("TOD_MISSION_TRACE"))
++                std::fprintf(stderr,
++                             "[mission-trace] 713440 state22 target60=%p known=%d master254=%p\n",
++                             (void*)target, isKnownNode(target) ? 1 : 0, (void*)master);
 +            if (isKnownNode(target))
 +                target->TriggerGlobalScript(-7, args);
 +        }
@@ -34335,10 +34673,10 @@ index c49d221..0d29dab 100644
  		//	TODO: add members and methods to master_control_input_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..600a7e8 100644
+index a2a5375..6ce474b 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,559 @@
+@@ -1,16 +1,931 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -34352,9 +34690,17 @@ index a2a5375..600a7e8 100644
 +// params[0x0C]). CacheScriptNode params hold the MasterControl node
 +// (+0x254), MissionCtrl node (+0x25C), property ids (+0x10C/+0x110/
 +// +0x140) and the UberBlackScreen node (+0x314).
-+// Ported: Proc_746410 (field_60), Proc_74BE10 (consumer), the
-+// state-6/7 loop of Proc_74A8F0, State_746C40 (method 0x273). All other
-+// registered procs/state handlers are documented TodScriptStub entries.
++// Ported: Proc_746410 (field_60), Proc_74BE10 (consumer), Proc_74A8F0
++// states 0-9 (list build loops A-D, the state-6/7 setloadedblock loop,
++// updateloadedblocks + buildfastfindnodevector exit; states 10-14 name
++// walk and the 0x745B50/0x748840 sub-pushes are documented deviations),
++// State_746C40 (method 0x273), State_74C2A0 (0x13a: stores the consumer
++// after field_60, REA ev_760bf51cc9dce94a13437f52911c4103ea7613153405d6175ecee13c47405bd6),
++// and the small state handlers 0x274/0x354/0x404/0x407. REA pseudocode:
++// 0x74A8F0 parent ev_2247a7bf58222f4670f28b4d85f5603d67fc8fe9eb4cced70cf4fcd7beb8b2d5,
++// 0x74BE10 parent ev_3283984c2ebdc9b4231a536d1d4ced13cf46c797839f9a4b3593b075118dd17f,
++// 0x746C40 parent ev_b5e6c83e18507242ce1a306e66db924d22329685d9d60fb651be7f7b3adfc14f.
++// Env gate TOD_MISSION_TRACE adds queue/consumer/final-link diagnostics.
  class master_control_load_ctrl : public Scriptbaked
  {
 +    static Node* ParamNode(Node* node, int byteOffset)
@@ -34419,6 +34765,11 @@ index a2a5375..600a7e8 100644
 +            return true;
 +        }
 +        return result == 1;
++    }
++    static bool MissionTraceOn()
++    {
++        static const bool enabled = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        return enabled;
 +    }
 +
 +    // Native 0x746410, field_60: plain park/sleep ThreadMain. State 0
@@ -34518,6 +34869,11 @@ index a2a5375..600a7e8 100644
 +                if (Node* const propNode = ParamNode(ParamNode(CommonScriptNode, 0x84), 0x58))
 +                    propNode->GetScriptEntityPropertyValue(0xa7a, (uint8_t*)&propValue);
 +            }
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 74BE10 common queue=%d blocked=%d propA7A=0x%x params4C=%u state=%d\n",
++                             QueueLength(params, 0x0c), blocked ? 1 : 0, propValue,
++                             params[0x4c / 4], state);
 +            if (!blocked && propValue != 0x1c)
 +            {
 +                t->SetCurrentStackState(1);
@@ -34536,20 +34892,30 @@ index a2a5375..600a7e8 100644
 +    }
 +
 +    // Native 0x74A8F0 (jump table 0x74B70C, states 0..0x14), final link.
-+    // Ported slice: states 6/7 — the loop over the filtered blockload
-+    // list in local slot 2 (built by states 1-5, not ported). Entry
-+    // state 7 (0x74AF94, tail 7) and state 6 (0x74B0AB, tail 6, resume
-+    // after the block-3 TriggerScript) both increment the index slot
-+    // ([esi+4]) then test idx > length-1 -> exit 0x74B187.
-+    // Per element (0x74B020): if the element node HasPropertyId(
-+    // CacheParams[0x140]): slot[0x10] = Folder::GetBlockId(elem) - 1;
-+    // block 1 -> MissionCtrl (CacheParams[0x25C]) _86B4B0(0x25),
-+    // params[0xA0]=elem; block 2 -> _86B4B0(0x24), params[0x9C]=elem;
-+    // block 3 -> no store. Then Scene->TriggerScript(0x4A, 0x4F,
-+    // {slot[0x10], elem}) (setloadedblock, 0x74B096 block 3 /
-+    // 0x74B16D others), then tail 6 (block 3) or tail 7 (others).
-+    // Exit: Scene->TriggerScript(0x4B, 0x50, {node}) (updateloadedblocks,
-+    // 0x74B1A1). States 0-5 and 8-0x14 are NOT ported (documented stub).
++    // REA pseudocode parent ev_2247a7bf58222f4670f28b4d85f5603d67fc8fe9eb4cced70cf4fcd7beb8b2d5
++    // (derived; corroborated by the local objdump listing). States 0-5
++    // build the filtered blockload list in local slot 2 from this node's
++    // queue (params[0x0C]) in loops A (block 1), B (block 2, plus the
++    // property-2 value cached at CacheParams[0x594]) and C (all other
++    // block ids, deduped by an op-7 find — op 7 is unimplemented in the
++    // port's ListType, so the scan is manual here), then loop D drains
++    // MissionCtrl params[0xA8] into slot 2 and clears it (op 3).
++    // Documented deviations in the cascade: the state-0 push of
++    // Proc_748840 and the 0x745B50 broadcasts after nonzero
++    // getloadedblock(0x49/0x4E) results are not ported (getloadedblock
++    // itself is called read-only), and the gates therefore never take
++    // the saved-method resume path. States 6/7 are the loop over slot 2:
++    // entry increments [esi+4] then tests idx > length-1 -> exit
++    // 0x74B187. Per element (0x74B020): if HasPropertyId(CacheParams
++    // [0x140]): slot[0x10] = GetBlockId(elem)-1; block 1 -> MissionCtrl
++    // _86B4B0(0x25), params[0xA0]=elem; block 2 -> _86B4B0(0x24),
++    // params[0x9C]=elem; block 3 -> no store. Then Scene TriggerScript
++    // (0x4A,0x4F,{slot,elem}) setloadedblock, tail 6 (block 3) / 7.
++    // Exit: updateloadedblocks (0x4B,0x50,{node}), gate 8,
++    // buildfastfindnodevector (0x4C,0x51), gate 9, then the native
++    // epilogue cleanup + StackSize-=9 pop. States 10-14 (name walk),
++    // the 0x11/0x12 triggers and the 0x13 push of Proc_7478E0 are NOT
++    // ported: entry there cleans up and pops.
 +    static void Proc_74A8F0(ScriptThread* t)
 +    {
 +        Node* const node = t->CurrentCallStackNode();
@@ -34559,22 +34925,223 @@ index a2a5375..600a7e8 100644
 +            t->DropStackSlots(9);
 +            return;
 +        }
-+        if (state != 6 && state != 7)
-+        {
-+            TodScriptStub(t, "master_control_load_ctrl", 0x74a8f0, false);
-+            return;
-+        }
 +        if (!node)
 +        {
 +            t->PopFromCallstack();
 +            return;
 +        }
 +        const unsigned int localOffset = (unsigned int)t->CurrentFrameLocalOffset();
-+        if (Gate(t, state == 6 ? 6 : 7, 9))
-+            return;
-+        t->LocalSlotAt(localOffset, 1)++; // [esi+0x4] index
-+
++        uint32_t* const params = node->m_Parameters;
 +        const int elementSize = BlockLoadElementSize();
++        auto appendBuffer = [&](uint32_t bufferWord) {
++            const int listValue = t->LocalSlotAt(localOffset, 2);
++            if (bufferWord && listValue && GlobalScriptsArray[83])
++            {
++                int pair[2] = { (int)bufferWord, listValue };
++                ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
++            }
++        };
++        auto appendLocal0 = [&]() {
++            appendBuffer((uint32_t)t->LocalSlotAt(localOffset, 0));
++        };
++        auto cleanupAndPop = [&]() {
++            // Native default epilogue 0x74B6CD: free the temp buffer,
++            // delete the slot-2 list, StackSize -= 9, pop the frame.
++            int tmp = t->LocalSlotAt(localOffset, 0);
++            if (tmp && GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
++            int listTmp = t->LocalSlotAt(localOffset, 2);
++            if (listTmp && GlobalScriptsArray[83])
++                ((DataType*)GlobalScriptsArray[83])->Delete((char*)&listTmp);
++            t->DropStackSlots(9);
++        };
++        auto getLoadedBlock = [&](int index) -> int {
++            int result = 0;
++            if (Node* const scene = (Node*)node->GetScene())
++            {
++                int args[2] = { 0, index };
++                scene->TriggerScript(0x49, 0x4e, (const uint8_t*)args);
++                result = args[0];
++            }
++            return result;
++        };
++        auto queueBufferWord = [&](int index) -> uint32_t {
++            return params ? ListWordAt(params[0x0c / 4], index, elementSize) : 0;
++        };
++        auto bufferNode = [](uint32_t bufferWord) -> Node* {
++            return bufferWord ? *(Node**)(uintptr_t)bufferWord : nullptr;
++        };
++        switch (state)
++        {
++        case 6:
++            if (Gate(t, 6, 9))
++                return;
++            t->LocalSlotAt(localOffset, 1)++;
++            goto s6test;
++        case 7:
++            if (Gate(t, 7, 9))
++                return;
++            t->LocalSlotAt(localOffset, 1)++;
++            goto s6test;
++        case 8:
++            if (Gate(t, 8, 9))
++                return;
++            if (Node* const scene = (Node*)node->GetScene())
++                scene->TriggerScript(0x4c, 0x51, nullptr);
++            cleanupAndPop();
++            return;
++        case 9:
++            if (Gate(t, 9, 9))
++                return;
++            cleanupAndPop();
++            return;
++        case 3:
++        case 4:
++        case 5:
++            // Resume after the native 0x745B50 push (never made in this
++            // cascade): append the temp, then continue at the final link.
++            if (Gate(t, state, 9))
++                return;
++            appendLocal0();
++            t->LocalSlotAt(localOffset, 1) = -1;
++            goto s6testInc;
++        case 10:
++        case 11:
++        case 12:
++        case 13:
++        case 14:
++            cleanupAndPop();
++            return;
++        case 0:
++            t->AdjustStackSize(9);
++            {
++                int buf = 0;
++                if (GlobalScriptsArray[95])
++                    ((StructType*)GlobalScriptsArray[95])->_87AE70(&buf);
++                t->LocalSlotAt(localOffset, 0) = buf;
++            }
++            {
++                int lst = 0;
++                if (GlobalScriptsArray[83])
++                    ((DataType*)GlobalScriptsArray[83])->ReturnNew(&lst);
++                t->LocalSlotAt(localOffset, 2) = lst;
++            }
++            t->LocalSlotAt(localOffset, 5) = 0;
++            t->SetCurrentStackState(1);
++            goto buildStart;
++        case 1:
++        case 2:
++        buildStart:
++            if (Gate(t, 2, 9))
++                return;
++            {
++                int clearList = t->LocalSlotAt(localOffset, 2);
++                if (clearList && GlobalScriptsArray[83])
++                {
++                    int clearParams[1] = { clearList };
++                    ((DataType*)GlobalScriptsArray[83])->PerformOperation(3, clearParams);
++                }
++                const int queueLen = params ? QueueLength(params, 0x0c) : 0;
++                // Loop A: block 1 (getloadedblock slot 0).
++                for (int i = 0; i < queueLen; ++i)
++                {
++                    const uint32_t buf = queueBufferWord(i);
++                    Node* const elem = bufferNode(buf);
++                    t->LocalSlotAt(localOffset, 0) = (int)buf;
++                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
++                    if (!elem || reinterpret_cast<Folder_*>(elem)->GetBlockId() != 1)
++                        continue;
++                    (void)getLoadedBlock(0);
++                    if (Gate(t, 3, 9))
++                        return;
++                    appendBuffer(buf);
++                }
++                // Loop B: block 2 (getloadedblock slot 1, cache the
++                // element's property 2 at CacheParams[0x594]).
++                for (int i = 0; i < queueLen; ++i)
++                {
++                    const uint32_t buf = queueBufferWord(i);
++                    Node* const elem = bufferNode(buf);
++                    t->LocalSlotAt(localOffset, 0) = (int)buf;
++                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
++                    if (!elem || reinterpret_cast<Folder_*>(elem)->GetBlockId() != 2)
++                        continue;
++                    (void)getLoadedBlock(1);
++                    if (Gate(t, 4, 9))
++                        return;
++                    appendBuffer(buf);
++                    int v = 0;
++                    elem->_869E80(2, &v);
++                    if (CacheScriptNode)
++                    {
++                        CacheScriptNode->_86B4B0(0x145);
++                        if (CacheScriptNode->m_Parameters)
++                            CacheScriptNode->m_Parameters[0x594 / 4] = (uint32_t)v;
++                    }
++                }
++                // Loop C: all other block ids, deduped against slot 2
++                // (native op 7 find; manual scan, op 7 unimplemented).
++                for (int i = 0; i < queueLen; ++i)
++                {
++                    const uint32_t buf = queueBufferWord(i);
++                    Node* const elem = bufferNode(buf);
++                    t->LocalSlotAt(localOffset, 0) = (int)buf;
++                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
++                    if (!elem)
++                        continue;
++                    const int blockId = reinterpret_cast<Folder_*>(elem)->GetBlockId();
++                    if (blockId == 1 || blockId == 2)
++                        continue;
++                    const int filtered = elementSize > 0
++                        ? ListLength((uint32_t)t->LocalSlotAt(localOffset, 2)) / elementSize : 0;
++                    bool duplicate = false;
++                    for (int j = 0; j < filtered; ++j)
++                    {
++                        if (bufferNode(ListWordAt(
++                                (uint32_t)t->LocalSlotAt(localOffset, 2), j, elementSize)) == elem)
++                        {
++                            duplicate = true;
++                            break;
++                        }
++                    }
++                    if (duplicate)
++                        continue;
++                    (void)getLoadedBlock(blockId - 1);
++                    if (Gate(t, 5, 9))
++                        return;
++                    appendBuffer(buf);
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] 74A8F0 loopC append elem='%s' blockId=%d slot=%d\n",
++                                     elem->m_Name ? elem->m_Name : "(null)", blockId, blockId - 1);
++                }
++                // Loop D: drain MissionCtrl params[0xA8] into slot 2.
++                if (Node* const mission = CacheParamNode(0x25c))
++                {
++                    mission->_86B4B0(0x27);
++                    const uint32_t missionList = mission->m_Parameters
++                        ? mission->m_Parameters[0xa8 / 4] : 0;
++                    const int missionLen = missionList && elementSize > 0
++                        ? ListLength(missionList) / elementSize : 0;
++                    for (int i = 0; i < missionLen; ++i)
++                        appendBuffer(ListWordAt(missionList, i, elementSize));
++                    if (missionList && GlobalScriptsArray[83])
++                    {
++                        int clearParams[1] = { (int)missionList };
++                        ((DataType*)GlobalScriptsArray[83])->PerformOperation(3, clearParams);
++                    }
++                }
++                t->LocalSlotAt(localOffset, 1) = -1;
++                goto s6testInc;
++            }
++        default:
++            t->DropStackSlots(9);
++            return;
++        }
++    s6testInc:
++        t->LocalSlotAt(localOffset, 1)++; // [esi+0x4] index: -1 -> 0 from the build
++    s6test:
++
 +        for (;;)
 +        {
 +            const uint32_t listValue = (uint32_t)t->LocalSlotAt(localOffset, 2);
@@ -34591,6 +35158,10 @@ index a2a5375..600a7e8 100644
 +                {
 +                    const int blockId = reinterpret_cast<Folder_*>(elem)->GetBlockId();
 +                    t->LocalSlotAt(localOffset, 4) = blockId - 1; // [esi+0x10]
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] 74A8F0 setloadedblock elem='%s' blockId=%d slot=%d\n",
++                                     elem->m_Name ? elem->m_Name : "(null)", blockId, blockId - 1);
 +                    if (blockId == 3)
 +                    {
 +                        if (Node* const scene = (Node*)node->GetScene())
@@ -34634,9 +35205,17 @@ index a2a5375..600a7e8 100644
 +            int arg = (int)(uintptr_t)node;
 +            scene->TriggerScript(0x4b, 0x50, (const uint8_t*)&arg);
 +        }
-+        // States 8..0x14 (buildfastfindnodevector, per-element 0x745DA0
-+        // walk, queue clear) are not ported; see header comment.
-+        TodScriptStub(t, "master_control_load_ctrl", 0x74a8f0, false);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 74A8F0 exit updateloadedblocks fired\n");
++        if (Gate(t, 8, 9))
++            return;
++        if (Node* const scene = (Node*)node->GetScene())
++            scene->TriggerScript(0x4c, 0x51, nullptr); // buildfastfindnodevector
++        if (Gate(t, 9, 9))
++            return;
++        // States 10-14 (name walk), 0x11/0x12 triggers and the 0x13 push
++        // of Proc_7478E0 are not ported; see header comment.
++        cleanupAndPop();
 +    }
 +
 +    // Native 0x746C40, state handler for method 0x273 (enqueue blockload).
@@ -34764,6 +35343,12 @@ index a2a5375..600a7e8 100644
 +            int pair[2] = { bufferInt, (int)params[0x0c / 4] };
 +            ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
 +        }
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 746C40 enqueue resolved='%s' blockId=%d queueLen=%d\n",
++                         resolved->m_Name ? resolved->m_Name : "(null)",
++                         reinterpret_cast<Folder_*>(resolved)->GetBlockId(),
++                         params ? QueueLength(params, 0x0c) : -1);
 +        if (bufferInt && GlobalScriptsArray[95])
 +            ((StructType*)GlobalScriptsArray[95])->_87AE10(&bufferInt);
 +        // Native wake writes at 0x746E08: [thread+0x30] = -1 and clear
@@ -34774,26 +35359,151 @@ index a2a5375..600a7e8 100644
 +        t->DecreaseStateMessageCount();
 +    }
 +
-+    // Registered procs / state handlers not in this slice: identity kept
-+    // as env-gated stubs so AddLocal/AddMethod wiring stays exact.
++    // Registered procs not in this slice: identity kept as env-gated
++    // stubs so AddLocal/AddMethod wiring stays exact.
 +    static void Proc_74B760(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x74b760, false); }
 +    static void Proc_747090(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x747090, false); }
 +    static void Proc_745E80(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x745e80, false); }
 +    static void Proc_748840(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x748840, false); }
 +    static void Proc_7478E0(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x7478e0, false); }
-+    static void State_7467E0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x7467e0, true); }
-+    static void State_746820(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x746820, true); }
-+    static void State_74C2A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x74c2a0, true); }
-+    static void State_7465C0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x7465c0, true); }
-+    static void State_7464D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x7464d0, true); }
-+    static void State_747060(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x747060, true); }
-+    static void State_746880(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x746880, true); }
-+    static void State_74C0D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x74c0d0, true); }
-+    static void State_74C0A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x74c0a0, true); }
-+    static void State_746780(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x746780, true); }
-+    static void State_74C100(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x74c100, true); }
-+    static void State_7469C0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x7469c0, true); }
-+    static void State_74C240(ScriptThread* t, void*) { TodScriptStub(t, "master_control_load_ctrl", 0x74c240, true); }
++
++    // Native 0x74C2A0, state handler for 0x13a (REA ev_760bf51cc9dce94a13437f52911c4103ea7613153405d6175ecee13c47405bd6):
++    //   FUN_00747fa0(thread,&slot) — loadscreens init over the scene
++    //   (not ported; ev_85ee9c35a208c0808e8bcf6afe1d52abdbe88f9227ee6a59dbf1b0c0eecb18f0);
++    //   if (slot != 0) StoreMethodInformation via 0x48CE10
++    //   (Proc_746410, 0, Proc_74BE10, node, [0xA3BDEC]) — this is what
++    //   puts the consumer frame on this node's thread; then
++    //   DecreaseStateMessageCount(). Slot model mirrors
++    //   master_mission_ctrl State_78CDA0 (written 1 iff no saved stack).
++    static void State_74C2A0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!t->HasSavedCallStack())
++            t->StoreMethodInformation(&Proc_746410, 0, &Proc_74BE10, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 74C2A0 store consumer saved=%d\n",
++                         t->HasSavedCallStack() ? 1 : 0);
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x746820, state handler for 0x54 (REA ev_7ea430e65d4ff5dc9272850e27c3fd48e38e8fc76bb5b3f7c07d534f064cd7ab):
++    //   TriggerGlobalScript(-11, 0) on this node; if no saved
++    //   MethodStruct, TriggerGlobalScript(0x2BD, 0); Decrease.
++    static void State_746820(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (node)
++            node->TriggerGlobalScript(-11, nullptr);
++        if (node && !t->HasSavedCallStack())
++            node->TriggerGlobalScript(0x2bd, nullptr);
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x747060, state handler for 0x274 (REA ev_0512d0b78929b153ff7261828daecf85ce2902bf545ef34a85aab71219e56994):
++    //   node->_86B4B0(0x25); params[0xA8] = 1; Decrease.
++    static void State_747060(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (node && node->m_Parameters)
++        {
++            node->_86B4B0(0x25);
++            node->m_Parameters[0xa8 / 4] = 1;
++        }
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x746880, state handler for 0x354 (REA ev_a363a332491cbe559d3b6aa83a37788e1d74079eb66f55b8f1d52b363a9e5d1e):
++    //   append temp {MissionCtrl params[0xA0], ""} then temp
++    //   {MissionCtrl params[0x9C], ""} to the queue (params[0x0C]) via
++    //   op 9, marking property 0 before each; Decrease. (The native
++    //   temps live in the caller's thread locals; the port uses the
++    //   State_746C40 buffer idiom.)
++    static void State_746880(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = (node && node->m_Parameters) ? node->m_Parameters : nullptr;
++        Node* const mission = CacheParamNode(0x25c);
++        const int offsets[2] = { 0xa0, 0x9c };
++        for (int i = 0; i < 2; ++i)
++        {
++            Node* const elem = ParamNode(mission, offsets[i]);
++            if (!elem)
++                continue;
++            int bufferInt = 0;
++            if (GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE70(&bufferInt);
++            if (bufferInt)
++            {
++                uint32_t* const buffer = (uint32_t*)(uintptr_t)bufferInt;
++                buffer[0] = (uint32_t)(uintptr_t)elem;
++                buffer[1] = 0;
++            }
++            if (node)
++                node->_86B4B0(0);
++            if (params && GlobalScriptsArray[83])
++            {
++                int pair[2] = { bufferInt, (int)params[0x0c / 4] };
++                ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
++            }
++            if (bufferInt && GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE10(&bufferInt);
++        }
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x746780, state handler for 0x404 (REA ev_5e337933772836efd4f2e98c3d71402095f4a5f1a813fa43e7cd2f1ebd9b1473):
++    //   with a nonzero argument: mark 4, params[0x1C] = 0, push
++    //   0x745B50 (0x48F360) over the argument node; Decrease. The
++    //   0x745B50 descendant broadcast (0x144) is not ported.
++    static void State_746780(ScriptThread* t, void* args)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        const int argument = args ? *(const int*)args : 0;
++        if (argument != 0 && node && node->m_Parameters)
++        {
++            node->_86B4B0(4);
++            node->m_Parameters[0x1c / 4] = 0;
++        }
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x74C240, state handler for 0x407 (REA ev_35bf268c27b4e9b89ca08f0c5e02c9ede0c718ef9cd6c810a2035131fb7db95e):
++    //   if the queue is nonempty: mark 0x10, params[0x4C] = 1,
++    //   StoreMethodInformation via 0x48CE10 (Proc_74BE10, 0,
++    //   Proc_74A8F0, node, [0xA3BDEC]); Decrease either way.
++    static void State_74C240(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = (node && node->m_Parameters) ? node->m_Parameters : nullptr;
++        if (params && QueueLength(params, 0x0c) > 0)
++        {
++            node->_86B4B0(0x10);
++            params[0x4c / 4] = 1;
++            t->StoreMethodInformation(&Proc_74BE10, 0, &Proc_74A8F0, node, nullptr);
++        }
++        t->DecreaseStateMessageCount();
++    }
++
++    // State handlers whose native bodies are not ported. Each ends in
++    // DecreaseStateMessageCount only (never the TodScriptStub unwind,
++    // which would empty this node's thread callstack, consumer frame
++    // included):
++    //   0x53  State_7467E0: 0x746330 descendant suspend/walk (ev_01b8d97fa661046838bbb06d82c950908f298ed111c09f93c4ad1a57b3d76083, ev_40652d36417fffc03d2db207d1a70c950e38e375d9562cd1ac17c94160ab4e71).
++    //   0x13c State_7465C0: queue filter loop (ev_115f4d17dd5348010a3c40ccc357ba946f7b814f31fc0b699f8a1edf9178879b).
++    //   0x1d6 State_7464D0: getloadedblock(1) into a thread local +
++    //         MissionCtrl params[0xB4] (ev_39be68117ada210229a6916f6e52850fbba682a021d7767299e0a9c6b6cd3cf5).
++    //   0x403 State_74C0A0: StoreMethodInformation(74BE10,0,747090) (ev_78132bcb4529393e9daad1824a14f8569e1e63a4f0c9c91b98bb263d71738886).
++    //   0x3b0 State_74C0D0: StoreMethodInformation(74BE10,0,745E80) (ev_40eda983b3b641dc0bd53e2edf10b79f972a2bb10b6c5a0568300ffd1c467a5c).
++    //   0x405 State_74C100: pending-slot (params[0x30]) clone +
++    //         StoreMethodInformation(74BE10,0,74B760) (ev_c22d91d6d78de256dbfa8542f3dc1a58df3d6c831fd0a208e0b45729710acd29).
++    //   0x406 State_7469C0: dual cache-list appends + wake (ev_991f4ce75c3fa4ddb40a527c0cec7e04cc33b258f413c1d160705ace14c36f43).
++    static void State_7467E0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_7465C0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_7464D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_74C0D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_74C0A0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_74C100(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_7469C0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +
  public:
 -	static Scriptbaked* Create()
@@ -35308,10 +36018,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..bc82234 100644
+index 075ea3c..610f83d 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,1565 @@
+@@ -1,16 +1,1582 @@
 +// master_mission_ctrl script class.
 +//
 +// Constructor call 0x790AA2 in the unpacked reference EXE:
@@ -35351,6 +36061,12 @@ index 075ea3c..bc82234 100644
 +    static Node* CacheParamNode(int byteOffset)
 +    {
 +        return ParamNode(CacheScriptNode, byteOffset);
++    }
++
++    static bool MissionTraceOn()
++    {
++        static const bool enabled = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        return enabled;
 +    }
 +
 +    // --- FUN_0078C720 helpers --------------------------------------------
@@ -35916,7 +36632,13 @@ index 075ea3c..bc82234 100644
 +            return value;
 +        };
 +        auto trig273 = [&](int element) {
-+            if (Node* const target = cache254Param(0x4c))
++            Node* const target = cache254Param(0x4c);
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 78D3F0 trig273 elem=%p target254_4C=%p name='%s'\n",
++                             (void*)(uintptr_t)element, (void*)target,
++                             target && target->m_Name ? target->m_Name : "(null)");
++            if (target)
 +                target->TriggerGlobalScript(0x273, &element);
 +        };
 +        auto assign34 = [&](const int buf) {
@@ -36731,6 +37453,11 @@ index 075ea3c..bc82234 100644
 +    static void State_78E8B0(ScriptThread* t, void*)
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
++        if (MissionTraceOn() && node && node->m_Parameters)
++            std::fprintf(stderr,
++                         "[mission-trace] 78E8B0 (0x369) params38=%d 5C=%d 3C=%d 64=%d\n",
++                         (int)node->m_Parameters[0x38 / 4], (int)node->m_Parameters[0x5c / 4],
++                         (int)node->m_Parameters[0x3c / 4], (int)node->m_Parameters[0x64 / 4]);
 +        if (node && node->m_Parameters)
 +        {
 +            node->_86B4B0(0x21);

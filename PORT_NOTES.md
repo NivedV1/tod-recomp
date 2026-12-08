@@ -5373,3 +5373,58 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `master_control_load_ctrl` (queue/consumer/final link) and the
   `0x78D3F0` mission-table walk are ported; mission activation past the map
   block load is not yet verified end-to-end.
+
+## 209. Backdrop fixed; skybox/heap guards; mission consumer still missing (M6, 2026-12-09)
+
+- StartScreen backdrop **fixed** (observed: offscreen capture frame 6000 now
+  44.1% non-black, centre pixel artwork colour; `TOD_SPRITE_SKIP=License_UK`
+  probe showed 45.8%). Root causes, in order: (1) `Sprite::Render` resolved
+  its texture at property-apply time and never re-resolved — the Linux
+  `/data`-prefix retry goes through the defrag-index `FindLoadedAsset`,
+  which misses permanently; render-time re-resolution added (precedent:
+  `Model::ResolveModelTexture`). (2) The full-screen `License_UK.BMP` plate
+  (256×128 DXT1, 83% opaque black, 0% transparent by decoded histogram) was
+  submitted at layer 25 over the artwork (layer 24) because the `Disable`
+  gate had been removed from `Sprite`/`TextBox::Render`. Native `_88C310`
+  gates on flag bit0|bit16 or Invisible (asm-verified 0x88C310). The gate is
+  restored, and `Handler_725980` now clears `Disable` on the StartScreen
+  sprite (state 14) and the four start textboxes (states 6–9) — port bridge;
+  the native clearing mechanism (likely the `0x48/0xD3` trigger) is not yet
+  identified. `License_UK` therefore never displays (license phase shows
+  text on black) — accepted gap. (3) `GfxInternal_OGL::RenderTexturedQuad2D`
+  now alpha-blends (SRC_ALPHA/ONE_MINUS_SRC_ALPHA) like the triangle/noise
+  paths; no pixel change for the plate (opaque texels) but correct for
+  fading sprites.
+- `Scene::UpdateLoadedBlocks_Impl` (Linux): dropped the once-only guard;
+  every call now loads any desired slot (0–7) whose folder lacks block data
+  and was not already loaded (pointer-keyed guard, since `hasBlockData` is
+  not reliably set by `LoadFragment`). Mission slot 2 can now load.
+- Mission links ported (REA `ev_760bf51c…`, `ev_e70a8e79…`,
+  `ev_2247a7bf…`, `ev_3283984c…`, `ev_b5e6c83e…`): `State_74C2A0` now stores
+  the consumer frame (`Proc_746410` group, method `0x13a`) instead of
+  unwinding; `Proc_74A8F0` states 0–5 (filtered-list build) implemented and
+  exit pops correctly; latent unwind-stub destructors on load-ctrl replaced
+  with decrease-only handlers. Runtime proof still missing: in an
+  engine-flow run with Enter injected at StartScreen, `loadctrl`'s
+  `0x13a` store trace never fires (broadcast reaches other nodes), so the
+  consumer thread is likely never created — next step is tracing
+  `TriggerGlobalScript`/`_48A7E0` dispatch for the load-ctrl node.
+  `713440 state22` target (`MasterControlParams[0x60]`) reads nil — that
+  trigger is only the UberBlackScreen fade, cosmetic.
+- Shutdown heap corruption localised (static audit, ASan-blind due to
+  `MemoryManager` pools): `init_cache` stores use native offsets (word
+  ≤528) against a 366-word port `cache` allocation (344 members) and a
+  0-word `common` allocation — every store lands +10 words late, several
+  past the allocation, exactly matching the `0x3f733333` string-slot and
+  `[dict]`/`[list]` destroy signatures. Mitigation: `CopyScriptParameters`
+  allocates +1024 zeroed slack words (typed deletes only visit real
+  offsets). Real fix remains reconstructing native `cache` (≥497) and
+  `common` member lists. `ScriptThread::ResetCallStack` off-by-one fixed.
+- `SkyBox::Render` crashed on the newly loaded StartMap skybox
+  (unresolved model asset, garbage pivots vector / framebuffer / matrix
+  index — same serialized-garbage pattern as `TextAsset`). Guards added:
+  vector-storage plausibility, unresolved-asset skip, bogus framebuffer
+  discard, index bounds in `UpdateMatrixAtIndex`/`PushMatrix`. Direct
+  300 s `TOD_SCENE` run now completes with no corruption report.
+- Diagnostics added (env-gated, zero cost unset): `TOD_SPRITE_TRACE`,
+  `TOD_SPRITE_SKIP`, `TOD_TEX_TRACE`, `TOD_MISSION_TRACE`.
