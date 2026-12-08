@@ -5323,3 +5323,37 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   74/75); it still segfaults only during shutdown destruction
   (`ListType::Delete` registry erase). Mission activation beyond the map
   block load is not yet verified.
+
+## 208. Per-movie sound timing and remaining entry fixes (M6, 2026-12-09)
+
+- User graphical check: Space skipping works; movies had no audible sound.
+  Log analysis (`/tmp/tod-manual.log`): each `*_Sound` slot allocated fine,
+  but its play trigger (state 7) fired only **after** end-of-stream (then was
+  immediately stopped by state 0b), because `video_allocate_finished` (1112)
+  was delivered by `MoviePlayer::Update` only when playback ended. Fixed by
+  delivering 1112 once when the stream opens and removing the bridge's
+  stop-script call (which would have killed the just-started movie).
+  Verified in a dummy trace: `opened` -> `deliver allocateFinished (at open)`
+  -> state 5 -> sound play (rank 124) -> `deliver stopEvent=1113` at EOS.
+  Graphical audio confirmation pending. The black screen + theme music after
+  the intro is the StartScreen (black backdrop texture is intentional, §171;
+  music is the global streamed sound started by `Handler_725980` state 2).
+- Startup crashes fixed along the way: list op 0xB capacity growth in
+  `ListType::PerformOperation`; `_48A1B0` frame-search bounds guard plus
+  removing the direct `State_721820` call from `State_721B90` (native only
+  stores + decreases; the scheduler promotes it); `FillFastFindNodeVector`
+  recursing on `baseNode` instead of `child`; `GetEntityPropertyValue`
+  null/bounds guards; `Character::GetTextureSetSize` bounds +
+  registered-asset check (exposed by enabling integer setters during
+  fragment apply).
+- Missing `AddMember` lists recovered and added: `master_control` (72),
+  `master_mission_ctrl` (43), `init_cache` (7) — all verified against ctor
+  assembly push order and defaults. `FUN_0078C720` (mission-table init) and
+  `Proc_713440` (StartMap block load) are ported; `State_721820` case 8 now
+  pushes the `0x713440` frame via `PushToCallStack` as native does.
+- `ListType::Delete`/`DictType::Delete` shutdown crashes: ownership registries
+  mirroring `StringType` (registered allocations freed; untracked pointers
+  skipped with a bounded log). A 300 s `TOD_SCENE` run still ends in
+  `free(): invalid next size` during destruction, indicating earlier heap
+  corruption from a bad write somewhere in the entry chain; runtime
+  (non-shutdown) behaviour is unaffected.
