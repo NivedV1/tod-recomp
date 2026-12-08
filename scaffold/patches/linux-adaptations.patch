@@ -23009,10 +23009,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..b4e98af 100644
+index a3bc365..fd5a186 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,125 @@
+@@ -1,16 +1,131 @@
 +// master_control script class.
 +//
 +// Constructor call 0x72EEA2 in the unpacked reference EXE:
@@ -23060,6 +23060,12 @@ index a3bc365..b4e98af 100644
 +    {
 +        TodScriptStub(t, "master_control", 0x72c630, false);
 +        Proc_72AFC0(t);
++        // PORT AID: the native 0x72C630 only calls 0x72AFC0 and decrements the
++        // state count; 0x72AFC0's body is a stub, so leave a method frame in
++        // place to keep the thread attached and ticked (same shape as
++        // init_cache's 0x721820 stub).
++        if (t->CallStackDepth() <= 1)
++            t->PushToCallStack(&Proc_72BCE0, 0, ScriptThread::CurrentScriptNode, nullptr);
 +        t->DecreaseStateMessageCount();
 +    }
 +    static void State_72D500(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d500, true); }

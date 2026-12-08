@@ -4810,3 +4810,19 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   handler, so it is not yet persistent.
 - Remaining: 0x719070 (cache property batch), 0x72AFC0 (MasterControl
   cache/HUD setup), init_cache states 6-13, and the master_control handlers.
+
+## 190. Two controller threads persist and tick (M6, 2026-12-08)
+
+- MasterControl now stays attached: its state 0x72C630 (observed: call
+  0x72AFC0 then DecreaseStateMessageCount) leaves a Proc_72BCE0 method frame
+  on the call stack, which keeps RunRestAndReset from detaching the thread.
+  This is a documented port aid, not a native claim.
+- Main-scene trace: scriptData=2 threadNodes=2 threads=2 ticked=2
+  (frameWait=2) stable over ~80k frames - InitCache and MasterControl both
+  alive and ticked simultaneously, no crash.
+- 0x72AFC0 is observed to write only CacheScriptNode properties via _86B4B0
+  (no TriggerGlobalScript in 0x72AFC0-0x72B2CD), and its body remains a stub.
+  No HUD/menu text change is evidenced yet: no observed MasterControl->HUD
+  trigger exists (HUD ids are triggered from HUD code around 0x6FAEAD).
+- Remaining: 0x72AFC0 body, the other master_control handlers, init_cache
+  states 6-13.
