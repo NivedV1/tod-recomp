@@ -1126,11 +1126,13 @@ index 93797bb..69791ac 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/BaseAsset.cpp b/TOD1/BaseAsset.cpp
-index eac0df0..6ee4542 100644
+index eac0df0..053cdfe 100644
 --- a/TOD1/BaseAsset.cpp
 +++ b/TOD1/BaseAsset.cpp
-@@ -2,6 +2,22 @@
+@@ -1,7 +1,24 @@
+ #include "BaseAsset.h"
  #include "AssetManager.h"
++#include "File.h"
  #include "ScriptDatabase.h"
  
 +#ifdef PLATFORM_LINUX
@@ -1152,7 +1154,7 @@ index eac0df0..6ee4542 100644
  std::vector<String> Asset::OpenResourcesList;
  unsigned int Asset::TotalResourcesCreated;
  unsigned int Asset::TextureAssetAllocatorId;
-@@ -17,7 +33,8 @@ AssetLoader::~AssetLoader()
+@@ -17,7 +34,8 @@ AssetLoader::~AssetLoader()
      if (m_AssetPtr)
          g_AssetManager->DecreaseResourceReferenceCount(m_AssetPtr);
  
@@ -1162,7 +1164,7 @@ index eac0df0..6ee4542 100644
  }
  
  AssetLoader& AssetLoader::operator=(const AssetLoader& rhs)
-@@ -61,11 +78,24 @@ Asset::~Asset()
+@@ -61,11 +79,24 @@ Asset::~Asset()
  {
      MESSAGE_CLASS_DESTROYED(Asset);
  
@@ -1188,7 +1190,7 @@ index eac0df0..6ee4542 100644
  }
  
  bool Asset::stub3(unsigned char a1, int, int)
-@@ -148,6 +178,9 @@ Asset::Asset(bool dontmakeglobal)
+@@ -148,6 +179,9 @@ Asset::Asset(bool dontmakeglobal)
  
  const char* Asset::GetName() const
  {
@@ -1198,7 +1200,42 @@ index eac0df0..6ee4542 100644
      //  NOTE: a special list to keep last open resources is an editor leftover.
      static unsigned int LastOpenResourceIndex;
      unsigned int resind = LastOpenResourceIndex;
-@@ -164,6 +197,18 @@ void Asset::GetInfoFilePath(String& outstr, const char* inpath, bool a3, bool a4
+@@ -157,13 +191,52 @@ const char* Asset::GetName() const
+     return OpenResourcesList[resind].m_Str;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  NOTE: @851800 is a SecuROM hook thunk (jmp through the IAT slot at 0x12B0554,
++//  which resolves at runtime to code in the .securom section). The real body is
++//  not statically recoverable: the bytes after the thunk splice together
++//  self-decrypting stubs and unrelated fragments. The decrypted .securom image
++//  does show the path going through AssetManager::GetResourcePath, being split
++//  with FileBuffer::ExtractFilePath and rebuilt as "<directory><file name>.info".
++//  The exact meaning of the two boolean flags is not recoverable, so they are
++//  accepted but not acted upon.
+ void Asset::GetInfoFilePath(String& outstr, const char* inpath, bool a3, bool a4) const
+ {
++    if (!inpath || !inpath[0])
++    {
++        outstr = "";
++        return;
++    }
++
++    String respath;
++    if (a3 && g_AssetManager)
++        g_AssetManager->GetResourcePath(respath, inpath);
++    else
++        respath = inpath;
++
++    char directory[1024] = {};
++    char filename[1024] = {};
++    char extension[64] = {};
++    FileBuffer::ExtractFilePath(respath.m_Str, directory, filename, extension);
++
++    outstr = directory;
++    outstr.Append(filename);
++    outstr.Append(".info");
+ }
  
  void Asset::Destroy(Asset* res)
  {
@@ -1217,7 +1254,7 @@ index eac0df0..6ee4542 100644
      res->~Asset();
  
      if (res->m_Flags.NotUsed)
-@@ -195,9 +240,19 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
+@@ -195,9 +268,19 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
  {
      //  NOTE: first instantiate call will fill basic asset structure fields: vmt pointer, name pointer and global id.
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
@@ -1238,7 +1275,7 @@ index eac0df0..6ee4542 100644
  
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
          assetPtr->m_GlobalResourceId = g_AssetManager->AddAssetReference(assetPtr);
-@@ -316,7 +371,11 @@ void Asset::SetResourcePath(const char* const respath)
+@@ -316,7 +399,11 @@ void Asset::SetResourcePath(const char* const respath)
  
      size_t respathlen = strlen(respath);
      m_ResourcePath = new char[respathlen + 1];
@@ -1251,7 +1288,7 @@ index eac0df0..6ee4542 100644
  }
  
  void Asset::_851430(CompiledAssetInfo* assetInfoPtr, CompiledAssetInfo** assetInfoDataPtr)
-@@ -341,8 +400,28 @@ void AssetLoader::LoadAssetByName(const char* const name)
+@@ -341,8 +428,28 @@ void AssetLoader::LoadAssetByName(const char* const name)
      String respath;
      g_AssetManager->GetResourcePath(respath, name);
      m_AssetPtr = g_AssetManager->FindLoadedAsset(respath.m_Str);
@@ -3574,6 +3611,36 @@ index e4f77c5..f41a37b 100644
 -};
 \ No newline at end of file
 +};
+diff --git a/TOD1/DieselPowerSound.cpp b/TOD1/DieselPowerSound.cpp
+index 9a0a347..a351dc4 100644
+--- a/TOD1/DieselPowerSound.cpp
++++ b/TOD1/DieselPowerSound.cpp
+@@ -24,10 +24,24 @@ bool DieselPower::CheckDllVersion()
+     return VersionNumberMajor == VersionNumberRequiredMajor ? VersionNumberMinor == VersionNumberRequiredMinor : false;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++// NOTE: The reference image contains no DieselPower constructor to restore:
++// the class is only used as the static type of the object created by the
++// factory in DieselPowerImplementation.dll (see CallFactory), so the exe never
++// instantiates it and the constructor was dropped by the linker. Initialise
++// the placeholder fields to a defined empty state.
+ DieselPower::DieselPower()
+ {
+     MESSAGE_CLASS_CREATED(DieselPower);
++
++    field_4 = 0;
++    field_8 = 0;
++    field_C = 0;
++    field_10 = 0;
++    field_14 = 0;
++    field_18 = 0;
++    field_1C = 0;
++    field_20 = 0;
++    field_24 = 0;
+ }
+ 
+ DieselPower::~DieselPower()
 diff --git a/TOD1/DieselPowerSound.h b/TOD1/DieselPowerSound.h
 index 59f98ae..3cb7cdd 100644
 --- a/TOD1/DieselPowerSound.h
@@ -4501,10 +4568,10 @@ index 5aceb5d..7663f90 100644
      static void         MakeCharactersMap(GlyphInfo& GlyphsInfo);   //  @938E10
  
 diff --git a/TOD1/FontAsset.cpp b/TOD1/FontAsset.cpp
-index acb7f6f..2f13694 100644
+index acb7f6f..8ccdce8 100644
 --- a/TOD1/FontAsset.cpp
 +++ b/TOD1/FontAsset.cpp
-@@ -1,4 +1,48 @@
+@@ -1,4 +1,62 @@
  #include "FontAsset.h"
 +#include "AssetManager.h"
 +
@@ -4515,6 +4582,26 @@ index acb7f6f..2f13694 100644
 +
 +namespace
 +{
++    // Reads one self-relative pointer from a compiled asset record. Compiled
++    // data stores offsets relative to the pointer field itself, so the target
++    // is fieldOffset + value (CompiledAssetInfo::OffsetToPtr adds the field
++    // address in the same way). Returns -1 for a null pointer.
++    int64_t RelativeTarget(const uint8_t* base, const size_t fieldOffset)
++    {
++        int32_t relative = 0;
++        std::memcpy(&relative, base + fieldOffset, sizeof(relative));
++        if (relative == 0 || relative == INT32_MIN)
++            return -1;
++        return static_cast<int64_t>(fieldOffset) + relative;
++    }
++
++    // @85B560 walks the compiled Font record: after the FontAsset header and
++    // resource path it resolves the two embedded pointers at +0x20 (field_20)
++    // and +0x24 (m_Font). m_Font points at the serialized Font object, which is
++    // immediately followed by its GfxTexture, the Glyph array and a 20-byte
++    // tail (restools/AssetBlockReader.h: Font=0x64, GfxTexture=0x2c,
++    // Glyph=0x20; the tail holds the small objects referenced from the Font).
++    // The glyph count is read back from the Font record at +0x44.
 +    size_t FontRecordEnd(const FontAsset* asset)
 +    {
 +        const auto* base = reinterpret_cast<const uint8_t*>(asset);
@@ -4527,24 +4614,18 @@ index acb7f6f..2f13694 100644
 +            end = std::max(end, static_cast<size_t>(pathAddress - baseAddress) +
 +                                     strnlen(path, kMaxAssetRecordOffset) + 1);
 +
-+        int32_t relative = 0;
-+        std::memcpy(&relative, base + 0x24, sizeof(relative));
-+        if (relative != 0 && relative != INT32_MIN)
++        const int64_t fontTarget = RelativeTarget(base, 0x24);
++        if (fontTarget >= static_cast<int64_t>(sizeof(FontAsset)) &&
++            fontTarget + 0x48 <= static_cast<int64_t>(kMaxAssetRecordOffset))
 +        {
-+            const int64_t target = 0x24ll + relative;
-+            if (target >= 0 && target + 0x48 <= kMaxAssetRecordOffset)
-+            {
-+                uint32_t glyphCount = 0;
-+                std::memcpy(&glyphCount, base + target + 0x44, sizeof(glyphCount));
-+                if (glyphCount <= 0x1000)
-+                {
-+                    // Source-derived AssetBlockReader layout: Font=0x64,
-+                    // GfxTexture=0x2c, Glyph=0x20, plus a 20-byte tail.
-+                    const size_t fontEnd = static_cast<size_t>(target) + 0x64 + 0x2c +
-+                                           static_cast<size_t>(glyphCount) * 0x20 + 20;
-+                    end = std::max(end, fontEnd);
-+                }
-+            }
++            // Fixed part of the Font block: Font object, GfxTexture and tail.
++            const size_t fontFixedEnd = static_cast<size_t>(fontTarget) + 0x64 + 0x2c + 20;
++            end = std::max(end, fontFixedEnd);
++
++            uint32_t glyphCount = 0;
++            std::memcpy(&glyphCount, base + static_cast<size_t>(fontTarget) + 0x44, sizeof(glyphCount));
++            if (glyphCount <= 0x1000)
++                end = std::max(end, fontFixedEnd + static_cast<size_t>(glyphCount) * 0x20);
 +        }
 +        return end;
 +    }
@@ -4553,20 +4634,31 @@ index acb7f6f..2f13694 100644
  
  AssetInstance* FontAsset::Instance;
  
-@@ -18,6 +62,27 @@ AssetInstance* FontAsset::GetInstancePtr() const
- #pragma message(TODO_IMPLEMENTATION)
- void FontAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtrk)
+@@ -15,9 +73,36 @@ AssetInstance* FontAsset::GetInstancePtr() const
+     return Instance;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-void FontAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtrk)
++void FontAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
  {
 +#ifdef PLATFORM_LINUX
-+    if (assetInfoPtrk->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    // @85B560 parses the Font metadata through CompiledAssetInfo and
++    // materialises Font/Texture objects. The helper it uses for that
++    // (@41E620) is a SecuROM-wrapped import and the texture creation path is
++    // Direct3D-only, so the Linux port reproduces the observable part: the
++    // aligned extent of the serialized record, which lets AssetManager find
++    // the next asset. Asset::Instantiate has already resolved m_ResourcePath;
++    // m_Font/field_20 stay record-relative until a font loader is added.
++    if (assetInfoPtr && assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
 +    {
 +        const size_t extent = FontRecordEnd(this);
 +        const unsigned int alignment = AssetInstance::AssetAlignment[0]
 +                                           ? AssetInstance::AssetAlignment[0]
 +                                           : 16;
 +        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
-+        assetInfoPtrk->InstanceDataSize = std::max(assetInfoPtrk->InstanceDataSize,
-+                                                   static_cast<int>(alignedExtent));
++        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
++                                                  static_cast<int>(alignedExtent));
 +
 +        // Clear the serialized relative-offset placeholders inside this
 +        // FontAsset header and instantiate a live Font with the baked
@@ -4576,12 +4668,12 @@ index acb7f6f..2f13694 100644
 +        m_Font = new Font(emptyInfo);
 +    }
 +#else
-+    (void)assetInfoPtrk;
++    (void)assetInfoPtr;
 +#endif
  }
  
  void FontAsset::CreateInstance()
-@@ -34,4 +99,4 @@ void FontAsset::CreateInstance()
+@@ -34,4 +119,4 @@ void FontAsset::CreateInstance()
  FontAsset* FontAsset::Create()
  {
      return new FontAsset;
@@ -9256,7 +9348,7 @@ index 8e93f7f..3ed48e7 100644
      void* operator new (size_t size)
      {
 diff --git a/TOD1/ModelAsset.cpp b/TOD1/ModelAsset.cpp
-index 3aa51fe..670236c 100644
+index 3aa51fe..ebe2e98 100644
 --- a/TOD1/ModelAsset.cpp
 +++ b/TOD1/ModelAsset.cpp
 @@ -1,6 +1,93 @@
@@ -9668,7 +9760,35 @@ index 3aa51fe..670236c 100644
  char ModelAsset::SetResourcePlaceholder()
  {
      Mesh mesh;
-@@ -174,4 +558,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
+@@ -153,9 +537,26 @@ char ModelAsset::SetResourcePlaceholder()
+     return 1;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void ModelAsset::_856E60()
+ {
++    //  @856E60: SecuROM hot-patch thunk (`jmp *[0x12AFD6C]`, slot in
++    //  .securom -> @1315830). Re-checked against the complete reference image:
++    //  the six entry bytes are still patched, but the .securom dispatcher
++    //  resolves to a relocated plaintext body at @858840 (verified by
++    //  emulating the dispatcher; the same method lands on the documented
++    //  GetPivotMatrix continuation @8543F6). That body releases the
++    //  auxiliary-quad-tree reference held by field_54: the tagged pointer's
++    //  payload owns a heap node-index holder at +0x10; the node and its four
++    //  child nodes go back to the AuxQuadTreeNodes pool (@A3BE38, free list
++    //  @A11064), the holder is released via @4778D0, the slot is cleared and
++    //  the pool's allocated counter (@A3BE44) is decremented.
++    //
++    //  This is not applied here: the port only reads field_54 as a
++    //  record-relative offset (ModelRecordEnd) and never fixes it up into a
++    //  tagged resource pointer, it does not model the per-node pool free list
++    //  (Scene::ReleaseQuadTrees deletes the pool wholesale), and nothing
++    //  allocates individual auxiliary nodes. Dereferencing field_54 would be
++    //  unsafe, so the release has no port equivalent.
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+@@ -174,4 +575,4 @@ ModelAsset::Mesh::Mesh(const Mesh& rhs)
  ModelAsset::Mesh::~Mesh()
  {
      MESSAGE_CLASS_DESTROYED(Mesh);
@@ -16306,10 +16426,16 @@ index aa23064..a53ec56 100644
  public:
      Shadow(); // @8EE3B0
 diff --git a/TOD1/SignPost.cpp b/TOD1/SignPost.cpp
-index 61c8254..c24ae3e 100644
+index 61c8254..63ad513 100644
 --- a/TOD1/SignPost.cpp
 +++ b/TOD1/SignPost.cpp
-@@ -12,6 +12,12 @@ SignPost::SignPost() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
+@@ -1,4 +1,5 @@
+ #include "SignPost.h"
++#include <algorithm>
+ 
+ EntityType* tSignPost;
+ std::vector<SignPost*> SignPost::SignPostList;
+@@ -12,15 +13,25 @@ SignPost::SignPost() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
  {
      MESSAGE_CLASS_CREATED(SignPost);
  
@@ -16322,7 +16448,21 @@ index 61c8254..c24ae3e 100644
      field_74 = 1;
  
      SignPostList.push_back(this);
-@@ -28,9 +34,43 @@ std::vector<int>* SignPost::GetConnections() const
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ SignPost::~SignPost()
+ {
+     MESSAGE_CLASS_DESTROYED(SignPost);
++
++    //  @920F60: unregister from the global sign-post list before the base destructor runs.
++    auto it = std::find(SignPostList.begin(), SignPostList.end(), this);
++    if (it != SignPostList.end())
++        SignPostList.erase(it);
+ }
+ 
+ std::vector<int>* SignPost::GetConnections() const
+@@ -28,9 +39,43 @@ std::vector<int>* SignPost::GetConnections() const
      return m_ConnectionsList;
  }
  
@@ -16943,6 +17083,22 @@ index ef22b81..a82eda0 100644
  private:
      void                    PlaySlot_Impl(SoundSlot* soundslot, const int stopCommand);   //  @89BB00
      void                    PlayEmitter_Impl(SoundSlot* soundslot, const int stopCommand);  //  @89B5C0
+diff --git a/TOD1/SoundFile.cpp b/TOD1/SoundFile.cpp
+index e5b8f98..e5c40bd 100644
+--- a/TOD1/SoundFile.cpp
++++ b/TOD1/SoundFile.cpp
+@@ -49,7 +49,10 @@ void SoundFile::CopySoundPropertiesFromStreamedWav()
+     field_24 = field_24 ^ ((unsigned char)field_24 ^ ((unsigned char)m_StreamedWAV->m_Flags.m_Flags)) & 0x10 | 1;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  NOTE: @445080 is a SecuROM hook thunk (jmp through the IAT slot at 0x12AF6E0,
++//  which resolves at runtime to encrypted code in the .securom section; the map
++//  names it thunk_FUN_013161b0). The real body is not recoverable from the static
++//  dump, so keep the conservative guard instead of guessing the property-copy logic.
+ void SoundFile::CopySoundPropertiesFromStreamedWav_1()
+ {
+     if (!m_StreamedWAV)
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
 index 0df6dfb..47d3af7 100644
 --- a/TOD1/SoundSlot.cpp
@@ -18756,7 +18912,7 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..70fc0eb 100644
+index 9a2c0fd..32fdbbe 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
 @@ -9,6 +9,11 @@
@@ -18791,7 +18947,19 @@ index 9a2c0fd..70fc0eb 100644
              *linescale = scaleActual;
  
              if (scaleActual > 4.f)
-@@ -331,6 +339,9 @@ void TextBox::SetText(const char* const text)
+@@ -316,7 +324,10 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+     LogDump::LogA("Could not parse textslot key \"%s\" (char %d)\n", key, charIndex);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++// NOTE: Not recoverable from the reference binary. @8FD410 is a SecuROM
++// code-splice thunk (`jmp dword ptr [0x12AF4A8]`) into the DRM dispatcher;
++// the original code is only kept encrypted in .securom, so the dump holds
++// no body that could be reconstructed here.
+ void TextBox::ParseFormattedText(const unsigned short* text, unsigned short* outText, const size_t maxLength) const
+ {
+ }
+@@ -331,6 +342,9 @@ void TextBox::SetText(const char* const text)
      if (!m_Text)
          return;
  
@@ -18801,7 +18969,7 @@ index 9a2c0fd..70fc0eb 100644
      m_Id._3 = 1;
      *m_Text = text;
  
-@@ -772,4 +783,93 @@ void TextBox::Register()
+@@ -772,4 +786,93 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -19499,13 +19667,23 @@ index 4788020..7bac3db 100644
      Orientation         LatestOrient;
  };
 diff --git a/TOD1/TransactionBuffer.cpp b/TOD1/TransactionBuffer.cpp
-index d3d9444..86b0b41 100644
+index d3d9444..7c14c24 100644
 --- a/TOD1/TransactionBuffer.cpp
 +++ b/TOD1/TransactionBuffer.cpp
-@@ -34,6 +34,45 @@ void TransactionBuffer::_8AA1F0(int** a1)
+@@ -1,4 +1,8 @@
+ #include "TransactionBuffer.h"
++#include "AssetManager.h"
++#include "Node.h"
++#include "LogDump.h"
++#include <cstring>
+ 
+ float TransactionBuffer::_A11C90 = 1.f;
+ 
+@@ -34,8 +38,131 @@ void TransactionBuffer::_8AA1F0(int** a1)
      *a1 = (int*)BufferData;
  }
  
+-#pragma message(TODO_IMPLEMENTATION)
 +// Port-side model of the SecuROM-VM commit @0x8AAE20 (a thunk to 0x13163A0).
 +// The VM body is not reproduced. What the call sites make observable:
 +//   - it is a TransactionBuffer method: ecx is the buffer (all four callers
@@ -19545,9 +19723,97 @@ index d3d9444..86b0b41 100644
 +    _f20 = 0;
 +}
 +
- #pragma message(TODO_IMPLEMENTATION)
++//  @8AA350: walks the transaction records in [index, index + oldSize) and
++//  compacts the buffer in place, dropping every record whose block type is set
++//  in blockMask. Records are variable length, so each payload is consumed
++//  through the owning entity's property type. Returns the number of remaining
++//  DWORDs.
  int TransactionBuffer::DeleteChangesInBlocks(const int index, const int oldSize, const int blockMask)
  {
+-    return 0;
++    uint32_t* read = BufferData + index;
++    uint32_t* end = read + oldSize;
++    uint32_t* write = read;
++    uint32_t* keepRunStart = nullptr;
++
++    const auto flushKeepRun = [&](uint32_t* const runEnd)
++    {
++        if (!keepRunStart)
++            return;
++
++        const int count = static_cast<int>(runEnd - keepRunStart);
++        if (count > 0)
++        {
++            //  write <= keepRunStart, so a forward copy is safe (as in the original).
++            memmove(write, keepRunStart, count * sizeof(uint32_t));
++            write += count;
++        }
++
++        keepRunStart = nullptr;
++    };
++
++    while (read < end)
++    {
++        const uint32_t blockHeader = *read;
++        uint32_t* const blockStart = read++;
++
++        //  Header layout (matching the Node.cpp writers): property index in
++        //  bits 0-11, block-1 in bits 12-15, entity id in bits 16-30 and the
++        //  circular-buffer wrap marker written by _8AA1F0 in bit 31.
++        const uint32_t entityId = (((blockHeader & 0xF000) + 0x1000) << 8) | ((blockHeader >> 16) & 0x7FFF);
++        const int propertyIndex = blockHeader & 0xFFF;
++
++        if (blockHeader & 0x80000000)
++        {
++            //  Wrap marker: the range continues at the start of the buffer.
++            const int consumed = static_cast<int>(read - (BufferData + index));
++            const int remaining = oldSize - consumed;
++            end = remaining > 0 ? BufferData + remaining : BufferData;
++            read = BufferData;
++            continue;
++        }
++
++        const int blockIndex = (entityId >> 20) & 7;
++        if (blockMask & (1u << ((blockIndex - 1) & 31)))
++            flushKeepRun(blockStart);
++        else if (!keepRunStart)
++            keepRunStart = blockStart;
++
++        //  Consume the payload: its length is defined by the property type, or
++        //  for property index 0 by the script-thread size prefix.
++        Node* const entity = g_AssetManager->FindEntityById(entityId);
++        if (propertyIndex)
++        {
++            if (!entity || !entity->m_ScriptEntity)
++                break;
++
++            DataType* const propertyType = entity->m_ScriptEntity->PropertyByIndex(propertyIndex);
++            if (!propertyType)
++                break;
++
++            read += propertyType->MakeCopy((char*)read);
++        }
++        else
++        {
++            const int threadDataSize = *read++;
++            if (threadDataSize)
++                read += *read;
++        }
++    }
++
++    flushKeepRun(end);
++
++    const int newSize = static_cast<int>(write - (BufferData + index));
++
++    //  The original logs here via LogDump::LogA with the format string at
++    //  @0x9D0110: "TransactionBuffer::DeleteChangesInBlocks iBlockMask = 0x%x,
++    //  old size = %d, new size = %d\n". Note that the call site pushes the
++    //  write pointer (not blockMask) as the first argument.
++    LogDump::LogA((char*)"TransactionBuffer::DeleteChangesInBlocks iBlockMask = 0x%x, old size = %d, new size = %d\n", write, oldSize, newSize);
++
++    return newSize;
+ }
+\ No newline at end of file
 diff --git a/TOD1/TransactionBuffer.h b/TOD1/TransactionBuffer.h
 index d2744d3..ee0edb9 100644
 --- a/TOD1/TransactionBuffer.h

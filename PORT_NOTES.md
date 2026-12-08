@@ -5024,3 +5024,23 @@ out on this EXE):
   EnumerateFolderFiles wrappers, needed by MemoryCards.
 Result: full build links, --script-selftest passes, --engine reaches
 Game init complete!.
+
+## 199. Parallel batch 3: 8 more reference commits ported (2026-12-08)
+
+Eight subagents ported NivedV1/tod_tools (linux-port) commits into disjoint
+scopes; the parent integrated. objdump-validated (REA still times out):
+- 2d215c21 ModelAsset _856E60 (documented from the traced SecuROM stub; the
+  plaintext body @858840 releases a tagged field_54 pointer).
+- a79a410b BaseAsset Asset::GetInfoFilePath (@851800 is an IAT thunk).
+- f3406600 FontAsset adapter (RelativeTarget/FontRecordEnd/ApplyAssetData),
+  keeping our local materialization block.
+- 53ec61eb DieselPowerSound placeholder init (the class is only ever made by
+  the DLL factory; no constructor procedure in the EXE).
+- fd3ff0b1 TextBox ParseFormattedText documented as a SecuROM splice.
+- 631fa9bc TransactionBuffer DeleteChangesInBlocks (@8AA350-@8AA4E2).
+- dbbde00d SoundFile CopySoundPropertiesFromStreamedWav_1 documented as a thunk.
+- SignPost ~SignPost from reference HEAD (44f1e0d): std::find + erase from
+  SignPostList (@920F60). The binary's connection-cleanup tail
+  (@920FD9-@92102D) is not ported.
+Result: full build links, --script-selftest passes, --engine reaches
+Game init complete!.
