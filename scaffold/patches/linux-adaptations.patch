@@ -5560,10 +5560,16 @@ index bb71c14..1f2d4a1 100644
  
  void Light_Properties::SetPosition(const Vector3f& position)
 diff --git a/TOD1/ListType.cpp b/TOD1/ListType.cpp
-index 604757f..9561cd2 100644
+index 604757f..1abd4fc 100644
 --- a/TOD1/ListType.cpp
 +++ b/TOD1/ListType.cpp
-@@ -25,20 +25,132 @@ int ListType::GetSize(int*, int*)
+@@ -20,25 +20,137 @@ ListType::~ListType()
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-int ListType::GetSize(int*, int*)
++int ListType::GetSize(int*, int*) const
+ {
      return 0;
  }
  
@@ -5656,7 +5662,7 @@ index 604757f..9561cd2 100644
 -void ListType::Clone(int*, int*)
 +// Native 0x8718D0: release a list value (elements, storage, header).
 +void ListType::Delete(char* value)
-+{
+ {
 +    ScriptListHeader* const list = *(ScriptListHeader**)value;
 +    if (!list)
 +        return;
@@ -5675,8 +5681,8 @@ index 604757f..9561cd2 100644
 +}
 +
 +// Native 0x8717D0: deep-copy the list value in `src` into the slot `dst`.
-+void ListType::Clone(int* src, int* dst)
- {
++void ListType::Clone(const int* src, int* dst)
++{
 +    ScriptListHeader* const source = *(ScriptListHeader**)src;
 +    if (!source)
 +    {
@@ -5703,7 +5709,69 @@ index 604757f..9561cd2 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -89,12 +201,78 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
+@@ -48,25 +160,46 @@ String& ListType::PrintFormattedValue(String& outstr, void*, int) const
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-int ListType::MakeFromString(char*, void*) const
++int ListType::MakeFromString(const char* const, char* const) const
+ {
+     return 0;
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-int ListType::CopyNoAllocate(char*, char*)
++int ListType::CopyNoAllocate(const char* const, char*) const
+ {
+     return 0;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-int ListType::CopyAndAllocate(char*, char*)
++// Native 0x8711A0: the serialized list is [count][element...]. Build a list
++// header, deserialize every element through the element type and return the
++// number of consumed dwords (count included).
++int ListType::CopyAndAllocate(const char* const from, char* to)
+ {
+-    return 0;
++    if (!from || !to)
++        return 0;
++
++    const int count = *reinterpret_cast<const int*>(from);
++    const int elementSize = (int)m_ListElementSize;
++
++    ScriptListHeader* const list = CreateListHeader();
++    EnsureListCapacity(list, count * elementSize);
++    list->m_Length = count * elementSize;
++    *reinterpret_cast<ScriptListHeader**>(to) = list;
++
++    int consumed = 1;
++    for (int i = 0; i < count; ++i)
++    {
++        char* const element =
++            (char*)(uintptr_t)list->m_Holder[1] + i * elementSize * 4;
++        consumed += m_ListElementsType->CopyAndAllocate(
++            from + consumed * 4, element);
++    }
++    return consumed;
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-int ListType::AsString(char*, String&, int)
++int ListType::AsString(const char* const, String&, int)
+ {
+     return 0;
+ }
+@@ -78,7 +211,7 @@ int ListType::stub12(char*, char*, int*)
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+-bool ListType::NotEqualTo(void*, void*) const
++bool ListType::NotEqualTo(const void* const, const void* const) const
+ {
+     return false;
+ }
+@@ -89,12 +222,78 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -5778,12 +5846,50 @@ index 604757f..9561cd2 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
- char ListType::IsReferenced(int, int)
+-char ListType::IsReferenced(int, int)
++char ListType::IsReferenced(int*, int)
  {
      return 0;
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/ListType.h b/TOD1/ListType.h
+index af78691..4b128d6 100644
+--- a/TOD1/ListType.h
++++ b/TOD1/ListType.h
+@@ -12,18 +12,18 @@ public:
+     ListType(DataType* elementsType); // @870630
+     virtual        ~ListType();
+ 
+-    virtual int     GetSize(int*, int*); // @870CD0
+-    virtual void*   ReturnNew(void*) const; // @4C8A50
+-    virtual void    Delete(char*); // @8718D0
+-    virtual void    Clone(int*, int*); // @8717D0
+-    virtual String& PrintFormattedValue(String&, void*, int) const; // @8707E0
+-    virtual int     MakeFromString(char*, void*) const; // @871710
+-    virtual int     CopyNoAllocate(char*, char*); // @870C60
+-    virtual int     CopyAndAllocate(char*, char*); // @8711A0
+-    virtual int     AsString(char*, String&, int); // @870AE0
++    virtual int     GetSize(int*, int*) const override; // @870CD0
++    virtual void*   ReturnNew(void*) const override; // @4C8A50
++    virtual void    Delete(char*) override; // @8718D0
++    virtual void    Clone(const int* from, int* to) override; // @8717D0
++    virtual String& PrintFormattedValue(String&, void*, int) const override; // @8707E0
++    virtual int     MakeFromString(const char* const input, char* const outdata) const override; // @871710
++    virtual int     CopyNoAllocate(const char* const from, char* to) const override; // @870C60
++    virtual int     CopyAndAllocate(const char* const from, char* to) override; // @8711A0
++    virtual int     AsString(const char* const from, String& outString, int format) override; // @870AE0
+     virtual int     stub12(char*, char*, int*); // @870560
+-    virtual bool    NotEqualTo(void*, void*) const; // @870D50
+-    virtual void    ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char* a4) const; // @870DE0
+-    virtual void    PerformOperation(int operationId, void* params) const; // @8712F0
+-    virtual char    IsReferenced(int, int); // @870730
++    virtual bool    NotEqualTo(const void* const arg1, const void* const arg2) const override; // @870D50
++    virtual void    ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char* a4) const override; // @870DE0
++    virtual void    PerformOperation(int operationId, void* params) const override; // @8712F0
++    virtual char    IsReferenced(int* a1, int) override; // @870730
+ };
+\ No newline at end of file
 diff --git a/TOD1/LoadScreenInfo.cpp b/TOD1/LoadScreenInfo.cpp
 index 6396641..16d35c9 100644
 --- a/TOD1/LoadScreenInfo.cpp
@@ -13129,7 +13235,7 @@ index ee49d27..13cb016 100644
  private:
      void   AllocateSpaceForString(); // @4056E0
 diff --git a/TOD1/StructType.cpp b/TOD1/StructType.cpp
-index c7bca0d..3d236b0 100644
+index c7bca0d..5f63951 100644
 --- a/TOD1/StructType.cpp
 +++ b/TOD1/StructType.cpp
 @@ -1,4 +1,5 @@
@@ -13138,7 +13244,7 @@ index c7bca0d..3d236b0 100644
  
  StructType::StructType(const String& name, const ScriptFieldsList& fields) : DataType(TYPE_STRUCT, name.m_Str, TYPE_STRUCT_SIZE)
  {
-@@ -27,6 +28,84 @@ int StructType::GetSize(int* dummy, int* list) const
+@@ -27,6 +28,109 @@ int StructType::GetSize(int* dummy, int* list) const
      return counter;
  }
  
@@ -13201,6 +13307,31 @@ index c7bca0d..3d236b0 100644
 +    }
 +}
 +
++// Deserialize counterpart of Clone: allocate the field buffer, store it
++// through `to`, then let every field type consume its own serialized words in
++// order. Returns the total number of consumed dwords.
++int StructType::CopyAndAllocate(const char* const from, char* to)
++{
++    if (!from || !to)
++        return 0;
++
++    uint32_t* buffer = nullptr;
++    if (!MemoryManager::Released)
++        buffer = (uint32_t*)MemoryManager::AllocatorsList[DEFAULT]->Allocate(
++            m_Fields.m_TotalSize * 4, "", 0);
++
++    *reinterpret_cast<int*>(to) = (int)(uintptr_t)buffer;
++
++    int consumed = 0;
++    for (unsigned int i = 0; i < m_Fields.m_List.size(); ++i)
++    {
++        const StructField& field = m_Fields.m_List[i];
++        consumed += field.m_Type->CopyAndAllocate(
++            from + consumed * 4, (char*)&buffer[field.m_FieldOffset]);
++    }
++    return consumed;
++}
++
 +void StructType::_87AE10(int* slot)
 +{
 +    // Native @87AE10 takes the address of the struct value slot, loads the
@@ -13224,10 +13355,10 @@ index c7bca0d..3d236b0 100644
  {
      m_List.push_back({ fieldname, fieldtype, m_TotalSizeBytes });
 diff --git a/TOD1/StructType.h b/TOD1/StructType.h
-index bbf6eab..686b542 100644
+index bbf6eab..5444d60 100644
 --- a/TOD1/StructType.h
 +++ b/TOD1/StructType.h
-@@ -38,6 +38,18 @@ public:
+@@ -38,6 +38,19 @@ public:
  
      virtual ~StructType() override; // @7A1F20
      virtual int GetSize(int* dummy, int* list) const override;   //  @87AAD0
@@ -13235,6 +13366,7 @@ index bbf6eab..686b542 100644
 +    virtual void* ReturnNew(void* outdataptr) const override;   //  @87AE70
 +    virtual void Delete(char* dataptr) override;                //  @87AE10
 +    virtual void Clone(const int* from, int* to) override;      //  @87AD80
++    virtual int CopyAndAllocate(const char* const from, char* to) override;
 +
 +    // Allocates m_Fields.m_TotalSize words and placement-constructs a default
 +    // value of every field type at its field offset (stride 0x18 records).

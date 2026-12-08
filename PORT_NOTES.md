@@ -4459,3 +4459,25 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
 - The movie-enabled run segfaulted after writing the frame (it had just
   created a Sprite). Not diagnosed; could be the intermittent Mesa/EGL issue
   (§163) or a movie-path bug. The frame itself was written before the crash.
+
+## 173. List values deserialize; the movie-enabled run no longer crashes (M6, 2026-12-08)
+
+- Root cause of the movie-path segfault: list properties in a fragment were
+  applied without a deserializer. `ListType::CopyAndAllocate` was a stub (and,
+  like several other `ListType` virtuals, had a signature that did not match
+  `DataType`'s, so it was not an override at all and dispatch fell back to the
+  base implementation). `nodePropertyData` then held stale stack words and
+  `ListType::Delete` dereferenced them (observed value 0x7).
+- Implemented `ListType::CopyAndAllocate` (native 0x8711A0: serialized
+  `[count][element...]`, allocate the header, deserialize each element through
+  the element type, return consumed dwords) and `StructType::CopyAndAllocate`
+  (allocate the field buffer and deserialize every field in order).
+- Fixed the `ListType` virtual signatures (`GetSize`, `Clone`, `MakeFromString`,
+  `CopyNoAllocate`, `CopyAndAllocate`, `AsString`, `NotEqualTo`,
+  `IsReferenced`) to match `DataType`.
+- Result: the movie-enabled `--engine` run now reaches the 340 s timeout
+  instead of segfaulting during fragment application, and the captured frame
+  is unchanged (33.33% non-black, movie background + menu UI).
+  `--script-selftest` and `--save-selftest` still pass.
+- Note: `DictType` has the same signature-mismatch pattern and mostly stub
+  bodies; it should get the same treatment when dict properties are needed.
