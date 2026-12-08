@@ -7789,7 +7789,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..9d6d0df 100644
+index c731e5b..5858be5 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -7812,7 +7812,43 @@ index c731e5b..9d6d0df 100644
  
  EntityType* tMoviePlayer;
  String MoviePlayer::MovieName;
-@@ -47,6 +55,111 @@ void MoviePlayer::SetMovie(const char* const moviename)
+@@ -40,13 +48,145 @@ void MoviePlayer::SetMovie(const char* const moviename)
+     String movieFilePathNoExt(movieDir);
+     movieFilePathNoExt.Append(movieFName);
+ 
++    // Cutscene media lives under the VFS "/data" root (videos00/01.naz
++    // entries are "data/cutsequences/..."). GetPlatformSpecificPath assumes
++    // the input already starts with "/data" and otherwise mangles it
++    // ("/Cutsequences/x" -> "/data_pcequences/x"), so the movie path is built
++    // here instead (PORT_NOTES §162, §179).
++    const char* relative = movieFilePathNoExt.m_Str;
++    if (strncmp(relative, "/data/", 6) == 0)
++        relative += 5;
++    else if (strncmp(relative, "/data_pc/", 9) == 0)
++        relative += 8;
++    if (relative[0] == '/')
++        ++relative;
++
++    // Some .main records omit the "/Cutsequences" root entirely, so the
++    // candidates are tried in order against the mounted archives and the
++    // first resolvable one wins.
++    char candidate[1024] = {};
+     char fullMovieDataPath[1024] = {};
+-    g_AssetManager->GetPlatformSpecificPath(fullMovieDataPath, movieFilePathNoExt.m_Str, nullptr, AssetManager::PlatformId::PC);
+-    strcat(fullMovieDataPath, ".bik");
++    const char* prefixes[] = { "/data/", "/data/cutsequences/" };
++    for (const char* prefix : prefixes)
++    {
++        snprintf(candidate, sizeof(candidate), "%s%s.bik", prefix, relative);
++        if (FileBuffer::FindFileEverywhere(candidate, 0))
++        {
++            strcpy(fullMovieDataPath, candidate);
++            break;
++        }
++    }
++    if (!fullMovieDataPath[0])
++        snprintf(fullMovieDataPath, sizeof(fullMovieDataPath), "/data/%s.bik", relative);
+ 
      g_AssetManager->GetResourcePath(m_FrameInfo.m_MovieName, fullMovieDataPath);
  }
  
@@ -7924,7 +7960,7 @@ index c731e5b..9d6d0df 100644
  void MoviePlayer::SetRenderSubtitleNode(int* args)
  {
      m_SubtitleNode = (Node*)args[0];
-@@ -76,8 +189,14 @@ void MoviePlayer::AllocateStream(int* args)
+@@ -76,8 +216,14 @@ void MoviePlayer::AllocateStream(int* args)
  
  void MoviePlayer::PlayWithStopEventAllocated(int* args)
  {
@@ -7939,7 +7975,7 @@ index c731e5b..9d6d0df 100644
  }
  
  void MoviePlayer::PlayWithStopEvent(int* args)
-@@ -197,8 +316,14 @@ void MoviePlayer::Update()
+@@ -197,8 +343,14 @@ void MoviePlayer::Update()
          m_Flags.MovieClosed = false;
      }
  
@@ -7954,7 +7990,7 @@ index c731e5b..9d6d0df 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -291,7 +416,9 @@ void MoviePlayer::Register()
+@@ -291,7 +443,9 @@ void MoviePlayer::Register()
      tMoviePlayer->PropagateProperties();
  
      StopPressedCommand = GetCommand("stop_pressed", true);
@@ -7965,7 +8001,7 @@ index c731e5b..9d6d0df 100644
  }
  
  MoviePlayer::FrameInfo::FrameInfo()
-@@ -330,8 +457,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +484,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -7990,7 +8026,7 @@ index c731e5b..9d6d0df 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +483,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +510,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -8064,7 +8100,7 @@ index c731e5b..9d6d0df 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +586,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +613,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -8098,7 +8134,7 @@ index c731e5b..9d6d0df 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +628,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +655,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -8106,7 +8142,7 @@ index c731e5b..9d6d0df 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +646,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +673,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }

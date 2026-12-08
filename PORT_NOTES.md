@@ -4628,3 +4628,15 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
 - The remaining question is which earlier slice/script sets TextBox2..6 to
   'Danish'. It is superseded by the correct pass a moment later, so the final
   menu is correct. Not chased further.
+
+## 179. Movie paths resolve (M6, 2026-12-08)
+
+- `MoviePlayer::SetMovie` no longer feeds the movie name to
+  `GetPlatformSpecificPath` (which produced `/data_pcequences/...` for
+  `/Cutsequences/...`). It normalizes the name to a `/data`-relative path and
+  tries `/data/<rel>.bik` then `/data/cutsequences/<rel>.bik` with
+  `FileBuffer::FindFileEverywhere`, falling back to the first form.
+- The engine run now reports ZERO "OpenMovie: failed" lines (previously 5:
+  attract mode, deadline/sci vignettes and the two uk_mm010 movies - all of
+  which silently fell back to the intro). The run reaches the timeout with no
+  crash and the self-tests still pass.
