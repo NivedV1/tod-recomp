@@ -16409,10 +16409,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..162fa7a 100644
+index 4993749..e30d212 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1233 @@
+@@ -1,16 +1,1240 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -16988,6 +16988,13 @@ index 4993749..162fa7a 100644
 +                MenuBitsToFloat(params[0x40 / 4]) * 0.2f + rowY,
 +                0.0f, 0.0f);
 +            row->m_TextB->SetPos(textPosition);
++
++            if (std::getenv("TOD_TEXT_TRACE"))
++                std::fprintf(stderr,
++                    "[menu-pos] row=%d flag=(%.1f,%.1f) text=(%.1f,%.1f) size=(%.1f,%.1f)\n",
++                    (int)params[0xAC / 4], spritePosition.x, spritePosition.y,
++                    textPosition.x, textPosition.y,
++                    size.x, size.y);
 +
 +            currentNode->_86B4B0(0x11);
 +            currentNode->_86B4B0(0x11);

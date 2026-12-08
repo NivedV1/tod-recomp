@@ -4481,3 +4481,16 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   `--script-selftest` and `--save-selftest` still pass.
 - Note: `DictType` has the same signature-mismatch pattern and mostly stub
   bodies; it should get the same treatment when dict properties are needed.
+
+## 174. Language-row layout verified at runtime (M6, 2026-12-08)
+
+- Added an env-gated `[menu-pos]` line (TOD_TEXT_TRACE) to the language
+  textbox loop and ran the engine. The six rows are:
+  flag x=280 (=800*0.35), y=180+54*i; text x=376 (=800*0.12+280),
+  y=rowY+8.4 (=42*0.2); sprite size 80x42 (=800*0.10 x 600*0.07).
+- The rows are evenly spaced (54 px apart, larger than the 42 px sprite
+  height), in order 0..5 and fully inside the 800x600 design area (last row at
+  y=450..492). This matches the design-size arithmetic derived from the EXE.
+- Limitation: the original game cannot be run here, so this verifies the
+  formula and layout consistency, not a pixel-for-pixel comparison with the
+  retail build.
