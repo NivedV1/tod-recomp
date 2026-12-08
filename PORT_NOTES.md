@@ -4726,3 +4726,20 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
 - Open: why Overdose.scene has no script-bearing nodes. Next: compare main
   scene node names/types against script entities and trace entity creation for
   the main block (the gameplay entry flow may never run).
+
+## 185. Main scene script entities are stub classes (M6, 2026-12-08)
+
+- Added an env-gated `TOD_NODE_DUMP` in the fragment loader that logs every
+  script entity created (node id + script name).
+- The main scene creates 1909+ script entities including the gameplay
+  controllers `master_mission_ctrl`, `master_game_pulse_ctrl`,
+  `master_game_time_ctrl`, `master_control_*`, `trackMoveCtrl`, `DoorRoot`,
+  `Door_AICtrl`, `Trigger_*`, `SoundSlot`, `Track`, ...
+- But the ported classes for these (e.g. TOD1/scripts/master_mission_ctrl.h)
+  contain ZERO `AddMethod` registrations - they are generated stubs with only
+  member declarations. So `Scene::Start`'s `start` (0xAD) trigger finds no
+  matching method and no ScriptThread is created (§184).
+- Conclusion: the main scene is inert because the game-script method tables are
+  not ported, not because of a scene/asset/update bug. Making gameplay run
+  requires porting the script classes' constructors/methods (the 402-script
+  "team-scale" M6 work), starting with the entry controllers.

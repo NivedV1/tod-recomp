@@ -3368,7 +3368,7 @@ index 5002fe3..8c82f9e 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/FragmentAsset.cpp b/TOD1/FragmentAsset.cpp
-index c387d21..55257e3 100644
+index c387d21..e7fecee 100644
 --- a/TOD1/FragmentAsset.cpp
 +++ b/TOD1/FragmentAsset.cpp
 @@ -1,4 +1,8 @@
@@ -3511,12 +3511,14 @@ index c387d21..55257e3 100644
      for (auto fragmentNode = fragmentData->FindNextNode(firstFragmentNode); fragmentNode; fragmentNode = fragmentData->FindNextNode(nextFragmentNodePtr))
      {
          nextFragmentNodePtr = fragmentNode + 2;
-@@ -163,26 +202,75 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -163,26 +202,77 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              if (nodeType == 1)
              {
                  nextFragmentNodePtr += tSTRING->CopyAndAllocate((char*)nextFragmentNodePtr, nodePropertyData);
 -                auto script = (EntityType*)DataType::LoadScript(nodePropertyData);
 +                const char* scriptName = *reinterpret_cast<const char* const*>(nodePropertyData);
++                if (std::getenv("TOD_NODE_DUMP"))
++                    LogDump::LogA("[node] id=%d script=%s\n", (int)nodeId, scriptName ? scriptName : "(null)");
 +                auto script = (EntityType*)DataType::LoadScript(scriptName);
                  tSTRING->Delete(nodePropertyData);
  
@@ -3598,7 +3600,7 @@ index c387d21..55257e3 100644
              }
          }
          else
-@@ -192,11 +280,93 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
+@@ -192,11 +282,93 @@ void FragmentAsset::ApplyFragmentResource(const int32_t entityId, bool)
              {
                  existingNode->Destroy();
                  if (recordUnused)
@@ -3692,7 +3694,7 @@ index c387d21..55257e3 100644
      g_AssetManager->m_EntityIdsMap = currentEntitiesIdsMap;
      entitiesIdsMap.clear();
  }
-@@ -271,4 +441,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
+@@ -271,4 +443,4 @@ void FragmentAsset::FragmentInfo::_4069C0(FragmentInfo* fragmentInfo)
          MemoryManager::ReleaseMemory((void*)(ALIGN_4BYTES(unk)), false);
  
      fragmentInfo->_4069F0();
