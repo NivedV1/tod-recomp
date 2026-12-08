@@ -15,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <vector>
 
 bool GfxInternal::WideScreen = false;
 bool GfxInternal::FSAA = false;
@@ -656,6 +657,42 @@ namespace
     bool s_RenderTraceEnabled = false;
     bool s_RenderTraceRegistered = false;
 
+    // One-time dump of a bound texture's size and average colour, to tell a
+    // missing draw apart from a black/empty texture upload.
+    void LogTextureInfo(Texture_OGL* texture, const float left, const float top,
+                        const float right, const float bottom)
+    {
+        static Texture_OGL* logged[12] = {};
+        static unsigned int loggedCount = 0;
+        for (unsigned int i = 0; i < loggedCount; ++i)
+            if (logged[i] == texture)
+                return;
+        if (loggedCount >= 12)
+            return;
+        logged[loggedCount++] = texture;
+
+        const unsigned int w = texture->Width(), h = texture->Height();
+        if (!w || !h || static_cast<unsigned long long>(w) * h > 4u * 1024u * 1024u)
+        {
+            std::fprintf(stderr, "[render] tex %p %ux%u (readback skipped) quad=(%.0f,%.0f)-(%.0f,%.0f)\n",
+                (void*)texture, w, h, left, top, right, bottom);
+            return;
+        }
+
+        std::vector<unsigned char> pixels(static_cast<size_t>(w) * h * 4);
+        glBindTexture(GL_TEXTURE_2D, texture->Handle());
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        unsigned long long r = 0, g = 0, b = 0, a = 0;
+        for (size_t i = 0; i < pixels.size(); i += 4)
+        {
+            r += pixels[i]; g += pixels[i + 1]; b += pixels[i + 2]; a += pixels[i + 3];
+        }
+        const size_t n = pixels.size() / 4;
+        std::fprintf(stderr,
+            "[render] tex %p %ux%u avg=(%llu,%llu,%llu,%llu) quad=(%.0f,%.0f)-(%.0f,%.0f)\n",
+            (void*)texture, w, h, r / n, g / n, b / n, a / n, left, top, right, bottom);
+    }
+
     void DumpRenderCmdCounts()
     {
         for (int i = 0; i < 128; ++i)
@@ -870,6 +907,8 @@ namespace
                                 std::fprintf(stderr,
                                     "[render] quad tex=%p tl=(%.1f,%.1f) br=(%.1f,%.1f) a=%.2f\n",
                                     (void*)texture->m_Texture, tl.x, tl.y, br.x, br.y, color.a);
+                            LogTextureInfo(static_cast<Texture_OGL*>(texture->m_Texture),
+                                           tl.x, tl.y, br.x, br.y);
                         }
                     }
                     g_GfxInternal_OGL->RenderTexturedQuad2D(

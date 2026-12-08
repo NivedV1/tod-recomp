@@ -133,6 +133,9 @@ menu is populated ("Please Select Language", English/French/Italien/German/
 Spanish/Danish) and a 800x600 frame is captured; it is text-only because the
 background/art renderer paths are still stubs (`PORT_NOTES.md` §169).
 
+Future work: verify the six language rows' on-screen positions/sizes against
+the original game, and restore the missing background/decoration art.
+
 ---
 
 ## Batch 7 — Renderer: framebuffer objects  ✅

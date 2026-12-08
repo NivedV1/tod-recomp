@@ -4431,3 +4431,18 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   background is the missing background/decoration art, not a menu failure
   (this layer submits no fullscreen or mesh draw). The text trace (§169) names
   the six rows as English/French/Italien/German/Spanish/Danish.
+
+## 171. Background art check (M6, 2026-12-08)
+
+- Extended `TOD_RENDER_TRACE` to log each distinct quad texture's size and
+  average colour once. The full-screen backdrop quad uses a 16x16 texture with
+  average (0,0,0,255) - it is `/Textures/Black.bmp`, loaded successfully, so
+  the black background is an intentional backdrop in this state, not a
+  missing/failed upload.
+- The flag textures are real: e.g. 64x32 orange (211,123,31), 32x32 red
+  (108,19,22), 32x32 green (39,92,25), and the Flag_* assets all load.
+- No large background artwork texture is submitted in this render layer. If
+  the original menu shows the intro movie or artwork behind the language
+  list, it comes from another layer (movie/FBO) that this TOD_NO_MOVIE run
+  does not exercise. Row positions still need to be verified against the
+  original.
