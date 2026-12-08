@@ -10961,7 +10961,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..5858be5 100644
+index c731e5b..5be899f 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -11162,7 +11162,17 @@ index c731e5b..5858be5 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -291,7 +443,9 @@ void MoviePlayer::Register()
+@@ -215,6 +367,9 @@ void MoviePlayer::Update()
+         int stopeventid = m_StopEventScriptId;
+         if (stopeventid >= 0)
+         {
++            if (std::getenv("TOD_SCRIPT_TRACE"))
++                std::fprintf(stderr, "[movie] deliver stopEvent=%d on '%s'\n",
++                             stopeventid, GetName() ? GetName() : "");
+             m_StopEventScriptId = -1;
+             TriggerGlobalScript(stopeventid, nullptr);
+         }
+@@ -291,7 +446,9 @@ void MoviePlayer::Register()
      tMoviePlayer->PropagateProperties();
  
      StopPressedCommand = GetCommand("stop_pressed", true);
@@ -11173,7 +11183,7 @@ index c731e5b..5858be5 100644
  }
  
  MoviePlayer::FrameInfo::FrameInfo()
-@@ -330,8 +484,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +487,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -11198,7 +11208,7 @@ index c731e5b..5858be5 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +510,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +513,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -11272,7 +11282,7 @@ index c731e5b..5858be5 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +613,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +616,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -11306,7 +11316,7 @@ index c731e5b..5858be5 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +655,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +658,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -11314,7 +11324,7 @@ index c731e5b..5858be5 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +673,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +676,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }
@@ -17931,7 +17941,7 @@ index 3deffde..4e5792d 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..9a7ad9e 100644
+index eb29e05..e834750 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -18014,7 +18024,7 @@ index eb29e05..9a7ad9e 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,67 @@ public:
+@@ -113,10 +109,84 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -18030,6 +18040,23 @@ index eb29e05..9a7ad9e 100644
 +    int&                        StackLocalSlot()
 +    {
 +        const unsigned int offset = CurrentFrameLocalOffset();
++        if (offset >= m_Stack.size())
++            m_Stack.resize(offset + 1);
++        return *reinterpret_cast<int*>(&m_Stack[offset].field_0);
++    }
++    // Parameter slot of the current frame, native
++    // m_Stack[element->m_ParameterOffset + index]. field_0 is the port's int
++    // storage for one native stack word (see AdjustStackSize).
++    int&                        ParameterSlot(const unsigned int index)
++    {
++        return ParameterSlotAt(m_CurrentStackElement ? m_CurrentStackElement->m_ParameterOffset : 0, index);
++    }
++    // Same storage, addressed from an explicit native parameter offset (the
++    // dispatcher's ScriptThread::CurrentParameterOffset for the frame being
++    // invoked).
++    int&                        ParameterSlotAt(const unsigned int parameterOffset, const unsigned int index)
++    {
++        const unsigned int offset = parameterOffset + index;
 +        if (offset >= m_Stack.size())
 +            m_Stack.resize(offset + 1);
 +        return *reinterpret_cast<int*>(&m_Stack[offset].field_0);
@@ -18082,7 +18109,7 @@ index eb29e05..9a7ad9e 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -128,10 +181,14 @@ public:
+@@ -128,10 +198,14 @@ public:
      int                         WriteScriptInformation(int* outInformation) const;  //  @48CF00
      int                         PopFromStackAndSetCurrent(const int stackIndex);  //  @48E8F0
      void                        RunRestAndReset();  //  @48EDA0
@@ -18097,7 +18124,7 @@ index eb29e05..9a7ad9e 100644
      void                        _48E8A0();  //  @48E8A0
  
  public:
-@@ -144,7 +201,10 @@ public:
+@@ -144,7 +218,10 @@ public:
      static bool                 WarnDelayedException;   //  @A3B770
      static int                  CallStackIndex;    //  @A3B76C
      static NodeScriptDataInfo   ScriptDataCache[6];    //  @A3B774
@@ -20548,15 +20575,15 @@ index 07e649c..d50dc3d 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
 diff --git a/TOD1/StringType.cpp b/TOD1/StringType.cpp
-index 47c0f04..beb22c5 100644
+index 47c0f04..e9c7fd1 100644
 --- a/TOD1/StringType.cpp
 +++ b/TOD1/StringType.cpp
-@@ -1,5 +1,24 @@
+@@ -1,4 +1,23 @@
  #include "StringType.h"
- 
++#include <cstring>
++
 +#ifdef PLATFORM_LINUX
 +#include "Node.h"
-+#include <cstring>
 +
 +void StringType::CallSetterFunction(const void* data, Node* callerNode,
 +    EntitySetterFunction setter, int thisOffset, int methodOffset,
@@ -20572,10 +20599,9 @@ index 47c0f04..beb22c5 100644
 +    (callerNode->*setter)(value);
 +}
 +#endif
-+
+ 
  StringType::StringType(ScriptTypeId typeId, const char* const typeName, ScriptTypeSize typeSize) : DataType(TYPE_STRING, "string", TYPE_STRING_SIZE)
  {
-     MESSAGE_CLASS_CREATED(StringType);
 @@ -10,7 +29,7 @@ StringType::~StringType()
      MESSAGE_CLASS_DESTROYED(StringType);
  }
@@ -20585,7 +20611,7 @@ index 47c0f04..beb22c5 100644
  {
      int retsize = Size * 4;
  
-@@ -31,13 +50,56 @@ void* StringType::ReturnNew(void* a1) const
+@@ -31,13 +50,84 @@ void* StringType::ReturnNew(void* a1) const
  
  void StringType::Delete(char* a1)
  {
@@ -20650,11 +20676,39 @@ index 47c0f04..beb22c5 100644
 +    memcpy(copy, src, length + 1);
 +    *reinterpret_cast<char**>(to) = copy;
 +}
++
++// Native @879FD0 (observed): both arguments address a dword that holds a
++// char*; a null pointer and an empty string compare equal.
++bool StringType::NotEqualTo(const void* const arg1, const void* const arg2) const
++{
++    const char* const left = arg1 ? *static_cast<const char* const*>(arg1) : nullptr;
++    const char* const right = arg2 ? *static_cast<const char* const*>(arg2) : nullptr;
++
++    if (!left)
++        return right != nullptr && *right != '\0';
++    if (!right)
++        return *left != '\0';
++
++    return std::strcmp(left, right) != 0;
++}
++
++// Native @87A380 case 1: params[0] = AreEqual(params[2], params[1]) & 0xff.
++void StringType::PerformOperation(int operationId, void* params) const
++{
++    if (operationId == 1 && params)
++    {
++        int* const values = static_cast<int*>(params);
++        values[0] = AreEqual(&values[2], &values[1]) & 0xff;
++        return;
++    }
++
++    DataType::PerformOperation(operationId, params);
++}
 diff --git a/TOD1/StringType.h b/TOD1/StringType.h
-index 6d53551..0df6377 100644
+index 6d53551..204fc0e 100644
 --- a/TOD1/StringType.h
 +++ b/TOD1/StringType.h
-@@ -7,10 +7,16 @@ public:
+@@ -7,10 +7,22 @@ public:
      StringType(ScriptTypeId typeId, const char* const typeName, ScriptTypeSize typeSize); // @879EB0
      virtual ~StringType();
  
@@ -20665,6 +20719,12 @@ index 6d53551..0df6377 100644
 -    virtual void Clone(int*, int*); // @5145F0
 +    virtual void Clone(const int*, int*) override; // @5145F0 (VM body at 0x1312880)
 +    virtual int  CopyAndAllocate(const char* const from, char* to) override;
++    // @879FD0: string inequality. Each argument points at a dword holding a
++    // char*; null and empty strings compare equal.
++    virtual bool NotEqualTo(const void* const arg1, const void* const arg2) const override;
++    // @87A380: operation 1 compares params[2] with params[1] and stores the
++    // result in params[0]; other operations keep the base behaviour for now.
++    virtual void PerformOperation(int operationId, void* params) const override;
 +#ifdef PLATFORM_LINUX
 +    void CallSetterFunction(const void* data, Node* callerNode,
 +        EntitySetterFunction setter, int thisOffset, int methodOffset,
@@ -20673,7 +20733,7 @@ index 6d53551..0df6377 100644
  
      void* operator new (size_t size)
      {
-@@ -22,4 +28,4 @@ public:
+@@ -22,4 +34,4 @@ public:
              MemoryManager::ReleaseMemory(ptr, 0);
          ptr = nullptr;
      }
@@ -24547,10 +24607,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..e30d212 100644
+index 4993749..787de63 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1240 @@
+@@ -1,16 +1,1386 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -25582,8 +25642,131 @@ index 4993749..e30d212 100644
 +    static void Handler_7273E0(ScriptThread* t) { Body(t, "[IntroMain] handler 0x7273e0\n"); }
 +    static void Handler_726440(ScriptThread* t) { Body(t, "[IntroMain] handler 0x726440\n"); }
 +
-+    static void Proc_725920(ScriptThread* t) { Body(t, "[IntroMain] local 0x725920\n"); }
-+    static void Proc_723C30(ScriptThread* t) { Body(t, "[IntroMain] local 0x723c30\n"); }
++    // FUN_00725920 (ev_9a4e613645fc880deb4f3b3ca863fba57f2df5d3160ee80fa488c9c07be32993):
++    //   state 0: current state = 1; PushToCallStack(0x723C30, 0, node, 0xA3BD88);
++    //   state 1/2 with a saved frame: PopFromStackAndSetCurrent(2); return only
++    //   on 1, otherwise pop the frame; every other state pops the frame.
++    static void Proc_725920(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            Trace("[IntroMain] 0x725920 -> PushToCallStack(0x723C30)\n");
++            t->SetCurrentStackState(1);
++            t->PushToCallStack(&Proc_723C30, 0, t->CurrentCallStackNode(),
++                               (void*)Scriptbaked::GetGlobalScriptById(0x9a));
++            return;
++        }
++
++        if (state == 1 || state == 2)
++        {
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(2);
++                if (result == 1)
++                    return;
++            }
++        }
++        t->PopFromCallstack();
++    }
++
++    // FUN_00723C30 (ev_f64475ac9b0da44dba6f80d578ea68a50544939b9464b8eac0029ea96b5ea4cd).
++    // State 0 scans list(s_language) for the row whose LanguageCode equals the
++    // current country code, stores that row's Language in params[0x17] and sets
++    // the frame flag; with no match it resets the country code to "uk". It then
++    // stores (0x723C30, 0x7235F0) as the continuation. State 3 resumes after
++    // that continuation; any other state drops two stack words and pops.
++    static void Proc_723C30(ScriptThread* t)
++    {
++        Node* const currentNode = t->CurrentCallStackNode();
++        if (!currentNode || !currentNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        uint32_t* const params = currentNode->m_Parameters;
++
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            t->AdjustStackSize(2);
++            t->ParameterSlot(1) = 0;
++            currentNode->_86B4B0(0x28);
++            params[0xAC / 4] = 0;
++            currentNode->_86B4B0(0x11);
++
++            const int stride = MenuBuilder_LanguageStride();
++            while ((int)params[0xAC / 4] <
++                   MenuBuilder_LanguageList(params)->m_Length / stride)
++            {
++                const char* const countryCode = Script::GetCurrentCountryCode();
++                const size_t length = strlen(countryCode);
++                char* copy = nullptr;
++                if (!MemoryManager::Released)
++                    copy = (char*)MemoryManager::AllocatorsList[DEFAULT]->Allocate(
++                        length + 1, "", 0);
++                if (copy)
++                    memcpy(copy, countryCode, length + 1);
++
++                currentNode->_86B4B0(0x11);
++
++                MenuLanguageRow* const row =
++                    MenuBuilder_LanguageRow(params, stride * (int)params[0xAC / 4]);
++                int operationParams[3] = {
++                    0,
++                    (int)(uintptr_t)row->m_LanguageCode,
++                    (int)(uintptr_t)copy
++                };
++                tSTRING->PerformOperation(1, operationParams);
++                MemoryManager::ReleaseMemory(copy, 0);
++
++                if (operationParams[0] != 0)
++                {
++                    currentNode->_86B4B0(0x11);
++                    currentNode->_86B4B0(0x14);
++                    params[0x5C / 4] = (uint32_t)row->m_Language;
++                    t->ParameterSlot(1) = 1;
++                }
++
++                currentNode->_86B4B0(0x28);
++                params[0xAC / 4] = params[0xAC / 4] + 1;
++                currentNode->_86B4B0(0x11);
++            }
++
++            if (t->ParameterSlot(1) == 0)
++                Script::SetCountryCode("uk");
++
++            if (std::getenv("TOD_SCRIPT_TRACE"))
++            {
++                char line[128];
++                std::snprintf(line, sizeof(line),
++                              "[IntroMain] 0x723C30 language=%d matched=%d -> 0x7235F0\n",
++                              (int)params[0x5C / 4], t->ParameterSlot(1));
++                LogDump::LogA(line);
++            }
++
++            t->StoreMethodInformation(&Proc_723C30, 0, &Handler_7235F0,
++                                      currentNode,
++                                      Scriptbaked::GetGlobalScriptById(0x9a));
++        }
++        else if (state != 3)
++        {
++            t->DropStackSlots(2);
++            return;
++        }
++        else
++        {
++            Trace("[IntroMain] 0x723C30 resume state 3\n");
++        }
++
++        if (t->HasSavedCallStack())
++        {
++            const int result = t->PopFromStackAndSetCurrent(3);
++            if (result == 1)
++                return;
++        }
++        t->DropStackSlots(2);
++    }
 +    static void Proc_726E80(ScriptThread* t) { Body(t, "[IntroMain] local 0x726e80\n"); }
 +
 +    // FUN_00723E70 consolidated: the slices in binary address order. Gates are
@@ -25651,7 +25834,30 @@ index 4993749..e30d212 100644
 +        t->DecreaseStateMessageCount();
 +    }
 +
-+    static void State_7258A0(ScriptThread* t, void*) { Body(t, "[IntroMain] state 0x7258a0\n"); }
++    // FUN_007258A0 (ev_d5e0686855fc77bc89dc0af02cba8fbe6e28d54c5a7f7c34562c94270e35269f),
++    // state handler of method 0x1e7:
++    //   local = *args;
++    //   tSTRING->PerformOperation(1, {result, "UpdateSprite", local});
++    //   if (result != 0) { MenuBuilder(thread, &local);
++    //                      m_Stack[CurrentParameterOffset] = local; }
++    //   DecreaseStateMessageCount();
++    // It re-runs the menu builder when the trigger's first argument is
++    // "UpdateSprite" and publishes the builder's out flag into the frame's
++    // first parameter slot.
++    static void State_7258A0(ScriptThread* t, void* args)
++    {
++        const int argument = args ? *(const int*)args : 0;
++        int operationParams[3] = { 0, (int)(uintptr_t)"UpdateSprite", argument };
++        tSTRING->PerformOperation(1, operationParams);
++
++        if (operationParams[0] != 0)
++        {
++            int flag = argument;
++            MenuBuilder(t, &flag);
++            t->ParameterSlotAt((unsigned int)ScriptThread::CurrentParameterOffset, 0) = flag;
++        }
++        t->DecreaseStateMessageCount();
++    }
 +    // FUN_00723B50 (ev_e8daf228...): StoreMethodInformation(FUN_007235F0,
 +    // FUN_00723770, CurrentScriptNode, DAT_00A3BD88) then DecreaseStateMessageCount.
 +    static void State_723B50(ScriptThread* t, void*)

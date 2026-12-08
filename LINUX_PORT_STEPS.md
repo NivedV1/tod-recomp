@@ -451,7 +451,11 @@ its rank 73/74 `TriggerScript` calls originally missed by one table slot. A
 documented port compatibility fallback in `Node::TriggerScript` (section 69)
 now resolves the authored id at `rank-1`; the full runner shows the real
 `SCIIntro` starting the native movie through
-`MoviePlayer::PlayWithStopEventAllocated(1112)`. Remaining: the exact EXE
+`MoviePlayer::PlayWithStopEventAllocated(1112)`. The continuation
+`0x725920 -> 0x723C30` and the `StringType` comparison operations it uses are
+now ported, as is `IntroMain` state handler `0x7258A0`; the stop event 1112 is
+delivered to `SCIIntro` but has no registered method, so the cutscene thread
+does not advance (section 202 of `PORT_NOTES.md`). Remaining: the exact EXE
 built-in table (command/property checksums still differ), `Call_trigger`,
 script compiler/`ScriptThread` scheduler integration and the other ~400 script
 classes (sections 67–70 of `PORT_NOTES.md`). `Node::FindNode` is now ported, so

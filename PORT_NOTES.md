@@ -5091,3 +5091,46 @@ With the fix, both normal intro playback and `TOD_SKIP_INTRO=1` reached
 The runs stopped at that breakpoint. The interactive menu was not tested.
 The script self-test passed with `--game-dir /tmp/tod-game`. With the game
 directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
+
+## 202. Intro continuation 0x725920/0x723C30 ported; scripted cutscene starts (M6, 2026-12-08)
+
+- `FUN_00725920` (`ev_9a4e613645fc880deb4f3b3ca863fba57f2df5d3160ee80fa488c9c07be32993`)
+  is a small continuation: state 0 sets its state to 1 and
+  `PushToCallStack(0x723C30, 0, node, 0xA3BD88)`; states 1/2 pop a saved frame
+  to index 2 and return only on result 1; other results and states pop.
+- `FUN_00723C30` (`ev_f64475ac9b0da44dba6f80d578ea68a50544939b9464b8eac0029ea96b5ea4cd`)
+  scans `list(s_language)` for the row whose `LanguageCode` equals
+  `Script::GetCurrentCountryCode()`, stores that row's `Language` in
+  `params[0x17]`, and falls back to `SetCountryCode("uk")`. It then stores
+  `(0x723C30, 0x7235F0)` as the continuation. State 3 is the resume tail; any
+  other state drops two stack words and pops.
+- The comparison goes through `StringType::PerformOperation(1)`. The
+  `StringType` vtable at `0x9CC358` (found by searching for the `GetSize`
+  pointer; `ev_87b0c7abfed32ca5177b7364ca105e70631c9754328d3b2cc8db38e935a408a9`)
+  has slot `+0x44 = 0x87A380` (`ev_dc75da671d7d60fca0e6bc2544881968560796174d966e8264daefdb9e5d8434`),
+  not the `DataType` no-op. Operation 1 calls `AreEqual(params[2], params[1])`
+  and stores the low byte in `params[0]`. `AreEqual` negates virtual
+  `NotEqualTo`; String's body is `0x879FD0`
+  (`ev_62d00a886fb70bd1813f6e35dbcc4b7fd3e41ea2d873682ac150845c893f0352`).
+  Both are now ported (`StringType::PerformOperation` handles operation 1 and
+  defers other operations to the base, and `StringType::NotEqualTo` compares
+  the two `char*` slots with null/empty equality).
+- `FUN_007258A0` (`ev_d5e0686855fc77bc89dc0af02cba8fbe6e28d54c5a7f7c34562c94270e35269f`),
+  the state handler of method `0x1e7`, is ported too: it compares the trigger
+  argument with `"UpdateSprite"`, and on a match re-runs `MenuBuilder` and
+  writes the out flag into `m_Stack[CurrentParameterOffset]`.
+- Runtime (dummy video driver, `TOD_NO_TRANSITION=1`, `TOD_SCRIPT_TRACE=1`):
+  before the port the two `0x725920` calls were logged by the stub and
+  `Introcutscene_ctrl` never ran. After the port the trace shows
+  `[IntroMain] 0x723C30 language=0 matched=1 -> 0x7235F0`, then
+  `[Introcutscene_ctrl] state 0x0` and
+  `[movie] PlayWithStopEventAllocated stopEvent=1112 stopped=1 playing=1`.
+- The movie stop event is delivered (`[movie] deliver stopEvent=1112 on
+  'SCIIntro'` in a `TOD_NO_MOVIE` run), but command 1112 has no registered
+  method on `Introcutscene_ctrl` or its `MoviePlayer` parent, so the
+  `TriggerGlobalScript` dispatch has no effect and the cutscene thread does
+  not advance. With the bootstrap movie playing, the Linux fallback still
+  calls `StopAndClear` and requests `Overdose.scene` at end of stream.
+- Open: the 1112 handler (or the script data that binds it), the
+  language-screen input path, and replacing the fallback transition with the
+  authored handoff. The interactive title menu has not been reached.
