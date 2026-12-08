@@ -4860,3 +4860,17 @@ Scripts / UI / gameplay:
 - 633c3480 KapowEngineClass: document CreateProbes evidence
 - 53ec61eb DieselPowerSound: initialise the DieselPower placeholder
 - 7b43ff8a StreamedSoundBuffers_Linux: define GetMaxDistance
+
+## 192. MasterControl cache setup partially ported (M6, 2026-12-08)
+
+- Ported the observed front of 0x72AFC0: IsWideScreen, SetVirtualHudScreenSize
+  (640 or 853 x 480), and the cache property writes 0/1/2/3/5/6
+  (width, 480, width/2, width/2, and param[0x90] scaled halves).
+- Not decoded: the trailing prop 7/8 vector writes (0x72B1A2-0x72B2C9).
+- Blocker: scripts/cache.h is still a stub (m_ScriptSize == 0), so the cache
+  property writes go to a local holder instead of CacheScriptNode's parameter
+  block ("MasterControl cache params=0 bytes native=0"). That blocks HUD text
+  propagation from these values.
+- No evidenced MasterControl->HUD text path was found; the next step is
+  reconstructing cache.h and the HUD consumer, not inventing a trigger.
+- Both controller threads still persist and tick across ~80k frames.

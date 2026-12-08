@@ -23009,10 +23009,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..fd5a186 100644
+index a3bc365..fd988db 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,131 @@
+@@ -1,16 +1,197 @@
 +// master_control script class.
 +//
 +// Constructor call 0x72EEA2 in the unpacked reference EXE:
@@ -23053,7 +23053,73 @@ index a3bc365..fd5a186 100644
 +    static void State_72BDE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bde0, true); }
 +    static void State_72BE50(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72be50, true); }
 +    static void State_72C100(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c100, true); }
-+    static void Proc_72AFC0(ScriptThread* t) { TodScriptStub(t, "master_control", 0x72afc0, false); }
++    // Native writes live in CacheScriptNode's parameter block. The port's
++    // scripts/cache.h is still a stub with m_ScriptSize == 0, so only use the
++    // real block when it is large enough; otherwise keep the same values in a
++    // local holder (never write past the allocation).
++    static float& CacheFloat(int byteOffset)
++    {
++        static int decided = 0;
++        static bool useNative = false;
++        if (!decided)
++        {
++            decided = 1;
++            const int sizeBytes = CacheScriptNode && CacheScriptNode->m_ScriptEntity && CacheScriptNode->m_ScriptEntity->Script
++                ? CacheScriptNode->m_ScriptEntity->Script->GetScriptSize() * 4 : 0;
++            useNative = CacheScriptNode && CacheScriptNode->m_Parameters && sizeBytes >= 0xA4;
++            if (std::getenv("TOD_TEXT_TRACE"))
++                std::fprintf(stderr, "[text] MasterControl cache params=%d bytes native=%d\n",
++                             sizeBytes, useNative ? 1 : 0);
++        }
++        if (useNative)
++            return *reinterpret_cast<float*>(reinterpret_cast<char*>(CacheScriptNode->m_Parameters) + byteOffset);
++
++        static float holders[0xA4 / 4] = {};
++        return holders[byteOffset / 4];
++    }
++
++    // Native 0x72AFC0-0x72B2CD (observed): virtual-HUD sizing plus a batch of
++    // CacheScriptNode property writes through _86B4B0.
++    //   wide = IsWideScreen()
++    //   SetVirtualHudScreenSize(wide ? 853 : 640, 480)
++    //   prop0 = wide ? 853 : 640; prop1 = 480
++    //   prop2 = prop3 = (wide ? 853 : 640) * 0.5
++    //   prop5 = (int)(param[0x90] * prop0 * 0.5)
++    //   prop6 = (int)(param[0x90] * prop1 * 0.5)
++    // The trailing prop7/prop8 vector writes (0x72B1A2-0x72B2C9) are not
++    // decoded; they stay a documented trace stub.
++    static void Proc_72AFC0(ScriptThread* t)
++    {
++        TodScriptStub(t, "master_control", 0x72afc0, false);
++
++        int wide = 0;
++        tBuiltin->IsWideScreen(&wide);
++        const float width = wide ? 853.0f : 640.0f;
++        float hudSize[2] = { width, 480.0f };
++        tBuiltin->SetVirtualHudScreenSize(hudSize);
++
++        const auto mark = [](int propertyId) {
++            if (CacheScriptNode && CacheScriptNode->m_Parameters)
++                CacheScriptNode->_86B4B0(propertyId);
++        };
++        mark(0);
++        CacheFloat(0x80) = width;
++        mark(1);
++        CacheFloat(0x84) = 480.0f;
++        mark(2);
++        CacheFloat(0x88) = width * 0.5f;
++        mark(3);
++        CacheFloat(0x8c) = width * 0.5f;
++        mark(5);
++        CacheFloat(0x94) = (float)(int)(CacheFloat(0x90) * CacheFloat(0x80) * 0.5f);
++        mark(6);
++        CacheFloat(0x98) = (float)(int)(CacheFloat(0x90) * CacheFloat(0x84) * 0.5f);
++
++        static int logged = 0;
++        if (logged++ < 3 && std::getenv("TOD_TEXT_TRACE"))
++            std::fprintf(stderr, "[text] MasterControl cache setup wide=%d w=%.1f h=%.1f\n",
++                         wide, CacheFloat(0x80), CacheFloat(0x84));
++    }
 +    // 0x72C630: push 0; push thread; call 0x72AFC0; DecreaseStateMessageCount.
 +    // 0x72AFC0 itself is a large cache/HUD setup routine, still a stub.
 +    static void State_72C630(ScriptThread* t, void*)
