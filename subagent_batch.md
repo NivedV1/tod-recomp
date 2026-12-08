@@ -111,7 +111,7 @@ Results: 5.1 mapped earlier; 5.2 §138; 5.3 §139; 5.4 §140.
 
 ---
 
-## Batch 6 — Intro chain end-to-end  ⬜
+## Batch 6 — Intro chain end-to-end  🔄
 
 Depends on: Batch 4, Batch 5.
 
@@ -122,6 +122,8 @@ Depends on: Batch 4, Batch 5.
 | 6.3 | Repeat for the next blocker until the menu framebuffer is submitted | general |
 
 Exit: the menu screen is reached in a local run, with a trace as evidence.
+
+Results: capture probe run (§160) - builder executes without crashing but only a sparse HUD outline is drawn; the menu is NOT reached yet. Needs a script/state trace.
 
 ---
 
@@ -300,7 +302,7 @@ Results: all exit criteria met (§155); File_Linux.cpp mirror drift resolved.
 
 ---
 
-## Batch 18 — Regression fixtures  ⬜
+## Batch 18 — Regression fixtures  🔄
 
 Depends on: Batch 6.
 
@@ -310,6 +312,8 @@ Depends on: Batch 6.
 | 18.2 | Run the `TOD_SCRIPT_*`, `TOD_NO_MOVIE`, `TOD_LIGHT`, `TOD_SHADOW`, `TOD_ENVMAP`, `TOD_NOISE` fixtures and compare non-black percentages with the recorded values | general |
 
 Exit: a regression table with pass/fail per fixture.
+
+Results: smoke matrix recorded (§161); media-dependent smokes skip for lack of fixtures; engine fixtures not yet run.
 
 ---
 

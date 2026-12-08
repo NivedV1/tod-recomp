@@ -4216,3 +4216,30 @@ makes the pointer type available without pulling in `Camera.h`.
   probe (TOD_NO_MOVIE, 180 s timeout) runs without crashing (exit 124) with
   the builder path executing. Whether the menu now displays was NOT verified
   headlessly.
+
+## 160. Intro->menu capture probe (M6, 2026-12-08)
+
+- Ran `tod_native --engine` with TOD_NO_MOVIE and TOD_SCREENSHOT/…_2
+  (offscreen video + software GL), capturing frames 60 and 300 to PPM. The
+  run reached `Game init complete!` (130 s) and exited only on timeout.
+- Both captures are byte-identical in content: 1.35% non-black, mean RGB
+  (2.0,1.6,1.2). An ASCII downsample shows a rectangular UI outline plus small
+  marks, i.e. a sparse HUD/textbox frame, not a populated menu.
+- Conclusion: the consolidated MenuBuilder runs without crashing, but the
+  menu does not display yet. Batch 6's acceptance criterion is NOT met.
+  Next: trace which script/state after init should populate the menu and
+  whether the cutscene must play first (TOD_NO_MOVIE may skip a required step).
+
+## 161. Regression matrix (M6, 2026-12-08)
+
+- tod_smoke: timeout 124 (interactive loop by design)
+- timer_smoke, audio_smoke, gamepad_smoke: PASS (rc 0)
+- gfx_smoke (offscreen/software GL): timeout 124 after `FBO ok`
+- pcm_smoke, stream_smoke, video_smoke, movie_smoke: rc 2 (require media
+  arguments; no designated fixtures in the workspace)
+- `tod_native --script-selftest`: PASS (399 scripts, 574 types, 0 size
+  mismatches, all sampled bindings preserved)
+- Engine fixtures (TOD_SCRIPT_*, TOD_LIGHT, TOD_SHADOW, TOD_ENVMAP,
+  TOD_NOISE) were not run this round: each is an ~130 s engine run and some
+  need scene content; the two engine probes run today both exited only on
+  timeout.
