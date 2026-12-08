@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -647,10 +648,36 @@ namespace
             glEnable(GL_LIGHTING);
     }
 
+    // Env-gated render-command statistics (TOD_RENDER_TRACE=1). Counts every
+    // command the engine submits so a capture can be matched against what the
+    // OGL bridge actually received; printed once at exit.
+    unsigned int s_RenderCmdCounts[128] = {};
+    unsigned int s_QuadTotal = 0, s_QuadNoTextureObject = 0, s_QuadNoTextureData = 0, s_QuadDrawable = 0;
+    bool s_RenderTraceEnabled = false;
+    bool s_RenderTraceRegistered = false;
+
+    void DumpRenderCmdCounts()
+    {
+        for (int i = 0; i < 128; ++i)
+            if (s_RenderCmdCounts[i])
+                std::fprintf(stderr, "[render] cmd %d: %u\n", i, s_RenderCmdCounts[i]);
+        std::fprintf(stderr,
+            "[render] quad2d_3 total=%u noTexObj=%u noTexData=%u drawable=%u\n",
+            s_QuadTotal, s_QuadNoTextureObject, s_QuadNoTextureData, s_QuadDrawable);
+    }
+
     bool ExecuteRenderList(RenderList& list, int depth)
     {
         if (!g_GfxInternal_OGL || !list.m_ParamsArray || list.m_CurrentParamIndex == 0)
             return true;
+
+        if (!s_RenderTraceRegistered)
+        {
+            s_RenderTraceRegistered = true;
+            s_RenderTraceEnabled = std::getenv("TOD_RENDER_TRACE") != nullptr;
+            if (s_RenderTraceEnabled)
+                std::atexit(DumpRenderCmdCounts);
+        }
 
         RenderCursor cursor{list.m_ParamsArray, 0};
         const unsigned int end = list.m_CurrentParamIndex;
@@ -663,6 +690,8 @@ namespace
             const unsigned int commandIndex = cursor.index;
             const RenderList::RenderCommand command =
                 static_cast<RenderList::RenderCommand>(cursor.Int());
+            if (s_RenderTraceEnabled)
+                ++s_RenderCmdCounts[command < 128 ? command : 127];
 
             if (command >= RenderList::CMD_PUSH_MODELMATRIX &&
                 command <= RenderList::CMD_PUSH_PS2_SETGUARDBAND)
@@ -827,6 +856,22 @@ namespace
                     const Vector2f textr = cursor.Vec2();
                     const Vector2f texbr = cursor.Vec2();
                     const ColorRGB color = cursor.Color();
+                    if (s_RenderTraceEnabled)
+                    {
+                        ++s_QuadTotal;
+                        if (!texture)
+                            ++s_QuadNoTextureObject;
+                        else if (!texture->m_Texture)
+                            ++s_QuadNoTextureData;
+                        else
+                        {
+                            ++s_QuadDrawable;
+                            if (s_QuadDrawable <= 3)
+                                std::fprintf(stderr,
+                                    "[render] quad tex=%p tl=(%.1f,%.1f) br=(%.1f,%.1f) a=%.2f\n",
+                                    (void*)texture->m_Texture, tl.x, tl.y, br.x, br.y, color.a);
+                        }
+                    }
                     g_GfxInternal_OGL->RenderTexturedQuad2D(
                         texture ? texture->m_Texture : nullptr,
                         tl, bl, tr, br, textl, texbl, textr, texbr, color);
