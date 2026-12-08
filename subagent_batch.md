@@ -123,7 +123,13 @@ Depends on: Batch 4, Batch 5.
 
 Exit: the menu screen is reached in a local run, with a trace as evidence.
 
-Results: capture probe run (§160) - builder executes without crashing but only a sparse HUD outline is drawn; the menu is NOT reached yet. Needs a script/state trace.
+Results: the intro script chain now dispatches and runs. Five root causes were
+fixed (`init_IntroCommon` method registration, list value construction,
+`String` short buffer, in-place `StringType::Clone`, `StructType::_87AE10`
+slot semantics) - see `PORT_NOTES.md` §166. A 230 s dummy-driver run reaches
+200+ frames of the IntroInputCtrl state machine with no crash, and the
+`--script`/`--save` self-tests pass. Remaining: verify the menu pixels once the
+OpenGL path and the headless GL driver allow it.
 
 ---
 

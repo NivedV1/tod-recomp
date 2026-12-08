@@ -5560,24 +5560,67 @@ index bb71c14..1f2d4a1 100644
  
  void Light_Properties::SetPosition(const Vector3f& position)
 diff --git a/TOD1/ListType.cpp b/TOD1/ListType.cpp
-index 604757f..820e141 100644
+index 604757f..9561cd2 100644
 --- a/TOD1/ListType.cpp
 +++ b/TOD1/ListType.cpp
-@@ -88,9 +88,109 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
- {
+@@ -25,20 +25,132 @@ int ListType::GetSize(int*, int*)
+     return 0;
  }
  
+-#pragma message(TODO_IMPLEMENTATION)
+-void* ListType::ReturnNew(void*) const
 +namespace
-+{
+ {
+-    return nullptr;
 +    // Script list header, decoded from 0x8712F0 / 0x8BD820 (dword units).
 +    struct ScriptListHeader
 +    {
 +        int   m_Allocator;  // +0x00
 +        int*  m_Holder;     // +0x04; m_Holder[1] is the element storage
-+        int   m_Length;     // +0x08
-+        int   m_Capacity;   // +0x0C
++        int   m_Length;     // +0x08 (dwords)
++        int   m_Capacity;   // +0x0C (dwords)
 +        int   m_Flags;      // +0x10
 +    };
++
++    // Header/holder allocation mirrors the native empty-list shape: a
++    // 5-dword header whose holder is a 2-dword block, holder[1] being the
++    // element storage (null while empty). See ListType::ReturnNew.
++    ScriptListHeader* CreateListHeader()
++    {
++        ScriptListHeader* const list = new ScriptListHeader();
++        int* const holder = new int[2];
++        holder[0] = 0;
++        holder[1] = 0;
++        list->m_Allocator = 0;
++        list->m_Holder = holder;
++        list->m_Length = 0;
++        list->m_Capacity = 0;
++        list->m_Flags = 0;
++        return list;
++    }
++
++    // Growth is the obfuscated native routine 0x48F110 (called by case 9):
++    // ensure `needed` dwords of storage, preserving the current elements.
++    // The port uses a plain doubling allocation instead of the game
++    // allocator; the observable list semantics are the same.
++    void EnsureListCapacity(ScriptListHeader* list, const int needed)
++    {
++        if (needed <= list->m_Capacity)
++            return;
++
++        int newCapacity = list->m_Capacity ? list->m_Capacity : 8;
++        while (newCapacity < needed)
++            newCapacity *= 2;
++
++        int* const newData = new int[newCapacity];
++        int* const oldData = (int*)(uintptr_t)list->m_Holder[1];
++        for (int i = 0; i < list->m_Length; ++i)
++            newData[i] = oldData[i];
++        delete[] oldData;
++
++        list->m_Holder[1] = (int)(uintptr_t)newData;
++        list->m_Capacity = newCapacity;
++    }
 +
 +    // FUN_00870510: word-wise memmove of `count` dwords from src to dest.
 +    void CopyWords(int* dest, const int* source, int count)
@@ -5597,8 +5640,72 @@ index 604757f..820e141 100644
 +                *dest-- = *source--;
 +        }
 +    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-void ListType::Delete(char*)
++// Native 0x4C8A50: produce an empty list value in the given slot.
++void* ListType::ReturnNew(void* out) const
+ {
++    ScriptListHeader* const list = CreateListHeader();
++    *(ScriptListHeader**)out = list;
++    return list;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-void ListType::Clone(int*, int*)
++// Native 0x8718D0: release a list value (elements, storage, header).
++void ListType::Delete(char* value)
++{
++    ScriptListHeader* const list = *(ScriptListHeader**)value;
++    if (!list)
++        return;
++
++    if (m_ComplexType)
++    {
++        char* const data = (char*)(uintptr_t)list->m_Holder[1];
++        for (int i = 0; i < list->m_Length; i += (int)m_ListElementSize)
++            m_ListElementsType->Delete(data + i * 4);
++    }
++
++    delete[] (int*)(uintptr_t)list->m_Holder[1];
++    delete[] list->m_Holder;
++    delete list;
++    *(ScriptListHeader**)value = nullptr;
 +}
 +
++// Native 0x8717D0: deep-copy the list value in `src` into the slot `dst`.
++void ListType::Clone(int* src, int* dst)
+ {
++    ScriptListHeader* const source = *(ScriptListHeader**)src;
++    if (!source)
++    {
++        *(ScriptListHeader**)dst = nullptr;
++        return;
++    }
++
++    ScriptListHeader* const copy = CreateListHeader();
++    EnsureListCapacity(copy, source->m_Length);
++    copy->m_Length = source->m_Length;
++
++    const int elementSize = (int)m_ListElementSize;
++    for (int i = 0; i < source->m_Length; i += elementSize)
++    {
++        char* const srcElement = (char*)(uintptr_t)source->m_Holder[1] + i * 4;
++        char* const dstElement = (char*)(uintptr_t)copy->m_Holder[1] + i * 4;
++        if (m_ComplexType)
++            m_ListElementsType->Clone((int*)srcElement, (int*)dstElement);
++        else
++            CopyWords((int*)dstElement, (int*)srcElement, elementSize);
++    }
++
++    *(ScriptListHeader**)dst = copy;
+ }
+ 
+ #pragma message(TODO_IMPLEMENTATION)
+@@ -89,12 +201,78 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
+ }
+ 
  #pragma message(TODO_IMPLEMENTATION)
 +// Operations 3 (clear), 9 (push_back) and 0xB (set element) are ported; the
 +// rest of the switch in FUN_008712F0 is still missing.
@@ -5623,15 +5730,13 @@ index 604757f..820e141 100644
 +    }
 +    case 9:
 +    {
-+        // Native 0x87161A: resize to length+elementSize, then write the new
-+        // last element from params. Capacity growth lives in the SecuROM VM
-+        // routine 0x1316A10, so it is guarded rather than reimplemented.
++        // Native 0x87161A: resize to length+elementSize (growth through
++        // 0x48F110), then write the new last element from params.
 +        int* const p = (int*)params;
 +        const int elementSize = (int)m_ListElementSize;
 +        ScriptListHeader* const list = (ScriptListHeader*)(uintptr_t)p[elementSize];
 +        const int newSize = list->m_Length + elementSize;
-+        if (newSize > list->m_Capacity)
-+            break; // VM-blocked growth; do not write past the allocation
++        EnsureListCapacity(list, newSize);
 +
 +        list->m_Length = newSize;
 +        const int index = list->m_Length / elementSize - 1;
@@ -5673,6 +5778,12 @@ index 604757f..820e141 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
+ char ListType::IsReferenced(int, int)
+ {
+     return 0;
+-}
+\ No newline at end of file
++}
 diff --git a/TOD1/LoadScreenInfo.cpp b/TOD1/LoadScreenInfo.cpp
 index 6396641..16d35c9 100644
 --- a/TOD1/LoadScreenInfo.cpp
@@ -12836,7 +12947,7 @@ index 07e649c..d50dc3d 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(StreamedSoundInfoAsset, 40);
 diff --git a/TOD1/StringType.cpp b/TOD1/StringType.cpp
-index 47c0f04..9bdf84e 100644
+index 47c0f04..d8728de 100644
 --- a/TOD1/StringType.cpp
 +++ b/TOD1/StringType.cpp
 @@ -1,5 +1,24 @@
@@ -12864,7 +12975,7 @@ index 47c0f04..9bdf84e 100644
  StringType::StringType(ScriptTypeId typeId, const char* const typeName, ScriptTypeSize typeSize) : DataType(TYPE_STRING, "string", TYPE_STRING_SIZE)
  {
      MESSAGE_CLASS_CREATED(StringType);
-@@ -31,13 +50,55 @@ void* StringType::ReturnNew(void* a1) const
+@@ -31,13 +50,56 @@ void* StringType::ReturnNew(void* a1) const
  
  void StringType::Delete(char* a1)
  {
@@ -12910,10 +13021,11 @@ index 47c0f04..9bdf84e 100644
 +// reconstructed from the callers' invariants: `to` is write-only (it may even
 +// hold a dangling pointer), `from` may hold null, and the copy must be owned
 +// and independent because both sides are later deleted. Pairs with Delete's
-+// delete[].
++// delete[]. `from` and `to` may be the same slot (the menu builder assigns a
++// literal and then clones it in place), so the source is read before writing.
 +void StringType::Clone(const int* from, int* to)
 +{
-+    if (!from || !to || from == to)
++    if (!from || !to)
 +        return;
 +
 +    const char* const src = *reinterpret_cast<const char* const*>(from);
@@ -12955,7 +13067,7 @@ index 6d53551..8073392 100644
 \ No newline at end of file
 +};
 diff --git a/TOD1/StringsPool.cpp b/TOD1/StringsPool.cpp
-index 5cf92f0..40e57ec 100644
+index 5cf92f0..d80be81 100644
 --- a/TOD1/StringsPool.cpp
 +++ b/TOD1/StringsPool.cpp
 @@ -2,6 +2,15 @@
@@ -12974,6 +13086,15 @@ index 5cf92f0..40e57ec 100644
      m_Length = strlen(str);
      m_Flags = (STRING_BITMASK_DEFAULT ^ (m_Length + (m_Length >> 2))) & STRING_BITMASK_ONLY_SIZE ^ STRING_BITMASK_DEFAULT;
      m_Str = &m_ShortStr;
+@@ -166,7 +175,7 @@ void String::AdjustBufferSize()
+         if (m_Str == &m_ShortStr)
+         {
+             m_Str = (char*)MemoryManager::AllocatorsList[TEMP]->Allocate(m_Flags & STRING_BITMASK_ONLY_SIZE, __FILE__, __LINE__);
+-            memcpy(m_Str, &m_ShortStr, sizeof(m_ShortStr));
++            memcpy(m_Str, &m_ShortStr, 4);
+         }
+         else
+         {
 @@ -188,4 +197,4 @@ StringTuple::StringTuple(const char* str1, const char* str2)
  
      m_String_1 = str1;
@@ -12981,8 +13102,34 @@ index 5cf92f0..40e57ec 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/StringsPool.h b/TOD1/StringsPool.h
+index ee49d27..13cb016 100644
+--- a/TOD1/StringsPool.h
++++ b/TOD1/StringsPool.h
+@@ -13,7 +13,12 @@ public:
+     unsigned int    m_Length;
+     char           *m_Str;
+     unsigned int    m_Flags;
++    // The native inline buffer is 4 bytes (class size 0x10). The decompiled
++    // field is a single char, but every writer stores up to 4 bytes at
++    // &m_ShortStr (m_Length < 4 goes through strcpy_s with m_Length + 1), so
++    // the tail must exist or the writes spill into adjacent stack objects.
+     char            m_ShortStr;
++    char            m_ShortStrTail[3];
+ 
+     inline String() :
+         m_Length(0), m_Str(&m_ShortStr), m_Flags(STRING_BITMASK_SHORT), m_ShortStr(NULL)
+@@ -125,7 +130,7 @@ public:
+         m_Flags = STRING_BITMASK_DEFAULT;
+         MemoryManager::ReleaseMemory(m_Str, false);
+         m_Str = &m_ShortStr;
+-        memset(&m_ShortStr, 0, sizeof(m_ShortStr));
++        memset(&m_ShortStr, 0, 4);
+     }
+ private:
+     void   AllocateSpaceForString(); // @4056E0
 diff --git a/TOD1/StructType.cpp b/TOD1/StructType.cpp
-index c7bca0d..5279c6c 100644
+index c7bca0d..3d236b0 100644
 --- a/TOD1/StructType.cpp
 +++ b/TOD1/StructType.cpp
 @@ -1,4 +1,5 @@
@@ -12991,7 +13138,7 @@ index c7bca0d..5279c6c 100644
  
  StructType::StructType(const String& name, const ScriptFieldsList& fields) : DataType(TYPE_STRUCT, name.m_Str, TYPE_STRUCT_SIZE)
  {
-@@ -27,6 +28,81 @@ int StructType::GetSize(int* dummy, int* list) const
+@@ -27,6 +28,84 @@ int StructType::GetSize(int* dummy, int* list) const
      return counter;
  }
  
@@ -13054,20 +13201,23 @@ index c7bca0d..5279c6c 100644
 +    }
 +}
 +
-+void StructType::_87AE10(int* buffer)
++void StructType::_87AE10(int* slot)
 +{
-+    // Native @87AE10: for every field record (stride 0x18) call
-+    // fieldType->vtable[3] (DataType::Delete) at buffer + fieldOffset, then
-+    // MemoryManager::ReleaseMemory(*buffer, 0).
-+    for (unsigned int i = 0; i < m_Fields.m_List.size(); ++i)
++    // Native @87AE10 takes the address of the struct value slot, loads the
++    // buffer pointer from it (`mov (%ecx),%edx`), deletes every field at
++    // buffer + fieldOffset, then releases the buffer and clears the slot.
++    int* const buffer = (int*)(uintptr_t)*slot;
++    if (buffer)
 +    {
-+        const StructField& field = m_Fields.m_List[i];
-+        field.m_Type->Delete((char*)&buffer[field.m_FieldOffset]);
-+    }
++        for (unsigned int i = 0; i < m_Fields.m_List.size(); ++i)
++        {
++            const StructField& field = m_Fields.m_List[i];
++            field.m_Type->Delete((char*)&buffer[field.m_FieldOffset]);
++        }
 +
-+    // Native @0x87AE4B-0x87AE56 loads the pointer stored in the slot
-+    // (`mov (%ecx),%edx`) and releases that, not the slot's address.
-+    MemoryManager::ReleaseMemory((void*)(uintptr_t)*buffer, 0);
++        MemoryManager::ReleaseMemory(buffer, 0);
++        *slot = 0;
++    }
 +}
 +
  void StructType::ScriptFieldsList::Add(const char* const fieldname, DataType* fieldtype, unsigned int)
@@ -16117,10 +16267,10 @@ index 03b8295..ab5b878 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..2f90553 100644
+index 4993749..162fa7a 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,1226 @@
+@@ -1,16 +1,1233 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -16872,6 +17022,10 @@ index 4993749..2f90553 100644
 +            if (t->HasSavedCallStack())
 +                return;
 +        }
++        // Native 0x723F90-0x723FC6 temporarily points 0xA3B75C at
++        // IntroCommonScriptNode for the ctrlbone setup, but subsequent slices
++        // keep reading parameters from the original node held in esi.
++        ScriptThread::CurrentScriptNode = currentNode;
 +    }
 +
 +    // FUN_00723BB0 (ev_517c5465f79a14c68d978c5e0bae12dae52e906f0bc0a8b508798d72a2235c39),
@@ -17152,7 +17306,10 @@ index 4993749..2f90553 100644
 +    static void MenuBuilder(ScriptThread* t, int* outFlag)
 +    {
 +        int languageBuffer = 0;
-+        int textboxCounter = 0;
++        // The shipped OverdoseIntro scene names its six language textboxes
++        // TextBox1..TextBox6, and the six language entries are appended in
++        // order, so the counter is 1-based (PORT_NOTES §166).
++        int textboxCounter = 1;
 +        char* temporaryTextboxName = nullptr;
 +
 +        MenuBuilder_Init(t, &languageBuffer);
@@ -20791,10 +20948,10 @@ index 2ff5165..a87d562 100644
  		//	TODO: add members and methods to gotopoint.
  		
 diff --git a/TOD1/scripts/init_IntroCommon.h b/TOD1/scripts/init_IntroCommon.h
-index 2af7dcf..904436e 100644
+index 2af7dcf..4b88f0e 100644
 --- a/TOD1/scripts/init_IntroCommon.h
 +++ b/TOD1/scripts/init_IntroCommon.h
-@@ -1,16 +1,280 @@
+@@ -1,16 +1,283 @@
 +// init_IntroCommon script class.
 +//
 +// Constructor FUN_00722440 (disassembly 0x722440-0x7224ce):
@@ -21066,7 +21223,10 @@ index 2af7dcf..904436e 100644
 -	};
 +    init_IntroCommon() : Scriptbaked("init_IntroCommon", "Node", false, true)
 +    {
-+        field_60 = &ThreadMain;
++        // Native ctor 0x722440: field_60 = 0x721D70 and
++        // AddMethod(0xAD, 0x721D70, 0x722410 = ThreadMain).
++        field_60 = &Proc_721D70;
++        AddMethod(0xad, &Proc_721D70, &ThreadMain);
 +
 +        AddLocal(&Proc_721D70, nullptr);
 +        // AddLocal stores a raw thread-function pointer; the native passes the

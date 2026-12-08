@@ -4307,3 +4307,49 @@ makes the pointer type available without pulling in `Camera.h`.
   run, which explains the empty menu. This is the next core M6 problem:
   find how IntroMain is triggered from scene data and why no thread is created
   or ticked.
+
+## 166. Intro scripts run: five root causes behind the menu path (M6, 2026-12-08)
+
+Follow-up to §165. Tracing `TOD_SCRIPT_TRACE` + gdb + objdump of the reference
+EXE found a chain of independent defects; after fixing them the engine runs the
+intro script state machine for 200+ frames without crashing (it used to die in
+the first `MenuBuilder`).
+
+1. **Missing method registration** (`init_IntroCommon`, observed 0x722440):
+   the ctor must do `field_60 = 0x721D70` and
+   `AddMethod(0xAD, 0x721D70, 0x722410 = ThreadMain)`. Without it `Scene::Start`'s
+   `start` (0xAD) trigger never created the IntroMain thread.
+2. **List values were never constructed** (`ListType::ReturnNew` was a stub
+   returning null). Every list-typed script property therefore held
+   uninitialised heap words; `IntroMain`'s `list(s_Language)` parameter at
+   byte offset 0x50 was garbage and `PerformOperation(3)` crashed. ReturnNew
+   now allocates the native empty-list shape (5-dword header, 2-dword holder,
+   holder[1] = element data), and Delete/Clone plus case-9 growth are
+   implemented. Growth is the obfuscated native 0x48F110; the port uses a
+   plain doubling allocation with the same observable semantics.
+3. **`String` short buffer was 1 byte** (`StringsPool`): the decompiled
+   `m_ShortStr` is a single char, but every writer stores up to 4 bytes at
+   `&m_ShortStr` (`strcpy_s(..., m_Length + 1)` for `m_Length < 4`), spilling
+   into adjacent stack objects. That corrupted formatted node names
+   ("T?tbox1"). Added a 3-byte tail and made the grow/clear paths use 4 bytes.
+4. **`StringType::Clone` skipped in-place clones**: the menu builder assigns a
+   literal and then clones the same slot (`from == to`). The old early-out
+   left the literal in place, so the later release freed read-only data.
+   The source is now read before the destination is written.
+5. **`StructType::_87AE10` treated the value slot as the struct buffer**:
+   the native (observed 0x87AE10) dereferences its argument
+   (`mov (%ecx),%edx`), deletes the fields at that buffer and releases it.
+   The port deleted fields at the slot address and released `*buffer`, which
+   aborted in `MenuBuilder_Exit`. It now loads the buffer from the slot and
+   clears the slot.
+
+Also: `MenuBuilder_InputCtrlChildren` now restores `CurrentScriptNode` after
+its ctrlbone loop (the native keeps using the entry node in `esi`), and the
+textbox counter starts at 1 because the shipped OverdoseIntro scene names its
+six language textboxes TextBox1..TextBox6 (extracted shared .main, local only)
+- this last one is inferred, not directly observed in the EXE.
+
+Result: `--engine` (SDL dummy driver) runs to the 230 s timeout with no crash,
+`--script-selftest` and `--save-selftest` pass, `tod_smoke` still times out as
+expected. Menu pixels are not yet verified: the OpenGL path is still stubbed and
+the headless Mesa/EGL driver is unreliable (§163).
