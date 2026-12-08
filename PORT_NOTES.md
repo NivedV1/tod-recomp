@@ -4673,3 +4673,16 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   render capture of the same scene is the next check.
 - This is the first full gameplay scene (not the intro) driven through the
   native loader, and it exercises the M5 block loading at real scale.
+
+## 182. The main scene renders 3D content (M6, 2026-12-08)
+
+- Same run as §181 but with the offscreen/software-GL driver and
+  `TOD_SCREENSHOT`: frames 30 and 120 were written (800x600) and the process
+  reached the timeout without crashing.
+- Both frames are 13.08% non-black and identical to each other (a static
+  screen). The layout is not a text-only HUD: a large region of the frame has
+  varied 3D-like shading, i.e. the mesh path draws scene geometry, alongside
+  some UI elements.
+- This is the first capture of the full gameplay scene (not the intro). It
+  does not yet prove gameplay is playable - only that load, script setup and
+  the 3D draw path produce a stable frame.
