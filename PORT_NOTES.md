@@ -4939,3 +4939,37 @@ Scripts / UI / gameplay:
   property writes through _86B4B0) and 0x720C80 (state 7) is comparably large;
   both write the cache parameters that section 193 found have no evidenced
   consumer, so they remain stubs rather than unverifiable bulk ports.
+
+## 196. Parallel port batch: 8 reconstructed units (M3/M6, 2026-12-08)
+
+Eight subagents ported disjoint units (all validated with objdump, since REA's
+Ghidra provider still hits its startup deadline on this EXE; no ev_ ids). The
+parent integrated them and fixed cross-file issues:
+- `Bullet::Shoot_Impl` (ref 6eb86fa0): shell/probe selection, basis math from
+  `inVec2` + `BuiltinType::UpVector`, random spread, probe setup. `@8CA120`.
+- `PlaceHolder::SetCollisionPivotFromModelRes` (ref aafdd4a6): `>=` bounds
+  test, pivot matrix, translation -> SetPos, matrix->quat -> SetOrient.
+  `@67FB80`, conversion `@46BB10` (only the trace branch is ported; residual
+  risk documented).
+- `IndexBuffer::CreateFromAssetData` (ref a67bb0d3): ParseInfo + per-AssetType
+  dispatch + D3D buffer creation. `@4609D0`.
+- `Character::InitPhysicsSystems` / `UpdateAnimation` (ref a5353e25):
+  `@908490` / `@90B3F0`. Two adaptations: `PhysSystem::m_UseNormals` is absent
+  (ref e424c20 not ported), and the game-pivot index is read from `+0x64`
+  bits 23..29 (`shl 2; sar 25`) because the header bitfield does not match.
+- `MeshBuffer_Dx9`: `Skin` layout (0x60 bytes), `(void*, int)` constructor,
+  `SWSkin()` (ref a4ed71d7/26eae690) `@462690`. Inert on Linux OGL; `@4618D0`
+  base constructor is still undefined.
+- `Shadow`: constructor + full `Render()` flow (ref d83ea023) `@8EEF50`;
+  `m_Flags` verified against byte writes at +0x94..+0x97.
+- `init_cache` states 4 (`0x719070`) and 7 (`0x720C80`): observable prefixes
+  only; the multi-thousand-instruction remainder stays documented stubs.
+- `master_control` `0x72AFC0` tail (`0x72B1A2-0x72B2C9`): screen size ->
+  cache params 0x9C/0xA0, gated on `m_CallStackRef == null`.
+- `FrameBuffer_Linux.cpp` (scaffold, ref c03e611a): added the missing
+  `SubmitEnableZWriteCommand` and `SubmitRenderMeshBufferCommand_1` emitters
+  that `Shadow::Render` links against.
+- Fix during integration: `FUN_00719070`'s scene argument is `Scene*`
+  (`SetTimeMultiplier` is `Scene::@70EE70`), not `Node*`.
+Result: full build links, `--script-selftest` passes, and `tod_native --engine`
+reaches `Game init complete!`.

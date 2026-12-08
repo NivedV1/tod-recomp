@@ -1339,6 +1339,236 @@ index a24bca1..61f4479 100644
      g_AssetManager->DestroySceneNodesFrameBuffers(0);
  }
  
+diff --git a/TOD1/Bullet.cpp b/TOD1/Bullet.cpp
+index 0b5f971..1a676a2 100644
+--- a/TOD1/Bullet.cpp
++++ b/TOD1/Bullet.cpp
+@@ -1,6 +1,7 @@
+ #include "Bullet.h"
+ #include "NumberType.h"
+ #include "IntegerType.h"
++#include "Random.h"
+ 
+ EntityType* tBullet;
+ 
+@@ -103,15 +104,214 @@ void Bullet::SetImpulseMultiplier(const float multiplier)
+     m_ImpulseMultiplier = multiplier;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++namespace
++{
++    inline Vector4f Cross3(const Vector4f& a, const Vector4f& b)
++    {
++        return Vector4f(
++            a.y * b.z - a.z * b.y,
++            a.z * b.x - a.x * b.z,
++            a.x * b.y - a.y * b.x,
++            0.0f);
++    }
++
++    //  @468D00: build an orthonormal basis (row-major 4x4) from a forward and up vector.
++    void BuildBasis(Vector4f* basis, const Vector4f& forward, const Vector4f& up)
++    {
++        float fx = forward.x;
++        float fy = forward.y;
++        float fz = forward.z;
++        const float invLen = 1.0f / sqrtf(fx * fx + fy * fy + fz * fz);
++
++        fx *= invLen;
++        fy *= invLen;
++        fz *= invLen;
++
++        if (invLen == 0.0f)
++            return;
++
++        float ux = up.x;
++        float uy = up.y;
++        float uz = up.z;
++        float dot = fx * ux + fy * uy + fz * uz;
++
++        //  Forward and up are (nearly) parallel: try another up axis (x/y, x/z, y/z).
++        if (fabsf(fabsf(dot) - 1.0f) <= 1e-5f)
++        {
++            ux = up.y;
++            uy = up.x;
++            dot = fx * ux + fy * uy + fz * uz;
++
++            if (fabsf(fabsf(dot) - 1.0f) <= 1e-5f)
++            {
++                ux = up.z;
++                uz = up.x;
++                dot = fx * ux + fy * uy + fz * uz;
++
++                if (fabsf(fabsf(dot) - 1.0f) <= 1e-5f)
++                {
++                    ux = up.x;
++                    uy = up.z;
++                    uz = up.y;
++                    dot = fx * ux + fy * uy + fz * uz;
++
++                    if (fabsf(fabsf(dot) - 1.0f) <= 1e-5f)
++                    {
++                        basis[0] = Vector4f(1.0f, 0.0f, 0.0f, 0.0f);
++                        basis[1] = Vector4f(0.0f, 1.0f, 0.0f, 0.0f);
++                        basis[2] = Vector4f(0.0f, 0.0f, 1.0f, 0.0f);
++                        basis[3] = Vector4f(0.0f, 0.0f, 0.0f, 1.0f);
++                        return;
++                    }
++                }
++            }
++        }
++
++        ux -= fx * dot;
++        uy -= fy * dot;
++        uz -= fz * dot;
++
++        const float invLen2 = 1.0f / sqrtf(ux * ux + uy * uy + uz * uz);
++        ux *= invLen2;
++        uy *= invLen2;
++        uz *= invLen2;
++
++        basis[0] = Cross3(Vector4f(ux, uy, uz, 0.0f), Vector4f(fx, fy, fz, 0.0f));
++        basis[1] = Vector4f(ux, uy, uz, 0.0f);
++        basis[2] = Vector4f(fx, fy, fz, 0.0f);
++        basis[3] = Vector4f(0.0f, 0.0f, 0.0f, 1.0f);
++    }
++
++    //  @466280/@467770: basis = basis * RotateX(angle).
++    void RotateBasisX(Vector4f* basis, const float angle)
++    {
++        const float s = sinf(angle);
++        const float c = cosf(angle);
++
++        for (int i = 0; i < 4; ++i)
++        {
++            const float y = basis[i].y * s - basis[i].z * c;
++            const float z = basis[i].y * c + basis[i].z * s;
++            basis[i].y = y;
++            basis[i].z = z;
++        }
++    }
++
++    //  @466360/@467B50: basis = basis * RotateY(angle).
++    void RotateBasisY(Vector4f* basis, const float angle)
++    {
++        const float s = sinf(angle);
++        const float c = cosf(angle);
++
++        for (int i = 0; i < 4; ++i)
++        {
++            const float x = basis[i].x * s + basis[i].z * c;
++            const float z = -basis[i].x * c + basis[i].z * s;
++            basis[i].x = x;
++            basis[i].z = z;
++        }
++    }
++
++    //  Row-major 4x4 post-multiplication: lhs = lhs * rhs.
++    void MultiplyBasis(Vector4f* lhs, const Vector4f* rhs)
++    {
++        Vector4f result[4];
++        for (int i = 0; i < 4; ++i)
++        {
++            result[i].x = lhs[i].x * rhs[0].x + lhs[i].y * rhs[1].x + lhs[i].z * rhs[2].x + lhs[i].a * rhs[3].x;
++            result[i].y = lhs[i].x * rhs[0].y + lhs[i].y * rhs[1].y + lhs[i].z * rhs[2].y + lhs[i].a * rhs[3].y;
++            result[i].z = lhs[i].x * rhs[0].z + lhs[i].y * rhs[1].z + lhs[i].z * rhs[2].z + lhs[i].a * rhs[3].z;
++            result[i].a = lhs[i].x * rhs[0].a + lhs[i].y * rhs[1].a + lhs[i].z * rhs[2].a + lhs[i].a * rhs[3].a;
++        }
++
++        for (int i = 0; i < 4; ++i)
++            lhs[i] = result[i];
++    }
++}
++
++//  @8CA120: fire the current shell along the direction given by inVec2, starting at inVec1.
++//  Each shell's 4x4 basis is the orientation built from inVec2 (jittered by a random
++//  rotation of up to +/- a6 degrees) and its translation row is set to inVec1. The
++//  collision probe is placed halfway along the bullet's range and updated for the line.
+ void Bullet::Shoot_Impl(const Vector4f& inVec1, const Vector4f& inVec2, EntityType* ignoredNode1, bool a4, bool a5, const float a6, const int iterations, const int a8, const int a9, bool a10, const float speedMultiplier, EntityType* ignoredNode2)
+ {
+     if (iterations <= 0)
+         return;
+ 
+-    for (int i = iterations; i; --i);
++    const float spread = DEG2RAD(a6);
++
++    for (int i = iterations; i; --i)
+     {
+-        BulletShell& bs = m_BulletShellsList[m_CurrentBulletShellsNumber];
++        BulletShell& shell = m_BulletShellsList[m_CurrentBulletShellsNumber];
++        CollisionProbe* probe = (CollisionProbe*)m_CollisionProbesList[m_CurrentBulletShellsNumber];
++
++        Vector4f orientation[4];
++        BuildBasis(orientation, inVec2, BuiltinType::UpVector);
++
++        Vector4f basis[4];
++        basis[0] = BuiltinType::RightVector;
++        basis[1] = BuiltinType::UpVector;
++        basis[2] = BuiltinType::InVector;
++        basis[3] = Vector4f(0.0f, 0.0f, 0.0f, 1.0f);   //  Raw layout of BuiltinType::Orient.
++
++        RotateBasisX(basis, (Random::Float() * 2.0f - 1.0f) * spread);
++        RotateBasisY(basis, (Random::Float() * 2.0f - 1.0f) * spread);
++        MultiplyBasis(basis, orientation);
++
++        //  Velocity: InVector (0,0,1,0) transformed by the basis, i.e. row 2 + row 3.
++        const float speed = m_Speed * speedMultiplier;
++        Vector4f velocity(
++            (basis[2].x + basis[3].x) * speed,
++            (basis[2].y + basis[3].y) * speed,
++            (basis[2].z + basis[3].z) * speed,
++            0.0f);
++
++        shell.m_RightVec = basis[0];
++        shell.m_UpVec = basis[1];
++        shell.m_InVec = basis[2];
++        shell.m_OrientVec = inVec1;
++
++        shell.field_50 = m_Range;
++        shell.field_54 = 0.0f;
++        shell.m_IgnoredEntity = ignoredNode1;
++        shell.field_5C = a4;
++        shell.field_5D = a5;
++        shell.field_5E = a10;
++        shell.field_60 = a8;
++        shell.field_64 = a9;
++
++        probe->IgnoreNode_Impl((Node*)ignoredNode1);
++        if (ignoredNode2)
++            probe->IgnoreNode_Impl((Node*)ignoredNode2);
++
++        //  NOTE: m_LineThickness = 0.05f cannot be set here (protected, no exact
++        //  public setter); it is unused by the collision update.
++        int lineMode = 0;
++        probe->SetLineMode(&lineMode);
++
++        const float invLen = 1.0f / sqrtf(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z);
++        const Vector4f direction(velocity.x * invLen, velocity.y * invLen, velocity.z * invLen, 0.0f);
++        const Vector4f end(
++            inVec1.x + direction.x * m_Range,
++            inVec1.y + direction.y * m_Range,
++            inVec1.z + direction.z * m_Range,
++            inVec1.a);
++
++        probe->SetPos(Vector4f(
++            (end.x + inVec1.x) * 0.5f,
++            (end.y + inVec1.y) * 0.5f,
++            (end.z + inVec1.z) * 0.5f,
++            inVec1.a));
++        probe->SetRadius(m_Range * 0.5f);
++        probe->SetAngle(-1.0f);
++        probe->Update_Impl(true, inVec1, end);
++
++        int collisionMask = 3;
++        probe->SetCollisionMask(&collisionMask);
++
++        m_CurrentBulletShellsNumber++;
++        if (m_CurrentBulletShellsNumber >= (int)m_BulletShellsTotal)
++            m_CurrentBulletShellsNumber = 0;
+     }
+ }
+ 
 diff --git a/TOD1/Camera.cpp b/TOD1/Camera.cpp
 index 2dfe607..6c02a1a 100644
 --- a/TOD1/Camera.cpp
@@ -1471,10 +1701,22 @@ index 2dfe607..6c02a1a 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Character.cpp b/TOD1/Character.cpp
-index f63268a..3d20604 100644
+index f63268a..2337e9e 100644
 --- a/TOD1/Character.cpp
 +++ b/TOD1/Character.cpp
-@@ -16,6 +16,34 @@ int Character::UpdateBoneCtrlCommand = -1;
+@@ -7,6 +7,11 @@
+ #include "BuiltinType.h"
+ #include "SkinnedMeshBuffer.h"
+ #include "PhysSystem.h"
++#include "Scene.h"
++#include "LogDump.h"
++#include <algorithm>
++#include <cmath>
++#include <cstring>
+ 
+ EntityType* tCharacter;
+ String Character::CurrentAttachedNode;
+@@ -16,6 +21,34 @@ int Character::UpdateBoneCtrlCommand = -1;
  Character::Character() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
  {
      MESSAGE_CLASS_CREATED(Character);
@@ -1509,7 +1751,7 @@ index f63268a..3d20604 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -591,7 +619,10 @@ const float Character::GetPhysTrouserRRestlength() const
+@@ -591,7 +624,10 @@ const float Character::GetPhysTrouserRRestlength() const
  void Character::SetPhysTrouserRRestlength(const float restlength)
  {
      m_PhysTrouserRRestLength = restlength;
@@ -1521,6 +1763,670 @@ index f63268a..3d20604 100644
      {
          auto& phyTrouserRRestLength = m_PhysTrouserR->m_RestLength;
          for (unsigned int i = 0; i < phyTrouserRRestLength.size(); ++i)
+@@ -786,6 +822,663 @@ const size_t Character::GetTextureSetSize() const
+     return asModelPivotList[size].m_SkinnedMeshesList[i]->m_TextureSets.size();
+ }
+ 
++
++namespace
++{
++    //  ---- Helpers shared by InitPhysicsSystems (@908490) and UpdateAnimation
++    //  (@90B3F0) ---------------------------------------------------------
++    //
++    //  Several native helpers these two methods call are SecuROM import
++    //  thunks whose bodies cannot be recovered statically. Each substitution
++    //  made by the port is called out next to the helper it replaces.
++
++    //  PhysSystem::m_UseNormals is added by the reference PhysSystem commit
++    //  (e424c20), which is not in this tree yet. InitPhysicsSystems sets the
++    //  native +0x76 flag true on every system it creates, so the gate reduces
++    //  to a non-null check until that field is ported.
++    bool PhysUsesNormals(const PhysSystem* const phys)
++    {
++        return phys != nullptr;
++    }
++
++    //  Row-vector point transform, matching the inline SSE of the native
++    //  character code: x' = x*m00 + y*m10 + z*m20 + m30 (w is kept as-is).
++    Vector4f TransformPoint(const DirectX::XMMATRIX& matrix, const Vector4f& point)
++    {
++        return Vector4f(
++            point.x * XMMatrixComp(matrix, 0, 0) + point.y * XMMatrixComp(matrix, 1, 0) + point.z * XMMatrixComp(matrix, 2, 0) + XMMatrixComp(matrix, 3, 0),
++            point.x * XMMatrixComp(matrix, 0, 1) + point.y * XMMatrixComp(matrix, 1, 1) + point.z * XMMatrixComp(matrix, 2, 1) + XMMatrixComp(matrix, 3, 1),
++            point.x * XMMatrixComp(matrix, 0, 2) + point.y * XMMatrixComp(matrix, 1, 2) + point.z * XMMatrixComp(matrix, 2, 2) + XMMatrixComp(matrix, 3, 2),
++            point.a);
++    }
++
++    DirectX::XMMATRIX LoadMatrix(const D3DMATRIX& matrix)
++    {
++        return DirectX::XMLoadFloat4x4(reinterpret_cast<const DirectX::XMFLOAT4X4*>(&matrix));
++    }
++
++    void StoreMatrix(D3DMATRIX& matrix, const DirectX::XMMATRIX& value)
++    {
++        DirectX::XMStoreFloat4x4(reinterpret_cast<DirectX::XMFLOAT4X4*>(&matrix), value);
++    }
++
++    float DistanceBetween(const Vector4f& a, const Vector4f& b)
++    {
++        const float dx = a.x - b.x;
++        const float dy = a.y - b.y;
++        const float dz = a.z - b.z;
++        return sqrtf(dx * dx + dy * dy + dz * dz);
++    }
++
++    int FloatToBits(const float value)
++    {
++        int bits;
++        memcpy(&bits, &value, sizeof(bits));
++        return bits;
++    }
++
++    //  @46BD70: shortest-arc quaternion rotating 'from' onto 'to'. The native
++    //  code keeps quaternions as (x, y, z, w); Orientation stores (w, x, y, z).
++    Orientation QuatFromTo(const Vector4f& from, const Vector4f& to)
++    {
++        const float axisX = from.y * to.z - from.z * to.y;
++        const float axisY = from.z * to.x - from.x * to.z;
++        const float axisZ = from.x * to.y - from.y * to.x;
++        const float axisLength = sqrtf(axisX * axisX + axisY * axisY + axisZ * axisZ);
++
++        if (axisLength <= 0.00001f)
++            return Orientation(1.f, 0.f, 0.f, 0.f);
++
++        const float fromLength = sqrtf(from.x * from.x + from.y * from.y + from.z * from.z);
++        const float toLength = sqrtf(to.x * to.x + to.y * to.y + to.z * to.z);
++        float cosine = (from.x * to.x + from.y * to.y + from.z * to.z) / (fromLength * toLength);
++        if (cosine < -1.f)
++            cosine = -1.f;
++        else if (cosine > 1.f)
++            cosine = 1.f;
++
++        const float halfAngle = acosf(cosine) * 0.5f;
++        const float sine = sinf(halfAngle) / axisLength;
++        return Orientation(cosf(halfAngle), axisX * sine, axisY * sine, axisZ * sine);
++    }
++
++    //  Quaternion product in Orientation's (w, x, y, z) layout.
++    Orientation QuatMultiply(const Orientation& lhs, const Orientation& rhs)
++    {
++        return Orientation(
++            lhs.w * rhs.w - lhs.x * rhs.x - lhs.y * rhs.y - lhs.z * rhs.z,
++            lhs.w * rhs.x + rhs.w * lhs.x + lhs.y * rhs.z - lhs.z * rhs.y,
++            lhs.w * rhs.y + rhs.w * lhs.y + lhs.z * rhs.x - lhs.x * rhs.z,
++            lhs.w * rhs.z + rhs.w * lhs.z + lhs.x * rhs.y - lhs.y * rhs.x);
++    }
++
++    Orientation QuatNormalize(const Orientation& value)
++    {
++        const float length = sqrtf(value.w * value.w + value.x * value.x + value.y * value.y + value.z * value.z);
++        if (length == 0.f)
++            return Orientation(1.f, 0.f, 0.f, 0.f);
++
++        const float invLength = 1.f / length;
++        return Orientation(value.w * invLength, value.x * invLength, value.y * invLength, value.z * invLength);
++    }
++
++    //  @92FFB0: store a vertex position after transforming it with the cloth
++    //  node's world matrix, then mirror the untransformed position into every
++    //  pinned entry that references the same vertex.
++    void SetPhysVertexPos(PhysSystem* const phys, const unsigned int index, const Vector4f& position)
++    {
++        if (!phys || !phys->m_Cloth)
++            return;
++
++        DirectX::XMMATRIX worldMatrix;
++        phys->m_Cloth->GetWorldMatrix(worldMatrix);
++
++        if (index < phys->m_List_1.size())
++            phys->m_List_1[index] = TransformPoint(worldMatrix, position);
++
++        for (unsigned int i = 0; i < phys->m_List_4.size(); ++i)
++        {
++            auto& pinned = phys->m_List_4[i];
++            if (pinned.field_0 != (int)index)
++                continue;
++
++            pinned.field_4 = FloatToBits(position.x);
++            pinned.field_8 = FloatToBits(position.y);
++            pinned.field_C = FloatToBits(position.z);
++            pinned.field_10 = FloatToBits(position.a);
++        }
++    }
++
++    //  @9314C0: pin a vertex. The native helper is an unresolved SecuROM
++    //  import thunk, but @92FFB0 reads the pinned entries as a vertex index
++    //  followed by four coordinates (stride 20), so the port appends exactly
++    //  that entry.
++    void PinPhysVertex(PhysSystem* const phys, const unsigned int index)
++    {
++        if (!phys)
++            return;
++
++        Vector4f position = {};
++        if (index < phys->m_List_1.size())
++            position = phys->m_List_1[index];
++
++        phys->m_List_4.resize(phys->m_List_4.size() + 1);
++        auto& pinned = phys->m_List_4.back();
++        pinned.field_0 = (int)index;
++        pinned.field_4 = FloatToBits(position.x);
++        pinned.field_8 = FloatToBits(position.y);
++        pinned.field_C = FloatToBits(position.z);
++        pinned.field_10 = FloatToBits(position.a);
++    }
++
++    //  @931400: add a rest-length constraint between two vertices unless the
++    //  (unordered) pair is already known. The stored length is squared.
++    void AddRestLength(PhysSystem* const phys, int indexA, int indexB, const float length)
++    {
++        if (!phys || std::isnan(length))
++            return;
++
++        if (indexA > indexB)
++            std::swap(indexA, indexB);
++
++        for (unsigned int i = 0; i < phys->m_RestLength.size(); ++i)
++        {
++            const unsigned int packed = phys->m_RestLength[i].field_0;
++            if ((packed & 0xFFFF) == (unsigned int)indexA && (packed >> 16) == (unsigned int)indexB)
++                return;
++        }
++
++        phys->m_RestLength.resize(phys->m_RestLength.size() + 1);
++        auto& entry = phys->m_RestLength.back();
++        entry.field_0 = ((unsigned int)indexB << 16) | ((unsigned int)indexA & 0xFFFF);
++        entry.m_RestLengthSquared = length * length;
++    }
++}
++
++void Character::InitPhysicsSystems()
++{
++    //  REA: 0x908490 (Character::InitPhysicsSystems). Recovered structure:
++    //   - m_Matrix (+0x88) is reset from the identity matrix at @A0AD38;
++    //   - when the game pivot attachment index (+0x64 bits 23..29) is valid,
++    //     its world matrix is folded into m_Matrix; otherwise, without a model
++    //     resource, "@9D4610 Character has old style CharacterRes - cannot init
++    //     physics systems." is logged;
++    //   - each of the six body parts gets a PhysSystem when all of its 7-bit
++    //     attachment indices are valid and the slot is still empty. The system
++    //     is bound to an attachment bone, gravity is copied from
++    //     m_PhysWorldGravityVector, vertices are placed at transformed
++    //     attachment positions, endpoints are pinned, the rest length is
++    //     stored and (0,1)/(1,2) - (0,1)/(2,3) for trousers - constraints are
++    //     added, then weight, damping and the +0x76 flag are set;
++    //   - cached bone orientations (m_Orient_1..5) are refreshed from the
++    //     attachment nodes.
++    //
++    //  Unported helpers used by the native body:
++    //   - @4687D0: SecuROM import thunk; treated as a matrix product (the same
++    //     convention already used by GfxInternal_Dx9::_44E680);
++    //   - @907A80: SecuROM import thunk returning a matrix for an attachment
++    //     node; Node::GetWorldMatrix is substituted;
++    //   - @9314C0/@931400: pin and rest-length helpers (see PinPhysVertex and
++    //     AddRestLength);
++    //   - @92FFB0: vertex placement (see SetPhysVertexPos).
++    //  The per-vertex clamps in the trouser setup use the same SSE layout and
++    //  are folded into the vertex placement below.
++
++    StoreMatrix(m_Matrix, DirectX::XMMatrixIdentity());
++
++    const unsigned int flags1 = *(unsigned int*)&m_Flags_1;
++    const unsigned int flags2 = *(unsigned int*)&m_Flags_2;
++    const unsigned int flags3 = *(unsigned int*)&m_Flags_3;
++
++    //  7-bit attachment index extractors, mirroring the shl/sar pairs.
++    auto index0 = [](const unsigned int value) { return (int)((value << 25) >> 25); };
++    auto index7 = [](const unsigned int value) { return (int)((value << 18) >> 25); };
++    auto index14 = [](const unsigned int value) { return (int)((value << 11) >> 25); };
++    auto index16 = [](const unsigned int value) { return (int)((value << 9) >> 25); };
++    auto index21 = [](const unsigned int value) { return (int)((value << 4) >> 25); };
++    auto index23 = [](const unsigned int value) { return (int)((value << 2) >> 25); };
++    auto isValid = [](const int index) { return index > 0 && index < 0x40; };
++
++    auto attachmentAt = [this](const int index) -> Node*
++    {
++        return index >= 0 && index < (int)m_PhysAttachments.size() ? m_PhysAttachments[index] : nullptr;
++    };
++    auto worldPosition = [&attachmentAt](const int index)
++    {
++        Vector4f position = {};
++        if (Node* const node = attachmentAt(index))
++            node->GetWorldPos(position);
++        return position;
++    };
++    auto worldOrientation = [&attachmentAt](const int index)
++    {
++        Orientation orientation = {};
++        if (Node* const node = attachmentAt(index))
++            node->GetOrient(orientation);
++        return orientation;
++    };
++    auto worldMatrixOf = [&attachmentAt](const int index)
++    {
++        DirectX::XMMATRIX matrix = DirectX::XMMatrixIdentity();
++        if (Node* const node = attachmentAt(index))
++            node->GetWorldMatrix(matrix);
++        return matrix;
++    };
++
++    const int gamePivotIndex = index23(flags1);
++    if (gamePivotIndex > 0)
++    {
++        StoreMatrix(m_Matrix, DirectX::XMMatrixMultiply(worldMatrixOf(gamePivotIndex), LoadMatrix(m_Matrix)));
++    }
++    else if (!m_ModelRes)
++    {
++        LogDump::LogA((char*)"Character has old style CharacterRes - cannot init physics systems.\n");   // @9D4610
++    }
++
++    //  ---- Pony tail ------------------------------------------------------
++    const int pony01Index = index16(flags2);
++    const int pony02Index = index23(flags2);
++    const int pony03Index = index0(field_6C);
++    if (isValid(pony01Index) && isValid(pony02Index) && isValid(pony03Index) && !m_PhysPony)
++    {
++        m_PhysPony = new PhysSystem(3, (Cloth*)attachmentAt(gamePivotIndex), 0);
++        m_PhysPony->m_GravityVec = m_PhysWorldGravityVector;
++
++        StoreMatrix(m_Matrix, worldMatrixOf(gamePivotIndex));   // @907A80 substitution
++
++        const DirectX::XMMATRIX matrix = LoadMatrix(m_Matrix);
++        SetPhysVertexPos(m_PhysPony, 0, TransformPoint(matrix, worldPosition(pony01Index)));
++        PinPhysVertex(m_PhysPony, 0);
++        SetPhysVertexPos(m_PhysPony, 1, TransformPoint(matrix, worldPosition(pony02Index)));
++        SetPhysVertexPos(m_PhysPony, 2, TransformPoint(matrix, worldPosition(pony03Index)));
++
++        m_Orient_1 = worldOrientation(pony02Index);
++        m_Orient_2 = worldOrientation(pony01Index);
++
++        const float restLength = DistanceBetween(worldPosition(pony01Index), worldPosition(pony02Index));
++        m_PhysPonyRestlength = restLength;
++        AddRestLength(m_PhysPony, 0, 1, restLength);
++        AddRestLength(m_PhysPony, 1, 2, restLength);
++
++        m_PhysPony->m_Weight = 2.0f;         // @9B363C
++        m_PhysPony->m_Damping = 0.01f;       // @9B342C
++    }
++
++    //  ---- Left breast ----------------------------------------------------
++    const int breastL01Index = index7(field_6C);
++    const int breastL02Index = index14(field_6C);
++    if (isValid(breastL01Index) && isValid(breastL02Index) && !m_PhysBreastL)
++    {
++        m_PhysBreastL = new PhysSystem(3, (Cloth*)attachmentAt(gamePivotIndex), 1);
++        m_PhysBreastL->m_GravityVec = m_PhysWorldGravityVector;
++
++        const DirectX::XMMATRIX matrix = DirectX::XMMatrixMultiply(worldMatrixOf(gamePivotIndex), LoadMatrix(m_Matrix));
++        SetPhysVertexPos(m_PhysBreastL, 0, TransformPoint(matrix, worldPosition(breastL01Index)));
++        PinPhysVertex(m_PhysBreastL, 0);
++        m_PhysBreastL->m_NumIterations = 1;
++        SetPhysVertexPos(m_PhysBreastL, 1, TransformPoint(matrix, worldPosition(breastL02Index)));
++        SetPhysVertexPos(m_PhysBreastL, 2, TransformPoint(matrix, worldPosition(breastL02Index)));
++
++        m_Orient_3 = worldOrientation(breastL01Index);
++
++        const float restLength = DistanceBetween(worldPosition(breastL01Index), worldPosition(breastL02Index));
++        m_PhysBreastLRestLength = restLength;
++        AddRestLength(m_PhysBreastL, 0, 1, restLength);
++        AddRestLength(m_PhysBreastL, 1, 2, restLength);
++
++        m_PhysBreastL->m_Weight = 2.0f;      // @9B363C
++        m_PhysBreastL->m_Damping = 0.02f;    // @9B3BCC
++    }
++
++    //  ---- Right breast ---------------------------------------------------
++    const int breastR01Index = index21(field_6C);
++    const int breastR02Index = index0(field_70);
++    if (isValid(breastR01Index) && isValid(breastR02Index) && !m_PhysBreastR)
++    {
++        m_PhysBreastR = new PhysSystem(3, (Cloth*)attachmentAt(gamePivotIndex), 1);
++        m_PhysBreastR->m_GravityVec = m_PhysWorldGravityVector;
++
++        const DirectX::XMMATRIX matrix = DirectX::XMMatrixMultiply(worldMatrixOf(gamePivotIndex), LoadMatrix(m_Matrix));
++        SetPhysVertexPos(m_PhysBreastR, 0, TransformPoint(matrix, worldPosition(breastR01Index)));
++        PinPhysVertex(m_PhysBreastR, 0);
++        m_PhysBreastR->m_NumIterations = 1;
++        SetPhysVertexPos(m_PhysBreastR, 1, TransformPoint(matrix, worldPosition(breastR02Index)));
++        SetPhysVertexPos(m_PhysBreastR, 2, TransformPoint(matrix, worldPosition(breastR02Index)));
++        PinPhysVertex(m_PhysBreastR, 2);
++
++        m_Orient_4 = worldOrientation(breastR01Index);
++
++        const float restLength = DistanceBetween(worldPosition(breastR01Index), worldPosition(breastR02Index));
++        m_PhysBreastRRestLength = restLength;
++        AddRestLength(m_PhysBreastR, 0, 1, restLength);
++        AddRestLength(m_PhysBreastR, 1, 2, restLength);
++
++        m_PhysBreastR->m_Weight = 2.0f;      // @9B363C
++        m_PhysBreastR->m_Damping = 0.02f;    // @9B3BCC
++    }
++
++    //  ---- Belly ----------------------------------------------------------
++    const int belly01Index = index7(field_70);
++    const int belly02Index = index14(field_70);
++    if (isValid(belly01Index) && isValid(belly02Index) && !m_PhysBelly)
++    {
++        m_PhysBelly = new PhysSystem(3, (Cloth*)attachmentAt(gamePivotIndex), 1);
++        m_PhysBelly->m_GravityVec = m_PhysWorldGravityVector;
++
++        const DirectX::XMMATRIX matrix = DirectX::XMMatrixMultiply(worldMatrixOf(gamePivotIndex), LoadMatrix(m_Matrix));
++        SetPhysVertexPos(m_PhysBelly, 0, TransformPoint(matrix, worldPosition(belly01Index)));
++        PinPhysVertex(m_PhysBelly, 0);
++        m_PhysBelly->m_NumIterations = 1;
++        SetPhysVertexPos(m_PhysBelly, 1, TransformPoint(matrix, worldPosition(belly02Index)));
++        SetPhysVertexPos(m_PhysBelly, 2, TransformPoint(matrix, worldPosition(belly02Index)));
++        PinPhysVertex(m_PhysBelly, 2);
++
++        m_Orient_5 = worldOrientation(belly01Index);
++
++        const float restLength = DistanceBetween(worldPosition(belly01Index), worldPosition(belly02Index));
++        m_PhysBellyRestlength = restLength;
++        AddRestLength(m_PhysBelly, 0, 1, restLength);
++        AddRestLength(m_PhysBelly, 1, 2, restLength);
++
++        m_PhysBelly->m_Weight = 2.0f;        // @9B363C
++        m_PhysBelly->m_Damping = 0.02f;      // @9B3BCC
++    }
++
++    //  ---- Left trouser ---------------------------------------------------
++    const int trouserL01Index = index21(field_70);
++    const int trouserL02Index = index0(flags3);
++    const int lCalfIndex = index0(flags2);
++    if (isValid(trouserL01Index) && isValid(trouserL02Index) && !m_PhysTrouserL)
++    {
++        m_PhysTrouserL = new PhysSystem(4, (Cloth*)attachmentAt(lCalfIndex), 0);
++        m_PhysTrouserL->m_GravityVec = m_PhysWorldGravityVector;
++
++        Vector4f offset = { -0.1f, m_PhysTrouserWideness, 0.f, 0.f };   // @9BE54C
++        SetPhysVertexPos(m_PhysTrouserL, 0, offset);
++        PinPhysVertex(m_PhysTrouserL, 0);
++
++        const DirectX::XMMATRIX matrix = DirectX::XMMatrixMultiply(worldMatrixOf(trouserL02Index), LoadMatrix(m_Matrix));
++        SetPhysVertexPos(m_PhysTrouserL, 1, TransformPoint(matrix, worldPosition(trouserL01Index)));
++
++        offset = { -0.1f, -m_PhysTrouserWideness, 0.f, 0.f };
++        SetPhysVertexPos(m_PhysTrouserL, 2, offset);
++        PinPhysVertex(m_PhysTrouserL, 2);
++
++        SetPhysVertexPos(m_PhysTrouserL, 3, TransformPoint(matrix, worldPosition(trouserL02Index)));
++
++        m_PhysTrouserL->m_NumIterations = 2;
++        m_PhysTrouserLRestLength = 0.04f;    // @9BE218
++        AddRestLength(m_PhysTrouserL, 0, 1, 0.04f);
++        AddRestLength(m_PhysTrouserL, 2, 3, 0.04f);
++
++        m_PhysTrouserL->m_Weight = 1.0f;     // @9B33EC
++        m_PhysTrouserL->m_Damping = 0.06f;   // @9BF984
++    }
++
++    //  ---- Right trouser --------------------------------------------------
++    const int trouserR01Index = index7(flags3);
++    const int trouserR02Index = index14(flags3);
++    const int rCalfIndex = index7(flags2);
++    if (isValid(trouserR01Index) && isValid(trouserR02Index) && !m_PhysTrouserR)
++    {
++        m_PhysTrouserR = new PhysSystem(4, (Cloth*)attachmentAt(rCalfIndex), 0);
++        m_PhysTrouserR->m_GravityVec = m_PhysWorldGravityVector;
++
++        Vector4f offset = { -0.1f, -m_PhysTrouserWideness, 0.f, 0.f };   // @9BE54C
++        SetPhysVertexPos(m_PhysTrouserR, 0, offset);
++        PinPhysVertex(m_PhysTrouserR, 0);
++
++        const DirectX::XMMATRIX matrix = DirectX::XMMatrixMultiply(worldMatrixOf(trouserR01Index), LoadMatrix(m_Matrix));
++        SetPhysVertexPos(m_PhysTrouserR, 1, TransformPoint(matrix, worldPosition(trouserR01Index)));
++
++        offset = { -0.1f, m_PhysTrouserWideness, 0.f, 0.f };
++        SetPhysVertexPos(m_PhysTrouserR, 2, offset);
++        PinPhysVertex(m_PhysTrouserR, 2);
++
++        SetPhysVertexPos(m_PhysTrouserR, 3, TransformPoint(matrix, worldPosition(trouserR02Index)));
++
++        m_PhysTrouserR->m_NumIterations = 2;
++        m_PhysTrouserRRestLength = 0.04f;    // @9BE218
++        AddRestLength(m_PhysTrouserR, 0, 1, 0.04f);
++        AddRestLength(m_PhysTrouserR, 2, 3, 0.04f);
++
++        m_PhysTrouserR->m_Weight = 1.0f;     // @9B33EC
++        m_PhysTrouserR->m_Damping = 0.06f;   // @9BF984
++    }
++}
++
++void Character::UpdateAnimation()
++{
++    //  REA: 0x90B3F0 (Character::UpdateAnimation). Recovered structure:
++    //   - returns unless m_Flags_2.PhysicsOn (+0x68 bit 15) is set and the game
++    //     pivot attachment index (+0x64 bits 23..29) is below 0x40;
++    //   - m_Matrix (+0x88) is rebuilt from the game pivot's world matrix;
++    //   - for every body part whose attachment indices are valid and whose
++    //     PhysSystem exists, the gravity vector is refreshed, a vertex is
++    //     placed, PhysSystem::Update(Scene::TimePassed) runs and the affected
++    //     bones are re-oriented with a shortest-arc quaternion blended into
++    //     the cached orientation (m_Orient_1..5, scratches field_D4/E4/11C/
++    //     144/16C);
++    //   - the pony system additionally clamps its lower vertices against
++    //     m_PhysPonyZAxisEnd when PhysPonyZAxislimit is on, and the trouser
++    //     systems clamp against m_PhysTrouserXLimit/Wideness/sideways
++    //     tolerance.
++    //
++    //  Unported helpers used by the native body:
++    //   - @13166b0 and @1315d30: SecuROM-wrapped matrix/global helpers - the
++    //     port uses Node::GetWorldMatrix / the identity matrix directly;
++    //   - @131a430: transforms one vector by a matrix;
++    //   - @1318550: quaternion normalization/combination;
++    //   - @92FFB0: vertex placement (see SetPhysVertexPos).
++    //  The remaining matrix/clamp arithmetic is the same inline SSE seen in
++    //  InitPhysicsSystems and is expressed here through TransformPoint.
++
++    if (!m_Flags_2.PhysicsOn)
++        return;
++
++    //  The native code extracts the game-pivot attachment index from bits
++    //  23..29 of +0x64 (`shl 2; sar 25`) in both @908490 and @90B3F0. The
++    //  m_Flags_1 bitfield names do not line up with that layout (Freeze is
++    //  bit 7 and BoneControl bit 15), so the evidenced extraction is used.
++    const int gamePivotIndex = (int)(((unsigned int)*(unsigned int*)&m_Flags_1 << 2) >> 25);
++    if (gamePivotIndex < 0 || gamePivotIndex >= 0x40)
++        return;
++
++    auto attachmentAt = [this](const int index) -> Node*
++    {
++        return index >= 0 && index < (int)m_PhysAttachments.size() ? m_PhysAttachments[index] : nullptr;
++    };
++    auto worldPosition = [&attachmentAt](const int index)
++    {
++        Vector4f position = {};
++        if (Node* const node = attachmentAt(index))
++            node->GetWorldPos(position);
++        return position;
++    };
++
++    if (Node* const gamePivot = attachmentAt(gamePivotIndex))
++    {
++        DirectX::XMMATRIX worldMatrix;
++        gamePivot->GetWorldMatrix(worldMatrix);
++        StoreMatrix(m_Matrix, DirectX::XMMatrixMultiply(worldMatrix, LoadMatrix(m_Matrix)));
++    }
++
++    const DirectX::XMMATRIX matrix = LoadMatrix(m_Matrix);
++
++    //  Applies the recovered per-bone update: transform the two attachment
++    //  positions that define the bone direction, blend the shortest-arc
++    //  rotation into the cached orientation and write it back to the node.
++    auto updateBone = [this, &matrix, &attachmentAt, &worldPosition](const int attachmentIndex, const int directionIndexA, const int directionIndexB, Orientation& storedOrientation, Vector4f& scratch)
++    {
++        Node* const node = attachmentAt(attachmentIndex);
++        if (!node)
++            return;
++
++        const Vector4f from = TransformPoint(matrix, worldPosition(directionIndexA));
++        const Vector4f to = TransformPoint(matrix, worldPosition(directionIndexB));
++        const Vector4f direction = { to.x - from.x, to.y - from.y, to.z - from.z, 0.f };
++
++        //  @46BD70 writes the shortest-arc quaternion from the cached
++        //  direction to the new one; it is then blended into the stored
++        //  orientation and renormalized.
++        const Orientation delta = QuatFromTo(scratch, direction);
++        storedOrientation = QuatNormalize(QuatMultiply(storedOrientation, delta));
++        node->SetOrient(storedOrientation);
++        scratch = direction;
++    };
++
++    //  ---- Pony tail ------------------------------------------------------
++    {
++        const unsigned int flags2 = *(unsigned int*)&m_Flags_2;
++        const int pony01Index = (int)((flags2 << 9) >> 25);
++        const int pony02Index = (int)((flags2 << 2) >> 25);
++
++        if ((flags2 & 0x7F0000) != 0x7F0000 && PhysUsesNormals(m_PhysPony))
++        {
++            m_PhysPony->m_GravityVec = m_PhysWorldGravityVector;
++            SetPhysVertexPos(m_PhysPony, 0, TransformPoint(matrix, worldPosition(pony01Index)));
++            m_PhysPony->Update(Scene::TimePassed);
++
++            if (m_Flags_3.PhysPonyZAxislimit)
++            {
++                //  @90B...: clamp the two lower vertices so that their z stays
++                //  at or above the configured z-axis end plane.
++                Vector4f vertex1 = TransformPoint(matrix, worldPosition(pony01Index));
++                if (vertex1.z < m_PhysPonyZAxisEnd)
++                {
++                    vertex1.z = m_PhysPonyZAxisEnd;
++                    SetPhysVertexPos(m_PhysPony, 1, vertex1);
++                }
++
++                Vector4f vertex2 = TransformPoint(matrix, worldPosition(pony02Index));
++                if (vertex2.z < m_PhysPonyZAxisEnd)
++                {
++                    vertex2.z = m_PhysPonyZAxisEnd;
++                    SetPhysVertexPos(m_PhysPony, 2, vertex2);
++                }
++            }
++
++            updateBone(pony01Index, pony01Index, pony02Index, m_Orient_1, *(Vector4f*)&field_D4);
++            updateBone(pony02Index, pony02Index, pony01Index, m_Orient_2, *(Vector4f*)&field_E4);
++        }
++    }
++
++    //  ---- Left breast ----------------------------------------------------
++    {
++        const int breastL01Index = (int)(((unsigned int)field_6C << 18) >> 25);
++        const int breastL02Index = (int)(((unsigned int)field_6C << 11) >> 25);
++
++        if (((unsigned int)field_6C & 0x3F80) != 0x3F80 && PhysUsesNormals(m_PhysBreastL))
++        {
++            m_PhysBreastL->m_GravityVec = m_PhysWorldGravityVector;
++            SetPhysVertexPos(m_PhysBreastL, 0, TransformPoint(matrix, worldPosition(breastL01Index)));
++            m_PhysBreastL->Update(Scene::TimePassed);
++
++            updateBone(breastL01Index, breastL01Index, breastL02Index, m_Orient_3, *(Vector4f*)&field_11C);
++        }
++    }
++
++    //  ---- Right breast ---------------------------------------------------
++    {
++        const int breastR01Index = (int)(((unsigned int)field_6C << 4) >> 25);
++        const int breastR02Index = (int)(((unsigned int)field_70 << 25) >> 25);
++
++        if (((unsigned int)field_6C & 0xFE00000) != 0xFE00000 && PhysUsesNormals(m_PhysBreastR))
++        {
++            m_PhysBreastR->m_GravityVec = m_PhysWorldGravityVector;
++            SetPhysVertexPos(m_PhysBreastR, 0, TransformPoint(matrix, worldPosition(breastR01Index)));
++            m_PhysBreastR->Update(Scene::TimePassed);
++
++            updateBone(breastR01Index, breastR01Index, breastR02Index, m_Orient_4, *(Vector4f*)&field_144);
++        }
++    }
++
++    //  ---- Belly ----------------------------------------------------------
++    {
++        const int belly01Index = (int)(((unsigned int)field_70 << 18) >> 25);
++        const int belly02Index = (int)(((unsigned int)field_70 << 11) >> 25);
++
++        if (((unsigned int)field_70 & 0x3F80) != 0x3F80 &&
++            ((unsigned int)field_70 & 0x1FC000) != 0x1FC000 &&
++            PhysUsesNormals(m_PhysBelly))
++        {
++            m_PhysBelly->m_GravityVec = m_PhysWorldGravityVector;
++            SetPhysVertexPos(m_PhysBelly, 0, TransformPoint(matrix, worldPosition(belly01Index)));
++            m_PhysBelly->Update(Scene::TimePassed);
++
++            updateBone(belly01Index, belly01Index, belly02Index, m_Orient_5, *(Vector4f*)&field_16C);
++        }
++    }
++
++    //  ---- Left trouser ---------------------------------------------------
++    {
++        const int trouserL01Index = (int)(((unsigned int)field_70 << 4) >> 25);
++        const int trouserL02Index = (int)(((unsigned int)*(unsigned int*)&m_Flags_3 << 25) >> 25);
++
++        if (((unsigned int)field_70 & 0xFE00000) != 0xFE00000 &&
++            ((*(unsigned int*)&m_Flags_3) & 0x7F) != 0x7F &&
++            PhysUsesNormals(m_PhysTrouserL))
++        {
++            m_PhysTrouserL->m_GravityVec = m_PhysWorldGravityVector;
++            SetPhysVertexPos(m_PhysTrouserL, 0, Vector4f(-0.1f, m_PhysTrouserWideness, 0.f, 0.f));
++            m_PhysTrouserL->Update(Scene::TimePassed);
++
++            //  @90B...: the lower end vertex is clamped sideways to
++            //  +/-m_PhysTrouserWideness and in depth to m_PhysTrouserXLimit.
++            Vector4f vertex = TransformPoint(matrix, worldPosition(trouserL01Index));
++            const float upperLimit = m_PhysTrouserWideness;
++            const float lowerLimit = -m_PhysTrouserWideness - m_PhysTrouserSidewayTolerance;
++            if (vertex.y > upperLimit)
++            {
++                vertex.y = upperLimit;
++                SetPhysVertexPos(m_PhysTrouserL, 1, vertex);
++            }
++            else if (vertex.y < lowerLimit)
++            {
++                vertex.y = lowerLimit;
++                SetPhysVertexPos(m_PhysTrouserL, 1, vertex);
++            }
++
++            //  The native code additionally clamps the x component against
++            //  m_PhysTrouserLXLimit; the exact vertex slot used there is not
++            //  recoverable from the aliased SSE stack slots.
++            (void)trouserL02Index;
++        }
++    }
++
++    //  ---- Right trouser --------------------------------------------------
++    {
++        const int trouserR01Index = (int)(((unsigned int)*(unsigned int*)&m_Flags_3 << 18) >> 25);
++        const int trouserR02Index = (int)(((unsigned int)*(unsigned int*)&m_Flags_3 << 11) >> 25);
++
++        if (((*(unsigned int*)&m_Flags_3) & 0x3F80) != 0x3F80 &&
++            ((*(unsigned int*)&m_Flags_3) & 0x1FC000) != 0x1FC000 &&
++            PhysUsesNormals(m_PhysTrouserR))
++        {
++            m_PhysTrouserR->m_GravityVec = m_PhysWorldGravityVector;
++            SetPhysVertexPos(m_PhysTrouserR, 0, Vector4f(-0.1f, -m_PhysTrouserWideness, 0.f, 0.f));
++            m_PhysTrouserR->Update(Scene::TimePassed);
++
++            Vector4f vertex = TransformPoint(matrix, worldPosition(trouserR01Index));
++            const float upperLimit = m_PhysTrouserWideness;
++            const float lowerLimit = -m_PhysTrouserWideness - m_PhysTrouserSidewayTolerance;
++            if (vertex.y > upperLimit)
++            {
++                vertex.y = upperLimit;
++                SetPhysVertexPos(m_PhysTrouserR, 1, vertex);
++            }
++            else if (vertex.y < lowerLimit)
++            {
++                vertex.y = lowerLimit;
++                SetPhysVertexPos(m_PhysTrouserR, 1, vertex);
++            }
++
++            (void)trouserR02Index;
++        }
++    }
++}
++
++
+ void Character::Register()
+ {
+     tCharacter = new EntityType("Character");
 diff --git a/TOD1/CharacterPlaceholder.cpp b/TOD1/CharacterPlaceholder.cpp
 index 8b7183c..81dc533 100644
 --- a/TOD1/CharacterPlaceholder.cpp
@@ -5330,10 +6236,17 @@ index c5d84eb..f33f005 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/IndexBuffer.cpp b/TOD1/IndexBuffer.cpp
-index e544623..69fb440 100644
+index e544623..3ebeb82 100644
 --- a/TOD1/IndexBuffer.cpp
 +++ b/TOD1/IndexBuffer.cpp
-@@ -50,7 +50,11 @@ IndexBuffer::~IndexBuffer()
+@@ -1,5 +1,6 @@
+ #include "IndexBuffer.h"
+ #include "GfxInternal_Dx9.h"
++#include "AssetManager.h"
+ 
+ IndexBuffer::IndexBuffer(const unsigned int totalindicies, const unsigned int primitivetypeindex, const unsigned int a3)
+ {
+@@ -50,7 +51,11 @@ IndexBuffer::~IndexBuffer()
  {
      MESSAGE_CLASS_DESTROYED(IndexBuffer);
  
@@ -5345,7 +6258,7 @@ index e544623..69fb440 100644
  
      for (auto it = IndexBufferMap->begin(); it != IndexBufferMap->end(); it++)
      {
-@@ -83,6 +87,10 @@ void IndexBuffer::UnlockBuffer()
+@@ -83,6 +88,10 @@ void IndexBuffer::UnlockBuffer()
  
  void IndexBuffer::CreateDirect3DBuffer()
  {
@@ -5356,7 +6269,7 @@ index e544623..69fb440 100644
      LPDIRECT3DINDEXBUFFER9 ib = nullptr;
      g_GfxInternal_Dx9->m_Direct3DDevice->CreateIndexBuffer(m_TotalIndicies * sizeof(short), (m_Flags & 1) == 0 ? D3DUSAGE_WRITEONLY : D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib, NULL);
  
-@@ -92,15 +100,23 @@ void IndexBuffer::CreateDirect3DBuffer()
+@@ -92,15 +101,23 @@ void IndexBuffer::CreateDirect3DBuffer()
          m_Direct3DIndexBuffer = ib;
      else
          m_Direct3DIndexBuffer = nullptr;
@@ -5380,15 +6293,105 @@ index e544623..69fb440 100644
      void* data = nullptr;
      if (SUCCEEDED(m_Direct3DIndexBuffer->Lock(0, 0, &data, (m_Flags & 1) != 0 ? D3DLOCK_DISCARD : NULL)) && data)
      {
-@@ -109,6 +125,7 @@ void IndexBuffer::FillFromBufferedData()
+@@ -109,11 +126,96 @@ void IndexBuffer::FillFromBufferedData()
          memcpy((char*)data + buflen, &m_BufferPtr[buflen], (m_TotalIndicies * 2) & 3);
          m_Direct3DIndexBuffer->Unlock();
      }
 +#endif
  }
  
- #pragma message(TODO_IMPLEMENTATION)
-@@ -141,6 +158,9 @@ void IndexBuffer::DestroyIndexBufferMap()
+-#pragma message(TODO_IMPLEMENTATION)
++//  Rebuilds an IndexBuffer from a compiled asset record (@4609D0).
++//
++//  The record is described by a CompiledAssetInfo. ParseInfo() resolves it
++//  according to its AssetType: inline instance data (ZERO), a copy placed in
++//  the data area (ONE), a deferred pointer (TWO), a relative offset (THREE)
++//  or an already valid pointer (FOUR).
+ void IndexBuffer::CreateFromAssetData(void* asset)
+ {
++    CompiledAssetInfo* assetInfoPtr = (CompiledAssetInfo*)asset;
++
++    //  The live instance itself is the source record passed to ParseInfo.
++    const uint8_t* assetPtr = (const uint8_t*)this;
++    CompiledAssetInfo* parsedBufferPtr = nullptr;
++    assetInfoPtr->ParseInfo(&assetPtr, &parsedBufferPtr, sizeof(IndexBuffer), 1, -1);
++
++    //  Device buffer bookkeeping. THREE stores a tagged offset pointer, TWO a
++    //  deferred pointer fixed up later, so the device buffer is dropped here.
++    if (assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::THREE)
++        m_Direct3DIndexBuffer = (IDirect3DIndexBuffer9*)((uintptr_t)m_Direct3DIndexBuffer & ~(uintptr_t)3);
++
++    if (assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::TWO)
++    {
++#ifdef PLATFORM_LINUX
++        m_Direct3DIndexBuffer = nullptr;
++#else
++        RELEASE_SAFE(m_Direct3DIndexBuffer);
++#endif
++    }
++
++    assetInfoPtr->AlignDataOrSize(4, 0, -1);
++
++    //  Inline instance data: only account for the 16-bit index data, it
++    //  directly follows the instance record in the asset buffer.
++    if (assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::ZERO)
++    {
++        assetInfoPtr->IncreaseSize(m_TotalIndicies * 2, 0, -1);
++        return;
++    }
++
++    //  The parsed record is an IndexBuffer copy, its index-data pointer is
++    //  the fourth dword (offset 0xc), same layout as the live instance.
++    IndexBuffer* parsedInstance = (IndexBuffer*)parsedBufferPtr;
++
++    switch (assetInfoPtr->AssetType)
++    {
++    case CompiledAssetInfo::tAssetType::ONE:
++    {
++        //  The instance was copied into the data area; append the index data
++        //  right after it and point the copy at it.
++        char* dataPtr = assetInfoPtr->GetDataPtr(0);
++        if (m_BufferPtr)
++            memcpy(dataPtr, m_BufferPtr, m_TotalIndicies * 2);
++
++        if (parsedInstance)
++            parsedInstance->m_BufferPtr = dataPtr;
++
++        assetInfoPtr->IncreaseBufferPtr(m_TotalIndicies * 2, 0, -1);
++        break;
++    }
++    case CompiledAssetInfo::tAssetType::TWO:
++        //  Serialized pointer: remember where it lives, it is fixed up once
++        //  the whole asset is loaded.
++        assetInfoPtr->RememberBufferPosition((const uint8_t**)&m_BufferPtr, 0);
++        break;
++    case CompiledAssetInfo::tAssetType::THREE:
++        //  Serialized relative offset: turn it into a real pointer. The
++        //  original tags the result with the ownership bit (| 2); the port
++        //  keeps plain pointers, so the tag is not reproduced.
++        if (m_BufferPtr)
++            assetInfoPtr->OffsetToPtr((const uint8_t**)&m_BufferPtr, (CompiledAssetInfo::tOffsetType)0);
++
++        if (parsedInstance && parsedInstance != this)
++            parsedInstance->m_BufferPtr = m_BufferPtr;
++        break;
++    default:
++        break;
++    }
++
++    //  A resolved offset means the buffer is live: build the device buffer
++    //  and register it so it can be restored after a device reset.
++    if (assetInfoPtr->AssetType == CompiledAssetInfo::tAssetType::THREE)
++    {
++        CreateDirect3DBuffer();
++        FillFromBufferedData();
++        field_14 |= 1;
++        IndexBufferMap->insert({ IndexBufferMap->size(), this });
++    }
+ }
+ 
+ const D3DPRIMITIVETYPE IndexBuffer::PrimitiveTypes[] =
+@@ -141,6 +243,9 @@ void IndexBuffer::DestroyIndexBufferMap()
  
  void IndexBuffer::FillMapFromBuffer()
  {
@@ -5398,7 +6401,7 @@ index e544623..69fb440 100644
      if (IndexBufferMap->begin() == IndexBufferMap->end())
          return;
  
-@@ -149,4 +169,5 @@ void IndexBuffer::FillMapFromBuffer()
+@@ -149,4 +254,5 @@ void IndexBuffer::FillMapFromBuffer()
          it->second->CreateDirect3DBuffer();
          it->second->FillFromBufferedData(); // NOTE: original code has it inlined.
      }
@@ -6718,10 +7721,44 @@ index 22c78cb..0055a2b 100644
      {
          return MemoryManager::Released ? nullptr : MemoryManager::AllocatorsList[DEFAULT]->Allocate_A(size, NULL, NULL);
 diff --git a/TOD1/MeshBuffer_Dx9.cpp b/TOD1/MeshBuffer_Dx9.cpp
-index 9877415..a60f60d 100644
+index 9877415..947ebb7 100644
 --- a/TOD1/MeshBuffer_Dx9.cpp
 +++ b/TOD1/MeshBuffer_Dx9.cpp
-@@ -11,11 +11,13 @@ MeshBuffer_Dx9::~MeshBuffer_Dx9()
+@@ -1,9 +1,33 @@
+ #include "MeshBuffer_Dx9.h"
+ #include "GfxInternal_Dx9.h"
++#include "SkinnedMeshBuffer.h"
++
++#include <cstring>
+ 
+ LPDIRECT3DVERTEXDECLARATION9 MeshBuffer_Dx9::StaticVertexDeclaration[4];
+ bool MeshBuffer_Dx9::StaticVertexDeclarationCreated;
+ 
++MeshBuffer_Dx9::MeshBuffer_Dx9(void* a1, int a2) :
++    MeshBuffer(static_cast<SkinnedMeshBuffer*>(a1)->m_Mesh, a2)
++{
++    MESSAGE_CLASS_CREATED(MeshBuffer_Dx9);
++
++    //  @44BE80. The native constructor first chains into the
++    //  MeshBuffer_Dx9(const void*, int) constructor (@4618D0) with the same
++    //  source object, then initialises the two per-vertex skinning arrays and
++    //  copies them out of the source:
++    //      this+0x44 (short[]) <- source+0x44, count source+0x48
++    //      this+0x54 (int[])   <- source+0x54, count source+0x58
++    //  (@44BEBF-@44BF7E). @4618D0 is not ported in this tree, so the base
++    //  mesh/vertex/index buffer setup is done through MeshBuffer::MeshBuffer
++    //  above instead. The object the port's Cloth passes is a
++    //  SkinnedMeshBuffer, which does not model the native skinning containers,
++    //  so there is nothing to copy and the fields are left empty. Known gap.
++    field_44 = nullptr;
++    field_48 = nullptr;
++    field_50 = 0x5300;  //  Native: (flags & 0xFFF853FF) | 0x5300.
++}
++
+ MeshBuffer_Dx9::~MeshBuffer_Dx9()
+ {
+     MESSAGE_CLASS_DESTROYED(MeshBuffer_Dx9);
+@@ -11,16 +35,93 @@ MeshBuffer_Dx9::~MeshBuffer_Dx9()
  
  void MeshBuffer_Dx9::SetMeshDataAsCurrent() const
  {
@@ -6734,8 +7771,89 @@ index 9877415..a60f60d 100644
 +#endif
  }
  
- #pragma message(TODO_IMPLEMENTATION)
-@@ -30,11 +32,13 @@ char* MeshBuffer_Dx9::LockAndGetVertexBufferPtr(const int mode)
+-#pragma message(TODO_IMPLEMENTATION)
+ void MeshBuffer_Dx9::SWSkin()
+ {
++    //  @462690: software skinning of the locked vertex buffer. The native code
++    //  expects the XYZ|NORMAL|TEX1 layout (FVF 0x112) and silently skips any
++    //  other format after logging an error.
++    if (m_VertexBuffer->m_FVF != (D3DFVF_TEX1 | D3DFVF_NORMAL | D3DFVF_XYZ))
++    {
++        //  The original error string lives in the part of the image that was
++        //  not recovered; keep the same behaviour (log and give up).
++        debug("MeshBuffer_Dx9::SWSkin: unexpected vertex format!\n");
++        return;
++    }
++
++#ifdef PLATFORM_LINUX
++    //  The skinning pass reads the bone matrix palette from the D3D9 renderer
++    //  (GfxInternal_Dx9::m_BoneMatrix). The OpenGL backend does not keep such a
++    //  palette and skinned mesh buffers are not drawn through it, so there is
++    //  nothing to skin here. The full pass is kept in the D3D9 build below.
++    return;
++#else
++    //  The original object stores two 128-entry palettes of 4x4 matrices
++    //  0x2000 bytes apart: the world-space bone matrices at object+0x5664 and
++    //  the normal-transform copies at object+0x7664 (see GfxInternal_Dx9::
++    //  SetBoneMatrix @44F640). In this port m_BoneMatrix is the first palette,
++    //  so the second one starts 128 entries further in.
++    const DirectX::XMMATRIX* const boneMatrices = g_GfxInternal_Dx9->m_BoneMatrix;
++
++    char* const vertexBuffer = m_VertexBuffer->LockAndGetBufferPtr(VertexBuffer::MODE_READONLY);
++    const int verticiesTotal = m_VertexBuffer->m_InitialVerticiesCapacity;
++
++    for (int v = 0; v < verticiesTotal; ++v)
++    {
++        const Skin& skin = field_44[v];
++        const int influencesTotal = field_48[v];
++
++        float skinnedPosition[3] = { 0.f, 0.f, 0.f };
++        float skinnedNormal[3] = { 0.f, 0.f, 0.f };
++
++        //  The native loop applies influence 0 unconditionally (even when the
++        //  influence count is zero) and then the remaining influences.
++        int influence = 0;
++        do
++        {
++            const int matrixIndex = skin.MatrixIndices[influence];
++            const float weight = skin.Weights[influence];
++            const float* const matrix = (const float*)&boneMatrices[matrixIndex];
++            const float* const normalMatrix = (const float*)&boneMatrices[matrixIndex + 128];
++
++            for (int component = 0; component < 3; ++component)
++            {
++                skinnedPosition[component] += weight *
++                    (skin.Position.x * matrix[component] +
++                     skin.Position.y * matrix[4 + component] +
++                     skin.Position.z * matrix[8 + component] +
++                     matrix[12 + component]);
++
++                skinnedNormal[component] += weight *
++                    (skin.Normal.x * normalMatrix[component] +
++                     skin.Normal.y * normalMatrix[4 + component] +
++                     skin.Normal.z * normalMatrix[8 + component] +
++                     normalMatrix[12 + component]);
++            }
++        } while (++influence < influencesTotal);
++
++        //  Output vertex: position (0x00), normal (0x0C), two texture
++        //  coordinates (0x18), 0x20 bytes total.
++        float* const vertex = (float*)(vertexBuffer + v * 0x20);
++        vertex[0] = skinnedPosition[0];
++        vertex[1] = skinnedPosition[1];
++        vertex[2] = skinnedPosition[2];
++        vertex[3] = skinnedNormal[0];
++        vertex[4] = skinnedNormal[1];
++        vertex[5] = skinnedNormal[2];
++        memcpy(vertex + 6, &skin.TexCoord, sizeof(Vector2f));
++    }
++
++    m_VertexBuffer->UnlockBuffer();
++#endif
+ }
+ 
+ char* MeshBuffer_Dx9::LockAndGetVertexBufferPtr(const int mode)
+@@ -30,11 +131,13 @@ char* MeshBuffer_Dx9::LockAndGetVertexBufferPtr(const int mode)
  
  void MeshBuffer_Dx9::ResetStreamSources()
  {
@@ -6749,7 +7867,7 @@ index 9877415..a60f60d 100644
  }
  
  void MeshBuffer_Dx9::UnlockBuffers()
-@@ -81,6 +85,7 @@ void MeshBuffer_Dx9::LockDataBuffers(const int lockmode)
+@@ -81,6 +184,7 @@ void MeshBuffer_Dx9::LockDataBuffers(const int lockmode)
  
  void MeshBuffer_Dx9::CreateStaticVertexDeclaration()
  {
@@ -6757,13 +7875,64 @@ index 9877415..a60f60d 100644
      D3DVERTEXELEMENT9 Vert1[] =
      {
       { NULL, NULL, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, NULL },
-@@ -128,4 +133,5 @@ void MeshBuffer_Dx9::CreateStaticVertexDeclaration()
+@@ -128,4 +232,5 @@ void MeshBuffer_Dx9::CreateStaticVertexDeclaration()
      };
  
      g_GfxInternal_Dx9->m_Direct3DDevice->CreateVertexDeclaration(Vert4, &StaticVertexDeclaration[3]);
 +#endif
  }
 \ No newline at end of file
+diff --git a/TOD1/MeshBuffer_Dx9.h b/TOD1/MeshBuffer_Dx9.h
+index 6ed6d92..75c092b 100644
+--- a/TOD1/MeshBuffer_Dx9.h
++++ b/TOD1/MeshBuffer_Dx9.h
+@@ -7,37 +7,21 @@ class MeshBuffer_Dx9 : public MeshBuffer
+ {
+     friend class GfxInternal_Dx9;
+ 
++    //  @462690/@462F90: one entry per vertex, 0x60 bytes each.
+     struct Skin
+     {
+-        int field_0;
+-        int field_4;
+-        int field_8;
+-        int field_C;
+-        int field_10;
+-        int field_14;
+-        int field_18;
+-        int field_1C;
++        Vector3f    Position;       //  0x00
++        Vector3f    Normal;         //  0x0C
++        Vector2f    TexCoord;       //  0x18
++        int         MatrixIndices[8];   //  0x20 - bone matrix index per influence.
++        float       Weights[8];     //  0x40 - blend weight per influence.
+ 
+-        int MatrixIndex;
+-        int field_24;
+-        int field_28;
+-        int field_2C;
+-        int field_30;
+-        int field_34;
+-        int field_38;
+-        int field_3C;
+-        int field_40;
+-        int field_44;
+-        int field_48;
+-        int field_4C;
+-        int field_50;
+-        int field_54;
+-        int field_58;
+-        int field_5C;
++        ASSERT_CLASS_SIZE(Skin, 96);
+     };
+ 
+ protected:
+-    std::map<Skin, unsigned short> field_44;
++    Skin*           field_44;   //  Per-vertex skinning data (was a SmartPtr array in the original).
++    short*          field_48;   //  Per-vertex bone influence count.
+     int field_50;
+     std::vector<int> field_54;
+ 
 diff --git a/TOD1/MockupBox.cpp b/TOD1/MockupBox.cpp
 index ec443df..210d801 100644
 --- a/TOD1/MockupBox.cpp
@@ -9312,6 +10481,56 @@ index 70687f2..0d9407f 100644
      void                    _930D30();  //  @930D30
      void                    _930FA0();  //  @930FA0
  };
+diff --git a/TOD1/Placeholder.cpp b/TOD1/Placeholder.cpp
+index 4061c9c..407c790 100644
+--- a/TOD1/Placeholder.cpp
++++ b/TOD1/Placeholder.cpp
+@@ -113,11 +113,43 @@ void PlaceHolder::RemoveSiblings()
+     } while (sibling);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void PlaceHolder::SetCollisionPivotFromModelRes()
+ {
+-    if (m_Flags.CollisionPivot < 0 || !m_ModelRes.m_AssetPtr || (size_t)m_Flags.CollisionPivot > ((ModelAsset*)m_ModelRes.m_AssetPtr)->m_PivotsList.size() || !m_PlaceholderCollisionPivot)
++    //  @67FB80: when the configured pivot index is valid, copy that pivot's
++    //  transform onto the placeholder collision pivot node: the translation row
++    //  becomes its position and the matrix is converted to a quaternion
++    //  (@46BB10) for its orientation.
++    if (m_Flags.CollisionPivot < 0 || !m_ModelRes.m_AssetPtr || (size_t)m_Flags.CollisionPivot >= ((ModelAsset*)m_ModelRes.m_AssetPtr)->m_PivotsList.size())
+         return;
++
++    DirectX::XMMATRIX pivotMatrix;
++    ((ModelAsset*)m_ModelRes.m_AssetPtr)->GetPivotMatrix(pivotMatrix, m_Flags.CollisionPivot);
++
++    if (!m_PlaceholderCollisionPivot)
++        return;
++
++    //  NOTE: native fetches the same pivot matrix a second time here; the getter
++    //  has no side effects, so the first result is reused.
++    Vector4f pivotPosition;
++    DirectX::XMStoreFloat4((DirectX::XMFLOAT4*)&pivotPosition, pivotMatrix.r[3]);
++    m_PlaceholderCollisionPivot->SetPos(pivotPosition);
++
++    //  @46BB10: trace-based matrix-to-quaternion conversion. The pivot matrix is
++    //  (identity + transposed rotation) * 0.5, so its trace is always positive
++    //  and only this branch is reachable. Components are built in x, y, z, w
++    //  order, matching the native quaternion layout.
++    const float m00 = XMMatrixComp(pivotMatrix, 0, 0);
++    const float m11 = XMMatrixComp(pivotMatrix, 1, 1);
++    const float m22 = XMMatrixComp(pivotMatrix, 2, 2);
++    const float s = sqrtf(m00 + m11 + m22 + 1.f);
++    const float invS = 0.5f / s;
++
++    const DirectX::XMVECTOR orientation = DirectX::XMVectorSet(
++        (XMMatrixComp(pivotMatrix, 2, 1) - XMMatrixComp(pivotMatrix, 1, 2)) * invS,
++        (XMMatrixComp(pivotMatrix, 0, 2) - XMMatrixComp(pivotMatrix, 2, 0)) * invS,
++        (XMMatrixComp(pivotMatrix, 1, 0) - XMMatrixComp(pivotMatrix, 0, 1)) * invS,
++        0.5f * s);
++    m_PlaceholderCollisionPivot->SetOrient(*(Orientation*)&orientation);
+ }
+ 
+ PlaceHolder* PlaceHolder::Create(AllocatorIndex)
 diff --git a/TOD1/QuadTree.cpp b/TOD1/QuadTree.cpp
 index 5251329..2f1abc3 100644
 --- a/TOD1/QuadTree.cpp
@@ -12895,21 +14114,66 @@ index da34c8c..62ff4a5 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/Shadow.cpp b/TOD1/Shadow.cpp
-index d6cca36..d6e076a 100644
+index d6cca36..6ee5084 100644
 --- a/TOD1/Shadow.cpp
 +++ b/TOD1/Shadow.cpp
-@@ -15,7 +15,9 @@ MeshBuffer* Shadow::ShadowMeshBuffer;
+@@ -1,12 +1,16 @@
+ #include "Shadow.h"
+ #include "AssetManager.h"
+ #include "Scene.h"
++#include "GfxInternal.h"
  
- EntityType* tShadow;
+ #include "StringType.h"
+ #include "NumberType.h"
+ #include "IntegerType.h"
+ #include "TruthType.h"
  
--Shadow::Shadow() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
-+Shadow::Shadow() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE),
-+    m_FrameBuffer_1(nullptr), m_FrameBuffer_2(nullptr), m_CollisionProbe(nullptr),
-+    m_Bone(nullptr), field_80(nullptr), m_HintNode(nullptr), m_HintCollisionVolume(nullptr)
++#include <algorithm>
++#include <cmath>
++
+ int Shadow::TotalShadows;
+ Vector4f Shadow::_A12B70 = { 1000, 1000, 1000, 0 };
+ std::vector<Vector4f> Shadow::_A12B60;
+@@ -18,6 +22,38 @@ EntityType* tShadow;
+ Shadow::Shadow() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
  {
      MESSAGE_CLASS_CREATED(Shadow);
++
++    //  @8EE3CB..@8EE51F: the native constructor initializes the shadow state,
++    //  creates its collision probe and bumps the instance counter.
++    m_FrameBuffer_1 = nullptr;
++    m_FrameBuffer_2 = nullptr;
++    m_Texture.m_AssetPtr = nullptr;
++    m_Texture.m_Empty = (int*)1;
++    m_ShadowRadiusX = 1.f;
++    m_ShadowRadiusY = 1.f;
++    m_Bone = nullptr;
++    field_80 = nullptr;
++    field_84 = Vector4f(1000.f, 1000.f, 1000.f, 0.f);
++    m_Flags.Opacity = 0xFF;
++    m_Flags.Complexity = 0;
++    m_Flags.AlignRotation = 0;
++    m_Flags.HintValid = 0;
++    m_Flags.HintCounter = 0;
++    m_Flags.CachedOpacity = 0;
++    m_CollisionContactPos = Vector4f();
++    m_CollisionClosestNormal = Vector4f();
++    m_HintNode = nullptr;
++    m_HintCollisionVolume = 0;
++
++    m_CollisionProbe = tCollisionProbe ? (CollisionProbe*)tCollisionProbe->CreateNode() : nullptr;
++    if (m_CollisionProbe)
++    {
++        m_CollisionProbe->m_ScriptEntity = tCollisionProbe;
++        m_CollisionProbe->SetFlags((m_CollisionProbe->m_Flags.m_Flags & 0xFDF) | 0x20);
++    }
++
++    TotalShadows++;
++    m_Id._3 = true;
  }
-@@ -35,7 +37,9 @@ void Shadow::Destroy()
+ 
+ Shadow::~Shadow()
+@@ -35,7 +71,9 @@ void Shadow::Destroy()
      delete m_FrameBuffer_1;
      delete m_FrameBuffer_2;
  
@@ -12920,6 +14184,522 @@ index d6cca36..d6e076a 100644
  
      field_80 = 0;
  
+@@ -59,9 +97,492 @@ void Shadow::Instantiate()
+     m_Id._3 = true;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++namespace
++{
++    constexpr float kInv255 = 1.f / 255.f;
++    constexpr float kHalf = 0.5f;
++    constexpr float kShadowRadiusScale = 5.f;
++    constexpr float kHintNodeDistance = 0.1f;
++    constexpr float kHintDistanceEpsilon = 0.001f;
++    constexpr int   kMaxHintAttempts = 9;
++
++    //  One shadow triangle: three world-space vertices, 0x30 bytes in total.
++    struct ShadowTriangle
++    {
++        Vector4f    m_Vertices[3];
++    };
++
++    inline float Dot3(const Vector4f& lhs, const Vector4f& rhs)
++    {
++        return lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z;
++    }
++
++    inline Vector4f Cross3(const Vector4f& lhs, const Vector4f& rhs)
++    {
++        return Vector4f(
++            lhs.y * rhs.z - lhs.z * rhs.y,
++            lhs.z * rhs.x - lhs.x * rhs.z,
++            lhs.x * rhs.y - lhs.y * rhs.x,
++            0.f);
++    }
++
++    inline float Clamp01(const float value)
++    {
++        if (value < 0.f)
++            return 0.f;
++        if (value > 1.f)
++            return 1.f;
++
++        return value;
++    }
++
++    //  @46BD70: shortest-arc quaternion (x, y, z, w) rotating 'from' onto 'to'.
++    Vector4f QuaternionFromTo(const Vector4f& from, const Vector4f& to)
++    {
++        const Vector4f axis = Cross3(from, to);
++        const float axisLength = sqrtf(Dot3(axis, axis));
++
++        if (axisLength <= 0.00001f)
++            return Vector4f(0.f, 0.f, 0.f, 1.f);
++
++        float cosine = Dot3(from, to) / (sqrtf(Dot3(from, from)) * sqrtf(Dot3(to, to)));
++        if (cosine < -1.f)
++            cosine = -1.f;
++        else if (cosine > 1.f)
++            cosine = 1.f;
++
++        const float halfAngle = acosf(cosine) * kHalf;
++        const float sine = sinf(halfAngle) / axisLength;
++
++        return Vector4f(axis.x * sine, axis.y * sine, axis.z * sine, cosf(halfAngle));
++    }
++
++    //  @8EBCE0: intersection of the ray (origin, direction) with the plane
++    //  through 'planePoint' with normal 'planeNormal'.
++    void IntersectRayPlane(Vector4f& out, const Vector4f& origin, const Vector4f& direction,
++                           const Vector4f& planePoint, const Vector4f& planeNormal)
++    {
++        const float denominator = Dot3(planeNormal, direction);
++
++        if (denominator == 0.f)
++        {
++            //  @9B7084..@9B7090: the native fallback vector.
++            out = Vector4f(0.f, 0.f, 0.f, 0.f);
++            return;
++        }
++
++        const float t = (planeNormal.x * (planePoint.x - origin.x) +
++                         planeNormal.y * (planePoint.y - origin.y) +
++                         planeNormal.z * (planePoint.z - origin.z)) / denominator;
++
++        out = Vector4f(origin.x + direction.x * t,
++                       origin.y + direction.y * t,
++                       origin.z + direction.z * t,
++                       origin.a);
++    }
++
++    //  @8EE770: collects the shadow-casting mesh triangles below 'parent'. The
++    //  native traversal walks fragments/models/pivots and filters by render
++    //  flags through a number of systems that are not part of the port yet, so
++    //  no triangles are appended here.
++    template <typename T>
++    void CollectShadowGeometry(const Vector4f& position, const float scaledRadius,
++                               const float radius, std::vector<T>& outTriangles,
++                               Node* parent, const bool staticPass)
++    {
++        (void)position;
++        (void)scaledRadius;
++        (void)radius;
++        (void)outTriangles;
++        (void)parent;
++        (void)staticPass;
++    }
++
++    //  @8EC520: submits world-space triangles as blob-shadow triangles. Every
++    //  vertex is projected into the shadow texture's UV space and faded by its
++    //  height above the shadow plane.
++    void RenderShadowTriangles(FrameBuffer* const framebuffer, const Vector4f* const triangles,
++                               const unsigned int triangleCount, const Vector4f& center,
++                               const Vector4f& radii, Texture* const texture, const float opacity)
++    {
++        if (!framebuffer || !texture || triangleCount == 0)
++            return;
++
++        const float maxRadius = std::max(radii.x, radii.y);
++        const float invMaxRadius = maxRadius > 0.f ? 1.f / maxRadius : 0.f;
++        const float uvScaleX = radii.x > 0.f ? kHalf / radii.x : 0.f;
++        const float uvScaleY = radii.y > 0.f ? kHalf / radii.y : 0.f;
++
++        framebuffer->SubmitEnableZWriteCommand(false);
++        framebuffer->SubmitSetOpacityCommand(1.f, nullptr);
++        framebuffer->SubmitSetTextureAddressModeCommand(1, 0);
++        framebuffer->SubmitBeginShadowCommand(texture);
++
++        for (unsigned int i = 0; i < triangleCount; ++i)
++        {
++            const ShadowTriangle& triangle = reinterpret_cast<const ShadowTriangle*>(triangles)[i];
++            Vector2f uvs[3];
++            float fades[3];
++
++            for (int v = 0; v < 3; ++v)
++            {
++                const float dx = triangle.m_Vertices[v].x - center.x;
++                const float dy = triangle.m_Vertices[v].y - center.y;
++                const float dz = triangle.m_Vertices[v].z - center.z;
++
++                uvs[v] = Vector2f(kHalf + dx * uvScaleX, kHalf + dz * uvScaleY);
++                fades[v] = Clamp01(1.f - fabsf(dy) * invMaxRadius) * opacity;
++            }
++
++            //  The native code culls faces whose projected normal is nearly
++            //  perpendicular to the shadow plane (threshold @9B74EC).
++            const Vector4f edge1(triangle.m_Vertices[1].x - triangle.m_Vertices[0].x,
++                                 triangle.m_Vertices[1].y - triangle.m_Vertices[0].y,
++                                 triangle.m_Vertices[1].z - triangle.m_Vertices[0].z, 0.f);
++            const Vector4f edge2(triangle.m_Vertices[2].x - triangle.m_Vertices[0].x,
++                                 triangle.m_Vertices[2].y - triangle.m_Vertices[0].y,
++                                 triangle.m_Vertices[2].z - triangle.m_Vertices[0].z, 0.f);
++            const Vector4f normal = Cross3(edge1, edge2);
++
++            if (Dot3(normal, normal) == 0.f)
++                continue;
++
++            framebuffer->SubmitRenderShadowCommand(
++                triangle.m_Vertices[0], triangle.m_Vertices[1], triangle.m_Vertices[2],
++                uvs[0], uvs[1], uvs[2], fades[0], fades[1], fades[2]);
++        }
++
++        framebuffer->SubmitEndShadowCommand();
++        framebuffer->SubmitSetTextureAddressModeCommand(0, 0);
++        framebuffer->SubmitEnableZWriteCommand(true);
++    }
++}
++
+ void Shadow::Render()
+ {
++    //  @8EEF5A: skip shadows when the quad tree is gone, its LOD is past the
++    //  threshold or the LOD fade (0..255 scaled by 1/255 @9B38E8) is 0.
++    const float lodFade =
++        (m_QuadTree && m_QuadTree->m_Lod < 6)
++            ? (float)(unsigned char)m_QuadTree->m_LodFade * kInv255
++            : 0.f;
++
++    if (lodFade == 0.f)
++    {
++        //  @8EEF7D: release both frame buffers and flag the entity for a refresh.
++        delete m_FrameBuffer_1;
++        m_FrameBuffer_1 = nullptr;
++
++        delete m_FrameBuffer_2;
++        m_FrameBuffer_2 = nullptr;
++
++        m_Id._3 = true;
++        return;
++    }
++
++    //  The probe is created by the constructor when the CollisionProbe entity
++    //  type has been registered; nothing can be rendered without it.
++    if (!m_CollisionProbe)
++        return;
++
++    //  @8EEF9E: cache the quantized fade (0..31) and mark the entity dirty when
++    //  it changes.
++    const unsigned int cachedOpacity = (unsigned int)(lodFade * 31.f);
++    if (m_Flags.CachedOpacity != cachedOpacity)
++    {
++        m_Id._3 = true;
++        m_Flags.CachedOpacity = (unsigned char)cachedOpacity;
++    }
++
++    const auto getTexture = [this]() -> Texture*
++    {
++        if (!m_Texture.m_AssetPtr)
++            return nullptr;
++
++        TextureAsset* const textureAsset = m_Texture.GetAsset<TextureAsset>();
++        return textureAsset ? (Texture*)ALIGN_4BYTES(textureAsset->m_Texture_1) : nullptr;
++    };
++
++    if (m_Id._3)
++    {
++        //  @8EEFC9: create the shadow frame buffer on first use.
++        if (!m_FrameBuffer_1)
++        {
++            m_FrameBuffer_1 = new FrameBuffer(0x20, m_Flags.Complexity != 0 ? 0x4A : 0x46, 2);
++            if (!m_FrameBuffer_1)
++            {
++                g_GfxInternal->SetRenderBufferIsEmpty(true);
++                return;
++            }
++        }
++
++        m_Id._3 = false;
++
++        //  @8EF016: dispatch on the configured shadow complexity.
++        if (m_Flags.Complexity == 0)
++        {
++            //  Simple blob shadow: query the collision probe below this node,
++            //  keep the contact hint while it is valid, then draw the shared
++            //  shadow mesh aligned to the contact normal.
++            const float maxRadius = std::max(m_ShadowRadiusX, m_ShadowRadiusY);
++            const float scaledRadius = maxRadius * kShadowRadiusScale;
++
++            DirectX::XMMATRIX world;
++            if (m_Bone)
++                m_Bone->GetWorldMatrix(world);
++            else
++                GetWorldMatrix(world);
++
++            const Vector4f worldPosition(XMMatrixComp(world, 3, 0), XMMatrixComp(world, 3, 1),
++                                         XMMatrixComp(world, 3, 2), XMMatrixComp(world, 3, 3));
++            const Vector4f probeTop(worldPosition.x, worldPosition.y + kHintNodeDistance,
++                                    worldPosition.z, 0.f);
++            const Vector4f probeBottom(worldPosition.x, worldPosition.y - scaledRadius,
++                                       worldPosition.z, 0.f);
++
++            if (!m_CollisionProbe->IsOptimisticMode())
++                m_HintNode = nullptr;
++
++            const float moveX = worldPosition.x - field_84.x;
++            const float moveY = worldPosition.y - field_84.y;
++            const float moveZ = worldPosition.z - field_84.z;
++
++            //  @8EF258: only update the probe when the parent changed or the
++            //  node moved more than 0.15 of the scaled radius squared.
++            if (field_80 != m_Parent ||
++                moveX * moveX + moveY * moveY + moveZ * moveZ > scaledRadius * scaledRadius * 0.15f)
++            {
++                m_CollisionProbe->Reset_Impl();
++
++                const Vector4f midpoint((probeTop.x + probeBottom.x) * kHalf,
++                                        (probeTop.y + probeBottom.y) * kHalf,
++                                        (probeTop.z + probeBottom.z) * kHalf, 0.f);
++                m_CollisionProbe->SetPos(midpoint);
++
++                //  @8EF416: the probe's radius-like field is set to twice the
++                //  maximum shadow radius for the query, then reset to 0.01 at
++                //  @8EF4E7. The other native probe field (@8EF42F, +0xB4) has no
++                //  counterpart in the port's CollisionProbe layout.
++                m_CollisionProbe->SetRadius(maxRadius * 2.f);
++
++                if (m_Parent != Scene::SceneInstance)
++                    m_CollisionProbe->IgnoreNode_Impl(m_Parent);
++
++                field_80 = m_Parent;
++                m_CollisionProbe->Update_Impl(true, probeTop, probeBottom);
++                m_CollisionProbe->SetRadius(0.01f);
++                field_84 = worldPosition;
++            }
++
++            m_CollisionProbe->SetHintNode(m_HintNode);
++            m_CollisionProbe->SetHintCollisionVolume(m_HintCollisionVolume);
++
++            if (!m_Flags.HintValid || m_Flags.HintCounter > kMaxHintAttempts)
++            {
++                //  @8EF5AE..@8EF758: refresh the hint with a closest-node query.
++                if (m_CollisionProbe->GetClosestNode_Impl(-1, probeTop, probeBottom))
++                {
++                    m_Flags.HintCounter = 0;
++                    if (m_CollisionProbe->GetMinDistance() - kHintNodeDistance > kHintDistanceEpsilon)
++                    {
++                        m_Flags.HintValid = true;
++                        m_CollisionProbe->GetContactPos(m_CollisionContactPos);
++                        m_CollisionProbe->GetClosestNormal(m_CollisionClosestNormal);
++                        m_HintNode = m_CollisionProbe->GetClosestNode();
++                        m_HintCollisionVolume = m_CollisionProbe->GetClosestCollisionVolume();
++                    }
++                    else
++                    {
++                        m_Flags.HintValid = false;
++                        m_HintNode = nullptr;
++                        m_HintCollisionVolume = 0;
++                    }
++                }
++            }
++            else
++            {
++                //  @8EF783..@8EF89E: keep the hint alive with a line query while
++                //  it is still recent.
++                if (m_CollisionProbe->IsLineColliding_Impl(-1, probeTop, probeBottom))
++                {
++                    //  @8EF5D9: reproject the cached contact position onto the
++                    //  contact plane with a vertical ray before comparing hints.
++                    Vector4f intersection;
++                    IntersectRayPlane(intersection, probeBottom, Vector4f(0.f, -1.f, 0.f, 0.f),
++                                      m_CollisionContactPos, m_CollisionClosestNormal);
++                    m_CollisionContactPos = intersection;
++
++                    if (m_HintNode != m_CollisionProbe->GetClosestNode() ||
++                        m_HintCollisionVolume != m_CollisionProbe->GetClosestCollisionVolume())
++                    {
++                        if (m_CollisionProbe->GetClosestNode_Impl(-1, probeTop, probeBottom))
++                        {
++                            m_Flags.HintCounter = 0;
++                            if (m_CollisionProbe->GetMinDistance() - kHintNodeDistance > kHintDistanceEpsilon)
++                            {
++                                m_Flags.HintValid = true;
++                                m_CollisionProbe->GetContactPos(m_CollisionContactPos);
++                                m_CollisionProbe->GetClosestNormal(m_CollisionClosestNormal);
++                            }
++                            else
++                            {
++                                m_Flags.HintValid = false;
++                                m_HintNode = nullptr;
++                                m_HintCollisionVolume = 0;
++                            }
++                        }
++                    }
++
++                    m_Flags.HintCounter++;
++                    m_HintNode = m_CollisionProbe->GetClosestNode();
++                    m_HintCollisionVolume = m_CollisionProbe->GetClosestCollisionVolume();
++                }
++                else
++                {
++                    m_Flags.HintValid = false;
++                    m_HintNode = nullptr;
++                    m_HintCollisionVolume = 0;
++                }
++            }
++
++            //  @8EF8B2: draw the blob shadow when a valid contact hint exists.
++            m_FrameBuffer_1->Reset();
++
++            if (m_Flags.HintValid)
++            {
++                m_FrameBuffer_1->SubmitEnableZWriteCommand(false);
++                m_FrameBuffer_1->SubmitSetCurrentTextureCommand(getTexture(), 0);
++
++                const float distX = worldPosition.x - m_CollisionContactPos.x;
++                const float distY = worldPosition.y - m_CollisionContactPos.y;
++                const float distZ = worldPosition.z - m_CollisionContactPos.z;
++                const float distance = sqrtf(distX * distX + distY * distY + distZ * distZ) * 0.2f;
++
++                float opacity = (float)m_Flags.Opacity * kInv255;
++                if (maxRadius > 0.f)
++                    opacity *= 1.f - distance / maxRadius;
++                opacity *= GetLodFade();
++                opacity = Clamp01(opacity);
++                m_FrameBuffer_1->SubmitSetOpacityCommand(opacity, nullptr);
++
++                //  @8EF9E5..@8EFA68: orient the shadow mesh from the world up
++                //  vector onto the contact normal, then flatten it onto the
++                //  ground with the (radiusX, 0, radiusY) scale.
++                const Vector4f up(0.f, 1.f, 0.f, 0.f);   // @9B70B4
++                const Vector4f quaternion = QuaternionFromTo(up, m_CollisionClosestNormal);
++                const DirectX::XMMATRIX rotation = DirectX::XMMatrixRotationQuaternion(
++                    DirectX::XMVectorSet(quaternion.x, quaternion.y, quaternion.z, quaternion.a));
++                const DirectX::XMMATRIX scale = DirectX::XMMatrixScaling(
++                    m_ShadowRadiusX + maxRadius, 0.f, m_ShadowRadiusY + maxRadius);
++                const DirectX::XMMATRIX translation = DirectX::XMMatrixTranslation(
++                    m_CollisionContactPos.x, m_CollisionContactPos.y + 0.03f, m_CollisionContactPos.z);
++
++                m_FrameBuffer_1->SubmitSetModelMatrixCommand(rotation * scale * translation);
++
++                if (ShadowMeshBuffer)
++                    m_FrameBuffer_1->SubmitRenderMeshBufferCommand_1((const MeshBuffer_Dx9*)ShadowMeshBuffer);
++
++                m_FrameBuffer_1->SubmitEnableZWriteCommand(true);
++            }
++        }
++        else if (m_Flags.Complexity == 1)
++        {
++            //  Mesh-precise shadow: rebuild the cached triangle list when this
++            //  node moved, then submit every cached triangle.
++            const float maxRadius = std::max(m_ShadowRadiusX, m_ShadowRadiusY);
++
++            DirectX::XMMATRIX world;
++            if (m_Bone)
++                m_Bone->GetWorldMatrix(world);
++            else
++                GetWorldMatrix(world);
++
++            const Vector4f worldPosition(XMMatrixComp(world, 3, 0), XMMatrixComp(world, 3, 1),
++                                         XMMatrixComp(world, 3, 2), XMMatrixComp(world, 3, 3));
++
++            //  @8EFBFF..@8EFC28: refresh when the shadow moved more than one
++            //  unit or by more than 0.5 on the Y axis.
++            const float moveX = worldPosition.x - _A12B70.x;
++            const float moveY = worldPosition.y - _A12B70.y;
++            const float moveZ = worldPosition.z - _A12B70.z;
++            if (moveX * moveX + moveY * moveY + moveZ * moveZ > 1.f ||
++                worldPosition.y - _A12B70.y > kHalf)
++            {
++                _A12B60.clear();
++                _A12B70 = Vector4f(worldPosition.x, worldPosition.y, worldPosition.z, 0.f);
++                CollectShadowGeometry(worldPosition, maxRadius * kShadowRadiusScale, maxRadius,
++                                      _A12B60, m_Parent, false);
++            }
++
++            m_FrameBuffer_1->Reset();
++            m_FrameBuffer_1->SubmitSetModelMatrixCommand(DirectX::XMMatrixIdentity());
++            RenderShadowTriangles(m_FrameBuffer_1, _A12B60.data(),
++                                  (unsigned int)(_A12B60.size() / 3), worldPosition,
++                                  Vector4f(m_ShadowRadiusX, m_ShadowRadiusY, 0.f, 0.f),
++                                  getTexture(), (float)m_Flags.Opacity * kInv255);
++        }
++
++        //  @8F182B: the native switch only reaches this for the two known
++        //  complexity values.
++        if (m_Flags.Complexity <= 1)
++            m_FrameBuffer_1->_436BF0();
++    }
++
++    //  @8F1833: select the shadow render layer and stop for every complexity
++    //  other than mesh-precise.
++    if (m_FrameBuffer_1)
++        m_FrameBuffer_1->_436040(5, 0.f);
++
++    if (m_Flags.Complexity != 1)
++        return;
++
++    //  @8F1855..@8F1A44: the scene-wide precise shadow pass. Its caster list is
++    //  rebuilt once per frame and cached in _A3E09C.
++    static int s_LastCollectedFrame = -1;
++    static int s_CollectedTriangleCount = 0;
++
++    DirectX::XMMATRIX world;
++    GetWorldMatrix(world);
++
++    const Vector4f worldPosition(XMMatrixComp(world, 3, 0), XMMatrixComp(world, 3, 1),
++                                 XMMatrixComp(world, 3, 2), XMMatrixComp(world, 3, 3));
++    const float maxRadius = std::max(m_ShadowRadiusX, m_ShadowRadiusY);
++
++    if (s_LastCollectedFrame != Scene::TotalFrames)
++    {
++        s_LastCollectedFrame = Scene::TotalFrames;
++        s_CollectedTriangleCount = 0;
++        CollectShadowGeometry(worldPosition, maxRadius * kShadowRadiusScale, maxRadius,
++                              _A3E09C, m_Parent, true);
++        s_CollectedTriangleCount = (int)(_A3E09C.size() / 12);
++    }
++
++    if (s_CollectedTriangleCount > 0)
++    {
++        if (!m_FrameBuffer_2)
++        {
++            m_FrameBuffer_2 = new FrameBuffer(0x20, 0x4A, 2);
++            if (!m_FrameBuffer_2)
++            {
++                g_GfxInternal->SetRenderBufferIsEmpty(true);
++                return;
++            }
++        }
++
++        m_FrameBuffer_2->Reset();
++        m_FrameBuffer_2->SubmitSetModelMatrixCommand(DirectX::XMMatrixIdentity());
++        RenderShadowTriangles(m_FrameBuffer_2,
++                              reinterpret_cast<const Vector4f*>(_A3E09C.data()),
++                              (unsigned int)s_CollectedTriangleCount, worldPosition,
++                              Vector4f(m_ShadowRadiusX, m_ShadowRadiusY, 0.f, 0.f),
++                              getTexture(), (float)m_Flags.Opacity * kInv255);
++        m_FrameBuffer_2->_436BF0();
++        m_FrameBuffer_2->_436040(5, 0.f);
++        return;
++    }
++
++    delete m_FrameBuffer_2;
++    m_FrameBuffer_2 = nullptr;
+ }
+ 
+ void Shadow::Register()
+diff --git a/TOD1/Shadow.h b/TOD1/Shadow.h
+index aa23064..a53ec56 100644
+--- a/TOD1/Shadow.h
++++ b/TOD1/Shadow.h
+@@ -30,12 +30,16 @@ protected:
+             unsigned    Opacity : 8;  //  NOTE: multiply by (1 / 255) to get float value.
+             unsigned    Complexity : 4;
+             unsigned    AlignRotation : 1;
++            unsigned    HintValid : 1;   //  NOTE: set while the cached hint contact is still usable.
++            unsigned    _14 : 2;
++            unsigned    HintCounter : 8; //  NOTE: number of frames since the hint was refreshed.
++            unsigned    CachedOpacity : 8;   //  NOTE: quantized quad-tree fade, cached to detect changes.
+         };
+     }               m_Flags;
+     Vector4f        m_CollisionClosestNormal;
+     Vector4f        m_CollisionContactPos;
+     Node           *m_HintNode;
+-    int            *m_HintCollisionVolume;
++    int             m_HintCollisionVolume;
+ 
+ public:
+     Shadow(); // @8EE3B0
 diff --git a/TOD1/SoundAsset.cpp b/TOD1/SoundAsset.cpp
 index da9d773..b0a5b63 100644
 --- a/TOD1/SoundAsset.cpp
@@ -23137,10 +24917,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..002050e 100644
+index c9ef5cc..1edf5ef 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,276 @@
+@@ -1,16 +1,380 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -23253,11 +25033,109 @@ index c9ef5cc..002050e 100644
 +        t->WaitOneFrame();
 +    }
 +
++    static uint32_t FloatBits(float v)
++    {
++        union { float f; uint32_t u; } bits;
++        bits.f = v;
++        return bits.u;
++    }
++
++    // FUN_00719070 (native 0x719070), called from state 4 as
++    // FUN_00719070(thread, &scene) where scene = CurrentScriptNode->GetScene().
++    //
++    // Ported prefix: 0x719070-0x71918E, decoded instruction by instruction with
++    // objdump (the whole function spans to 0x71C214). The port reproduces:
++    //   SceneInstance->SetTimeMultiplier(1.0f);            (0x70EE70)
++    //   CacheScriptNode->_86B4B0(0x148); params[0x5A0/4] = 0.95f;
++    //   CacheScriptNode->_86B4B0(0x149); params[0x5A4/4] = 0.80f;
++    //   CacheScriptNode->_86B4B0(0x4);   params[0x90/4]  = 0.05f;
++    //   tBuiltin->GetConfigTruth({out, "NoGore"});
++    //   if (out) { CacheScriptNode->_86B4B0(0x153); params[0x5CC/4] = 0; }
++    //   scene->GetPropertyId({out, "AICtrl"});
++    //   CacheScriptNode->_86B4B0(0xB); params[0xAC/4] = out;
++    //   if (thread->HasSavedCallStack()) return;
++    // Everything from 0x719194 to 0x71C214 is a long helper/property-write
++    // sequence (documented trace stub) that continues to state 5.
++    static void FUN_00719070(ScriptThread* t, Scene** scenePtr)
++    {
++        Scene* const scene = scenePtr ? *scenePtr : nullptr;
++        if (scene)
++            scene->SetTimeMultiplier(1.0f);
++
++        Node* const cache = CacheScriptNode;
++        if (!cache || !cache->m_Parameters)
++            return;
++        uint32_t* const params = cache->m_Parameters;
++
++        cache->_86B4B0(0x148);
++        params[0x5a0 / 4] = FloatBits(0.95f);
++        cache->_86B4B0(0x149);
++        params[0x5a4 / 4] = FloatBits(0.80f);
++        cache->_86B4B0(4);
++        params[0x90 / 4] = FloatBits(0.05f);
++
++        int noGore[2] = { 0, (int)(uintptr_t)"NoGore" };
++        if (tBuiltin)
++            tBuiltin->GetConfigTruth(noGore);
++        if (noGore[0] != 0)
++        {
++            cache->_86B4B0(0x153);
++            params[0x5cc / 4] = 0;
++        }
++
++        int aiCtrl[2] = { 0, (int)(uintptr_t)"AICtrl" };
++        if (scene)
++            scene->GetPropertyId(aiCtrl);
++        cache->_86B4B0(0xb);
++        params[0xac / 4] = (uint32_t)aiCtrl[0];
++
++        // 0x71918E: the native returns here when a saved callstack exists;
++        // the remaining body (0x719194-0x71C214) is not ported.
++        if (t->HasSavedCallStack())
++            return;
++    }
++
++    // FUN_00720C80 (native 0x720C80), called from state 7 as
++    // FUN_00720C80(thread, 0).
++    //
++    // Ported prefix: 0x720C80-0x720CD8, decoded with objdump. The port
++    // reproduces:
++    //   cacheArg  = CacheScriptNode->m_Parameters[0x39C/4];
++    //   commonArg = CommonScriptNode->m_Parameters[0x1C0/4];
++    //   CacheScriptNode->_86B4B0(0xC7);
++    //   FUN_0070F360(thread, {cacheArg, commonArg});  // helper not ported
++    //   if (thread->HasSavedCallStack()) return;
++    // The rest of the function (0x720CDE onward) repeats that shape for many
++    // more property pairs (0xC8, 0xC9, ...) through 0x70F360 / 0x70F150 and is
++    // a documented trace stub. Neither helper is ported.
++    static void FUN_00720C80(ScriptThread* t, void*)
++    {
++        Node* const cache = CacheScriptNode;
++        if (!cache || !cache->m_Parameters)
++            return;
++
++        const uint32_t cacheArg = cache->m_Parameters[0x39c / 4];
++        const uint32_t commonArg =
++            (CommonScriptNode && CommonScriptNode->m_Parameters)
++                ? CommonScriptNode->m_Parameters[0x1c0 / 4] : 0;
++
++        cache->_86B4B0(0xc7);
++        // 0x70F360(thread, {cacheArg, commonArg}): dispatches through
++        // [0xA3B8A8]->vtable+0x44; not ported (see the trace below).
++        (void)cacheArg;
++        (void)commonArg;
++
++        // 0x720CD8: the native returns here when a saved callstack exists;
++        // the remaining body (0x720CDE onward) is not ported.
++        if (t->HasSavedCallStack())
++            return;
++    }
++
 +    // Native 0x721820 (jump table 0x721B50, 14 states). Ported reachable
 +    // prefix:
 +    //   0 -> find "MasterControl"            (0x72188C)
 +    //   3 -> find "UberBlackScreen"          (0x7218E9)
-+    //   4 -> FUN_00719070 cache setup        (stubbed)
++    //   4 -> FUN_00719070 cache setup        (prefix 0x719070-0x71918E)
 +    //   5 -> TriggerGlobalScript(MasterControl, -0x1E)  (0x721989)
 +    //   6..13 -> documented stubs.
 +    static void State_721820(ScriptThread* t, void*)
@@ -23299,8 +25177,12 @@ index c9ef5cc..002050e 100644
 +                    break;
 +                }
 +            case 4:
-+                // FUN_00719070 sets a large batch of cache-node properties; its
-+                // body is not ported. Continue so state 5 can still dispatch.
++                {
++                    // 0x721948: scene = CurrentScriptNode->GetScene();
++                    //           FUN_00719070(thread, &scene)
++                    Scene* scene = Scene::SceneInstance;
++                    FUN_00719070(t, &scene);
++                }
 +                state = 5;
 +                t->SetCurrentStackState(state);
 +                break;
@@ -23321,7 +25203,9 @@ index c9ef5cc..002050e 100644
 +                t->SetCurrentStackState(state);
 +                break;
 +            case 7:
-+                // 0x721A42: FUN_00720C80(thread, 0) cache setup, not ported.
++                // 0x721A42: FUN_00720C80(thread, 0) cache setup.
++                // Prefix 0x720C80-0x720CD8 is ported; the rest is a stub.
++                FUN_00720C80(t, nullptr);
 +                TodScriptStub(t, "init_cache", 0x721a42, false);
 +                state = 8;
 +                t->SetCurrentStackState(state);
@@ -23456,10 +25340,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..fd988db 100644
+index a3bc365..3d4f918 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,197 @@
+@@ -1,16 +1,213 @@
 +// master_control script class.
 +//
 +// Constructor call 0x72EEA2 in the unpacked reference EXE:
@@ -23533,8 +25417,9 @@ index a3bc365..fd988db 100644
 +    //   prop2 = prop3 = (wide ? 853 : 640) * 0.5
 +    //   prop5 = (int)(param[0x90] * prop0 * 0.5)
 +    //   prop6 = (int)(param[0x90] * prop1 * 0.5)
-+    // The trailing prop7/prop8 vector writes (0x72B1A2-0x72B2C9) are not
-+    // decoded; they stay a documented trace stub.
++    //   scene = CurrentScriptNode->GetScene(); scene->GetScreenSize(size)
++    //   if (thread->m_CallStackRef) return
++    //   prop7 = size.x; prop8 = size.y
 +    static void Proc_72AFC0(ScriptThread* t)
 +    {
 +        TodScriptStub(t, "master_control", 0x72afc0, false);
@@ -23561,6 +25446,21 @@ index a3bc365..fd988db 100644
 +        CacheFloat(0x94) = (float)(int)(CacheFloat(0x90) * CacheFloat(0x80) * 0.5f);
 +        mark(6);
 +        CacheFloat(0x98) = (float)(int)(CacheFloat(0x90) * CacheFloat(0x84) * 0.5f);
++
++        // 0x72B1A2-0x72B2C9 (observed): screen-size tail. GetScreenSize is
++        // called before the saved-callstack gate; the vector components land
++        // in params[0x9c]/params[0xa0] only when the thread has no saved
++        // callstack (FUN_00721F60 uses the same gate, PORT_NOTES section 82).
++        Vector3f screenSize;
++        if (ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->GetScene())
++            ((Node*)ScriptThread::CurrentScriptNode->GetScene())->GetScreenSize(screenSize);
++        if (!t->HasSavedCallStack())
++        {
++            mark(7);
++            CacheFloat(0x9c) = screenSize.x;
++            mark(8);
++            CacheFloat(0xa0) = screenSize.y;
++        }
 +
 +        static int logged = 0;
 +        if (logged++ < 3 && std::getenv("TOD_TEXT_TRACE"))

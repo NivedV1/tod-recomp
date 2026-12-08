@@ -183,6 +183,22 @@ void FrameBuffer::SubmitRenderMeshBufferCommand(void* meshbuffer, const float op
     m_RenderBuffer[0].push_back((int)meshbuffer);
 }
 
+// Emitters used by ported render code (Shadow::Render). Same command encoding
+// as the D3D9 FrameBuffer.cpp; the executor is the Linux render list.
+void FrameBuffer::SubmitEnableZWriteCommand(const bool zwrite)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_ENABLEZWRITE);
+    m_RenderBuffer[0].push_back(zwrite);
+
+    m_CommandsBits.ZWrite = _A08704[18] == 1;
+}
+
+void FrameBuffer::SubmitRenderMeshBufferCommand_1(const MeshBuffer_Dx9* mesh)
+{
+    m_RenderBuffer[0].push_back(RenderList::RenderCommand::CMD_RENDERMESHBUFFER);
+    m_RenderBuffer[0].push_back(mesh);
+}
+
 void FrameBuffer::Reset()
 {
     m_Flags.m_FlagBits._4 = 0;
