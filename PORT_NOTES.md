@@ -4602,3 +4602,16 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
   element types that do not implement `MakeFromString`/`CopyNoAllocate`
   (only integer is covered by the self-test). No REA evidence IDs; the only
   binary claims are the two objdump observations above.
+
+## 177. Intro flow after the language menu (M6, 2026-12-08)
+
+- Movie-enabled run with TOD_TEXT_TRACE: the language menu is populated,
+  then `ControllerTB = 'PLEASE CONNECT THE ANALOG CONTROLLER (DUALSHOCK2) TO
+  CONTROLLER PORT 1'`, then `SpeedDisplay = '0.0 kph'` and
+  `InMenu = 'TEXT IN MENU :'` are set - the intro chain continues past the
+  language screen instead of stopping there. The run reached the timeout with
+  no crash.
+- The first text pass still sets TextBox2..6 all to 'Danish' (the last row)
+  before a later pass corrects TextBox2..5; TextBox6 is legitimately Danish.
+  This looks like row aliasing/use-after-free in the first pass and is still
+  undiagnosed (see §169).
