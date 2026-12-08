@@ -5000,3 +5000,27 @@ times out on this EXE; no ev_ ids):
 Result: full build links, --script-selftest passes, --engine reaches
 Game init complete! (gfx_smoke needs a real GL context; not runnable under the
 dummy driver).
+
+## 198. Parallel batch 2: 8 more reference commits ported (2026-12-08)
+
+Eight subagents ported NivedV1/tod_tools (linux-port) commits into disjoint
+scopes; the parent integrated. objdump-validated where noted (REA still times
+out on this EXE):
+- ce54d098 + 2b4481b1 MemoryCards UnPrepareCardForSavegames_Impl (@927060).
+- 579c2a78 BuiltinType QuadTreeQuery/AuxQuadTreeQuery. NOTE: the binary computes
+  a 3D distance (dx^2+dy^2+dz^2) in the truth branch, while the reference port
+  uses 2D (dx/dz); kept verbatim for now because QuadTree bounds seeding and
+  Node::GetBounds (@484DC0) are still unported, so the path is not faithful
+  either way. Revisit when those land.
+- 617b06bb SignPost connection list (@920EA0/@921360); layout unchanged.
+- 3efb5fe6 SoundSlot streamed playback (@89D970) - recovered body is the
+  non-Linux branch; our PLATFORM_LINUX Play_Impl kept verbatim.
+- 47a406e0 Surface PS2 color conversion (@408AE0/@409050).
+- 93445d08 + aaf52daa DecalManager _430760/SetDecal/SetDecal_A (SetupParameters
+  @430B50 still unported, so decals cannot submit yet).
+- 079ce259 Defragmentator DefragmentMemory (@47B4C0).
+- 9e6be5ce Progress load-screen UpdateProgress (@87B830).
+- File_Linux (scaffold, 0cb8945c): added FileBuffer::RemoveDirectory_ and
+  EnumerateFolderFiles wrappers, needed by MemoryCards.
+Result: full build links, --script-selftest passes, --engine reaches
+Game init complete!.

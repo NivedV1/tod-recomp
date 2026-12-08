@@ -1337,7 +1337,7 @@ index f2c7f87..71cc65b 100644
  ASSERT_CLASS_SIZE(BinkWrapper, 0x39C);
 \ No newline at end of file
 diff --git a/TOD1/BuiltinType.cpp b/TOD1/BuiltinType.cpp
-index a24bca1..61f4479 100644
+index a24bca1..51f77db 100644
 --- a/TOD1/BuiltinType.cpp
 +++ b/TOD1/BuiltinType.cpp
 @@ -17,6 +17,12 @@
@@ -1353,7 +1353,79 @@ index a24bca1..61f4479 100644
  #include "Scene.h"
  #include "TruthType.h"
  #include "ScriptThread.h"
-@@ -490,7 +496,7 @@ void BuiltinType::StartCleanupDashboard(int* arg)
+@@ -259,14 +265,69 @@ void BuiltinType::GenericCall(int* arg)
+ #endif
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  Shared body of quadtreequery (@486950) and auxquadtreequery (@4865A0).
++//  Both natives build an empty list(entity), seed a box query on the scene quad
++//  tree (@488D30, which also stores the integer argument in QuadTreeInfo::field_20),
++//  walk the tree (@488880/@488360) and append every node whose quad tree bounds
++//  (or, when the truth argument is clear, world position) is within the radius.
++//  The ported QuadTree API currently only exposes the traversal pair; the box
++//  seeding and QuadTreeNode::Bounds are not ported, and Node::GetBounds is still
++//  a stub, so the traversal is unseeded and only the distance filter below is
++//  faithful to the original.
++static void QuadTreeQuery_Impl(QuadTree* tree, int* arg)
++{
++    std::vector<Node*>* entities = new std::vector<Node*>();
++
++    if (tree)
++    {
++        const float* params = reinterpret_cast<const float*>(arg + 1);
++        const Vector4f querypos(params[0], params[1], params[2], 0.f);
++        const float radius = params[3];
++        const bool useNodeBounds = arg[6] != 0;
++
++        Node* node = tree->GetFirstNode();
++        while (node)
++        {
++            Vector4f nodepos;
++            if (useNodeBounds)
++            {
++                //  Native tests the 2D distance to the quad tree node bounds and
++                //  compares it against (bounds.w + radius).
++                node->GetBounds(nodepos);
++
++                const float dx = nodepos.x - querypos.x;
++                const float dz = nodepos.z - querypos.z;
++                const float limit = nodepos.a + radius;
++                if (dx * dx + dz * dz <= limit * limit)
++                    entities->push_back(node);
++            }
++            else
++            {
++                //  Native reads the translation row of the node's world matrix.
++                node->GetWorldPos(nodepos);
++
++                const float dx = nodepos.x - querypos.x;
++                const float dy = nodepos.y - querypos.y;
++                const float dz = nodepos.z - querypos.z;
++                if (dx * dx + dy * dy + dz * dz <= radius * radius)
++                    entities->push_back(node);
++            }
++
++            node = tree->GetNextNode(node);
++        }
++    }
++
++    *arg = (int)entities;
++}
++
+ void BuiltinType::QuadTreeQuery(int* arg)
+ {
++    QuadTreeQuery_Impl(Scene::MainQuadTree, arg);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void BuiltinType::AuxQuadTreeQuery(int* arg)
+ {
++    QuadTreeQuery_Impl(Scene::AuxQuadTree, arg);
+ }
+ 
+ void BuiltinType::SetSelectedSoundrenderer(int* arg)
+@@ -490,7 +551,7 @@ void BuiltinType::StartCleanupDashboard(int* arg)
  
  void BuiltinType::SetScreenResolution(int* arg)
  {
@@ -2649,6 +2721,280 @@ index dc696e6..77cfac0 100644
      TypesListCRCCalculated = false;
  }
  
+diff --git a/TOD1/DecalManager.cpp b/TOD1/DecalManager.cpp
+index 630dd5c..be415a2 100644
+--- a/TOD1/DecalManager.cpp
++++ b/TOD1/DecalManager.cpp
+@@ -4,8 +4,35 @@
+ #include "VertexBuffer.h"
+ #include "FrameBuffer.h"
+ 
++#include <algorithm>
++#include <cmath>
++
+ EntityType* tDecalManager;
+ 
++//  Both SetDecal entry points feed the decal normal through @46BD70, which builds
++//  the shortest-arc quaternion taking +Y onto the direction, and convert it back
++//  to a matrix inline. The net result is the plain shortest-arc rotation; a
++//  zero-length or exactly opposite direction yields identity, matching the
++//  reference's cross-product length test against 1e-6f (@9B7044).
++static DirectX::XMMATRIX DecalRotationFromDirection(const float x, const float y, const float z)
++{
++    using namespace DirectX;
++
++    const XMVECTOR up = XMVectorSet(0.f, 1.f, 0.f, 0.f);
++    const XMVECTOR direction = XMVectorSet(x, y, z, 0.f);
++    const XMVECTOR axis = XMVector3Cross(up, direction);
++
++    const float axisLength = XMVectorGetX(XMVector3Length(axis));
++    if (axisLength <= 1e-6f)
++        return XMMatrixIdentity();
++
++    const XMVECTOR normalisedDirection = XMVector3Normalize(direction);
++    const float cosine = XMVectorGetX(XMVector3Dot(up, normalisedDirection));
++    const float angle = acosf(std::max(-1.f, std::min(1.f, cosine)));
++
++    return XMMatrixRotationAxis(XMVectorScale(axis, 1.f / axisLength), angle);
++}
++
+ DecalManager* DecalManager::Create(AllocatorIndex)
+ {
+     return new DecalManager;
+@@ -66,6 +93,56 @@ void DecalManager::DecalInfo::SubmitFrameBufferData(FrameBuffer* fb)
+     m_DecalsInThisFrame = 0;
+ }
+ 
++//  @430760: appends one decal to the ring vertex buffer. The decal is a single
++//  triangle in the decal's local XZ plane, transformed by `mat`: its corners are
++//  (-3, 0, -1), (1, 0, -1) and (1, 0, 3), with texture coordinates (-1, 0),
++//  (1, 0) and (1, 2). Vertices use FVF index 8 (XYZ | DIFFUSE | TEX1, stride 24)
++//  and the diffuse colour is white with the opacity in the alpha byte.
++//  NOTE: m_VertexBuffer is created by SetupParameters (@430B50), which is not
++//  ported yet, so this only fills an already configured buffer.
++void DecalManager::DecalInfo::_430760(const DirectX::XMMATRIX& mat, const float& opacity)
++{
++    using namespace DirectX;
++
++    if (m_DecalsInThisFrame >= m_PerFrameFillSize)
++        return;
++
++    struct DecalVertex
++    {
++        XMFLOAT3        m_Position;
++        unsigned int    m_Color;
++        XMFLOAT2        m_TexCoord;
++    };
++
++    const XMVECTOR corners[3] =
++    {
++        XMVector4Transform(XMVectorSet(-3.f, 0.f, -1.f, 1.f), mat),
++        XMVector4Transform(XMVectorSet( 1.f, 0.f, -1.f, 1.f), mat),
++        XMVector4Transform(XMVectorSet( 1.f, 0.f,  3.f, 1.f), mat)
++    };
++    static const XMFLOAT2 texCoords[3] =
++    {
++        XMFLOAT2(-1.f, 0.f), XMFLOAT2(1.f, 0.f), XMFLOAT2(1.f, 2.f)
++    };
++
++    const unsigned int color = ((unsigned int)(int)(opacity * 255.f) << 24) | 0xffffff;
++
++    DecalVertex vertices[3];
++    for (int i = 0; i < 3; ++i)
++    {
++        XMStoreFloat3(&vertices[i].m_Position, corners[i]);
++        vertices[i].m_Color = color;
++        vertices[i].m_TexCoord = texCoords[i];
++    }
++
++    //  The reference passes a non-null `outdata` so SetData locks with
++    //  D3DLOCK_NOOVERWRITE; the Linux SetData ignores it.
++    const int baseVertex = m_VertexBuffer->SetData(3, vertices, (void*)1);
++
++    ++m_DecalsInThisFrame;
++    m_VBFreeSpace = (baseVertex / 3 + 1) % (m_BufferSize + m_PerFrameFillSize);
++}
++
+ DecalManager::~DecalManager()
+ {
+     MESSAGE_CLASS_DESTROYED(DecalManager);
+@@ -111,12 +188,31 @@ void DecalManager::SetPerFrameFillSize(const int size)
+     TryInstantiate();
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  @8D3D80: args = position (vector), normal (vector), yaw (number).
+ void DecalManager::SetDecal(int* args)
+ {
++    const float* const values = (const float*)args;
++
++    DirectX::XMMATRIX transform =
++        DirectX::XMMatrixRotationY(values[6]) *
++        DecalRotationFromDirection(values[3], values[4], values[5]);
++    transform.r[3] = DirectX::XMVectorSet(values[0], values[1], values[2], 1.f);
++
++    m_DecalInfo->_430760(transform, 1.f);
++    m_Id._3 |= 1;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  @8D2B30: args = position (vector), normal (vector), yaw, x scale, z scale, opacity.
+ void DecalManager::SetDecal_A(int* args)
+ {
+-}
+\ No newline at end of file
++    const float* const values = (const float*)args;
++
++    DirectX::XMMATRIX transform =
++        DirectX::XMMatrixScaling(values[7], 1.f, values[8]) *
++        DirectX::XMMatrixRotationY(values[6]) *
++        DecalRotationFromDirection(values[3], values[4], values[5]);
++    transform.r[3] = DirectX::XMVectorSet(values[0], values[1], values[2], 1.f);
++
++    m_DecalInfo->_430760(transform, values[9]);
++    m_Id._3 |= 1;
++}
+diff --git a/TOD1/Defragmentator.cpp b/TOD1/Defragmentator.cpp
+index 42dfc1f..288c4bc 100644
+--- a/TOD1/Defragmentator.cpp
++++ b/TOD1/Defragmentator.cpp
+@@ -4,6 +4,9 @@
+ #include "LogDump.h"
+ #include "ScriptThread.h"
+ 
++#include <algorithm>
++#include <vector>
++
+ void DefragmentatorBase::MarkSpaceAsOccupied(int chunkind)
+ {
+     m_AllocatedSpace[chunkind].m_Flags.Occupied = true;
+@@ -179,7 +182,59 @@ void Defragmentator::Defragment()
+     stub6();
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  Relocates one occupied space into the given free physical block.
++//  Native equivalent of the move performed inline in DefragmentMemory (@47B4C0):
++//  it reserves the block for the space (@477AB0 -> allocator PlacementNew), moves
++//  the payload (virtual IScriptThread::CopyTo + destructor for object spaces,
++//  memcpy for raw ones, see @47B644), releases the old block (@4778D0) and
++//  updates the space table.
++//  NOTE: native @47B190 additionally tries to grow the free block by relocating
++//  the blocks that follow it; that helper calls SecuROM-obfuscated code, so the
++//  port only handles the case where the free block is already large enough.
++static bool MoveSpaceIntoFreeBlock(Defragmentator* defrag, const int chunkind, uint32_t* freeblock)
++{
++    DefragmentatorBase::Defragmentator_Space& space = defrag->m_AllocatedSpace[chunkind];
++    ScriptThread* const oldptr = space.m_ScriptThreadPtr;
++
++    if (!oldptr || oldptr == (ScriptThread*) - 1)
++        return false;
++
++    const uint32_t size = space.m_Flags.Size;
++    //  NOTE: native decodes the alignment straight from the flags (bits 2..9) and
++    //  treats 0 as the allocator's minimum alignment.
++    const uint32_t alignment = space.m_Flags.Alignment ? space.m_Flags.Alignment : 8;
++
++    Allocator* const allocator = defrag->m_Allocator;
++    if (!allocator->CanExpandData(freeblock, size, alignment))
++        return false;
++
++    void* const newptr = (void*)allocator->PlacementNewAligned(freeblock, size, nullptr, 0, alignment);
++    if (!newptr)
++        return false;
++
++    if (space.m_Flags._1 == 0)
++    {
++        //  Space holds a live object: let it copy itself to the new location and
++        //  destroy the old instance (native @47B667).
++        IScriptThread* const thread = (IScriptThread*)oldptr;
++        thread->CopyTo(newptr);
++        thread->~IScriptThread();
++    }
++    else
++    {
++        memcpy(newptr, oldptr, size);
++    }
++
++    if (MemoryManager::GetAllocatorByMemoryPointer(oldptr) != allocator)
++        --defrag->m_SpilledAllocs;
++
++    MemoryManager::ReleaseMemory(oldptr, space.m_Flags.Alignment != 0);
++
++    space.m_ScriptThreadPtr = (ScriptThread*)newptr;
++
++    return true;
++}
++
+ void Defragmentator::DefragmentMemory()
+ {
+     m_LastDefragmentationTime = Timer::GetMilliseconds();
+@@ -191,7 +246,65 @@ void Defragmentator::DefragmentMemory()
+ 
+     LogDump::LogA("Phase 1.1\n");
+ 
++    //  Collect the occupied spaces, ordered by their data pointer. Native code
++    //  builds the same list in a helper (@47B3E0) that is SecuROM-obfuscated; the
++    //  ordering is confirmed by the comparator at @47AE20, which compares
++    //  m_AllocatedSpace[index].m_ScriptThreadPtr.
++    std::vector<int> spaceIndices;
++    spaceIndices.reserve(elementsTotal > 0 ? (size_t)elementsTotal : 0);
++    for (unsigned int i = 0; i < m_Size; ++i)
++        if (m_AllocatedSpace[i].m_Flags.Occupied)
++            spaceIndices.push_back((int)i);
++
++    std::sort(spaceIndices.begin(), spaceIndices.end(),
++        [this](const int lhs, const int rhs)
++        {
++            return m_AllocatedSpace[lhs].m_ScriptThreadPtr < m_AllocatedSpace[rhs].m_ScriptThreadPtr;
++        });
++
+     LogDump::LogA("Phase 1.2\n");
++
++    //  Find the first free physical block of the allocator.
++    uint32_t* freeblock = (uint32_t*)m_Allocator->GetMemoryContents();
++    while (freeblock && m_Allocator->OwnsPointer((int*)freeblock))
++        freeblock = m_Allocator->GetNextDataPtr((int*)freeblock);
++
++    if (!freeblock)
++        return;
++
++    LogDump::LogA("Phase 2\n");
++
++    //  Walk the spaces in address order, moving each one that lies after the
++    //  current free block into it. Every successful move consumes the block, so
++    //  the cursor advances to the next free block.
++    for (size_t i = 0; i < spaceIndices.size() && freeblock; )
++    {
++        const int chunkind = spaceIndices[i++];
++        Defragmentator_Space& space = m_AllocatedSpace[chunkind];
++
++        stub6();
++
++        if (!space.m_ScriptThreadPtr || space.m_ScriptThreadPtr == (ScriptThread*) - 1)
++            continue;
++
++        if ((uint32_t*)space.m_ScriptThreadPtr <= freeblock)
++        {
++            stub6();
++            continue;
++        }
++
++        if (!MoveSpaceIntoFreeBlock(this, chunkind, freeblock))
++        {
++            stub6();
++            continue;
++        }
++
++        freeblock = m_Allocator->GetNextDataPtr((int*)freeblock);
++        while (freeblock && m_Allocator->OwnsPointer((int*)freeblock))
++            freeblock = m_Allocator->GetNextDataPtr((int*)freeblock);
++
++        stub6();
++    }
+ }
+ 
+ int Defragmentator::Allocate(int size, int a2, int a3, int a4, int alignment, char a6)
 diff --git a/TOD1/DictType.cpp b/TOD1/DictType.cpp
 index 7de217d..e2f9ad4 100644
 --- a/TOD1/DictType.cpp
@@ -7911,7 +8257,7 @@ index 6396641..16d35c9 100644
      LogDump::LogA("LoadScreen::Show (%s) took %ims\n", m_TexturePath.m_Str, Timer::GetMilliseconds() - timestart);
  }
 diff --git a/TOD1/MemoryCards.cpp b/TOD1/MemoryCards.cpp
-index c62e4ce..c107703 100644
+index c62e4ce..7968498 100644
 --- a/TOD1/MemoryCards.cpp
 +++ b/TOD1/MemoryCards.cpp
 @@ -191,7 +191,7 @@ void MemoryCards::IsPresent(int* args) const
@@ -7923,6 +8269,48 @@ index c62e4ce..c107703 100644
      }
  }
  
+@@ -298,10 +298,39 @@ void MemoryCards::UnPrepareCardForSavegames(int* args)
+     *args = UnPrepareCardForSavegames_Impl(args[1]);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++//  @927060 entry is SecuROM-wrapped, but the complete image (TOD_full.exe)
++//  carries the real continuation @927081-@9271E4: it builds the "savegames"
++//  String, enumerates the card folder into a String vector (@929050, a
++//  MemoryCard helper that checks IsFormatted and calls
++//  FileBuffer::EnumerateFolderFiles @418670), deletes every listed file with
++//  MemoryCard::DeleteSavePointFile (@928D00) and finally removes the folder
++//  (@928BD0, which appends '/' and calls FileBuffer::RemoveDirectory_
++//  @418740) after MemoryCard::IsSaveDirPresent (@928E40). Emulating the
++//  SecuROM gate for the entry shows the hidden prologue only loads the card
++//  pointer (ecx = MemoryCardInfo[memcardind]) and resumes at @927082 - it
++//  contains no further game logic, so the continuation is the whole body.
+ bool MemoryCards::UnPrepareCardForSavegames_Impl(unsigned int memcardind)
+ {
+-    return false;
++    String saveDir = MEMCARD_DEFAULT_SAVE_DIR;
++    std::vector<String> saveFiles;
++
++    String saveDirPath;
++    MemoryCardInfo[memcardind]->GetFullSaveFolderPath(saveDirPath, "", saveDir.m_Str);
++
++    if (!FileBuffer::EnumerateFolderFiles(saveDirPath.m_Str, saveFiles))
++        return false;
++
++    for (unsigned int i = 0; i < saveFiles.size(); i++)
++        if (!MemoryCardInfo[memcardind]->DeleteSavePointFile(saveDir.m_Str, saveFiles[i].m_Str))
++            return false;
++
++    if (!MemoryCardInfo[memcardind]->IsSaveDirPresent(saveDir.m_Str))
++        return true;
++
++    saveDirPath.Append("/");
++    FileBuffer::RemoveDirectory_(saveDirPath.m_Str);
++
++    return true;
+ }
+ 
+ void MemoryCards::GetLastModifiedTimeAsNumber(int* args)
 diff --git a/TOD1/MeshBuffer.cpp b/TOD1/MeshBuffer.cpp
 index 23e9ff0..d9f88cf 100644
 --- a/TOD1/MeshBuffer.cpp
@@ -11560,6 +11948,137 @@ index 50a4fb9..151c22f 100644
 +ASSERT_CLASS_SIZE(UnknownProbe1, 76);
 +ASSERT_CLASS_SIZE(UnknownProbe2, 84);
 +ASSERT_CLASS_SIZE(Probe, 12);
+diff --git a/TOD1/Progress.cpp b/TOD1/Progress.cpp
+index 5e63942..82e8ab7 100644
+--- a/TOD1/Progress.cpp
++++ b/TOD1/Progress.cpp
+@@ -23,49 +23,99 @@ Progress::~Progress()
+ #endif
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void Progress::UpdateProgress(float time, bool unk)
+ {
+     LogDump::LogA("PROGRESS: %.0f%%\n", time * 100.f);
+ 
+-    float spriteSizeX = 0.f;
++    const ScreenResolution viewportResolution = g_GfxInternal->GetViewportResolution();
++    const float viewportHeight = (float)viewportResolution.y;
++
++    int spriteSizeX = 0;
+ 
+     if (m_LoadScreenSprite)
+-        spriteSizeX = m_LoadScreenSprite->m_SpriteSize_X;
++        spriteSizeX = (int)m_LoadScreenSprite->m_SpriteSize_X;
++
++    int spriteWidth = (int)((float)(spriteSizeX - 1) * time + 0.5f);
+ 
+-    float spriteWidth = ((spriteSizeX - 1) * time) + 0.5f;
+     if (m_LoadScreenSprite)
+     {
+         Vector4f loadSpritePosX;
+         m_LoadScreenSprite->GetPos(loadSpritePosX);
+ 
+-        spriteWidth += loadSpritePosX.x;
++        spriteWidth += (int)loadSpritePosX.x;
+     }
+ 
+-    if (unk || spriteWidth > m_LoadScreenSpriteResolution.x)
+-    {
+-        FrameBuffer fb(50, 4, 2);
+-        fb.Reset();
++    if (!unk && spriteWidth <= (int)m_LoadScreenSpriteResolution.x)
++        return;
+ 
+-        if (m_LoadScreenSprite)
+-        {
+-            ScreenResolution screenResolution;
+-            g_GfxInternal->GetScreenResolution(screenResolution);
+-
+-            /*fb.SubmitRenderTexturedQuad2D_3Command(
+-                m_LoadScreenSprite->m_Texture.GetAsset<Texture>(),
+-                topLeft,
+-                bottomLeft,
+-                topRight,
+-                bottomRight,
+-                unk1,
+-                unk2,
+-                unk3,
+-                unk4,
+-                BuiltinType::ColorWhite
+-            );*/
+-        }
++    FrameBuffer fb(50, 4, 2);
++    fb.Reset();
++
++    if (m_LoadScreenSprite)
++    {
++        ScreenResolution screenResolution;
++        g_GfxInternal->GetScreenResolution(screenResolution);
++
++        //  The load screen sprite is authored in a virtual 800x600 space.
++        const float scaleX = (float)screenResolution.x / 800.f;
++        const float scaleY = (float)screenResolution.y / 600.f;
++
++        Vector4f loadSpritePos;
++        m_LoadScreenSprite->GetPos(loadSpritePos);
++
++        const float barLeft = (float)(int)m_LoadScreenSpriteResolution.y * scaleX;
++        const float barTop = loadSpritePos.y * scaleY;
++        const float barBottom = barTop + (m_LoadScreenSprite->m_SpriteSize_Y * scaleY);
++        const float barRight = (float)spriteWidth * scaleX;
++
++        fb.SubmitRenderTexturedQuad2D_3Command(
++            m_LoadScreenSprite->m_Texture.GetAsset<Texture>(),
++            Vector2f(barLeft, barTop),
++            Vector2f(barLeft, barBottom),
++            Vector2f(barRight, barBottom),
++            Vector2f(barRight, barTop),
++            Vector2f(0.f, 0.f),
++            Vector2f(0.f, 1.f),
++            Vector2f(time, 1.f),
++            Vector2f(time, 0.f),
++            BuiltinType::ColorWhite);
+     }
++    else
++    {
++        const int loadBarY = (int)m_LoadScreenSpriteResolution.y;
++
++        fb.SubmitSetOpacityCommand(1.f, nullptr);
++        fb.SubmitRenderTexturedQuad2D_1Command(
++            m_LoadBarTexture,
++            Vector2f((float)(loadBarY + 1), viewportHeight - 16.f - 34.f),
++            Vector2f((float)(spriteWidth - loadBarY), 13.f),
++            ColorRGB(0.6f, 0.22f, 0.f, 1.f));
++
++        fb.SubmitSetOpacityCommand(1.f, nullptr);
++        fb.SubmitRenderTexturedQuad2D_1Command(
++            m_LoadBarTexture,
++            Vector2f((float)(loadBarY - 2), viewportHeight - 3.f - 34.f),
++            Vector2f((float)(spriteWidth - loadBarY), 3.f),
++            BuiltinType::ColorBlack);
++    }
++
++#ifdef PLATFORM_LINUX
++    //  The Dx9 texture-scroll accumulator (GfxInternal_Dx9::field_9758) has no
++    //  OpenGL counterpart in this port.
++    fb._436BF0();
++    fb._436040(23, 0.f);
++    g_GfxInternal->Render(nullptr, true, 23, -1);
++#else
++    const float textureScrollTime = g_GfxInternal_Dx9->field_9758;
++
++    fb._436BF0();
++    fb._436040(23, 0.f);
++    g_GfxInternal->Render(nullptr, true, 23, -1);
++
++    g_GfxInternal_Dx9->field_9758 += textureScrollTime;
++#endif
++
++    m_LoadScreenSpriteResolution.x = (float)spriteWidth;
+ }
+ 
+ Progress::Progress() : ProgressBase(Timer::ClockGetCycles() / 5)
 diff --git a/TOD1/QuadTree.cpp b/TOD1/QuadTree.cpp
 index 5251329..2f1abc3 100644
 --- a/TOD1/QuadTree.cpp
@@ -15786,6 +16305,68 @@ index aa23064..a53ec56 100644
  
  public:
      Shadow(); // @8EE3B0
+diff --git a/TOD1/SignPost.cpp b/TOD1/SignPost.cpp
+index 61c8254..c24ae3e 100644
+--- a/TOD1/SignPost.cpp
++++ b/TOD1/SignPost.cpp
+@@ -12,6 +12,12 @@ SignPost::SignPost() : Node(NODE_MASK_POSITION | NODE_MASK_QUADTREE)
+ {
+     MESSAGE_CLASS_CREATED(SignPost);
+ 
++    //  @920EC2: the native connection list keeps its header at 0x50 and its
++    //  element storage at 0x54. The port stores the elements in field_54 and
++    //  exposes that vector through m_ConnectionsList (same convention as the
++    //  StreamedSoundBuffers *_Ptr members).
++    m_ConnectionsList = &field_54;
++
+     field_74 = 1;
+ 
+     SignPostList.push_back(this);
+@@ -28,9 +34,43 @@ std::vector<int>* SignPost::GetConnections() const
+     return m_ConnectionsList;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void SignPost::SetConnections(void* args)
+ {
++    if (!args || !m_ConnectionsList)
++        return;
++
++    std::vector<int>& newConnections = *reinterpret_cast<std::vector<int>*>(args);
++    std::vector<int>& connections = *m_ConnectionsList;
++
++    //  @921370-@9213DC: detach this sign post from every previous connection.
++    //  For each linked entity the native code scans its list and erases all
++    //  entries equal to this (the index is not advanced after an erase).
++    for (size_t i = 0; i < connections.size(); ++i)
++    {
++        SignPost* connection = (SignPost*)connections[i];
++        if (!connection || !connection->m_ConnectionsList)
++            continue;
++
++        std::vector<int>& connectionList = *connection->m_ConnectionsList;
++        for (size_t j = 0; j < connectionList.size(); )
++        {
++            if ((SignPost*)connectionList[j] == this)
++                connectionList.erase(connectionList.begin() + j);
++            else
++                ++j;
++        }
++    }
++
++    //  @9213E7: assign the incoming list (native list assignment @921BC0).
++    connections = newConnections;
++
++    //  @9213F3.
++    field_74 = 0;
++
++    //  @92140A: each new connection is notified through @9212A0, a jump thunk
++    //  into the SecuROM-protected function table (slot @12B05F4 -> @1316940 in
++    //  the reference image). The imported body is not recoverable from the
++    //  dumps, so the notification is not reproduced here.
+ }
+ 
+ void SignPost::Register()
 diff --git a/TOD1/SkyBox.cpp b/TOD1/SkyBox.cpp
 index b4984ba..ddff6f8 100644
 --- a/TOD1/SkyBox.cpp
@@ -16363,7 +16944,7 @@ index ef22b81..a82eda0 100644
      void                    PlaySlot_Impl(SoundSlot* soundslot, const int stopCommand);   //  @89BB00
      void                    PlayEmitter_Impl(SoundSlot* soundslot, const int stopCommand);  //  @89B5C0
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
-index 0df6dfb..1a18944 100644
+index 0df6dfb..47d3af7 100644
 --- a/TOD1/SoundSlot.cpp
 +++ b/TOD1/SoundSlot.cpp
 @@ -1,4 +1,8 @@
@@ -16375,16 +16956,17 @@ index 0df6dfb..1a18944 100644
  #include "StringType.h"
  #include "NumberType.h"
  #include "TruthType.h"
-@@ -7,6 +11,8 @@
+@@ -7,6 +11,9 @@
  #include "StreamedSoundBuffers.h"
  #include "Scene.h"
  #include "SoundEmitter.h"
++#include "Random.h"
 +#include <cstdio>
 +#include <cstdlib>
  
  int SoundSlot::StreamAllocateFailedCommand;
  int SoundSlot::StreamAllocateFinishedCommand;
-@@ -39,13 +45,15 @@ SoundSlot::SoundSlot() : Node(NODE_MASK_EMPTY)
+@@ -39,13 +46,15 @@ SoundSlot::SoundSlot() : Node(NODE_MASK_EMPTY)
      m_LfeLevel = 0;
      m_PausedInstanceIndex = -1;
  
@@ -16401,7 +16983,7 @@ index 0df6dfb..1a18944 100644
      {
          VolumeGroupsList.push_back(1.f);
          VolumeModifiersList.push_back(1.f);
-@@ -59,8 +67,12 @@ SoundSlot::~SoundSlot()
+@@ -59,8 +68,12 @@ SoundSlot::~SoundSlot()
  
      StopSound();
  
@@ -16414,7 +16996,7 @@ index 0df6dfb..1a18944 100644
  
      delete m_StreamBuffer;
      delete[] m_StreamingSoundName;
-@@ -87,6 +99,9 @@ String* SoundSlot::GetResourceName(String* outResourceName)
+@@ -87,6 +100,9 @@ String* SoundSlot::GetResourceName(String* outResourceName)
  
  const char* const SoundSlot::GetSound() const
  {
@@ -16424,7 +17006,7 @@ index 0df6dfb..1a18944 100644
      if (m_SoundResource)
          return m_SoundResource.m_AssetPtr->GetName();
  
-@@ -94,10 +109,19 @@ const char* const SoundSlot::GetSound() const
+@@ -94,10 +110,19 @@ const char* const SoundSlot::GetSound() const
          return m_Sound.m_Str;
  
      return nullptr;
@@ -16444,7 +17026,7 @@ index 0df6dfb..1a18944 100644
      if (!m_StreamingSoundResource)
      {
          LogDump::LogA("ERROR: You cannot specify a NON-STREAMED sound-file on a SoundSlot, if you already have specified a STREAMED sound-file. Clear the STREAMED sound-file first, before selecting a NON-STREAMED sound-file.\n");
-@@ -105,6 +129,7 @@ void SoundSlot::SetSound(const char* const sound)
+@@ -105,6 +130,7 @@ void SoundSlot::SetSound(const char* const sound)
      }
  
      //  TODO: !
@@ -16452,7 +17034,7 @@ index 0df6dfb..1a18944 100644
  }
  
  const float SoundSlot::GetMinRange() const
-@@ -175,12 +200,15 @@ void SoundSlot::SetCutAtMaxRange(const bool cut)
+@@ -175,12 +201,15 @@ void SoundSlot::SetCutAtMaxRange(const bool cut)
  
  const float SoundSlot::GetVolume() const
  {
@@ -16469,7 +17051,7 @@ index 0df6dfb..1a18944 100644
  }
  
  const float SoundSlot::GetLFELevel() const
-@@ -237,6 +265,9 @@ const float SoundSlot::GetPitch() const
+@@ -237,6 +266,9 @@ const float SoundSlot::GetPitch() const
  void SoundSlot::SetPitch(const float pitch)
  {
      m_Pitch = (unsigned short)(pitch * 10000.f);
@@ -16479,7 +17061,7 @@ index 0df6dfb..1a18944 100644
  }
  
  const bool SoundSlot::HasHardPause() const
-@@ -322,6 +353,9 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
+@@ -322,6 +354,9 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
  
  const char* const SoundSlot::GetStreamingSound()
  {
@@ -16489,7 +17071,7 @@ index 0df6dfb..1a18944 100644
      delete[] m_StreamingSoundName;
  
      if (!m_StreamingSoundResource)
-@@ -332,10 +366,25 @@ const char* const SoundSlot::GetStreamingSound()
+@@ -332,10 +367,25 @@ const char* const SoundSlot::GetStreamingSound()
      strcpy(strrchr(m_StreamingSoundName, '.'), ".wav");
  
      return m_StreamingSoundName;
@@ -16515,7 +17097,7 @@ index 0df6dfb..1a18944 100644
      if (sound && (m_SoundResource || !m_Sound.Empty()))
      {
          LogDump::LogA("ERROR: You cannot specify a STREAMED sound-file on a SoundSlot, if you already have specified a NON-STREAMED sound-file. Clear the NON-STREAMED sound-file first, before selecting a STREAMED sound-file.\n");
-@@ -363,6 +412,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
+@@ -363,6 +413,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
  
      if (m_StreamingSoundResource)
          m_Flags.HasStreamedSound = 1;
@@ -16523,7 +17105,7 @@ index 0df6dfb..1a18944 100644
  }
  
  const bool SoundSlot::Is3DEnabled() const
-@@ -414,6 +464,9 @@ const bool SoundSlot::IsPlaying() const
+@@ -414,6 +465,9 @@ const bool SoundSlot::IsPlaying() const
  
  const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
  {
@@ -16533,7 +17115,7 @@ index 0df6dfb..1a18944 100644
      if (!m_StreamingSoundResource)
          return nullptr;
  
-@@ -424,6 +477,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
+@@ -424,6 +478,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
      StreamingSoundPath = buffer;
  
      return StreamingSoundPath.m_Str;
@@ -16541,7 +17123,7 @@ index 0df6dfb..1a18944 100644
  }
  
  const int SoundSlot::GetGroup() const
-@@ -448,7 +502,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
+@@ -448,7 +503,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
  
  void SoundSlot::PlayAt(int* args)
  {
@@ -16552,7 +17134,7 @@ index 0df6dfb..1a18944 100644
      Play_Impl(pos);
  }
  
-@@ -502,11 +558,29 @@ void SoundSlot::LoadResource(int* args)
+@@ -502,11 +559,29 @@ void SoundSlot::LoadResource(int* args)
  
  void SoundSlot::UnLoadResource(int* args)
  {
@@ -16582,7 +17164,7 @@ index 0df6dfb..1a18944 100644
      AllocateStream_Impl((Node*)args[0], args[1] != 0);
  }
  
-@@ -542,7 +616,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
+@@ -542,7 +617,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
  
  void SoundSlot::RemoveSoundEmitter(SoundEmitter* soundemitter)
  {
@@ -16592,8 +17174,28 @@ index 0df6dfb..1a18944 100644
  }
  
  void SoundSlot::LoadSoundResource(const char* const sound)
-@@ -568,6 +643,21 @@ void SoundSlot::LoadSoundResource(const char* const sound)
- #pragma message(TODO_IMPLEMENTATION)
+@@ -565,9 +641,144 @@ void SoundSlot::LoadSoundResource(const char* const sound)
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++#ifndef PLATFORM_LINUX
++namespace
++{
++    //  @89C9AA: volume of a sound group. While a group fades in, its target
++    //  volume is interpolated between the previous volume modifier and the
++    //  group volume.
++    float GetSoundGroupVolume(const int group)
++    {
++        const float groupVolume = SoundSlot::GroupVolume[group];
++        if (groupVolume < 1.f)
++            return ((1.f - groupVolume) * SoundSlot::VolumeModifiersList[group]) + (SoundSlot::VolumeGroupsList[group] * groupVolume);
++
++        return SoundSlot::VolumeGroupsList[group];
++    }
++}
++#endif
++
  void SoundSlot::Play_Impl(const Vector4f& pos)
  {
 +#ifdef PLATFORM_LINUX
@@ -16610,11 +17212,115 @@ index 0df6dfb..1a18944 100644
 +#endif
 +    m_StreamBuffer->SetSoundPosition(0, pos);
 +    m_StreamBufferIndex = m_StreamBuffer->Play(0, m_Flags.Looped, 0);
++#else
++    if (!m_SoundResource)
++    {
++        //  NOTE: the reference calls a SecuROM-wrapped guard function here whose
++        //  target is not recoverable from the binary; the allocation below is
++        //  performed unconditionally in this port.
++        if (m_StreamingSoundResource)
++            AllocateStream_Impl(nullptr, false);
++    }
++
++    if (m_StreamBuffer && !m_StreamBuffer->IsCreated())
++        return;
++
++    float pitch = m_Pitch * (1.f / 10000.f);
++    float volume = m_Volume * (1.f / 10000.f);
++    float randomPitch = m_RandomPitchLength * (1.f / 10000.f);
++    float randomVolume = m_RandomVolumeLength * (1.f / 10000.f);
++
++    if (!m_SoundResource && !m_StreamBuffer)
++        return;
++
++    if (!g_StreamedSoundBuffers)
++        return;
++
++    if (randomPitch <= 0.f)
++    {
++        randomPitch = 1.f / 10000.f;
++        m_RandomPitchLength = 0;
++    }
++
++    if (randomVolume <= 0.f)
++    {
++        randomVolume = 1.f / 10000.f;
++        m_RandomVolumeLength = 0;
++    }
++
++    if (m_Flags.RandomPitchMode)
++        pitch = clamp(pitch + Random::Float() * randomPitch, 0.001f, 2.1f);
++
++    if (m_Flags.RandomVolumeMode)
++        volume = clamp(volume + Random::Float() * randomVolume, 0.01f, 1.f);
++
++    StreamedSoundBuffer* sndBuffer = m_StreamBuffer;
++    if (!sndBuffer)
++    {
++        sndBuffer = (StreamedSoundBuffer*)((StreamedSoundInfoAsset*)m_SoundResource.m_AssetPtr)->m_StreamBuffer;
++        if (!sndBuffer)
++            return;
++    }
++
++    sndBuffer->Get3DMode((unsigned char)m_Flags.Is3D);
++
++    sndBuffer->field_B = sndBuffer->field_A;
++    sndBuffer->field_A = (unsigned char)m_Flags.Priority;
++
++    //  Stream flags mirrored from the SoundSlot: solo, cut-at-max-range,
++    //  center-channel-only and back-channels.
++    sndBuffer->field_1C = (sndBuffer->field_1C & ~0x10000000) | (m_Flags.SoloMode ? 0x10000000 : 0);
++    sndBuffer->field_1C = (sndBuffer->field_1C & ~0x04000000) | (m_Flags.CutAtMaxRange ? 0x04000000 : 0);
++    sndBuffer->field_1C = (sndBuffer->field_1C & ~0x60000000)
++        | (m_Flags.CenterChannelOnly ? 0x20000000 : 0)
++        | (m_Flags.BackChannels ? 0x40000000 : 0);
++
++    sndBuffer->field_20 = (unsigned char)m_LfeLevel * (1.f / 255.f);
++
++    //  Bit 25 of the stream flags marks an already playing instance; in that
++    //  case only the instance parameters are refreshed, it is not restarted.
++    if (!(sndBuffer->field_1C & 0x02000000))
++        m_StreamBufferIndex = sndBuffer->Play(0, m_Flags.Looped, 0);
++    else
++        m_StreamBufferIndex = 0;
++
++    if (m_Flags.FollowCamera && m_Flags._16)
++    {
++        //  NOTE: @43CFD0 is the listener position accessor in this port
++        //  (exposed as StreamedSoundBuffers::GetMaxDistance).
++        Vector4f listenerPosition;
++        g_StreamedSoundBuffers->GetMaxDistance(listenerPosition);
++        listenerPosition.y += 0.8f;
++
++        sndBuffer->SetSoundPosition(m_StreamBufferIndex, listenerPosition);
++    }
++    else
++    {
++        sndBuffer->SetSoundPosition(m_StreamBufferIndex, pos);
++    }
++
++    sndBuffer->SetDopplerFactor(m_StreamBufferIndex,
++        m_Flags.DopplerEffectOn ? (unsigned char)m_DopplerFactor * (1.f / 255.f) : 0.f);
++
++    sndBuffer->SetMinDistance(m_StreamBufferIndex, m_MinRange);
++    sndBuffer->SetMaxDistance(m_StreamBufferIndex, m_MaxRange);
++    sndBuffer->SetRollOff(m_StreamBufferIndex, m_RollOff);
++
++    const int group = m_Flags.Group;
++    sndBuffer->SetVolume(m_StreamBufferIndex,
++        g_StreamedSoundBuffers->GetDefaultVolumeForType(group) * GetSoundGroupVolume(group) * volume);
++
++    sndBuffer->SetFrequency(m_StreamBufferIndex, pitch);
++
++    sndBuffer->field_4C = nullptr;
++
++    if (sndBuffer->field_1C & 0x02000000)
++        m_StreamBufferIndex = sndBuffer->Play(0, m_Flags.Looped, 0);
 +#endif
  }
  
  void SoundSlot::StopSound()
-@@ -580,8 +670,10 @@ void SoundSlot::StopSound()
+@@ -580,8 +791,10 @@ void SoundSlot::StopSound()
  
          sndBuffer->Stop(m_StreamBufferIndex);
  
@@ -16625,7 +17331,7 @@ index 0df6dfb..1a18944 100644
      }
  }
  
-@@ -616,6 +708,12 @@ void SoundSlot::SetUnPause()
+@@ -616,6 +829,12 @@ void SoundSlot::SetUnPause()
  
  bool SoundSlot::LoadRes(const bool b)
  {
@@ -16638,7 +17344,7 @@ index 0df6dfb..1a18944 100644
      if (m_Flags.StaticMode)
          return false;
  
-@@ -648,6 +746,7 @@ bool SoundSlot::LoadRes(const bool b)
+@@ -648,6 +867,7 @@ bool SoundSlot::LoadRes(const bool b)
          LogDump::LogA("Couldn't find Sound-file '%s'.\n", m_Sound.m_Str);
          return false;
      }
@@ -16646,7 +17352,7 @@ index 0df6dfb..1a18944 100644
  }
  
  const char* const SoundSlot::GetSoundName()
-@@ -668,6 +767,12 @@ const char* const SoundSlot::GetSoundName()
+@@ -668,6 +888,12 @@ const char* const SoundSlot::GetSoundName()
  
  bool SoundSlot::UnloadRes(const bool b)
  {
@@ -16659,7 +17365,7 @@ index 0df6dfb..1a18944 100644
      if (m_Flags.StaticMode || m_StreamingSoundResource)
          return false;
  
-@@ -688,11 +793,27 @@ bool SoundSlot::UnloadRes(const bool b)
+@@ -688,11 +914,27 @@ bool SoundSlot::UnloadRes(const bool b)
  
      m_SoundResource.m_AssetPtr = nullptr;
      return true;
@@ -16687,7 +17393,7 @@ index 0df6dfb..1a18944 100644
      if (m_StreamingSoundResource)
      {
          if (Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_STOP || !m_StreamBuffer)
-@@ -723,10 +844,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
+@@ -723,10 +965,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
              m_StreamAllocationCallback = nullptr;
          }
      }
@@ -16703,7 +17409,7 @@ index 0df6dfb..1a18944 100644
      if (!m_StreamBuffer)
          return;
  
-@@ -734,8 +860,12 @@ void SoundSlot::DeallocateStream_Impl()
+@@ -734,8 +981,12 @@ void SoundSlot::DeallocateStream_Impl()
          m_SoundEmittersList[i]->m_SoundSlot = nullptr;
  
      m_SoundEmittersList.clear();
@@ -16716,7 +17422,7 @@ index 0df6dfb..1a18944 100644
  }
  
  void SoundSlot::DumpStreamedSoundsToConsole()
-@@ -863,6 +993,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
+@@ -863,6 +1114,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
  
  bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const bool monosound, const bool loopedsound)
  {
@@ -16729,7 +17435,7 @@ index 0df6dfb..1a18944 100644
      delete GlobalStreamedSound;
  
      GlobalSoundLooped = loopedsound;
-@@ -874,16 +1010,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
+@@ -874,16 +1131,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
  
      delete GlobalStreamedSound;
      return false;
@@ -16749,7 +17455,7 @@ index 0df6dfb..1a18944 100644
              return false;
  
      GlobalStreamedSound->field_B = GlobalStreamedSound->field_A;
-@@ -893,9 +1031,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
+@@ -893,9 +1152,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
  
      GlobalStreamedSound->SetVolume(0, 1.f);
      GlobalStreamedSound->SetFrequency(0, 1.f);
@@ -16760,7 +17466,7 @@ index 0df6dfb..1a18944 100644
  }
  
  bool SoundSlot::StopGlobalStreamedSound()
-@@ -914,7 +1050,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
+@@ -914,7 +1171,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
          return false;
  
      float volumeModifier = 0;
@@ -17726,6 +18432,149 @@ index bbf6eab..5444d60 100644
  
  ASSERT_CLASS_SIZE(StructType, 72);
 \ No newline at end of file
+diff --git a/TOD1/Surface.cpp b/TOD1/Surface.cpp
+index a58aa4e..6ede37c 100644
+--- a/TOD1/Surface.cpp
++++ b/TOD1/Surface.cpp
+@@ -1,6 +1,8 @@
+ #include "Surface.h"
+ #include "LogDump.h"
+ 
++#include <algorithm>
++
+ void Surface::SetupSurface(unsigned int width, unsigned int height)
+ {
+     m_ImageWidth = width;
+@@ -89,26 +91,118 @@ void Surface::SetPixelColor(const unsigned int x, const unsigned int y, const ch
+     }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
++namespace
++{
++    //  @408F50: RGB -> HSV. The hue is returned in sixths of a turn.
++    void RGBToHSV(const float r, const float g, const float b, float& h, float& s, float& v)
++    {
++        const float maximum = std::max(r, std::max(g, b));
++        const float minimum = std::min(r, std::min(g, b));
++        const float delta = maximum - minimum;
++
++        v = maximum;
++
++        if (delta == 0.f)
++        {
++            h = -1.f;
++            s = 0.f;
++            return;
++        }
++
++        if (maximum == r)
++            h = (g - b) / delta;
++        else if (maximum == g)
++            h = 2.f + (b - r) / delta;
++        else
++            h = 4.f + (r - g) / delta;
++
++        if (h < 0.f)
++            h += 6.f;
++
++        s = delta / maximum;
++    }
++
++    //  @408AE0: HSV -> RGB, the inverse of RGBToHSV.
++    void HSVToRGB(const float h, const float s, const float v, float& r, float& g, float& b)
++    {
++        if (h < 0.f)
++        {
++            r = g = b = v;
++            return;
++        }
++
++        const int sector = (int)h % 6;
++        const float frac = h - (float)((int)h);
++        const float p = v * (1.f - s);
++        const float q = v * (1.f - s * frac);
++        const float t = v * (1.f - s * (1.f - frac));
++
++        switch (sector)
++        {
++        case 0: r = v; g = t; b = p; break;
++        case 1: r = q; g = v; b = p; break;
++        case 2: r = p; g = v; b = t; break;
++        case 3: r = p; g = q; b = v; break;
++        case 4: r = t; g = p; b = v; break;
++        default: r = v; g = p; b = q; break;
++        }
++    }
++
++    //  @409050: adjust a colour for the PS2 palette. Nearly black colours are
++    //  left untouched; every other colour has its saturation scaled by
++    //  0.896861 and its value remapped to value * 0.925 + 0.0754902.
++    void ConvertColorToPS2(ColorRGB& clr)
++    {
++        if (clr.r < 0.01f && clr.g < 0.01f && clr.b < 0.01f)
++            return;
++
++        float h, s, v;
++        RGBToHSV(clr.r, clr.g, clr.b, h, s, v);
++
++        s *= 0.89686096f;
++        v = v * 0.925f + 0.0754902f;
++
++        float r, g, b;
++        HSVToRGB(h, s, v, r, g, b);
++
++        clr.r = clamp(r, 0.f, 1.f);
++        clr.g = clamp(g, 0.f, 1.f);
++        clr.b = clamp(b, 0.f, 1.f);
++    }
++}
++
+ void Surface::ConvertColorsToPS2()
+ {
+     if (m_BitsPerPixel == 32)
+     {
+         LogDump::LogA("NOTE: Converting a 32bit image to PS2 colors - this might be slow!!\n");
+-        if (m_ImageWidth > 0)
+-        {
+-            for (unsigned int x = 0; x < m_ImageWidth; ++x)
+-                for (unsigned int y = 0; y < m_ImageHeight; y++)
+-                {
+-                    // TODO: go through 'ColorPallette' and convert colors.
+-                }
+-        }
++
++        for (unsigned int x = 0; x < m_ImageWidth; ++x)
++            for (unsigned int y = 0; y < m_ImageHeight; ++y)
++            {
++                ColorRGB clr = GetPixelColor(x, y);
++                ConvertColorToPS2(clr);
++                SetPixelColor(x, y, clr);
++            }
+     }
+     else
+     {
+-        for (unsigned int j = 0; j < (unsigned int)field_4; ++j)
++        char* const canvas = (char*)ALIGN_4BYTES(m_Canvas);
++
++        for (int i = 0; i < (int)field_4; ++i)
+         {
+-            // TODO: go through 'Canvas' and convert colors.
++            const unsigned char a = (unsigned char)canvas[i * 4 + 0];
++            const unsigned char r = (unsigned char)canvas[i * 4 + 1];
++            const unsigned char g = (unsigned char)canvas[i * 4 + 2];
++            const unsigned char b = (unsigned char)canvas[i * 4 + 3];
++
++            ColorRGB clr = { r * (1.f / 255.f), g * (1.f / 255.f), b * (1.f / 255.f), a * (1.f / 255.f) };
++            ConvertColorToPS2(clr);
++
++            canvas[i * 4 + 0] = (char)(clr.a * 255.f);
++            canvas[i * 4 + 1] = (char)(clr.r * 255.f);
++            canvas[i * 4 + 2] = (char)(clr.g * 255.f);
++            canvas[i * 4 + 3] = (char)(clr.b * 255.f);
+         }
+     }
+ }
 diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
 index c9ca67a..cc9ff7d 100644
 --- a/TOD1/TextAsset.cpp

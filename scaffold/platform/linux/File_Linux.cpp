@@ -871,3 +871,19 @@ char SaveFileHelper::ReadIfNotEOF()
 {
     return m_CurrentPos >= m_BufferSize;
 }
+
+//  FileBuffer wrappers used by the save-game code; the platform bodies live
+//  in FileBufferImpl (see TOD1/File.cpp for the original wrappers).
+void FileBuffer::RemoveDirectory_(const char* const dir)
+{
+    String dirStr;
+    GetPathFromDirectoryMappings(dirStr, dir);
+    FileBufferImpl::RemoveDirectory_(dirStr.m_Str);
+}
+
+bool FileBuffer::EnumerateFolderFiles(const char* const dir, std::vector<String>& outFilesList)
+{
+    String dirStr;
+    GetPathFromDirectoryMappings(dirStr, dir);
+    return FileBufferImpl::EnumerateFolderFiles(dirStr.m_Str, outFilesList);
+}
