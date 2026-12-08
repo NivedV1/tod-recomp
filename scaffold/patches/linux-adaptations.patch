@@ -1720,6 +1720,585 @@ index dc696e6..77cfac0 100644
      TypesListCRCCalculated = false;
  }
  
+diff --git a/TOD1/DictType.cpp b/TOD1/DictType.cpp
+index 7de217d..e2f9ad4 100644
+--- a/TOD1/DictType.cpp
++++ b/TOD1/DictType.cpp
+@@ -1,4 +1,70 @@
+ #include "DictType.h"
++#include "IntegerType.h"
++#include "NothingType.h"
++#include "StringType.h"
++#include "TruthType.h"
++
++#include <cstring>
++
++//  Dict value representation.
++//
++//  The native dict header layout has not been decoded yet. Until it is, the
++//  port stores a dict value as a single pointer (the type's Size is one dword)
++//  to a std::map from String key to the element's raw value bytes. This mirrors
++//  the representation used by the reference NivedV1/tod_tools port and keeps
++//  every operation (clone, delete, serialize) expressible in terms of the
++//  element type's own virtuals. The serialized form is
++//  [count][key][value]..., where a key is [dword count][string bytes] exactly
++//  like StringType::CopyAndAllocate writes it.
++namespace
++{
++    typedef std::vector<char> DictValue;
++    typedef std::map<String, DictValue> DictStorage;
++
++    inline DictValue MakeValue(DataType* elemType)
++    {
++        return DictValue(elemType->Size * 4);
++    }
++
++    //  Write one key as [dword count][NUL-terminated bytes, zero padded].
++    int WriteKey(const String& key, char* to)
++    {
++        const size_t bytes = key.m_Length + 1;
++        const int words = static_cast<int>((bytes + 3) / 4);
++
++        int* const out = reinterpret_cast<int*>(to);
++        out[0] = words;
++        char* const dst = to + 4;
++        memset(dst, 0, static_cast<size_t>(words) * 4);
++        memcpy(dst, key.m_Str, bytes);
++        return 1 + words;
++    }
++
++    //  Read one key written by WriteKey (or StringType::CopyAndAllocate).
++    int ReadKey(const char* from, String& key)
++    {
++        const int words = *reinterpret_cast<const int*>(from);
++        if (words <= 0)
++        {
++            key = String("");
++            return 1;
++        }
++
++        const char* const str = from + 4;
++        const size_t maxBytes = static_cast<size_t>(words) * 4;
++        size_t length = 0;
++        while (length < maxBytes && str[length])
++            ++length;
++
++        char* const tmp = new char[length + 1];
++        memcpy(tmp, str, length);
++        tmp[length] = '\0';
++        key = String(tmp);
++        delete[] tmp;
++
++        return 1 + words;
++    }
++}
+ 
+ DictType::DictType(DataType* elementsType) : DataType(TYPE_DICT, "dict", TYPE_DICT_SIZE)
+ {
+@@ -16,70 +82,431 @@ DictType::~DictType()
+     MESSAGE_CLASS_DESTROYED(DictType);
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-int DictType::GetSize(int*, int*)
++int DictType::GetSize(int* a1, int* a2) const
+ {
+-    return 0;
++    int retsize = Size * 4;
++
++    if (a2)
++        a2[TypeId] += retsize;
++
++    if (!a1 || !*a1)
++        return retsize;
++
++    //  Map header.
++    retsize += 0x10;
++
++    if (a2)
++        a2[TypeId] += 0x10;
++
++    const DictStorage* const map = *reinterpret_cast<const DictStorage* const*>(a1);
++    for (DictStorage::const_iterator it = map->begin(); it != map->end(); ++it)
++    {
++        const int keysize = sizeof(String) + static_cast<int>(it->first.m_Length) + 1;
++        retsize += keysize;
++
++        if (a2)
++            a2[TypeId] += keysize;
++
++        retsize += m_ElementsType->GetSize((int*)it->second.data(), a2);
++    }
++
++    return retsize;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-void* DictType::ReturnNew(void*) const
++void* DictType::ReturnNew(void* outdataptr) const
+ {
+-    return nullptr;
++    DictStorage* const map = new DictStorage();
++    *reinterpret_cast<DictStorage**>(outdataptr) = map;
++    return map;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-void DictType::Delete(char*)
++void DictType::Delete(char* data)
+ {
++    DictStorage* const map = *reinterpret_cast<DictStorage**>(data);
++    if (!map)
++        return;
++
++    for (DictStorage::iterator it = map->begin(); it != map->end(); ++it)
++        m_ElementsType->Delete(it->second.data());
++
++    delete map;
++    *reinterpret_cast<DictStorage**>(data) = nullptr;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-void DictType::Clone(int*, int*)
++void DictType::Clone(const int* from, int* to)
+ {
++    const DictStorage* const src = *reinterpret_cast<const DictStorage* const*>(from);
++    if (!src)
++    {
++        *reinterpret_cast<DictStorage**>(to) = nullptr;
++        return;
++    }
++
++    DictStorage* const dst = new DictStorage();
++    for (DictStorage::const_iterator it = src->begin(); it != src->end(); ++it)
++    {
++        DictValue value = MakeValue(m_ElementsType);
++        m_ElementsType->Clone((const int*)it->second.data(), (int*)value.data());
++        (*dst)[it->first] = value;
++    }
++
++    *reinterpret_cast<DictStorage**>(to) = dst;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-String& DictType::PrintFormattedValue(String& outstr, void*, int) const
++String& DictType::PrintFormattedValue(String& outstr, void* data, int format) const
+ {
++    const DictStorage* const map = *reinterpret_cast<const DictStorage* const*>(data);
++    if (!map)
++    {
++        outstr = {};
++        return outstr;
++    }
++
++    outstr = "{";
++
++    bool first = true;
++    for (DictStorage::const_iterator it = map->begin(); it != map->end(); ++it)
++    {
++        if (!first)
++            outstr.Append(", ");
++        first = false;
++
++        outstr.Append(it->first.m_Str);
++        outstr.Append(" => ");
++
++        String tmp;
++        m_ElementsType->PrintFormattedValue(tmp, (void*)it->second.data(), format);
++        outstr.Append(tmp.m_Str);
++    }
++
++    outstr.Append("}");
+     return outstr;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-int DictType::MakeFromString(char*, void*) const
++int DictType::MakeFromString(const char* const input, char* const outdata) const
+ {
+-    return 0;
++    if (!input || input[0] != '{')
++        return -1;
++
++    ReturnNew(outdata);
++
++    if (input[1] == '}')
++        return 2;
++
++    DictStorage* const map = *reinterpret_cast<DictStorage**>(outdata);
++    int pos = 1;
++
++    while (true)
++    {
++        //  Key text runs up to the " => " separator.
++        const char* const delimiter = strstr(input + pos, " => ");
++        if (!delimiter)
++        {
++            Delete(outdata);
++            return -1;
++        }
++
++        const size_t keyLength = static_cast<size_t>(delimiter - (input + pos));
++        char* const keyBuffer = new char[keyLength + 1];
++        memcpy(keyBuffer, input + pos, keyLength);
++        keyBuffer[keyLength] = '\0';
++        const String key(keyBuffer);
++        delete[] keyBuffer;
++
++        pos = static_cast<int>(delimiter - input) + 4;
++
++        DictValue value = MakeValue(m_ElementsType);
++        const int consumed = m_ElementsType->MakeFromString(input + pos, value.data());
++        if (consumed < 0)
++        {
++            Delete(outdata);
++            return -1;
++        }
++
++        pos += consumed;
++        (*map)[key] = value;
++
++        if (input[pos] == '}')
++            return pos + 1;
++
++        if (input[pos] != ',')
++        {
++            Delete(outdata);
++            return -1;
++        }
++
++        ++pos;
++        if (input[pos] == ' ')
++            ++pos;
++    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-int DictType::CopyNoAllocate(char*, char*)
++int DictType::CopyNoAllocate(const char* const from, char* to) const
+ {
+-    return 0;
++    const DictStorage* const map = *reinterpret_cast<const DictStorage* const*>(from);
++
++    int words = 1;
++    *reinterpret_cast<int*>(to) = map ? static_cast<int>(map->size()) : 0;
++    if (!map)
++        return words;
++
++    for (DictStorage::const_iterator it = map->begin(); it != map->end(); ++it)
++    {
++        words += WriteKey(it->first, to + words * 4);
++        words += m_ElementsType->CopyNoAllocate(it->second.data(), to + words * 4);
++    }
++
++    return words;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-int DictType::CopyAndAllocate(char*, char*)
++int DictType::CopyAndAllocate(const char* const from, char* to)
+ {
+-    return 0;
++    const int count = *reinterpret_cast<const int*>(from);
++
++    DictStorage* const map = new DictStorage();
++    *reinterpret_cast<DictStorage**>(to) = map;
++
++    int srcwords = 1;
++    for (int i = 0; i < count; ++i)
++    {
++        String key;
++        srcwords += ReadKey(from + srcwords * 4, key);
++
++        DictValue value = MakeValue(m_ElementsType);
++        srcwords += m_ElementsType->CopyAndAllocate(from + srcwords * 4, value.data());
++
++        (*map)[key] = value;
++    }
++
++    return srcwords;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-bool DictType::NotEqualTo(void*, void*) const
++bool DictType::NotEqualTo(const void* const a1, const void* const a2) const
+ {
++    const DictStorage* const map1 = *reinterpret_cast<const DictStorage* const*>(a1);
++    const DictStorage* const map2 = *reinterpret_cast<const DictStorage* const*>(a2);
++
++    if (!map1 || !map2)
++        return map1 != map2;
++
++    if (map1->size() != map2->size())
++        return true;
++
++    for (DictStorage::const_iterator it = map1->begin(); it != map1->end(); ++it)
++    {
++        DictStorage::const_iterator other = map2->find(it->first);
++        if (other == map2->end())
++            return true;
++
++        if (m_ElementsType->NotEqualTo(it->second.data(), other->second.data()))
++            return true;
++    }
++
+     return false;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void DictType::ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char* a4) const
+ {
++    *a4 = 1;
++
++    char operationstr[256] = {};
++    sprintf(operationstr, "+(%s)", TypeName.m_Str);
++    if (strcmp(operation, operationstr) == NULL)
++    {
++        *outopid = 0;
++        *outoprestype = this;
++        return;
++    }
++
++    sprintf(operationstr, "==(%s)", TypeName.m_Str);
++    if (strcmp(operation, operationstr) == NULL)
++    {
++        *outopid = 1;
++        *outoprestype = tTRUTH;
++        return;
++    }
++
++    sprintf(operationstr, "!=(%s)", TypeName.m_Str);
++    if (strcmp(operation, operationstr) == NULL)
++    {
++        *outopid = 2;
++        *outoprestype = tTRUTH;
++        return;
++    }
++
++    if (strcmp(operation, "erase(string)") == NULL)
++    {
++        *outopid = 3;
++        *outoprestype = tNOTHING;
++        return;
++    }
++
++    if (strcmp(operation, "size") == NULL)
++    {
++        *outopid = 4;
++        *outoprestype = tINTEGER;
++        return;
++    }
++
++    sprintf(operationstr, "insert(string,%s)", m_ElementsType->TypeName.m_Str);
++    if (strcmp(operation, operationstr) == NULL)
++    {
++        *outopid = 5;
++        *outoprestype = tNOTHING;
++        return;
++    }
++
++    if (strcmp(operation, "haskey(string)") == NULL)
++    {
++        *outopid = 6;
++        *outoprestype = tTRUTH;
++        return;
++    }
++
++    if (strcmp(operation, "[](string)") == NULL)
++    {
++        *outopid = 7;
++        *outoprestype = m_ElementsType;
++        return;
++    }
++
++    sprintf(operationstr, "[](string,%s)", m_ElementsType->TypeName.m_Str);
++    if (strcmp(operation, operationstr) == NULL)
++    {
++        *outopid = 8;
++        *outoprestype = tNOTHING;
++        return;
++    }
++
++    *outopid = -1;
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+ void DictType::PerformOperation(int operationId, void* params) const
+ {
++    //  Parameter slots follow the reference port: each p[i] points at the
++    //  script value slot for that operand, and the operand order is the one
++    //  encoded in the operation string (result first where there is one).
++    int** const p = (int**)params;
++
++    switch (operationId)
++    {
++    case 0: //  +(dict)
++    {
++        DictStorage* const map1 = *reinterpret_cast<DictStorage**>(p[1]);
++        DictStorage* const map2 = *reinterpret_cast<DictStorage**>(p[2]);
++        DictStorage* const result = new DictStorage();
++
++        for (DictStorage::iterator it = map1->begin(); it != map1->end(); ++it)
++        {
++            DictValue value = MakeValue(m_ElementsType);
++            m_ElementsType->Clone((const int*)it->second.data(), (int*)value.data());
++            (*result)[it->first] = value;
++        }
++
++        for (DictStorage::iterator it = map2->begin(); it != map2->end(); ++it)
++        {
++            DictValue value = MakeValue(m_ElementsType);
++            m_ElementsType->Clone((const int*)it->second.data(), (int*)value.data());
++            (*result)[it->first] = value;
++        }
++
++        *reinterpret_cast<DictStorage**>(p[0]) = result;
++        break;
++    }
++    case 1: //  ==(dict)
++        *reinterpret_cast<int*>(p[0]) = AreEqual(p[1], p[2]) ? 1 : 0;
++        break;
++    case 2: //  !=(dict)
++        *reinterpret_cast<int*>(p[0]) = NotEqualTo(p[1], p[2]) ? 1 : 0;
++        break;
++    case 3: //  erase(string)
++    {
++        const char* const key = *reinterpret_cast<const char**>(p[0]);
++        DictStorage* const map = *reinterpret_cast<DictStorage**>(p[1]);
++        DictStorage::iterator it = map->find(String(key));
++
++        if (it != map->end())
++        {
++            m_ElementsType->Delete(it->second.data());
++            map->erase(it);
++        }
++        break;
++    }
++    case 4: //  size
++        *reinterpret_cast<int*>(p[0]) =
++            static_cast<int>((*reinterpret_cast<DictStorage**>(p[1]))->size());
++        break;
++    case 5: //  insert(string, x)
++    {
++        const char* const key = *reinterpret_cast<const char**>(p[0]);
++        DictStorage* const map = *reinterpret_cast<DictStorage**>(p[2]);
++        DictValue value = MakeValue(m_ElementsType);
++
++        m_ElementsType->Clone(p[1], (int*)value.data());
++        (*map)[String(key)] = value;
++        break;
++    }
++    case 6: //  haskey(string)
++    {
++        const char* const key = *reinterpret_cast<const char**>(p[1]);
++        DictStorage* const map = *reinterpret_cast<DictStorage**>(p[2]);
++        *reinterpret_cast<int*>(p[0]) =
++            (map->find(String(key)) != map->end()) ? 1 : 0;
++        break;
++    }
++    case 7: //  [](string)
++    {
++        const char* const key = *reinterpret_cast<const char**>(p[1]);
++        DictStorage* const map = *reinterpret_cast<DictStorage**>(p[2]);
++        DictStorage::iterator it = map->find(String(key));
++
++        if (it != map->end())
++        {
++            if (m_ElementsType->TypeId == TYPE_STRING || m_ElementsType->TypeId == TYPE_LIST ||
++                m_ElementsType->TypeId == TYPE_DICT || m_ElementsType->TypeId == TYPE_STRUCT)
++                m_ElementsType->Clone((const int*)it->second.data(), p[0]);
++            else
++                m_ElementsType->CopyAndAllocate(it->second.data(), (char*)p[0]);
++        }
++        break;
++    }
++    case 8: //  [](string, x)
++    {
++        const char* const key = *reinterpret_cast<const char**>(p[0]);
++        DictStorage* const map = *reinterpret_cast<DictStorage**>(p[2]);
++        DictStorage::iterator it = map->find(String(key));
++
++        if (it != map->end())
++        {
++            m_ElementsType->Delete(it->second.data());
++            m_ElementsType->Clone(p[1], (int*)it->second.data());
++        }
++        break;
++    }
++    default:
++        break;
++    }
+ }
+ 
+-#pragma message(TODO_IMPLEMENTATION)
+-char DictType::IsReferenced(int, int)
++char DictType::IsReferenced(int* a1, int a2)
+ {
+-    return 0;
+-}
+\ No newline at end of file
++    const DictStorage* const map = *reinterpret_cast<const DictStorage* const*>(a1);
++    if (!map)
++        return 1;
++
++    char result = 1;
++
++    for (DictStorage::const_iterator it = map->begin(); it != map->end(); ++it)
++    {
++        char* const value = const_cast<char*>(it->second.data());
++        if (!m_ElementsType->IsReferenced((int*)value, a2))
++        {
++            if (m_ElementsType == (DataType*)tSTRING && a2)
++                *reinterpret_cast<int*>(value) = 0;
++
++            result = 0;
++        }
++    }
++
++    return result;
++}
+diff --git a/TOD1/DictType.h b/TOD1/DictType.h
+index e4f77c5..f41a37b 100644
+--- a/TOD1/DictType.h
++++ b/TOD1/DictType.h
+@@ -10,18 +10,18 @@ public:
+     DictType(DataType* elementsType); // @867B50
+     virtual ~DictType();
+ 
+-    virtual int  GetSize(int*, int*); // @867C00
+-    virtual void* ReturnNew(void*) const; // @869800
+-    virtual void Delete(char*); // @868630
+-    virtual void Clone(int*, int*); // @868A20
+-    virtual String& PrintFormattedValue(String&, void*, int) const; // @867D50
+-    virtual int  MakeFromString(char*, void*) const; // @868700
+-    virtual int  CopyNoAllocate(char*, char*); // @868100
+-    virtual int  CopyAndAllocate(char*, char*); // @868830
+-    virtual bool NotEqualTo(void*, void*) const; // @868240
+-    virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char* a4) const; // @8682D0
+-    virtual void PerformOperation(int operationId, void* params) const; // @868C30
+-    virtual char IsReferenced(int, int); // @8685A0
++    virtual int  GetSize(int*, int*) const override; // @867C00
++    virtual void* ReturnNew(void*) const override; // @869800
++    virtual void Delete(char*) override; // @868630
++    virtual void Clone(const int*, int*) override; // @868A20
++    virtual String& PrintFormattedValue(String&, void*, int) const override; // @867D50
++    virtual int  MakeFromString(const char* const, char* const) const override; // @868700
++    virtual int  CopyNoAllocate(const char* const, char*) const override; // @868100
++    virtual int  CopyAndAllocate(const char* const, char*) override; // @868830
++    virtual bool NotEqualTo(const void* const, const void* const) const override; // @868240
++    virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char* a4) const override; // @8682D0
++    virtual void PerformOperation(int operationId, void* params) const override; // @868C30
++    virtual char IsReferenced(int*, int) override; // @8685A0
+ 
+     void* operator new (size_t size)
+     {
+@@ -33,4 +33,4 @@ public:
+             MemoryManager::ReleaseMemory(ptr, 0);
+         ptr = nullptr;
+     }
+-};
+\ No newline at end of file
++};
 diff --git a/TOD1/DieselPowerSound.h b/TOD1/DieselPowerSound.h
 index 59f98ae..3cb7cdd 100644
 --- a/TOD1/DieselPowerSound.h

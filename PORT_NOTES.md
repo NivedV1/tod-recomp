@@ -4555,3 +4555,50 @@ handler"), so our §166 fix is ahead of it. The reference also still has the
 - **Unknown.** The VM-protected commit 0x8AAE20, the exact Scriptbaked+0x44
   field identity, the bits 28..30 vs 23..25 id encoding (TODO in Entity.h), and
   the producers of NodeInfo flag bits 0x40000/0x80000 (not ported).
+
+## 176. DictType implemented and self-tested (M6, 2026-12-08)
+
+- **Signature mismatch fixed (derived from the headers).** `DictType`'s
+  virtuals had parameters that did not match `DataType`'s (`GetSize` lacked
+  `const`, `Clone`/`MakeFromString`/`CopyNoAllocate`/`NotEqualTo` differed,
+  `IsReferenced` took `int` instead of `int*`), so they never overrode the base
+  methods. Every declaration now carries `override`; a standalone compile of
+  `DictType.cpp` with `-Woverloaded-virtual` emits no such warning (the full
+  build stays warning-clean for this file).
+- **Value representation (decision, not a native claim).** The native dict
+  header layout is not decoded, so a dict value is a single pointer to a
+  `std::map<String, std::vector<char>>` (element value bytes from
+  `m_ElementsType->Size`). The serialized form is `[count][key][value]...`
+  with keys written as `[dword count][string bytes]`, matching what
+  `StringType::CopyAndAllocate` reads. This follows the reference
+  `NivedV1/tod_tools` port (`5ffdc070`), adapted to our tree; our
+  `StringType` does not override `MakeFromString`/`CopyNoAllocate`, so the key
+  encoding and the `key => value` text form are handled locally in
+  `DictType.cpp` instead of through `tSTRING`.
+- **Implemented:** `GetSize`, `ReturnNew`, `Delete`, `Clone`,
+  `PrintFormattedValue`, `MakeFromString`, `CopyNoAllocate`,
+  `CopyAndAllocate`, `NotEqualTo`, `ParseOperationString`, `PerformOperation`
+  (ops 0-8: merge, equality, inequality, erase, size, insert, haskey, lookup,
+  assign) and `IsReferenced`. Null map slots are handled in
+  `GetSize`/`NotEqualTo`/`IsReferenced`.
+- **Verification:** new `--dict-selftest` in `platform/linux/main_native.cpp`
+  exercises a `dict(integer)` through the public virtuals only: insert two
+  entries, size, haskey (present/absent), lookup, formatted value
+  (`{alpha => 42, beta => -7}`), `CopyNoAllocate` -> `CopyAndAllocate`
+  round trip with equality, inequality after an extra insert, `MakeFromString`
+  round trip, erase and `Delete`. All 16 assertions pass. `--script-selftest`
+  and `--save-selftest` still pass and `tod_smoke` runs to its 5 s timeout.
+- **Observed (local objdump of the unpacked EXE, no REA evidence ID):**
+  `Delete` @0x868630 is plain (non-VM) code: it loads the value pointer, walks
+  a node chain through `[node+0x20]`, calls the element type's virtual
+  `Delete` on `node+0x10`, and releases the nodes. `ReturnNew` @0x869800 is
+  also plain code that allocates a 0x10-byte object and initializes a header
+  (dwords at +0x0/+0x4/+0x8/+0xC). Both are consistent with a native
+  tree/header container whose exact layout is still undecoded; they do not
+  match the port's `std::map` representation, which is an explicit
+  placeholder.
+- **Unknown / limitation:** the native map header layout, the exact native
+  parameter order for `PerformOperation` (taken from the reference), and
+  element types that do not implement `MakeFromString`/`CopyNoAllocate`
+  (only integer is covered by the self-test). No REA evidence IDs; the only
+  binary claims are the two objdump observations above.

@@ -18,6 +18,8 @@
 #include "Platform_Linux.h"
 #include "AssetManager.h"
 #include "DataType.h"
+#include "DictType.h"
+#include "IntegerType.h"
 #include "ScriptDatabase.h"
 #include "SceneSaveLoad.h"
 
@@ -207,6 +209,112 @@ namespace
         SDL_Quit();
         return g_ScriptTestFailures ? 1 : 0;
     }
+
+    // --dict-selftest: exercise DictType through its public virtuals only:
+    // insert/lookup/erase via PerformOperation, serialization round trip,
+    // formatted value, MakeFromString and equality.
+    int RunDictSelfTest()
+    {
+        DataType::InitScriptTypes();
+
+        int failures = 0;
+        const auto check = [&failures](const bool ok, const char* const what)
+        {
+            std::printf("[dict-selftest] %s %s\n", ok ? "PASS" : "FAIL", what);
+            if (!ok)
+                ++failures;
+        };
+
+        DictType* const dict = new DictType(tINTEGER);
+        check(std::strcmp(dict->TypeName.m_Str, "dict(integer)") == 0,
+            "dict(integer) type name");
+
+        int slot = 0;
+        dict->ReturnNew(&slot);
+        check(slot != 0, "ReturnNew allocates a dict value");
+
+        // insert(string, x) twice.
+        char keyAlpha[] = "alpha";
+        char keyBeta[] = "beta";
+        char* pAlpha = keyAlpha;
+        char* pBeta = keyBeta;
+        int valueAlpha = 42;
+        int valueBeta = -7;
+
+        int* const insertAlpha[3] = { (int*)&pAlpha, &valueAlpha, &slot };
+        int* const insertBeta[3] = { (int*)&pBeta, &valueBeta, &slot };
+        dict->PerformOperation(5, (void*)insertAlpha);
+        dict->PerformOperation(5, (void*)insertBeta);
+
+        int size = 0;
+        int* const sizeParams[2] = { &size, &slot };
+        dict->PerformOperation(4, (void*)sizeParams);
+        check(size == 2, "size after two inserts is 2");
+
+        // haskey(string) for a present and an absent key.
+        int hasKey = 0;
+        int* const hasAlpha[3] = { &hasKey, (int*)&pAlpha, &slot };
+        dict->PerformOperation(6, (void*)hasAlpha);
+        check(hasKey == 1, "haskey(alpha) true");
+
+        char keyGamma[] = "gamma";
+        char* pGamma = keyGamma;
+        int* const hasGamma[3] = { &hasKey, (int*)&pGamma, &slot };
+        dict->PerformOperation(6, (void*)hasGamma);
+        check(hasKey == 0, "haskey(gamma) false");
+
+        // [](string) lookup.
+        int lookedUp = 0;
+        int* const lookupAlpha[3] = { &lookedUp, (int*)&pAlpha, &slot };
+        dict->PerformOperation(7, (void*)lookupAlpha);
+        check(lookedUp == 42, "lookup(alpha) == 42");
+
+        // PrintFormattedValue: keys are ordered by String's operator<.
+        String formatted;
+        dict->PrintFormattedValue(formatted, &slot, 0);
+        check(std::strcmp(formatted.m_Str, "{alpha => 42, beta => -7}") == 0,
+            "formatted value");
+
+        // CopyNoAllocate -> CopyAndAllocate round trip.
+        char serialized[256] = {};
+        const int written = dict->CopyNoAllocate((const char*)&slot, serialized);
+        check(written > 1, "CopyNoAllocate writes a header and entries");
+
+        int slotCopy = 0;
+        const int read = dict->CopyAndAllocate(serialized, (char*)&slotCopy);
+        check(read == written, "CopyAndAllocate consumes exactly what was written");
+        check(!dict->NotEqualTo(&slot, &slotCopy), "round-tripped dict is equal");
+
+        // Adding an entry to the copy makes the two dicts unequal.
+        int valueGamma = 1;
+        int* const insertGamma[3] = { (int*)&pGamma, &valueGamma, &slotCopy };
+        dict->PerformOperation(5, (void*)insertGamma);
+        check(dict->NotEqualTo(&slot, &slotCopy), "dicts with different sizes are unequal");
+
+        // MakeFromString round trip.
+        int slotParsed = 0;
+        const int parsed = dict->MakeFromString("{alpha => 42, beta => -7}", (char*)&slotParsed);
+        check(parsed > 0, "MakeFromString parses the formatted value");
+        check(!dict->NotEqualTo(&slot, &slotParsed), "parsed dict equals the original");
+
+        // erase(string).
+        int* const eraseAlpha[2] = { (int*)&pAlpha, &slot };
+        dict->PerformOperation(3, (void*)eraseAlpha);
+        int* const hasAlphaAfter[3] = { &hasKey, (int*)&pAlpha, &slot };
+        dict->PerformOperation(6, (void*)hasAlphaAfter);
+        check(hasKey == 0, "haskey(alpha) false after erase");
+        int* const sizeAfter[2] = { &size, &slot };
+        dict->PerformOperation(4, (void*)sizeAfter);
+        check(size == 1, "size after erase is 1");
+
+        dict->Delete((char*)&slot);
+        check(slot == 0, "Delete clears the value slot");
+        dict->Delete((char*)&slotCopy);
+        dict->Delete((char*)&slotParsed);
+        delete dict;
+
+        return failures ? 1 : 0;
+    }
 }
 
 int main(int argc, char** argv)
@@ -217,6 +325,7 @@ int main(int argc, char** argv)
     bool playIntro = false;
     bool scriptSelfTest = false;
     bool saveSelfTest = false;
+    bool dictSelfTest = false;
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--engine") == 0)
@@ -237,6 +346,11 @@ int main(int argc, char** argv)
         if (std::strcmp(argv[i], "--save-selftest") == 0)
         {
             saveSelfTest = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--dict-selftest") == 0)
+        {
+            dictSelfTest = true;
             continue;
         }
         const bool gameDirectoryOption = std::strcmp(argv[i], "--game-dir") == 0;
@@ -287,6 +401,13 @@ int main(int argc, char** argv)
     if (saveSelfTest)
     {
         const int result = SceneSaveLoad::RunSaveSelfTest();
+        SDL_Quit();
+        return result;
+    }
+
+    if (dictSelfTest)
+    {
+        const int result = RunDictSelfTest();
         SDL_Quit();
         return result;
     }
