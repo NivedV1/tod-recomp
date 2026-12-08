@@ -247,6 +247,26 @@ The exporter writes `ram.obj`, `ram.mtl` and the decoded texture PNGs. OBJ
 UVs are written with `v` flipped (`1 - v`) for the usual bottom-left OBJ/Blender
 convention; the preview samples the texture with the raw D3D UVs.
 
+`tools/main_model_viewer.py` is the interactive version (pygame + numpy +
+Pillow). It reads the game's `blocks.naz` directly by default, extracts the
+`shared/overdose.main` entry to a temporary file, and opens a 3D window:
+
+```bash
+python3 tools/main_model_viewer.py --model ram.model
+# or point it at another archive / already-extracted block
+python3 tools/main_model_viewer.py --naz ".../blocks.naz" --main-entry shared/overdose.main --model PickUp.model
+python3 tools/main_model_viewer.py --main /tmp/naz-out/.../overdose.main --model ram.model
+```
+
+Controls: left drag rotates, right drag pans, wheel zooms, `N`/`P` cycle
+models, `T` toggles textures, `R` resets the camera, `S` saves a screenshot,
+`Q`/`Esc` quits. For headless testing:
+
+```bash
+SDL_VIDEODRIVER=dummy python3 tools/main_model_viewer.py \
+    --model ram.model --screenshot /tmp/view.png --frames 1
+```
+
 The manual steps below are what the tool implements, kept for reference.
 
 
