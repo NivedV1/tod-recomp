@@ -25579,10 +25579,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..5b13fd8 100644
+index da95044..8c157e2 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,3613 @@
+@@ -1,16 +1,3816 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -28599,8 +28599,211 @@ index da95044..5b13fd8 100644
 +        }
 +        t->DecreaseStateMessageCount();
 +    }
-+    static void State_6CD840(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C3 (handler 6D5800)
-+    static void State_6CD7F0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C3 (handler 6CECE0)
++    // FUN_6CC920 helpers (cases 4/5 colour segments): native pattern
++    //   tnode->HasProperty({"text_color" @0x9C349C}) (0x86A0E0);
++    //   if result != 0: colour = snode->_869E80(prop,&vec) @...,
++    //     ((TextBox*)tnode)->SetTextColor({vec.x,vec.y,vec.z,0})
++    //     (0x8FCFE0);
++    //   else: same fetch, then SetColorRGB1/2/3/4 (0x8F4000/0x8F4170/
++    //     0x8F42E0/0x8F4450, Sprite methods) on tnode, re-fetching prop
++    //     before each setter. Port collapses the repeated identical
++    //     _869E80 reads into one fetch per segment (read-only getter;
++    //     no observable difference). Deviations: null tnode/snode
++    //     guarded (native unchecked); colour buffer zero-init (native
++    //     reads the fetch output buffer); "text_color" passes the
++    //     port's own literal instead of .rdata 0x9C349C (master_control
++    //     "Specific_Id" precedent).
++    static bool HasTextColor_6CC920(Node* n)
++    {
++        if (!n)
++            return false;
++        int hasArgs[2] = { 0, (int)(uintptr_t)"text_color" }; // @0x9C349C
++        n->HasProperty(hasArgs); // 0x86A0E0
++        return hasArgs[0] != 0;
++    }
++    static void ApplyColour_6CC920(Node* tnode, Node* snode, int colourProp,
++                                   bool hasTextColor)
++    {
++        if (!tnode || !snode)
++            return;
++        float colv[3] = { 0.0f, 0.0f, 0.0f };
++        snode->_869E80(colourProp, (int*)colv); // 0x869E80
++        const ColorRGB colour(colv[0], colv[1], colv[2], 0.0f);
++        if (hasTextColor)
++        {
++            ((TextBox*)tnode)->SetTextColor(colour); // 0x8FCFE0
++        }
++        else
++        {
++            ((Sprite*)tnode)->SetColorRGB1(colour); // 0x8F4000
++            ((Sprite*)tnode)->SetColorRGB2(colour); // 0x8F4170
++            ((Sprite*)tnode)->SetColorRGB3(colour); // 0x8F42E0
++            ((Sprite*)tnode)->SetColorRGB4(colour); // 0x8F4450
++        }
++    }
++    // Native FUN_6CC920 @0x6CC920-0x6CD523, plain helper (plain ret on
++    // every path, never Decreases; the State_6CD7F0/6CD840 callers own
++    // the Decrease tail). Called only from State_6CD7F0 @0x6CD82A and
++    // State_6CD840 @0x6CD87A (bounded scan) with (thread, &arg0slot);
++    // only arg0slot[0] (= original args[0], a Node* word) is read here
++    // (ebx = [esp+0x48] in cases 4/5). edi = CurrentScriptNode
++    // [0xA3B75C], esi = its params. Entry gate: params[0x398]==0 ->
++    // ret @0x6CD51C epilogue (@0x6CC93A). Dispatch on params[0x380]
++    // (mode, stored by the caller) @0x6CC940-975: 0/1/other -> ret;
++    // 2 -> @0x6CD1A2, 3 -> @0x6CD184 (mark 0xCB, [0x384]=-1, ret),
++    // 4 -> @0x6CCD50, 5 -> fall-through @0x6CC97B.
++    // DEVIATION: cases 0/1/2/3/other are not ported (documented plain
++    // returns, the previous stub behaviour); only cases 4/5 below.
++    // Case 4 @0x6CCD50: mark 0xCB; [0x384]=-1 @0x6CCD63 (store
++    // interleaved before mark 0xCE call); [0x390]=arg0 @0x6CCD7D;
++    // arg0->_869E80(3,&prop3) @0x6CCD87; mark 0xCD; [0x38C]=prop3
++    // @0x6CCDA4. Send -19 {0x5A, [0x9B37C8]=0.5f} via 0x869E60
++    // @0x6CCDD8 on Cache[0x254] params[0x3C] (modelled
++    // TriggerGlobalScript as in Proc_6CE3C0); saved stack
++    // ([thread+0x3C]!=0 @0x6CCDE4) -> plain ret @0x6CD51C, skipping
++    // both colour segments and the [0x388]=1 tail. Colour segment 1
++    // (source=target=arg0, colour prop 4). Colour segment 2 @0x6CCF71:
++    // prop6Node = arg0 prop 6; ==0 -> tail @0x6CD166; else HasProperty
++    // on prop6Node, colour prop 4 (from arg0) applied on prop6Node.
++    // Tail @0x6CD166: mark 0xCC; [0x388]=1 @0x6CD173; ret @0x6CD183.
++    // NOTE: [0x388]=1 is the case-4 tail, not case 5 (case 5 only
++    // clears [0x388], below).
++    // Case 5 @0x6CC97B: eax=[0x390]; only if eax!=0 && eax==arg0:
++    // mark 0xCB @0x6CC994; [0x384]=-1 @0x6CC9A0 + mark 0xCD;
++    // [0x38C]=0 (ebp=0) @0x6CC9B6 + mark 0xCC; [0x388]=0 @0x6CC9C1.
++    // Colour segment 1 (arg0, prop 5), then @0x6CCB50: prop6Node =
++    // arg0 prop 6; ==0 -> plain ret @0x6CD51C; else HasProperty on
++    // prop6Node, colour prop 5 (from arg0) applied on prop6Node;
++    // plain ret (@0x6CCBF4 / @0x6CCD4F).
++    static void FUN_6CC920(ScriptThread* t, uint32_t arg0Word)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        if (params[0x398 / 4] == 0) // je @0x6CD51C
++            return;
++        const int mode = (int)params[0x380 / 4]; // @0x6CC940
++        Node* const argNode = (Node*)(uintptr_t)arg0Word; // [ebx]
++        if (mode == 4)
++        {
++            node->_86B4B0(0xcb); // @0x6CCD57
++            params[0x384 / 4] = 0xffffffffu; // @0x6CCD63
++            node->_86B4B0(0xce); // @0x6CCD6D
++            params[0x390 / 4] = arg0Word; // @0x6CCD7D
++            int prop3 = 0;
++            if (argNode)
++                argNode->_869E80(3, &prop3); // @0x6CCD87 (ecx=[ebx])
++            node->_86B4B0(0xcd); // @0x6CCD93
++            params[0x38c / 4] = (uint32_t)prop3; // @0x6CCDA4
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] FUN_6CC920 case4 set38C=%d 390=0x%x node='%s'\n",
++                             prop3, arg0Word,
++                             node->m_Name ? node->m_Name : "(null)");
++            Node* const sendTarget = ParamNode(CacheParamNode(0x254), 0x3c);
++            float halfF = 0.5f; // [0x9B37C8] @0x6CCD9C
++            int argPair[2] = { 0x5a, *(int*)&halfF }; // @0x6CCDCA/D2
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-19, argPair); // @0x6CCDD8 (869E60)
++            if (t && t->HasSavedCallStack())
++                return; // jne @0x6CD51C plain ret
++            ApplyColour_6CC920(argNode, argNode, 4,
++                               HasTextColor_6CC920(argNode)); // @0x6CCDF5..6CCF6C
++            int prop6Word = 0;
++            if (argNode)
++                argNode->_869E80(6, &prop6Word); // @0x6CCF7A
++            Node* const prop6Node = (Node*)(uintptr_t)prop6Word;
++            if (prop6Node) // je @0x6CD166 tail when prop6==0
++                ApplyColour_6CC920(prop6Node, argNode, 4,
++                                   HasTextColor_6CC920(prop6Node)); // @0x6CCFA6..6CD161
++            node->_86B4B0(0xcc); // @0x6CD166
++            params[0x388 / 4] = 1; // @0x6CD173
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] FUN_6CC920 case4 set388=1 38C=%d node='%s'\n",
++                             (int)params[0x38c / 4],
++                             node->m_Name ? node->m_Name : "(null)");
++            return; // ret @0x6CD183
++        }
++        if (mode == 5)
++        {
++            if (params[0x390 / 4] != 0 && params[0x390 / 4] == arg0Word)
++            {
++                node->_86B4B0(0xcb); // @0x6CC994
++                params[0x384 / 4] = 0xffffffffu; // @0x6CC9A0
++                node->_86B4B0(0xcd); // @0x6CC9AA
++                params[0x38c / 4] = 0; // @0x6CC9B6 (ebp=0)
++                node->_86B4B0(0xcc); // @0x6CC9BC
++                params[0x388 / 4] = 0; // @0x6CC9C1
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] FUN_6CC920 case5 clear388=0 390=0x%x node='%s'\n",
++                                 arg0Word,
++                                 node->m_Name ? node->m_Name : "(null)");
++            }
++            ApplyColour_6CC920(argNode, argNode, 5,
++                               HasTextColor_6CC920(argNode)); // @0x6CC9D7..6CCB4B
++            int prop6Word = 0;
++            if (argNode)
++                argNode->_869E80(6, &prop6Word); // @0x6CCB59
++            if (prop6Word == 0) // je @0x6CD51C plain ret
++                return;
++            Node* const prop6Node = (Node*)(uintptr_t)prop6Word;
++            ApplyColour_6CC920(prop6Node, argNode, 5,
++                               HasTextColor_6CC920(prop6Node)); // @0x6CCB85..6CCD43
++            return; // ret @0x6CCBF4 / @0x6CCD4F
++        }
++        // deviation: modes 0/1/2/3/other not ported (plain return;
++        // native case 3 @0x6CD184 would mark 0xCB + [0x384]=-1, case 2
++        // @0x6CD1A2 is the large tail block).
++        return;
++    }
++    // Native State_6CD7F0 @0x6CD7F0 (0x3C3, handler 6CECE0) and
++    // State_6CD840 @0x6CD840 (0x3C3, handler 6D5800): byte-identical
++    // listings except addresses. esi = CurrentScriptNode [0xA3B75C],
++    // edi = [esi+0x18] params; mark 0xCA (push 0xCA @0x6CD7FB/
++    // 0x6CD84B, call 0x86B4B0); params[0x380] = args[1] ([eax+4]
++    // @0x6CD80B-E / 0x6CD85B-E); edx = args[0]; CurrentScriptNode =
++    // esi (@0x6CD81A/0x6CD86A); call FUN_6CC920(thread, &arg0slot)
++    // @0x6CD82A/0x6CD87A (thread = [esp+0xC] first arg); tail jmp
++    // DecreaseStateMessageCount 0x48CD50 @0x6CD836/0x6CD886
++    // (ecx = thread), unconditional (no saved-stack gate here).
++    // Deviation: unchecked node/params/args derefs null-guarded
++    // (args words read as 0 when args is null), Decrease still runs.
++    static void State_6CD7F0_840Common(ScriptThread* t, void* args,
++                                       const char* tag)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters || !t)
++        {
++            if (t)
++                t->DecreaseStateMessageCount();
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        node->_86B4B0(0xca); // @0x6CD802 / @0x6CD852
++        const uint32_t* const argWords = (const uint32_t*)args;
++        const uint32_t arg0Word = argWords ? argWords[0] : 0; // edx=[eax]
++        const uint32_t modeWord = argWords ? argWords[1] : 0; // [eax+4]
++        params[0x380 / 4] = modeWord; // @0x6CD80E / @0x6CD85E
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] %s 0x3c3 body arg0=0x%x mode380=%u node='%s'\n",
++                         tag, arg0Word, modeWord,
++                         node->m_Name ? node->m_Name : "(null)");
++        ScriptThread::CurrentScriptNode = node; // @0x6CD81A / @0x6CD86A
++        FUN_6CC920(t, arg0Word); // @0x6CD82A / @0x6CD87A
++        t->DecreaseStateMessageCount(); // jmp 0x48CD50 @0x6CD836 / @0x6CD886
++    }
++    static void State_6CD840(ScriptThread* t, void* args)
++    {
++        State_6CD7F0_840Common(t, args, "6CD840"); // 0x3C3 (handler 6D5800)
++    }
++    static void State_6CD7F0(ScriptThread* t, void* args)
++    {
++        State_6CD7F0_840Common(t, args, "6CD7F0"); // 0x3C3 (handler 6CECE0)
++    }
 +    static void State_6B3240(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3D8
 +    static void State_6AEF60(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3FE
 +    static void State_6AEF90(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x403
@@ -43053,18 +43256,348 @@ index a2a5375..7993ce5 100644
 \ No newline at end of file
 +master_control_load_ctrl::Create();
 diff --git a/TOD1/scripts/master_control_mouse_input_ctrl.h b/TOD1/scripts/master_control_mouse_input_ctrl.h
-index 03597d7..4ed7c5c 100644
+index 03597d7..8bff92c 100644
 --- a/TOD1/scripts/master_control_mouse_input_ctrl.h
 +++ b/TOD1/scripts/master_control_mouse_input_ctrl.h
-@@ -3,7 +3,7 @@ class master_control_mouse_input_ctrl : public Scriptbaked
+@@ -1,16 +1,326 @@
++// master_control_mouse_input_ctrl script class.
++//
++// Native ctor 0x74D430 in the unpacked EXE (objdump linear listing):
++// Scriptbaked call 0x48A530 at 0x74D462 with args pushed
++// (0x9C6BF8 "master_control_mouse_input_ctrl", 0x9BDE64 "Node", 0, 1),
++// i.e. ("master_control_mouse_input_ctrl", "Node", false, true) --
++// note a4=true here (the old stub header had false,false); the
++// singleton guard byte at 0xA3AFBC / allocator vtable at 0xA3AFC0 are
++// the usual MSVC static-init shape and are not modelled. field_60 is
++// stored at 0x74D47B (mov [esi+0x60], 0x74D0D0). Then 8 AddMember
++// calls (0x48AF10; the middle literal is the default string:
++// 0x9B5108 "0" for members 0xCDF/0xCE0/0xCE1/0xC50/0xCE2, 0x9C6BDC
++// "0.800000 0.140000 0.000000" for 0xC5A, 0x9C0230
++// "1.000000 1.000000 1.000000" for 0xC5C, and (0,0) for 0xC5B),
++// 4 AddMethod calls (0x48A690; push order per triple is body,
++// handler, id -- port AddMethod(id, handler, body)), 2 AddLocal
++// calls (0x48A700; native local types are 0, passed null here as in
++// the sibling ports), then CalculateSize() (0x48AA60 at 0x74D57F).
++//
++// Native registration table (index: id, handler, body), from the
++// 0x74D430 push triples in registration order:
++//   0: 0x161 0x74D0D0 0x74D3F0    2: 0x400 0x74D140 0x74D230
++//   1: 0x3FF 0x74D140 0x74D1B0    3: 0x401 0x74D140 0x74D2F0
++// All four ids are distinct, so under the port's CalculateSize every
++// group has length 1.
++//
++// Thread-creation verdict: idx0's handler 0x74D0D0 is field_60, so
++// _48A1B0(node, 0) succeeds and runs body 0x74D3F0, which stores
++// Proc_74D140 (via 0x48CE10, a2=0) as the saved method under
++// field_60 -- the live frame then matches idx1..3's handler, and
++// _48A7E0 dispatches 0x3FF/0x400/0x401 bodies against it. The
++// creation dispatch is the 0x161 broadcast at 0x71354A in
++// init_cache's 713440 machine (FUN_0070EFF0(scene), state 3 -- NOT
++// the 0x13A broadcast at state 1, which this class cannot answer:
++// it has no 0x13A/0x13B method). Mouse ctrl nodes are children of
++// MasterControl in the scene, so the scene-wide 0x161 broadcast
++// reaches them.
++//
++// Handler semantics: Proc_74D140 (idx1..3 handler) and Proc_74D0D0
++// (field_60) are byte-for-byte the same park machine (states 0 ->
++// park; 1/2 -> saved gate index 2, -1 pops via 0x48E470 tail at
++// 0x74D1A1/0x74D131, 1 returns in place, else park; other states
++// pop). Park tail: state=1, Sleeping bits, deadline -1 (the
++// realtime Proc_7552C0 shape).
++//
++// Bodies: 0x74D1B0 (0x3FF) and 0x74D230 (0x400) both gate on the
++// HUD node's params[0x50] (CacheScriptNode params[0x264] = HUD;
++// gate read at 0x74D1CF / 0x74D24F, test at 0x74D1D9 / 0x74D252):
++//   gate == 0: TriggerGlobalScript(-26, {mouseNode, word}) via
++//     0x869E60 (0x74D1F8 / 0x74D274) on MasterControl params[0x5C]
++//     (CacheParams[0x254]->params[0x5C]).
++//   gate != 0: TriggerGlobalScript(0x3C3, {mouseNode, word}) via
++//     0x86A340 (send at 0x74D212 / 0x74D299) on HUD params[0x30]
++//     (the InterMission_HUD child).
++// mouseNode (arg0) is CurrentScriptNode itself ([0xA3B75C], stored
++// at 0x74D1D2 / 0x74D254); word (arg1) is word 1 of the mouse
++// node's params for 0x3FF ([params+0x4] at 0x74D1D6) and word 2
++// for 0x400 ([params+0x8] at 0x74D25A / 0x74D28A). Both bodies end
++// with DecreaseStateMessageCount (0x48CD50 on the thread arg).
++// 0x400 additionally, after the 0x3C3 send and only when the thread
++// has no saved call stack ([thread+0x3C] test at 0x74D2A7), sends
++// 0x3FE {mouseNode, 0} via 0x86A340 (0x74D2D5) to the same HUD
++// params[0x30] child (arg1 slot zeroed at 0x74D2CD). Body 0x74D2F0
++// (0x401) is the unconditional single send 0x3FE {mouseNode} to
++// HUD params[0x30] (0x74D317).
++//
++// Deviations: native unchecked dereferences (CacheScriptNode,
++// CurrentScriptNode, HUD/MasterControl holders and their params)
++// are null-guarded -- a missing HUD node reads gate==0 and takes
++// the -26 path, and a missing -26/0x3C3 target skips the send. The
++// helper call at the top of 0x74D3F0 (push 0, push thread, call
++// thunk 0x74D330 -> jmp [0x12B07C0], SecuROM region) has no slot
++// read after it in the listing, so it is omitted and only the
++// unconditional-on-no-saved-stack Store is reproduced (realtime
++// State_75D7E0 precedent). The [0xA3B9A4] dummy global is passed
++// null (sibling convention). 0x869E60 sends go through
++// TriggerGlobalScript like the 0x86A340 sends (realtime precedent).
+ class master_control_mouse_input_ctrl : public Scriptbaked
+ {
++    static Node* ParamNode(Node* node, int byteOffset)
++    {
++        if (!node || !node->m_Parameters)
++            return nullptr;
++        return (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
++    }
++    static Node* CacheParamNode(int byteOffset) { return ParamNode(CacheScriptNode, byteOffset); }
++
++    // Saved-callstack gate (0x48E8F0), park-proc form: index 2,
++    // 0 stack slots (realtime Gate idiom).
++    static bool Gate(ScriptThread* t, int index, int stackSlots)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(index);
++        if (result == -1)
++        {
++            t->DropStackSlots(stackSlots);
++            return true;
++        }
++        return result == 1;
++    }
++    static bool MissionTraceOn()
++    {
++        static const bool enabled = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        return enabled;
++    }
++
++    // Native 0x74D0D0, field_60: plain park ThreadMain with no stack
++    // adjustment (identical listing to 0x74D140 below).
++    // state 0 -> park; states 1/2 -> saved gate index 2
++    // (-1 -> PopFromCallstack, 1 -> return, else park); any other
++    // state -> pop. Park tail: state=1, Sleeping, deadline -1.
++    static void Proc_74D0D0(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            // fall through to park
++        }
++        else if (state == 1 || state == 2)
++        {
++            if (Gate(t, 2, 0))
++                return;
++        }
++        else
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    // Native 0x74D140, handler for idx1..3 (0x3FF/0x400/0x401):
++    // the same park machine as field_60, byte-for-byte (states
++    // 0/1/2 dispatch at 0x74D14B-0x74D170, gate at 0x74D161, park
++    // tail 0x74D170, pop tail 0x74D1A1). This is the frame body
++    // 0x74D3F0 installs, so _48A7E0 frame-matches it for the three
++    // send bodies below.
++    static void Proc_74D140(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            // fall through to park
++        }
++        else if (state == 1 || state == 2)
++        {
++            if (Gate(t, 2, 0))
++                return;
++        }
++        else
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    // Shared send tail of 0x74D1B0/0x74D230: HUD gate is HUD
++    // params[0x50]; gate==0 -> -26 to MasterControl params[0x5C],
++    // gate!=0 -> 0x3C3 to HUD params[0x30]. args = {mouseNode,
++    // word} where mouseNode is CurrentScriptNode and word is the
++    // caller's params word (0x3FF: byte 4, 0x400: byte 8).
++    static void SendMouse3C3(ScriptThread* t, Node* mouseNode, uint32_t word)
++    {
++        Node* const hud = CacheParamNode(0x264);
++        const uint32_t gate = (hud && hud->m_Parameters)
++            ? hud->m_Parameters[0x50 / 4] : 0;
++        int args[2] = { (int)(uintptr_t)mouseNode, (int)word };
++        if (gate == 0)
++        {
++            Node* const target = ParamNode(CacheParamNode(0x254), 0x5c);
++            if (target)
++            {
++                target->TriggerGlobalScript(-26, args);
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] mouse -26 master5c gate=0 word=0x%x node='%s' mouse='%s'\n",
++                                 word, target->m_Name ? target->m_Name : "(null)",
++                                 mouseNode && mouseNode->m_Name ? mouseNode->m_Name : "(null)");
++            }
++            return;
++        }
++        Node* const target = ParamNode(hud, 0x30);
++        if (!target)
++        {
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] mouse 0x3c3 hud30 null gate=0x%x word=0x%x\n",
++                             gate, word);
++            return;
++        }
++        target->TriggerGlobalScript(0x3c3, args);
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] mouse 0x3c3 hud30 gate=0x%x word=0x%x node='%s' mouse='%s'\n",
++                         gate, word, target->m_Name ? target->m_Name : "(null)",
++                         mouseNode && mouseNode->m_Name ? mouseNode->m_Name : "(null)");
++        (void)t;
++    }
++
++    // Native 0x74D1B0, body of 0x3FF (idx1): args {CurrentScriptNode,
++    // mouseParams[0x4]} ([0xA3B75C] stored 0x74D1D2, [esi+0x4] read
++    // 0x74D1D6); gate/send per SendMouse3C3; Decrease tail.
++    static void State_74D1B0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        const uint32_t word = (node && node->m_Parameters)
++            ? node->m_Parameters[0x4 / 4] : 0;
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] mouse 74D1B0 (0x3ff) word4=0x%x node='%s'\n",
++                         word, node && node->m_Name ? node->m_Name : "(null)");
++        SendMouse3C3(t, node, word);
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x74D230, body of 0x400 (idx2): args {CurrentScriptNode,
++    // mouseParams[0x8]} ([0xA3B75C] stored 0x74D254, [ecx+0x8] read
++    // 0x74D25A/0x74D28A); gate/send per SendMouse3C3. After the 0x3C3
++    // send, if the thread has no saved call stack ([thread+0x3C]==0
++    // at 0x74D2A7): send 0x3FE {CurrentScriptNode, 0} (arg1 zeroed
++    // 0x74D2CD) to HUD params[0x30] (0x74D2D5). Decrease tail.
++    static void State_74D230(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        const uint32_t word = (node && node->m_Parameters)
++            ? node->m_Parameters[0x8 / 4] : 0;
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] mouse 74D230 (0x400) word8=0x%x node='%s'\n",
++                         word, node && node->m_Name ? node->m_Name : "(null)");
++        SendMouse3C3(t, node, word);
++        if (!t->HasSavedCallStack())
++        {
++            Node* const target = ParamNode(CacheParamNode(0x264), 0x30);
++            if (target)
++            {
++                int args[2] = { (int)(uintptr_t)node, 0 };
++                target->TriggerGlobalScript(0x3fe, args);
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] mouse 0x3fe hud30 (after 0x400) node='%s' mouse='%s'\n",
++                                 target->m_Name ? target->m_Name : "(null)",
++                                 node && node->m_Name ? node->m_Name : "(null)");
++            }
++        }
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x74D2F0, body of 0x401 (idx3): unconditional
++    // TriggerGlobalScript(0x3FE, {CurrentScriptNode}) via 0x86A340
++    // (send at 0x74D317) on HUD params[0x30]; Decrease tail.
++    static void State_74D2F0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        int args[1] = { (int)(uintptr_t)node };
++        if (Node* const target = ParamNode(CacheParamNode(0x264), 0x30))
++        {
++            target->TriggerGlobalScript(0x3fe, args);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] mouse 74D2F0 (0x401) 0x3fe hud30 node='%s' mouse='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)",
++                             node && node->m_Name ? node->m_Name : "(null)");
++        }
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x74D3F0, body of 0x161 (idx0, handler == field_60):
++    //   helper thunk 0x74D330(thread, 0) -- omitted, no slot read
++    //     follows it in the listing (0x74D404 tests [thread+0x3C]
++    //     immediately);
++    //   [thread+0x3C] != 0 -> Decrease tail only;
++    //   else StoreMethodInformation via 0x48CE10 (a2=0 variant):
++    //     (Proc_74D0D0, 0, Proc_74D140, CurrentScriptNode, [0xA3B9A4])
++    //     (pushes at 0x74D40E-0x74D41F), DecreaseStateMessageCount
++    //     tail (0x48CD50).
++    // This puts the 0x74D140 park frame on the thread, which is
++    // what _48A7E0 frame-matches for idx1..3. The [0xA3B9A4]
++    // dummy is passed null (sibling convention).
++    static void State_74D3F0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        t->StoreMethodInformation(&Proc_74D0D0, 0, &Proc_74D140, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] mouse 74D3F0 (0x161 idx0) store 74D140 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
++
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("master_control_mouse_input_ctrl", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("master_control_mouse_input_ctrl", "Node", false, false);
- 		
- 		//	TODO: add members and methods to master_control_mouse_input_ctrl.
- 		
+-		
+-		//	TODO: add members and methods to master_control_mouse_input_ctrl.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    master_control_mouse_input_ctrl() : Scriptbaked("master_control_mouse_input_ctrl", "Node", false, true)
++    {
++        field_60 = &Proc_74D0D0;
++
++        AddMember(0xcdf, (char*)"0", 0);
++        AddMember(0xce0, (char*)"0", 0);
++        AddMember(0xce1, (char*)"0", 0);
++        AddMember(0xc50, (char*)"0", 0);
++        AddMember(0xc5a, (char*)"0.800000 0.140000 0.000000", 0);
++        AddMember(0xc5c, (char*)"1.000000 1.000000 1.000000", 0);
++        AddMember(0xc5b, 0, 0);
++        AddMember(0xce2, (char*)"0", 0);
++
++        AddMethod(0x161, &Proc_74D0D0, &State_74D3F0);
++        AddMethod(0x3ff, &Proc_74D140, &State_74D1B0);
++        AddMethod(0x400, &Proc_74D140, &State_74D230);
++        AddMethod(0x401, &Proc_74D140, &State_74D2F0);
++
++        AddLocal(&Proc_74D0D0, nullptr);
++        AddLocal(&Proc_74D140, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new master_control_mouse_input_ctrl();
++    }
+ };
+ 
+-master_control_mouse_input_ctrl::Create();
+\ No newline at end of file
++master_control_mouse_input_ctrl::Create();
 diff --git a/TOD1/scripts/master_control_object_fade_ctrl.h b/TOD1/scripts/master_control_object_fade_ctrl.h
 index c00dc44..9a32dc7 100644
 --- a/TOD1/scripts/master_control_object_fade_ctrl.h

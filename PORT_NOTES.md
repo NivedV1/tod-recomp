@@ -5955,6 +5955,25 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 240. Mouse-input + 0x3C3 receivers ported; sender unlocated (M6, 2026-12-09)
+
+- `master_control_mouse_input_ctrl` reconstructed from native ctor
+  `0x74D430`: 8 members, 4 methods (0x161 install, 0x3FF/0x400
+  senders, 0x401 park-send), handler `74D140` park machine.
+  Bodies: HUD params[0x50]!=0 → `0x3C3 {mouseNode, word}` to HUD
+  params[0x30]; else `−26` to MasterControl params[0x5C].
+  Thread creation via 0x161 broadcast (verified: store traces on
+  Save* mouse nodes).
+- `State_6CD7F0/840` (0x3C3 bodies) + `FUN_6CC920` cases 4/5 ported:
+  case4 sets `[0x384]=-1`, `[0x390]=arg0`, `[0x38C]=prop3(arg0)`,
+  `−19 {0x5A,0.5f}`, colour segments, `[0x388]=1`. Case5 clears
+  `[0x388]` in its equal subcase. (Correction: `[0x388]=1` is
+  case-4 tail, not case 5.)
+- Runtime: no `0x3C3` dispatch occurs — no native positive/negative
+  sends or direct calls to mouse bodies exist (bounded asm scans).
+  Sender is likely authored fragment triggers (HUD fragment) or
+  unported `Thread_6CECE0` states 1..0x5C. Next slice.
+
 ## 239. Circle-breaker via mouse-input 0x3C3 chain (M6, 2026-12-09)
 
 - No native `[0x41C]=1` store exists (whole-EXE scan); that path is
