@@ -5650,3 +5650,19 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
 - No `Trigger_Root_Mission` node instance in the scenes loaded so
   far (bounded grep of verify logs); node may live in the mission
   block fragment itself. Next: port `State_8003D0`/`FUN_8001F0`.
+
+## 218. 0x13A start body ported; mission-entry via load_ctrl cluster next (M6, 2026-12-09)
+
+- `State_8003D0` + `FUN_8001F0` ported (Triger_Root_Mission.h):
+  at scene start (0x13A broadcast) FUN sends `-4` to MissionCtrl when
+  `Start_Mission==0x46 && entry[+8]==2` or `Start_Mission!=0x46`,
+  optionally flags-diffes the parent (0x62E140 → SetFlags), attaches
+  first child named `actionsound*` as SoundEntity (params[0x24]),
+  then installs park frame `0x7FFCF0` (or `0x7FFBD0` if Trig_on==2).
+- Node search: `Trigger_Root` strings (50) exist only in
+  `mm092_escapejungle.mission` (extracted locally, not committed) —
+  no instance in OverdoseIntro/Overdose/StartMap scenes loaded so
+  far. So the trigroot path cannot fire before the mission block
+  loads; entry must come from elsewhere first. Native candidate:
+  load_ctrl cluster function `0x748840` sends `-26` directly to
+  MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.

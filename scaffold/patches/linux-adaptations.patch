@@ -29788,10 +29788,10 @@ index 8d1468c..fab6c7f 100644
  		//	TODO: add members and methods to Trig_disabler.
  		
 diff --git a/TOD1/scripts/Triger_Root_Mission.h b/TOD1/scripts/Triger_Root_Mission.h
-index d6bfed9..98aaa0b 100644
+index d6bfed9..bdf9565 100644
 --- a/TOD1/scripts/Triger_Root_Mission.h
 +++ b/TOD1/scripts/Triger_Root_Mission.h
-@@ -1,16 +1,281 @@
+@@ -1,16 +1,463 @@
 +// Triger_Root_Mission script class (the binary registers the class as
 +// "Trigger_Root_Mission", double g; the header/class name keeps the
 +// original decompiled typo).
@@ -29819,15 +29819,15 @@ index d6bfed9..98aaa0b 100644
 +// Ported in this slice: Proc_7FFD60 (the saved/AddLocal proc that sends
 +// -5 {Start_Mission, 1} to MissionCtrl), its dispatch entry (methods
 +// 0x204/0x205/0x20A/0x20B/0x20C, which stamp params[0x04]/params[0x08]
-+// and StoreMethodInformation it), and the three byte-identical
-+// plain-park thread procs 0x7FFB60/0x7FFBD0/0x7FFCF0. Not ported:
-+// State_8003D0 (the 0x13a body, which calls FUN_8001F0 and then stores
-+// Proc_7FFCF0/Proc_7FFBD0), State_800080 (0x1d7 body), State_7FFE70
-+// (0x209 body, stores Proc_7FFC40) and Proc_7FFC40 itself; those stay
-+// Decrease/stub placeholders so the registrations keep their native
-+// shapes. Until State_8003D0 is ported no Proc_7FFCF0 frame is installed
-+// at scene start, so Proc_7FFD60 is not reachable in engine flow yet.
-+// Env gate TOD_MISSION_TRACE adds the trigroot send lines.
++// and StoreMethodInformation it), the three byte-identical plain-park
++// thread procs 0x7FFB60/0x7FFBD0/0x7FFCF0, and the 0x13A start body
++// State_8003D0 + its helper FUN_8001F0 (which installs the
++// Proc_7FFCF0/Proc_7FFBD0 park frame at scene start and may attach
++// the first child as SoundEntity). Not ported: State_800080 (0x1d7
++// body), State_7FFE70 (0x209 body, stores Proc_7FFC40) and Proc_7FFC40
++// itself; those stay Decrease/stub placeholders so the registrations
++// keep their native shapes.
++// Env gate TOD_MISSION_TRACE adds the trigroot send/store lines.
  class Triger_Root_Mission : public Scriptbaked
  {
 +    static Node* ParamNode(Node* node, int byteOffset)
@@ -30014,20 +30014,202 @@ index d6bfed9..98aaa0b 100644
 +    static void State_7FFF60(ScriptThread* t, void* args) { Install_7FFD60(t, args, 2); }  // 0x20b
 +    static void State_800020(ScriptThread* t, void* args) { Install_7FFD60(t, args, 0xc); } // 0x20c
 +
++    // Native 0x8001F0(thread, slot), helper for State_8003D0 (0x13A),
++    // decoded from the objdump listing (0x8001F0-0x8003CB). edi =
++    // CurrentScriptNode ([0xA3B75C]); params[0x14] is Start_Mission.
++    // Three paths, each ending in the ebx phase at 0x8002CF unless the
++    // post-send saved-callstack test fires:
++    //   Start_Mission == 0x46 (0x800204): MissionCtrl = Cache params
++    //     [0x25C]. If its params[0x38] != -1: MissionCtrl->_86B4B0(4)
++    //     (0x800233), then the mission-table entry for index
++    //     params[0x38] is read raw from its params[0x1C] list (holder
++    //     [list+4], data [holder+4], scaled by [[0xA3BC2C]+0x24] =
++    //     GlobalScriptsArray[290] ListType element size, 0x80024D-
++    //     0x80025C). entry[+8] == 2: TriggerGlobalScript(-4,
++    //     {this node}) on MissionCtrl via 0x869E60 (0x8002B5, the
++    //     send word is stored into the &local slot at [esp+0x14]).
++    //     Otherwise: if this node's parent ([node+0x40]) is not
++    //     CommonScriptNode params[0x84] (PLAYER_NODE), call 0x62E140
++    //     (0x800294; CurrentScriptNode is temporarily set to
++    //     CommonScriptNode so the helper reads its params[0x84/0x88]).
++    //     params[0x38] == -1 skips both.
++    //   Start_Mission != 0x46 (0x8002A1): the same -4 send on
++    //     MissionCtrl.
++    //   After either send: if [thread+0x3C] (saved MethodStruct) is
++    //     set, jump to the tail at 0x8003B8 (delete(ebp=0), a no-op in
++    //     port terms) leaving *slot untouched; else fall through.
++    // ebx phase (0x8002CF): ebx = [node+0x44] (m_FirstChild). If null,
++    //   only *slot = 1 (0x8003AD) is written. Else dup = strdup of
++    //   GetName (0x48C3E0 reads [child+0x4C]; 0x488290 copy), then
++    //   tSTRING ([0xA3CEB0]) PerformOperation calls on stack structs:
++    //   op 8 (0x80031C) lowercase-in-place on dup (CRT helper
++    //   0x9532E8; direction is derived: op 1's AreEqual is the
++    //   case-sensitive StringType::NotEqualTo complement at
++    //   0x879FD0, and the compare literal below is lowercase, so
++    //   toupper would make the attach branch unreachable), op 7 (0x800332)
++    //   strlen -> if <= 10 skip to *slot = 1, op 10 (0x80035F)
++    //   substring {0, 11, dup} -> first 11 chars, op 1 (0x800381)
++    //   AreEqual vs the literal at 0x9C04E8 ("actionsound", 11 chars,
++    //   read from the EXE .rdata). Equal: node->_86B4B0(8) (0x8003A1)
++    //   and params[0x24] (SoundEntity member) = child (0x8003AA;
++    //   edx is S1[1], the node's params pointer stored at 0x800207).
++    //   The duplicated name and the substring are freed by the shared
++    //   tail delete(ebp) at 0x8003B8 on every exit; *slot = 1 is
++    //   written at 0x8003AD on every ebx-phase exit.
++    // Deviations: native unchecked dereferences (node/params, Cache/
++    //   MissionCtrl/Common holders, mission list/entry) are null- and
++    //   bounds-guarded (a missing entry takes the != 2 branch);
++    //   StringType ops 7/8/10 are inlined (the port's
++    //   StringType::PerformOperation implements only op 1 and falls
++    //   back to the no-op DataType body, so calling it would not
++    //   lowercase/length/substring; the case conversion casts to
++    //   unsigned char where the native passes a sign-extended char);
++    //   the strdup/delete lifetime is modelled with a local char[]
++    //   buffer; a null m_Name uses ""
++    //   (native GetName falls back via 0x41844F instead of returning
++    //   null); 0x62E140 is inlined as parent->SetFlags((flags &
++    //   0xFFE) | 1) gated on parent != Common params[0x84] and
++    //   Common params[0x88] == 0 (its vcall 0x500BE0 is Node vtable
++    //   slot 4 = SetFlags) without the temporary [0xA3B75C] write.
++    static void FUN_8001F0(ScriptThread* t, int* slot)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters || !slot)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        const int startMission = (int)params[0x14 / 4];
++
++        Node* const missionCtrl = CacheParamNode(0x25c);
++        auto sendMinus4 = [&]() {
++            int sendArg = (int)(uintptr_t)node;
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] trigroot8001F0 -4 missionctrl Start_Mission=%d node='%s'\n",
++                             startMission, node->m_Name ? node->m_Name : "(null)");
++            if (missionCtrl)
++                missionCtrl->TriggerGlobalScript(-4, &sendArg);
++        };
++
++        if (startMission == 0x46)
++        {
++            const int missionIndex = (missionCtrl && missionCtrl->m_Parameters)
++                ? (int)missionCtrl->m_Parameters[0x38 / 4] : -1;
++            if (missionCtrl && missionIndex != -1)
++            {
++                const uint32_t listValue = missionCtrl->m_Parameters
++                    ? missionCtrl->m_Parameters[0x1c / 4] : 0;
++                missionCtrl->_86B4B0(4);
++
++                uint32_t* entry = nullptr;
++                if (listValue && missionIndex >= 0 && GlobalScriptsArray[290])
++                {
++                    const uint32_t elementSize = *(const uint32_t*)((const uint8_t*)GlobalScriptsArray[290] + 0x24);
++                    const uint32_t* const holder =
++                        (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
++                    const uint32_t* const data =
++                        holder ? (const uint32_t*)(uintptr_t)holder[1] : nullptr;
++                    if (data && elementSize)
++                        entry = (uint32_t*)(uintptr_t)data[missionIndex * (int)elementSize];
++                }
++
++                if (entry && (int)entry[0x08 / 4] == 2)
++                {
++                    sendMinus4();
++                    if (t->HasSavedCallStack())
++                        return; // native: tail delete(nullptr); *slot untouched
++                }
++                else if (CommonScriptNode && CommonScriptNode->m_Parameters)
++                {
++                    Node* const parent = node->m_Parent;
++                    Node* const playerNode = (Node*)(uintptr_t)CommonScriptNode->m_Parameters[0x84 / 4];
++                    if (parent && parent != playerNode &&
++                        CommonScriptNode->m_Parameters[0x88 / 4] == 0)
++                    {
++                        if (MissionTraceOn())
++                            std::fprintf(stderr,
++                                         "[mission-trace] trigroot8001F0 62e140 parent flags node='%s'\n",
++                                         parent->m_Name ? parent->m_Name : "(null)");
++                        parent->SetFlags((int)((*(const uint32_t*)&parent->m_Flags & 0xffe) | 1u));
++                    }
++                    if (t->HasSavedCallStack())
++                        return; // native: tail delete(nullptr); *slot untouched
++                }
++            }
++        }
++        else
++        {
++            sendMinus4();
++            if (t->HasSavedCallStack())
++                return; // native: tail delete(nullptr); *slot untouched
++        }
++
++        if (Node* const child = node->m_FirstChild)
++        {
++            const char* const name = child->m_Name ? child->m_Name : "";
++            const size_t length = std::strlen(name);
++            char* const dup = new char[length + 1];
++            std::strcpy(dup, name);
++            for (char* p = dup; *p; ++p)
++                *p = (char)std::tolower((unsigned char)*p); // op 8 (see above)
++            if (std::strlen(dup) > 10)
++            {
++                char sub[12];
++                std::memcpy(sub, dup, 11);
++                sub[11] = '\0';
++                if (std::strcmp(sub, "actionsound") == 0)
++                {
++                    node->_86B4B0(8);
++                    params[0x24 / 4] = (uint32_t)(uintptr_t)child;
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] trigroot8001F0 store SoundEntity params24 child='%s' node='%s'\n",
++                                     child->m_Name ? child->m_Name : "(null)",
++                                     node->m_Name ? node->m_Name : "(null)");
++                }
++            }
++            delete[] dup;
++        }
++        *slot = 1;
++    }
++
++    // Native 0x8003D0, state handler for 0x13A (the scene-start
++    // broadcast): FUN_8001F0(thread, &slot); if slot != 0,
++    // StoreMethodInformation(Proc_7FFB60, 0, params[0x1C] == 2 ?
++    // Proc_7FFBD0 : Proc_7FFCF0, node, [0xA3BCF0]) via thunk 0x48CE10
++    // (0x8003FD-0x800420); DecreaseStateMessageCount() (0x48CD50).
++    // This store installs the live park frame the 0x204-group
++    // dispatch matches on at scene start. The native slot reuses the
++    // pushed-ecx stack slot and is only ever written 1 (ebx phase);
++    // the port passes a distinct zero-initialised local on purpose
++    // (State_78CDA0 precedent in master_mission_ctrl.h).
++    static void State_8003D0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        int slot = 0;
++        FUN_8001F0(t, &slot);
++        if (slot != 0)
++        {
++            const int trigOn = (node && node->m_Parameters)
++                ? (int)node->m_Parameters[0x1c / 4] : 0;
++            t->StoreMethodInformation(&Proc_7FFB60, 0,
++                                      trigOn == 2 ? &Proc_7FFBD0 : &Proc_7FFCF0,
++                                      node, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] trigroot8001F0 store next=%s Trig_on=%d node='%s'\n",
++                             trigOn == 2 ? "7FFBD0" : "7FFCF0", trigOn,
++                             node && node->m_Name ? node->m_Name : "(null)");
++        }
++        t->DecreaseStateMessageCount();
++    }
++
 +    // State handlers whose native bodies are not ported in this slice.
 +    // DecreaseStateMessageCount only (never the TodScriptStub unwind,
 +    // which would empty this node's thread callstack):
-+    //   0x13a State_8003D0: FUN_8001F0(thread, &slot); if slot != 0,
-+    //     StoreMethodInformation(Proc_7FFB60, 0, params[0x1C] == 2 ?
-+    //     Proc_7FFBD0 : Proc_7FFCF0, node, [0xA3BCF0]) via 0x48CE10.
-+    //     This store is what installs the Proc_7FFCF0 frame the
-+    //     0x204-group dispatch matches on, so Proc_7FFD60 stays
-+    //     unreachable until it is ported.
 +    //   0x1d7 State_800080: params[0x14] == 0x46 special-case walk,
 +    //     TriggerScript 0x207/0x200 on Cache264-derived nodes.
 +    //   0x209 State_7FFE70: StoreMethodInformation(Proc_7FFBD0, -1,
 +    //     Proc_7FFC40, node, [0xA3BCF0]) via 0x48CDF0.
-+    static void State_8003D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_800080(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_7FFE70(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +
