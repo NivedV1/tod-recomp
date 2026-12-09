@@ -5531,3 +5531,39 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   dictionary unresolved at capture timing), flag sprites rotated.
   Graphical key response (arrows/confirm) was never tested before
   removal.
+
+## 213. Fragment linking fixed; Space-skip fixed; mission ports (M6, 2026-12-09)
+
+- Nested fragments never applied: authored fragment properties are bare
+  relative names (`MasterControl.fragment`, `HUD.fragment`, …) but
+  `AssetManager::GetResourcePath` returned the path unchanged, so
+  `FindLoadedAsset` exact-missed every nested fragment (3085-node
+  tree was really 439). Relative resolution added (absolute untouched;
+  unique-basename match over the resident registry, else last-loaded
+  dir candidate). Tree now walks 10388 nodes; `LoadCtrl` found under
+  `MasterControl` (`master_control_load_ctrl(NodeLogical)`), consumer
+  store fires (`74C2A0 store consumer`). Collateral guards for newly
+  applied fragments: `MotionAnimSlot` anim-info index bounds (ctor −1
+  sentinel tripped truthy-check setters) and `GeometryEffect::
+  AddKeyFrame` append OOB (manual shift → `vector::insert`).
+- `Node::FindNode` named compares used `strlen(nodeName-of-node)` as
+  the compare length — prefix match made `Start` win a `StartMap`
+  query in the full tree. Full-length equality required now (model
+  alias branches unchanged). `StartMap` Folder loads via state 10/11.
+- Space-skip: dispatch was always healthy (injection frame 2000 landed
+  in GameIntro, after sci ended at frame 647). Real blocker was
+  `Method_3D9` (`0x722F20`): port had `waiting_for_allocation`
+  (params[9]) test inverted — native `je` takes the body on zero
+  (playing state). Fixed; verified headless injection at frame 300:
+  `0x723750` → `0x3d9` → movie stop script → teardown → next vignette,
+  no natural EOS.
+- Ported `Proc_72C650` (master_control main-loop body, asm
+  0x72C650–0x72D45D) and `State_78FE50` (writes params[0x64] from
+  mission-table entry+8, installs `Proc_78D0E0`). Deviations in-file:
+  `0x72A870` stubbed inline, clone-aliasing via port Clone guard,
+  list op4 still no-op in port, bitcast control queries via public
+  `*ForScript` helpers.
+- Remaining mission blocker: `0x1EF` dispatch to MasterControl (which
+  sends −26 → mission `0x369`) never occurs; no `78E8B0` entry trace.
+  Consumer is stored and StartMap loads, so next hunt is the `0x1EF`
+  sender (authored StartMap trigger vs `Proc_788590` −13 chain).
