@@ -25574,10 +25574,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..21629bd 100644
+index da95044..ba48e82 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,1355 @@
+@@ -1,16 +1,1809 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25608,12 +25608,14 @@ index da95044..21629bd 100644
 +// Proc_6CE3C0 itself is called from the 0x3C2 method body 0x6D3190
 +// (handler 0x6CECE0) @0x6D31F8. Bounded dispatcher port (this edit):
 +// Thread_6CECE0 state 0 segment @0x6CED1D..0x6CEE7F (gates 1/2/3,
-+// [0x2C0] mark 0xA0/clear/call), Proc_6CE3C0 state-3 block
-+// @0x6CE88C..0x6CE928 (timer guard, marks 0x53/0x54, [0x190]=1,
-+// call, Tail51 post-call), and State_6D3190 body ported. Other
-+// 6CECE0 states (1..0x5C, Park stub), the [0x2C4]/[0x2C8] helper
-+// branches and the @0x6CEF43 continuation, and other 6CE3C0
-+// params[0x180] blocks stay unported (documented at each site).
++// [0x2C0] mark 0xA0/clear/call), the @0x6CEF43 continuation through
++// the params[0x2D4]=0 block @0x6CF293 (gates 4..8, the 174 switch,
++// gate 0x58, @0x6D28EB tail; see Thread_6CECE0 below), Proc_6CE3C0
++// state-3 block @0x6CE88C..0x6CE928 (timer guard, marks 0x53/0x54,
++// [0x190]=1, call, Tail51 post-call), and State_6D3190 body ported.
++// Other 6CECE0 states (0x15..0x38, 0x39/0x3A/0x3B, Park stub) and
++// other 6CE3C0 params[0x180] blocks stay unported (documented at
++// each site).
 +// Note the guard contradiction at the first two
 +// call sites: reaching the 0x406 segment inside 6CA2D0 requires
 +// params[0x29C]==0 and params[0x330]==0 (see below), so the live
@@ -25637,12 +25639,13 @@ index da95044..21629bd 100644
 +// (the _86B4B0 bitmap set is idempotent); 0x62E140 is inlined as in
 +// Triger_Root_Mission (SetFlags gated on Common params[0x84/0x88]).
 +// Handler/bodies other than field_60 (0x6AE490, ported), 6CECE0
-+// state 0, Thread_6AEeb0 entry segment + gate, State_6D3190
++// state 0 + @0x6CEF43 continuation to the [0x2D4] clear block,
++// Thread_6AEeb0 entry segment + gate, State_6D3190
 +// (above), State_6C0BA0 and State_6D62D0 (below) are ported; the
 +// rest are stubs: handlers park
 +// (HUD_root ThreadAlt shape) and bodies only Decrease, because the
-+// remaining jump-table states (0x6CECE0 1..0x5C, 0x6D5800,
-+// 0x6D4270, 0x6D55B0) and method bodies are not ported yet.
++// remaining jump-table states (0x6CECE0 0x15..0x38/0x39..0x3B,
++// 0x6D5800, 0x6D4270, 0x6D55B0) and method bodies are not ported yet.
 +// Thread creation: _48A1B0 (ScriptDatabase.cpp) creates a thread
 +// only after walking the dispatched method's group for an entry
 +// whose handler == field_60 (0x6AE490): groups 0x161, 0x464, 0x465,
@@ -25950,7 +25953,8 @@ index da95044..21629bd 100644
 +        t->MarkSleepingNoFrameWait();
 +    }
 +    // Remaining native handlers are jump-table state machines
-+    // (0x6CECE0: 0x5D states, but only state 0 is ported below;
++    // (0x6CECE0: 0x5D states, state 0 + continuation to the
++    // [0x2D4] clear block ported below, other states stubbed;
 +    // 0x6D5800: 0x1F, 0x6D4270: 0x13, 0x6D55B0: 10; 0x6AEeb0 has no
 +    // jump table - entry segment + gate 2 ported below) and are
 +    // otherwise not ported.
@@ -25999,14 +26003,6 @@ index da95044..21629bd 100644
 +            return true;
 +        }
 +        return result == 1;
-+    }
-+    // Deviation: native continuation @0x6CEF43 (and resume states
-+    // 1..0x5C) is not ported; park at state 1 so state 0's
-+    // AdjustStackSize(0xF) is not re-run on the next tick.
-+    static void ParkContinuation6CECE0(ScriptThread* t)
-+    {
-+        t->SetCurrentStackState(1);
-+        t->SetSleepTime(-1.0f, false);
 +    }
 +    // 6CE3C0 common exit @0x6CECC1: mark 0x51 then jmp [0x12AEA00]
 +    // (ecx = node restored by the mark; thunk target unresolved,
@@ -26071,20 +26067,44 @@ index da95044..21629bd 100644
 +        Proc_6CA2D0(t); // @0x6CE928 (CurrentScriptNode presupplied)
 +        Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
 +    }
-+    // Native 0x6CECE0 handler (jump table @0x6D29B4, states
-+    // 0..0x5C from [[t+0x40]+8] @0x6CED00; >0x5C -> pop tail
-+    // @0x6D298C). Only state 0 entry segment ported: Adjust(0xF)
-+    // @0x6CED21, slots 14 ([ebp+0x38] @0x6CED36) and 0 (@0x6CED3D)
-+    // zeroed, Cache[0x254] mark 0x40 @0x6CED5D + its params[0x114]=0
-+    // @0x6CED69, [0x418]==1 -> mark 0xEC + clear (@0x6CED83),
-+    // [0x41C]==1 -> mark 0xED + clear + self Trigger(0x3C2,
-+    // {[0x434]}) @0x6CEDCD then gate 1 (@0x6CEDF1), [0x2E0]!=0 ->
-+    // self Trigger(0x49D,null) @0x6CEE1B then gate 2 (@0x6CEE3F),
-+    // [0x2C0]!=0 (@0x6CEE56) -> mark 0xA0 @0x6CEE67, clear [0x2C0],
-+    // preset CurrentScriptNode, call Proc_6CA2D0 @0x6CEE7F, gate 3
-+    // (via @0x6CEED0). States 1..0x5C keep the ParkThread stub;
-+    // [0x2C4] (6CD890 @0x6CEEBF) / [0x2C8] (6C5CE0 @0x6CEF19) /
-+    // post-gate-3 continuation @0x6CEF43 are unported (park).
++    // Native 0x6CECE0 handler (jump table @0x6D29B4, 0x5D states
++    // from [[t+0x40]+8] @0x6CED00; >0x5C -> pop tail @0x6D298C).
++    // Ported here: state 0 entry segment @0x6CED1D (Adjust(0xF)
++    // @0x6CED21, slots 14/0 zeroed, Cache[0x254] mark 0x40 +
++    // params[0x114]=0, [0x418] mark 0xEC + clear, [0x41C] mark 0xED
++    // + self Trigger(0x3C2,{[0x434]}) then gate 1, [0x2E0] self
++    // Trigger(0x49D,null) then gate 2, [0x2C0] mark 0xA0/clear/call
++    // Proc_6CA2D0 then gate 3, else [0x2C4] mark 0xA1/clear/(call
++    // 0x6CD890) gate 4, else [0x2C8] mark 0xA2/clear/(call
++    // 0x6C5CE0) gate 5) and the @0x6CEF43 continuation down to the
++    // params[0x2D4]=0 block @0x6CF293: Cache[0x314] gate-6 block,
++    // [0x2EC] gate-7/8 blocks, mark 0xBA block ([0x330]=0, sprite
++    // size {260,26,1,0}), the params[0x174] switch (branches
++    // 1,2,3,5,6,7,8,9 and other -> clear block), gate 0x58, and
++    // the @0x6D28EB tail (gates 0x59/0x5A, park at state 0x5B +
++    // frame wait). Resume states are the gate indices themselves
++    // (Gate6CECE0 sets m_Current=idx; state N entry is the gate-N
++    // code). The clear block @0x6CF293 is NOT a jump-table entry:
++    // it is reached by fall-through after gate 0x57 (state 0x57
++    // entry @0x6CF271), by the 174-switch jne @0x6CF1F4 (other),
++    // and by every branch's final shared gate (@0x6D28A5) on
++    // result 0 / no saved stack. Deviations (documented no-ops):
++    // helpers 0x6CD890, 0x6C5CE0, 0x6B2130, 0x6B1260 and branch
++    // third calls (0x6C2670/0x6C5FE0/0x6C29A0/0x6C1BD0), branch-2
++    // helpers 0x6B02A0/0x6C7810/0x6C31C0 and its [0x13C] tail
++    // sub-path (FindNode slot, -20 send, mark 0xF6/[0x440], sleep
++    // exit, -58 send: modelled as goto secondary), branch-1
++    // [0x438]==0 block @0x6CF3C7 (plain return; native jmp
++    // [0x12AE888] exit, state stays 0x51), the 0x484ED0 transform
++    // in branch-6/8 sprite blocks (direct {704,26,1,0}
++    // constants), branch-2 [0xA3B8A8] table lookup + 0x62E140,
++    // and tail helpers 0x6AEBA0/0x6AE7A0. The secondary
++    // [0x2D4]=0 store @0x6CFD6D (state 0x14 entry @0x6CFD0E ->
++    // convergence @0x6CFD30, also branch 2's tail) is ported at
++    // the secondary label (extra stores [0x2E4]=0/[0x1A0]=1/
++    // [0x19C]=0, then a deviation return for the native format
++    // calls + jmp [0x12AE878] exit @0x6CFDF6). All other states
++    // (0x15..0x38, 0x39/0x3A/0x3B, ...) keep the ParkThread stub.
 +    static void Thread_6CECE0(ScriptThread* t)
 +    {
 +        if (!t)
@@ -26093,11 +26113,6 @@ index da95044..21629bd 100644
 +        if (state < 0 || state > 0x5c)
 +        {
 +            t->DropStackSlots(0xf);
-+            return;
-+        }
-+        if (state != 0)
-+        {
-+            ParkThread(t);
 +            return;
 +        }
 +        Node* node = t->CurrentCallStackNode();
@@ -26109,6 +26124,77 @@ index da95044..21629bd 100644
 +            return;
 +        }
 +        uint32_t* const params = node->m_Parameters;
++        // Temporaries shared across goto labels (declared before
++        // the dispatch so no goto jumps over an initialization).
++        Node* node80;
++        Node* node314;
++        Node* sendTarget;
++        Sprite* sprite;
++        uint32_t propWord;
++        int tmpInt;
++        float tmpFloat;
++        float floatTmp;
++        bool disabledFlag;
++        int state174;
++        int argPair[2];
++        switch (state)
++        {
++        case 0:     goto state0_entry;
++        case 1:     goto gate1_resume;
++        case 2:     goto gate2_resume;
++        case 3:     goto gate3_resume;
++        case 4:     goto gate4_resume;
++        case 5:     goto gate5_resume;
++        case 6:     goto gate6_resume;
++        case 7:     goto gate7_resume;
++        case 8:     goto gate8_resume;
++        case 9:     goto b2_gate9_resume;
++        case 0xa:   goto b2_gateA_resume;
++        case 0xb:   goto b2_gateB_resume;
++        case 0xc:   goto b2_gateC_resume;
++        case 0xd:   goto b2_gateD_resume;
++        case 0xe:   goto b2_gateE_resume;
++        case 0x11:  goto b2_gate11_resume;
++        case 0x12:  goto b2_gate13_resume;
++        case 0x13:  goto b2_gate13_resume;
++        case 0x14:  goto b2_gate14_resume;
++        case 0x3c:  goto b6_gate3c_resume;
++        case 0x3d:  goto b6_gate3d_resume;
++        case 0x3e:  goto b6_gate3e_resume;
++        case 0x3f:  goto b6_gate3f_resume;
++        case 0x40:  goto b5_gate40_resume;
++        case 0x41:  goto b5_gate41_resume;
++        case 0x42:  goto b5_gate42_resume;
++        case 0x43:  goto b7_gate43_resume;
++        case 0x44:  goto b7_gate44_resume;
++        case 0x45:  goto b7_gate45_resume;
++        case 0x46:  goto b7_gate46_resume;
++        case 0x47:  goto b8_gate47_resume;
++        case 0x48:  goto b8_gate48_resume;
++        case 0x49:  goto b8_gate49_resume;
++        case 0x4a:  goto b8_gate4a_resume;
++        case 0x4b:  goto b9_gate4b_resume;
++        case 0x4c:  goto b9_gate4c_resume;
++        case 0x4d:  goto b9_gate4d_resume;
++        case 0x4e:  goto b9_gate4e_resume;
++        case 0x4f:  goto b1_gate4f_resume;
++        case 0x50:  goto b1_gate50_resume;
++        case 0x51:  goto b1_gate51_resume;
++        case 0x52:  goto b1_gate52_resume;
++        case 0x53:  goto b1_gate53_resume;
++        case 0x54:  goto b1_gate54_resume;
++        case 0x55:  goto b3_gate55_resume;
++        case 0x56:  goto b3_gate56_resume;
++        case 0x57:  goto b3_gate57_resume;
++        case 0x58:  goto gate58_resume;
++        case 0x59:  goto gate59_resume;
++        case 0x5a:  goto gate5a_resume;
++        case 0x5b:  goto gate5c_resume;
++        case 0x5c:  goto gate5c_resume;
++        default:    ParkThread(t); return;
++        }
++
++    state0_entry:
 +        t->AdjustStackSize(0xf);
 +        t->LocalSlot(0x38 / 4) = 0;
 +        t->StackLocalSlot() = 0;
@@ -26126,18 +26212,26 @@ index da95044..21629bd 100644
 +        if (params[0x41c / 4] == 1)
 +        {
 +            node->_86B4B0(0xed);
-+            int argPair[1] = { (int)params[0x434 / 4] };
++            argPair[0] = (int)params[0x434 / 4];
 +            params[0x41c / 4] = 0;
 +            node->TriggerGlobalScript(0x3c2, argPair);
-+            if (Gate6CECE0(t, 1))
-+                return;
++            goto gate1_resume;
 +        }
++        goto check2E0;
++    gate1_resume:
++        if (Gate6CECE0(t, 1))
++            return;
++    check2E0:
 +        if (params[0x2e0 / 4] != 0)
 +        {
 +            node->TriggerGlobalScript(0x49d, nullptr);
-+            if (Gate6CECE0(t, 2))
-+                return;
++            goto gate2_resume;
 +        }
++        goto check2C0;
++    gate2_resume:
++        if (Gate6CECE0(t, 2))
++            return;
++    check2C0:
 +        if (params[0x2c0 / 4] != 0)
 +        {
 +            node->_86B4B0(0xa0);
@@ -26148,12 +26242,372 @@ index da95044..21629bd 100644
 +                             "[mission-trace] 6CECE0 call 6CA2D0 node='%s'\n",
 +                             node->m_Name ? node->m_Name : "(null)");
 +            Proc_6CA2D0(t);
-+            if (Gate6CECE0(t, 3))
-+                return;
-+            ParkContinuation6CECE0(t); // @0x6CEF43 not ported
-+            return;
++            goto gate3_resume;
 +        }
-+        ParkContinuation6CECE0(t); // [0x2C4]/[0x2C8]/@0x6CEF43 not ported
++        if (params[0x2c4 / 4] != 0)
++        {
++            node->_86B4B0(0xa1);
++            params[0x2c4 / 4] = 0;
++            ScriptThread::CurrentScriptNode = node;
++            // deviation: Proc_6CD890(t,0) @0x6CEEBF not ported (no-op)
++            goto gate4_resume;
++        }
++        if (params[0x2c8 / 4] != 0)
++        {
++            node->_86B4B0(0xa2);
++            params[0x2c8 / 4] = 0;
++            ScriptThread::CurrentScriptNode = node;
++            // deviation: Proc_6C5CE0(t,0) @0x6CEF19 not ported (no-op)
++            goto gate5_resume;
++        }
++        goto continuation;
++    gate3_resume:
++        if (Gate6CECE0(t, 3))
++            return;
++        goto continuation;
++    gate4_resume:
++        if (Gate6CECE0(t, 4))
++            return;
++        goto continuation;
++    gate5_resume:
++        if (Gate6CECE0(t, 5))
++            return;
++    continuation:
++        node314 = CacheParamNode(0x314);
++        if (node314)
++        {
++            disabledFlag = false;
++            node314->IsDisabled(&disabledFlag); // @0x6CEF72 (88C8D0)
++            tmpFloat = 0.0f;
++            node314->GetScriptEntityPropertyValue(0x28, (uint8_t*)&tmpFloat); // @0x6CEFA5 (86A6A0)
++            if (!disabledFlag && tmpFloat > 0.0f) // skip: jne @0x6CEFB3 / jbe @0x6CEFC6 to check2EC
++            {
++                floatTmp = 1.0f; // [0x9B33EC]
++                node314->CallPropertySetter(0x28, &floatTmp); // @0x6CEFF3 (86A6C0)
++                sendTarget = ParamNode(CacheParamNode(0x254), 0x60);
++                floatTmp = 0.3f; // [0x9B74EC]
++                argPair[0] = (int)(uintptr_t)node314;
++                argPair[1] = *(int*)&floatTmp;
++                if (sendTarget)
++                    sendTarget->TriggerGlobalScript(-5, argPair); // @0x6CF03B (869E60)
++                goto gate6_resume;
++            }
++        }
++        goto check2EC;
++    gate6_resume:
++        if (Gate6CECE0(t, 6))
++            return;
++    check2EC:
++        if (params[0x2ec / 4] == 0)
++            goto tail_call;
++        node->_86B4B0(0xab);
++        params[0x2ec / 4] = 0;
++        propWord = (CacheScriptNode && CacheScriptNode->m_Parameters)
++            ? CacheScriptNode->m_Parameters[0x29c / 4] : 0;
++        Dispatch62E140(propWord); // @0x6CF0C1
++        goto gate7_resume;
++    gate7_resume:
++        if (Gate6CECE0(t, 7))
++            return;
++    // fall-through @0x6CF0EB (gate-8 block):
++        node80 = ParamNode(node, 0x80);
++        propWord = 0;
++        if (node80)
++            node80->GetScriptEntityPropertyValue(0xc3c, (uint8_t*)&propWord); // @0x6CF0FB (86A6A0)
++        Dispatch62E140(propWord); // @0x6CF11A
++        goto gate8_resume;
++    gate8_resume:
++        if (Gate6CECE0(t, 8))
++            return;
++    // fall-through @0x6CF144 (mark 0xBA block):
++        node->_86B4B0(0xba);
++        params[0x330 / 4] = 0;
++        sprite = (Sprite*)(uintptr_t)params[0x70 / 4];
++        if (sprite)
++            sprite->SetSpriteSize(Vector4f(260.0f, 26.0f, 1.0f, 0.0f)); // @0x6CF1A7 (8F3AA0); [0x9C3498]=260,[0x9C344C]=26,[0x9B33EC]=1
++        state174 = (int)params[0x174 / 4];
++        if (state174 == 1)
++            goto branch1_entry;
++        if (state174 == 2)
++            goto branch2_entry;
++        if (state174 == 5)
++            goto branch5_entry;
++        if (state174 == 6)
++            goto branch6_entry;
++        if (state174 == 7)
++            goto branch7_entry;
++        if (state174 == 8)
++            goto branch8_entry;
++        if (state174 == 9)
++            goto branch9_entry;
++        if (state174 == 3)
++            goto branch3_entry;
++        goto clear_block;
++    branch1_entry:
++        goto b1_gate4f_resume; // deviation: Proc_6B2130(t,0) @0x6CF318 not ported (no-op)
++    b1_gate4f_resume:
++        if (Gate6CECE0(t, 0x4f))
++            return;
++        goto b1_gate50_resume; // deviation: Proc_6B1260(t,0) @0x6CF34B not ported (no-op)
++    b1_gate50_resume:
++        if (Gate6CECE0(t, 0x50))
++            return;
++        node80 = ParamNode(node, 0x80);
++        if (node80)
++            node80->TriggerGlobalScript(0x47f, nullptr); // @0x6CF382
++        goto b1_gate51_resume;
++    b1_gate51_resume:
++        if (Gate6CECE0(t, 0x51))
++            return;
++        goto b1_438check;
++    b1_438check:
++        if (params[0x438 / 4] == 0)
++            return; // deviation: native block @0x6CF3C7..jmp [0x12AE888] @0x6CF42E not ported (plain return)
++        node->_86B4B0(0xf4);
++        params[0x438 / 4] = 0;
++        node80 = ParamNode(node, 0x80);
++        if (node80)
++            node80->TriggerGlobalScript(0x46b, nullptr); // @0x6D280C
++        goto b1_gate52_resume;
++    b1_gate52_resume:
++        if (Gate6CECE0(t, 0x52))
++            return;
++        node80 = ParamNode(node, 0x80);
++        if (node80)
++            node80->TriggerGlobalScript(0x46a, nullptr); // @0x6D2850
++        goto b1_gate53_resume;
++    b1_gate53_resume:
++        if (Gate6CECE0(t, 0x53))
++            return;
++        goto b1_gate54_resume; // deviation: Proc_6C5FE0(t,0) @0x6D2890 not ported (no-op)
++    b1_gate54_resume:
++        if (Gate6CECE0(t, 0x54))
++            return;
++        goto clear_block;
++    branch2_entry:
++        propWord = (CacheScriptNode && CacheScriptNode->m_Parameters)
++            ? CacheScriptNode->m_Parameters[0x300 / 4] : 0;
++        Dispatch62E140(propWord); // @0x6CF95C
++        goto b2_gate9_resume;
++    b2_gate9_resume:
++        if (Gate6CECE0(t, 9))
++            return;
++        node80 = ParamNode(node, 0x80);
++        tmpInt = 0;
++        if (node80)
++        {
++            node80->_869E80(0x2a, &tmpInt); // @0x6CF993
++            node80->_86B4B0(0x2a); // @0x6CF9A0
++        }
++        // deviation: [0xA3B8A8] table lookup + Dispatch62E140 @0x6CF9D3 not ported
++        goto b2_gateA_resume;
++    b2_gateA_resume:
++        if (Gate6CECE0(t, 0xa))
++            return;
++        Dispatch62E140(params[0x70 / 4]); // @0x6CFA16
++        goto b2_gateB_resume;
++    b2_gateB_resume:
++        if (Gate6CECE0(t, 0xb))
++            return;
++        node->_86B4B0(0xba);
++        params[0x330 / 4] = 1;
++        goto b2_gateC_resume; // deviation: Proc_6B02A0(t,0) @0x6CFA5F not ported (no-op)
++    b2_gateC_resume:
++        if (Gate6CECE0(t, 0xc))
++            return;
++        goto b2_gateD_resume; // deviation: Proc_6C7810(t,0) @0x6CFA92 not ported (no-op)
++    b2_gateD_resume:
++        if (Gate6CECE0(t, 0xd))
++            return;
++        goto b2_gateE_resume; // deviation: Proc_6C31C0(t,0) @0x6CFAC5 not ported (no-op)
++    b2_gateE_resume:
++        if (Gate6CECE0(t, 0xe))
++            return;
++        goto secondary; // deviation: [0x13C] tail sub-path @0x6CFAEF..0x6CFD0E not ported (see header)
++    secondary:
++        t->LocalSlot(4) = (int)0x43960000; // 300.0f [0x9BF298] @0x6CFD38 [ebp+0x10]
++        t->LocalSlot(5) = (int)0x44480000; // 800.0f [0x9B6B4C] @0x6CFD45 [ebp+0x14]
++        if ((int)params[0x14c / 4] <= 0)
++            goto clear_block; // @0x6CFD52
++        node->_86B4B0(0xa5);
++        params[0x2d4 / 4] = 0; // @0x6CFD6D (ebp==0)
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6CECE0 clear2D4-secondary state=%d 174=%d node='%s'\n",
++                         state, (int)params[0x174 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        node->_86B4B0(0xa9);
++        params[0x2e4 / 4] = 0;
++        node->_86B4B0(0x58);
++        params[0x1a0 / 4] = 1;
++        node->_86B4B0(0x57);
++        params[0x19c / 4] = 0;
++        node->_86B4B0(0x55);
++        return; // deviation: format/lookup calls @0x6CFDA9..0x6CFDF1 + jmp [0x12AE878] @0x6CFDF6 not ported
++    b2_gate11_resume:
++        if (Gate6CECE0(t, 0x11))
++            return;
++        goto secondary; // deviation: mark 0xF6/[0x440]=1/sleep-exit @0x6CFC60..0x6CFCA2 not ported
++    b2_gate13_resume:
++        if (Gate6CECE0(t, 0x13))
++            return;
++        goto secondary; // deviation: -58 send @0x6CFCE4..0x6CFCEF not ported
++    b2_gate14_resume:
++        if (Gate6CECE0(t, 0x14))
++            return;
++        goto secondary;
++    branch3_entry:
++        goto b3_gate55_resume; // deviation: Proc_6B2130(t,0) @0x6CF203 not ported (no-op)
++    b3_gate55_resume:
++        if (Gate6CECE0(t, 0x55))
++            return;
++        goto b3_gate56_resume; // deviation: Proc_6B1260(t,0) @0x6CF236 not ported (no-op)
++    b3_gate56_resume:
++        if (Gate6CECE0(t, 0x56))
++            return;
++        goto b3_gate57_resume; // deviation: Proc_6C2670(t,0) @0x6CF269 not ported (no-op)
++    b3_gate57_resume:
++        if (Gate6CECE0(t, 0x57))
++            return;
++        goto clear_block;
++    branch5_entry:
++        goto b5_gate40_resume; // deviation: Proc_6B2130(t,0) @0x6CF76D not ported (no-op)
++    b5_gate40_resume:
++        if (Gate6CECE0(t, 0x40))
++            return;
++        goto b5_gate41_resume; // deviation: Proc_6B1260(t,0) @0x6CF7A0 not ported (no-op)
++    b5_gate41_resume:
++        if (Gate6CECE0(t, 0x41))
++            return;
++        goto b5_gate42_resume; // deviation: Proc_6C29A0(t,0) @0x6CF7D3 not ported (no-op)
++    b5_gate42_resume:
++        if (Gate6CECE0(t, 0x42))
++            return;
++        goto clear_block;
++    branch6_entry:
++        goto b6_gate3c_resume; // deviation: Proc_6B2130(t,0) @0x6CF7F6 not ported (no-op)
++    b6_gate3c_resume:
++        if (Gate6CECE0(t, 0x3c))
++            return;
++        goto b6_gate3d_resume; // deviation: Proc_6B1260(t,0) @0x6CF829 not ported (no-op)
++    b6_gate3d_resume:
++        if (Gate6CECE0(t, 0x3d))
++            return;
++        sprite = (Sprite*)(uintptr_t)params[0x70 / 4];
++        if (sprite)
++            sprite->SetSpriteSize(Vector4f(704.0f, 26.0f, 1.0f, 0.0f)); // @0x6CF8C9 (8F3AA0); deviation: 0x484ED0 transform @0x6CF88F skipped; [0x9C3450]=704,[0x9C344C]=26,[0x9B33EC]=1
++        node80 = ParamNode(node, 0x80);
++        if (node80)
++            node80->TriggerGlobalScript(0x47a, nullptr); // @0x6CF8DB
++        goto b6_gate3e_resume;
++    b6_gate3e_resume:
++        if (Gate6CECE0(t, 0x3e))
++            return;
++        goto b6_gate3f_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF91B not ported (no-op)
++    b6_gate3f_resume:
++        if (Gate6CECE0(t, 0x3f))
++            return;
++        goto clear_block;
++    branch7_entry:
++        goto b7_gate43_resume; // deviation: Proc_6B2130(t,0) @0x6CF6B1 not ported (no-op)
++    b7_gate43_resume:
++        if (Gate6CECE0(t, 0x43))
++            return;
++        goto b7_gate44_resume; // deviation: Proc_6B1260(t,0) @0x6CF6E4 not ported (no-op)
++    b7_gate44_resume:
++        if (Gate6CECE0(t, 0x44))
++            return;
++        goto b7_gate45_resume; // deviation: Proc_6C1BD0(t,0) @0x6CF717 not ported (no-op)
++    b7_gate45_resume:
++        if (Gate6CECE0(t, 0x45))
++            return;
++        goto b7_gate46_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF74A not ported (no-op)
++    b7_gate46_resume:
++        if (Gate6CECE0(t, 0x46))
++            return;
++        goto clear_block;
++    branch8_entry:
++        goto b8_gate47_resume; // deviation: Proc_6B2130(t,0) @0x6CF569 not ported (no-op)
++    b8_gate47_resume:
++        if (Gate6CECE0(t, 0x47))
++            return;
++        goto b8_gate48_resume; // deviation: Proc_6B1260(t,0) @0x6CF59C not ported (no-op)
++    b8_gate48_resume:
++        if (Gate6CECE0(t, 0x48))
++            return;
++        sprite = (Sprite*)(uintptr_t)params[0x70 / 4];
++        if (sprite)
++            sprite->SetSpriteSize(Vector4f(704.0f, 26.0f, 1.0f, 0.0f)); // @0x6CF63C (8F3AA0); deviation: 0x484ED0 transform @0x6CF602 skipped; [0x9C3450]=704,[0x9C344C]=26,[0x9B33EC]=1
++        node80 = ParamNode(node, 0x80);
++        if (node80)
++            node80->TriggerGlobalScript(0x47d, nullptr); // @0x6CF64E
++        goto b8_gate49_resume;
++    b8_gate49_resume:
++        if (Gate6CECE0(t, 0x49))
++            return;
++        goto b8_gate4a_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF68E not ported (no-op)
++    b8_gate4a_resume:
++        if (Gate6CECE0(t, 0x4a))
++            return;
++        goto clear_block;
++    branch9_entry:
++        goto b9_gate4b_resume; // deviation: Proc_6B2130(t,0) @0x6CF49C not ported (no-op)
++    b9_gate4b_resume:
++        if (Gate6CECE0(t, 0x4b))
++            return;
++        goto b9_gate4c_resume; // deviation: Proc_6B1260(t,0) @0x6CF4CF not ported (no-op)
++    b9_gate4c_resume:
++        if (Gate6CECE0(t, 0x4c))
++            return;
++        node80 = ParamNode(node, 0x80);
++        if (node80)
++            node80->TriggerGlobalScript(0x47e, nullptr); // @0x6CF506
++        goto b9_gate4d_resume;
++    b9_gate4d_resume:
++        if (Gate6CECE0(t, 0x4d))
++            return;
++        goto b9_gate4e_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF546 not ported (no-op)
++    b9_gate4e_resume:
++        if (Gate6CECE0(t, 0x4e))
++            return;
++        goto clear_block;
++    clear_block:
++        node->_86B4B0(0xa5); // @0x6CF29A
++        params[0x2d4 / 4] = 0; // @0x6CF2AF
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6CECE0 clear2D4 state=%d 174=%d node='%s'\n",
++                         state, (int)params[0x174 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        node80 = ParamNode(node, 0x80);
++        propWord = 0;
++        if (node80)
++            node80->GetScriptEntityPropertyValue(0xc3c, (uint8_t*)&propWord); // @0x6CF2B9 (86A6A0)
++        Dispatch62E110Clear((Node*)(uintptr_t)propWord); // @0x6CF2D6 (62E110)
++        goto gate58_resume;
++    gate58_resume:
++        if (Gate6CECE0(t, 0x58))
++            return;
++        goto tail_call;
++    tail_call:
++        goto gate59_resume; // deviation: Proc_6AEBA0(t,0) @0x6D28F4 not ported (no-op)
++    gate59_resume:
++        if (Gate6CECE0(t, 0x59))
++            return;
++        if (params[0x6c / 4] != 0)
++            goto gate5a_resume; // deviation: Proc_6AE7A0(t,0) @0x6D292A not ported (no-op)
++        goto park5b;
++    gate5a_resume:
++        if (Gate6CECE0(t, 0x5a))
++            return;
++    park5b:
++        t->SetCurrentStackState(0x5b); // @0x6D294F
++        t->WaitOneFrame(); // @0x6D2956..0x6D2987 frame-wait tail
++        return;
++    gate5c_resume:
++        if (Gate6CECE0(t, 0x5c))
++            return;
++        goto tail_call;
 +    }
 +    // Native 0x6AEeb0 handler (@0x6AEeb0-0x6AEF55, no jump table;
 +    // state = [[t+0x40]+8]): state 0 -> entry @0x6AEEEC; states

@@ -5739,6 +5739,23 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   their sender; also `Thread_6CECE0` state clearing `[0x2D4]`
   (@0x6CF2AF) since `State_6D3190` early-exits while set.
 
+## 232. Thread_6CECE0 [0x2D4] clear ported; 6D3190 passes gate (M6, 2026-12-09)
+
+- `Thread_6CECE0` rewritten as goto-resume machine: state-0 segment
+  (existing) falls through gates 1–5, Cache[0x314] gate-6 block,
+  `[0x2EC]` gate-7/8 blocks, mark-0xBA sprite block, `params[0x174]`
+  switch converging on the clear block (`[0x2D4]=0` @0x6CF2AF,
+  62E110Clear), gate 0x58 → tail gates 0x59/0x5A → park 0x5B.
+  Secondary clear (@0x6CFD6D, state 0x14 branch) also ported.
+  Unported states 0x15–0x39/0x3A/0x3B keep park stub.
+- Verified runtime: `6CECE0 clear2D4 state=0 174=1` fires;
+  `State_6D3190` now passes its entry gate (`arg=4 180=4` traces
+  repeat under held Enter) but `Proc_6CE3C0`'s `[0x180]==4` block
+  (@0x6CE735, requires `[0x2FC]` check, `−19` send to
+  Master[0x3C], then `[0x330]==1||[0x29C]==1` → call `6CA2D0`)
+  is unported — no `6CE3C0 call` trace, queue still empty.
+  Next slice: that block.
+
 ## 231. Realtime −5 senders ported; chain reaches 0x3C2 handled (M6, 2026-12-09)
 
 - `Proc_756640` (16 states), `Proc_756FF0` (states 0–12; analog
