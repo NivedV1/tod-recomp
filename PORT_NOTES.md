@@ -5704,6 +5704,26 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `Proc_75D760`, `Proc_7563F0` states) for the `params[0x10]`
   ControlSetup assignment source.
 
+## 224. Controls assigned; ids −1 (database_input_ID registration) (M6, 2026-12-09)
+
+- Assignment source found: helper `FUN_007559B0` (Cache[0x304] "PC"
+  ControlSetup → realtime `params[0x10]`, then 34 name→id rows),
+  called only from `State_7563D0` (method 0x3ED). Ported
+  (`AssignControlsFromCache`) + lazy s0 fallback in `758D60`
+  (non-native, documented; no 0x3ED sender located in port).
+  InitCache already stores Cache[0x304] (`init_cache.h:738`).
+- Poll helpers bitcast control ids (native Impl reinterprets float
+  bits as index; port Impl truncates value) — `idValue` conversion
+  added in realtime poll helpers.
+- Verified runtime: assign trace fires (`PC`, `Controller_input`),
+  but all stored ids are **−1**: menu leaves under PC are
+  `database_input_ID(ControlSetup)` nodes, which `Start_Impl`
+  skips (it only registers `Control`-derived types; PC list has
+  16 entries, none of the menu_* names). `TwoStickSetup` instance
+  (5 controls incl. menu_select) is a different node. Next:
+  database_input_ID node class/registration in `Start_Impl`
+  (native type global @@0xA3E158, creator @0x924590).
+
 ## 222. FUN_6CA2D0 ported (dispatchers still stub) (M6, 2026-12-09)
 
 - `HUD_intermission.h` was a bare stub; now full ctor (248 members,

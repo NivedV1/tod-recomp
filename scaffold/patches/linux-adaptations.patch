@@ -3294,10 +3294,10 @@ index b1cf726..cc9ced2 100644
      auto& texIndiciesList = ((TextAsset*)textslot->m_TextAsset.m_AssetPtr)->m_TextIndicies;
      if (textslot->m_TextAsset)
 diff --git a/TOD1/ControlSetup.h b/TOD1/ControlSetup.h
-index 4a3beb7..0326743 100644
+index 4a3beb7..17547ec 100644
 --- a/TOD1/ControlSetup.h
 +++ b/TOD1/ControlSetup.h
-@@ -84,6 +84,30 @@ private:
+@@ -84,6 +84,39 @@ private:
      static void             SetWaitForControllerText_Impl(TextSlot* textslot, const int textindex);  //  @9252F0
  
  public:
@@ -3317,6 +3317,15 @@ index 4a3beb7..0326743 100644
 +    {
 +        if (m_ControlsList.empty())
 +            Start_Impl(node);
++        if (std::getenv("TOD_MISSION_TRACE"))
++        {
++            std::fprintf(stderr, "[controls-populate] this=%p node='%s' size=%zu first='",
++                         (void*)this, node && node->m_Name ? node->m_Name : "(null)",
++                         m_ControlsList.size());
++            for (size_t i = 0; i < m_ControlsList.size() && i < 4; ++i)
++                std::fprintf(stderr, "%s ", m_ControlsList[i].m_Name.m_Str ? m_ControlsList[i].m_Name.m_Str : "(null)");
++            std::fprintf(stderr, "'\n");
++        }
 +    }
 +    // Public binding query used by IntroInputCtrl's method 0x13a
 +    // (native FUN_007233e0 calls GetControlId_Impl for five control names).
@@ -39953,10 +39962,10 @@ index e919c80..809ec77 100644
  		//	TODO: add members and methods to master_control_pedestrian_path_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_realtime_input_ctrl.h b/TOD1/scripts/master_control_realtime_input_ctrl.h
-index 5763901..8174b7c 100644
+index 5763901..488d53c 100644
 --- a/TOD1/scripts/master_control_realtime_input_ctrl.h
 +++ b/TOD1/scripts/master_control_realtime_input_ctrl.h
-@@ -1,16 +1,1035 @@
+@@ -1,16 +1,1196 @@
 +// master_control_realtime_input_ctrl script class.
 +//
 +// Native ctor 0x75DB40 in the unpacked EXE (objdump linear listing):
@@ -40075,6 +40084,131 @@ index 5763901..8174b7c 100644
 +        node->_86B4B0(0x25);
 +        if (node->m_Parameters)
 +            node->m_Parameters[0xa8 / 4] = (uint32_t)value;
++    }
++
++    // Native helper 0x7559B0 (7559B0-755F09), called ONLY from
++    // State_7563D0 (see below): edi = CurrentScriptNode ([0xA3B75C]),
++    // esi = [edi+0x18] params, ebx = CacheScriptNode ([0xA3B58C])
++    // params[0x304] (init_cache.h StoreCacheFind "PC" id 0xa1/[0x304]
++    // on the ControlDict node cacheParams[0x330]). Sequence:
++    //   _86B4B0(0); params[0x10] = ebx        (0x7559CE-0x7559DA)
++    // then for each row below, in native order:
++    //   id = ebx->GetControlId_Impl(name)     (call 0x9250E0)
++    //   _86B4B0(marker); params[off] = id
++    //   if ([thread+0x3C] saved != 0) return  (test after every store)
++    // Strings read from the EXE .rdata (aim_up 0x9C6A38 ... alt_skip
++    // 0x9C63D4); offsets cross-check against the member table
++    // (header 4 words + member0 CurrentCtrl:Entity 0x945 at 0x10) and
++    // against Proc_758D60's polls (0x70 menu_up, 0x74 menu_down, 0x78
++    // menu_left, 0x7C menu_right, 0x90 menu_back, 0x94 menu_select,
++    // 0x98 menu_mouse_select, 0xA4 menu_delete, 0xA0 menu_show,
++    // 0xC0 r3, 0xB8 pause). Note the native order quirk: menu_back
++    // (marker 0x20 -> 0x90) is assigned before the analog rows
++    // (0x1C-0x1F -> 0x80-0x8C), and r3/l3 (0x2C/0x2D -> 0xC0/0xC4)
++    // before rewind..alt_skip (0x26-0x2B -> 0xA8-0xBC).
++    // Deviations: native dereferences CurrentScriptNode/Cache node
++    // unchecked (port guards); the helper's second argument (pushed
++    // 0 by State_7563D0) is never read in the listing, so it is not
++    // modelled; PopulateControlsForScript is the IntroInputCtrl
++    // Method_13A port-side fix (native calls GetControlId_Impl
++    // directly, which returns -1 on an unpopulated list if this runs
++    // before ControlSetup::Start; Start clears and rebuilds).
++    static void AssignControlsFromCache(ScriptThread* t, Node* node)
++    {
++        if (!node || !node->m_Parameters)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        Node* const controlsNode = CacheParamNode(0x304);
++        node->_86B4B0(0);
++        params[0x10 / 4] = (uint32_t)(uintptr_t)controlsNode;
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime controls assign node='%s' type='%s'\n",
++                         controlsNode && controlsNode->m_Name ? controlsNode->m_Name : "(null)",
++                         controlsNode && controlsNode->m_ScriptEntity && controlsNode->m_ScriptEntity->TypeName.m_Str
++                             ? controlsNode->m_ScriptEntity->TypeName.m_Str : "(null)");
++        if (!controlsNode)
++            return;
++        ControlSetup* const controls = (ControlSetup*)controlsNode;
++        controls->PopulateControlsForScript(controlsNode);
++        struct ControlRow { const char* name; uint32_t marker; int byteOffset; };
++        static const ControlRow rows[] = {
++            { "aim_up",             0x0c, 0x40 },
++            { "aim_down",           0x0d, 0x44 },
++            { "aim_left",           0x0e, 0x48 },
++            { "aim_right",          0x0f, 0x4c },
++            { "look_up",            0x10, 0x50 },
++            { "look_down",          0x11, 0x54 },
++            { "look_left",          0x12, 0x58 },
++            { "look_right",         0x13, 0x5c },
++            { "change_up",          0x14, 0x60 },
++            { "change_down",        0x15, 0x64 },
++            { "use",                0x16, 0x68 },
++            { "shoot",              0x17, 0x6c },
++            { "menu_up",            0x18, 0x70 },
++            { "menu_down",          0x19, 0x74 },
++            { "menu_left",          0x1a, 0x78 },
++            { "menu_right",         0x1b, 0x7c },
++            { "menu_back",          0x20, 0x90 },
++            { "menu_analog_up",     0x1c, 0x80 },
++            { "menu_analog_down",   0x1d, 0x84 },
++            { "menu_analog_left",   0x1e, 0x88 },
++            { "menu_analog_right",  0x1f, 0x8c },
++            { "menu_select",        0x21, 0x94 },
++            { "menu_mouse_select",  0x22, 0x98 },
++            { "menu_cancel",        0x23, 0x9c },
++            { "menu_show",          0x24, 0xa0 },
++            { "menu_delete",        0x25, 0xa4 },
++            { "r3",                 0x2c, 0xc0 },
++            { "l3",                 0x2d, 0xc4 },
++            { "rewind",             0x26, 0xa8 },
++            { "cutscene_fast_fwd",  0x27, 0xac },
++            { "skip_camera_flight", 0x28, 0xb0 },
++            { "tutorial_skip",      0x29, 0xb4 },
++            { "pause",              0x2a, 0xb8 },
++            { "alt_skip",           0x2b, 0xbc },
++        };
++        for (const ControlRow& row : rows)
++        {
++            const int id = controls->GetControlIdForScript(row.name);
++            node->_86B4B0(row.marker);
++            params[row.byteOffset / 4] = (uint32_t)id;
++            if (t && t->HasSavedCallStack())
++                return;
++        }
++        if (MissionTraceOn())
++        {
++            std::fprintf(stderr,
++                         "[mission-trace] realtime controls ids menu_up=%d menu_select=%d pause=%d r3=%d raw94=0x%x\n",
++                         (int32_t)params[0x70 / 4], (int32_t)params[0x94 / 4],
++                         (int32_t)params[0xb8 / 4], (int32_t)params[0xc0 / 4],
++                         params[0x94 / 4]);
++            std::fprintf(stderr, "[mission-trace] PC children:");
++            for (Node* c = controlsNode ? controlsNode->m_FirstChild : nullptr; c; c = c->m_NextSibling)
++                std::fprintf(stderr, " %s(%s)", c->m_Name ? c->m_Name : "(null)",
++                             c->m_ScriptEntity ? c->m_ScriptEntity->TypeName.m_Str : "(null)");
++            std::fprintf(stderr, "\n");
++            for (Node* c = controlsNode ? controlsNode->m_FirstChild : nullptr; c; c = c->m_NextSibling)
++            {
++                std::fprintf(stderr, "[mission-trace] PC child '%s' kids:",
++                             c->m_Name ? c->m_Name : "(null)");
++                int shown = 0;
++                for (Node* g = c->m_FirstChild; g && shown < 12; g = g->m_NextSibling, ++shown)
++                {
++                    std::fprintf(stderr, " %s(%s)", g->m_Name ? g->m_Name : "(null)",
++                                 g->m_ScriptEntity ? g->m_ScriptEntity->TypeName.m_Str : "(null)");
++                    if (g->m_Name && std::strcmp(g->m_Name, "menu") == 0)
++                    {
++                        std::fprintf(stderr, " [menu kids:");
++                        int shown2 = 0;
++                        for (Node* h = g->m_FirstChild; h && shown2 < 20; h = h->m_NextSibling, ++shown2)
++                            std::fprintf(stderr, " %s(%s)", h->m_Name ? h->m_Name : "(null)",
++                                         h->m_ScriptEntity ? h->m_ScriptEntity->TypeName.m_Str : "(null)");
++                        std::fprintf(stderr, "]");
++                    }
++                }
++                std::fprintf(stderr, "\n");
++            }
++        }
 +    }
 +
 +    // Native 0x7552C0, field_60: plain park ThreadMain with no stack
@@ -40279,7 +40413,7 @@ index 5763901..8174b7c 100644
 +            t->DropStackSlots(3);
 +            return;
 +        }
-+        ControlSetup* const controls =
++        ControlSetup* controls =
 +            (ControlSetup*)(uintptr_t)ParamNode(node, 0x10);
 +        auto paramF = [&](int byteOffset) -> float {
 +            const uint32_t bits = params[byteOffset / 4];
@@ -40288,11 +40422,18 @@ index 5763901..8174b7c 100644
 +        auto slotF = [&](int index) -> float& {
 +            return *(float*)&t->ParameterSlot((unsigned int)index);
 +        };
++        // Control ids are stored bitcast into float param slots; the
++        // port Impls index by float value, so convert bits->int->float.
++        auto idValue = [](float control) -> float {
++            uint32_t bits;
++            std::memcpy(&bits, &control, sizeof(bits));
++            return (float)(int32_t)bits;
++        };
 +        auto ctrlDown = [&](float control) -> bool {
-+            return controls && controls->IsControlDownForScript(control);
++            return controls && controls->IsControlDownForScript(idValue(control));
 +        };
 +        auto ctrlPressed = [&](float control) -> bool {
-+            return controls && controls->IsControlPressedForScript(control);
++            return controls && controls->IsControlPressedForScript(idValue(control));
 +        };
 +        auto ctrlPressure = [&](float control) -> float {
 +            (void)control;
@@ -40369,6 +40510,24 @@ index 5763901..8174b7c 100644
 +        }
 +
 +    s0:
++        // PORT-SIDE lazy fallback (not a native 758D60 step): native
++        // assigns params[0x10] only via helper 0x7559B0 from
++        // State_7563D0 (method 0x3ED, idx10); no 0x3ED/-12 sender to
++        // this node was located in the port (parent to confirm in
++        // runtime dispatch traces). If that dispatch has not run by
++        // the time the 758D60 frame is created, run the same helper
++        // once here so the polls below have a controls node; guarded
++        // on params[0x10]==0 so a prior 7563D0 dispatch makes this a
++        // no-op, and on cache[0x304] existing (init_cache store).
++        if (params[0x10 / 4] == 0 && CacheParamNode(0x304))
++        {
++            // Pass no thread: the helper's per-row saved-stack bail
++            // ([thread+0x3C]!=0) is null in the native 7563D0 context,
++            // but this frame's representation reports a saved stack
++            // here, which would truncate the id stores after row 1.
++            AssignControlsFromCache(nullptr, node);
++            controls = (ControlSetup*)(uintptr_t)ParamNode(node, 0x10);
++        }
 +        t->AdjustStackSize(3);
 +        node->_86B4B0(0x32);
 +        params[0xd8 / 4] = 1;
@@ -40819,7 +40978,18 @@ index 5763901..8174b7c 100644
 +    static void State_759BF0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759bf0, true); }
 +    static void State_75DA00(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75da00, true); }
 +    static void State_75DA60(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75da60, true); }
-+    static void State_7563D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7563d0, true); }
++    // Native 0x7563D0, state handler for 0x3ED at idx10 (handler
++    // Proc_7552C0): push 0; push thread; call helper 0x7559B0;
++    // add esp,8; jmp DecreaseStateMessageCount (0x7563D8-0x7563E3).
++    // The helper assigns params[0x10] from CacheScriptNode
++    // params[0x304] plus every c_* control id (see
++    // AssignControlsFromCache above). This is the ONLY native
++    // caller of 0x7559B0 in the .text listing (call at 0x7563D8).
++    static void State_7563D0(ScriptThread* t, void*)
++    {
++        AssignControlsFromCache(t, ScriptThread::CurrentScriptNode);
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_755390(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755390, true); }
 +    static void State_75BBA0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75bba0, true); }
 +    static void State_75D5F0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d5f0, true); }
