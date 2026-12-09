@@ -353,6 +353,14 @@ int main(int argc, char** argv)
             dictSelfTest = true;
             continue;
         }
+        if (std::strcmp(argv[i], "--skip-intro") == 0)
+        {
+            // Test-mode intro skip (see KapowEngineClass::UpdateGame): stop
+            // the intro movie immediately and transition to Overdose.scene
+            // without waiting for physical input or end-of-stream.
+            setenv("TOD_SKIP_INTRO", "1", 0);
+            continue;
+        }
         const bool gameDirectoryOption = std::strcmp(argv[i], "--game-dir") == 0;
         if (!gameDirectoryOption && std::strcmp(argv[i], "--check-asset") != 0)
             continue;

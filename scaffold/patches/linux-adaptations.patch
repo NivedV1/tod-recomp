@@ -5948,10 +5948,10 @@ index 5aceb5d..7663f90 100644
      static void         MakeCharactersMap(GlyphInfo& GlyphsInfo);   //  @938E10
  
 diff --git a/TOD1/FontAsset.cpp b/TOD1/FontAsset.cpp
-index acb7f6f..8ccdce8 100644
+index acb7f6f..27642be 100644
 --- a/TOD1/FontAsset.cpp
 +++ b/TOD1/FontAsset.cpp
-@@ -1,4 +1,62 @@
+@@ -1,4 +1,68 @@
  #include "FontAsset.h"
 +#include "AssetManager.h"
 +
@@ -5959,9 +5959,15 @@ index acb7f6f..8ccdce8 100644
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
++#include <unordered_set>
 +
 +namespace
 +{
++    // FontAsset instances whose live Font has been materialised. Serialized
++    // records carry m_Font as a relative offset (and field_20 may be zero),
++    // so neither field can be used to tell whether materialisation already
++    // happened; track it by instance instead.
++    std::unordered_set<FontAsset*> MaterializedFonts;
 +    // Reads one self-relative pointer from a compiled asset record. Compiled
 +    // data stores offsets relative to the pointer field itself, so the target
 +    // is fieldOffset + value (CompiledAssetInfo::OffsetToPtr adds the field
@@ -6014,12 +6020,40 @@ index acb7f6f..8ccdce8 100644
  
  AssetInstance* FontAsset::Instance;
  
-@@ -15,9 +73,36 @@ AssetInstance* FontAsset::GetInstancePtr() const
+@@ -6,6 +70,9 @@ FontAsset::~FontAsset()
+ {
+     MESSAGE_CLASS_DESTROYED(FontAsset);
+ 
++#ifdef PLATFORM_LINUX
++    MaterializedFonts.erase(this);
++#endif
+     delete m_Font;
+     delete field_20;
+ }
+@@ -15,9 +82,54 @@ AssetInstance* FontAsset::GetInstancePtr() const
      return Instance;
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
 -void FontAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtrk)
++bool FontAsset::EnsureLiveFont()
++{
++#ifdef PLATFORM_LINUX
++    // Clear the serialized relative-offset placeholders inside this
++    // FontAsset header and instantiate a live Font with the baked
++    // Texture_OGL ASCII atlas so TextBox::Render can draw glyphs.
++    // MaterializedFonts makes repeated calls idempotent regardless of the
++    // serialized placeholder values.
++    if (MaterializedFonts.insert(this).second)
++    {
++        field_20 = nullptr;
++        Font::GlyphInfo emptyInfo{};
++        m_Font = new Font(emptyInfo);
++    }
++#endif
++    return m_Font != nullptr;
++}
++
 +void FontAsset::ApplyAssetData(CompiledAssetInfo* assetInfoPtr)
  {
 +#ifdef PLATFORM_LINUX
@@ -6039,27 +6073,45 @@ index acb7f6f..8ccdce8 100644
 +        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
 +        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
 +                                                  static_cast<int>(alignedExtent));
-+
-+        // Clear the serialized relative-offset placeholders inside this
-+        // FontAsset header and instantiate a live Font with the baked
-+        // Texture_OGL ASCII atlas so TextBox::Render can draw glyphs.
-+        field_20 = nullptr;
-+        Font::GlyphInfo emptyInfo{};
-+        m_Font = new Font(emptyInfo);
 +    }
++
++    // Materialise the live Font for every asset type, not only ZERO:
++    // Asset::Instantiate calls ApplyAssetData with the record's THREE type
++    // first, and scene fonts loaded that way otherwise keep m_Font as a
++    // serialized relative offset (not a live Font*), so TextBox::Render
++    // silently draws nothing.
++    EnsureLiveFont();
 +#else
 +    (void)assetInfoPtr;
 +#endif
  }
  
  void FontAsset::CreateInstance()
-@@ -34,4 +119,4 @@ void FontAsset::CreateInstance()
+@@ -34,4 +146,4 @@ void FontAsset::CreateInstance()
  FontAsset* FontAsset::Create()
  {
      return new FontAsset;
 -}
 \ No newline at end of file
 +}
+diff --git a/TOD1/FontAsset.h b/TOD1/FontAsset.h
+index 4ff04db..4d018cb 100644
+--- a/TOD1/FontAsset.h
++++ b/TOD1/FontAsset.h
+@@ -25,6 +25,13 @@ public:
+     virtual AssetInstance* GetInstancePtr() const override;
+     virtual void    ApplyAssetData(CompiledAssetInfo* assetInfoPtr) override;  //  @85B560
+ 
++    // Linux: create the live Font (baked ASCII atlas) if this instance has
++    // not been materialised yet, and return whether m_Font is usable. Scene
++    // font assets bound to TextBoxes can arrive without ApplyAssetData ever
++    // materialising them (m_Font still holds the serialized relative
++    // offset), so TextBox::Render calls this lazily before drawing.
++    bool            EnsureLiveFont();
++
+     static void     CreateInstance(); // @85B460
+     static FontAsset* Create(); // @85B350
+ 
 diff --git a/TOD1/Fragment.cpp b/TOD1/Fragment.cpp
 index 5002fe3..8c82f9e 100644
 --- a/TOD1/Fragment.cpp
@@ -8603,7 +8655,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..3081f24 100644
+index dd6b912..40ba507 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9195,7 +9247,7 @@ index dd6b912..3081f24 100644
  }
  
  void KapowEngineClass::ReloadScripts()
-@@ -862,7 +1373,105 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1373,131 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -9205,7 +9257,16 @@ index dd6b912..3081f24 100644
 +    // into Overdose.scene (unless TOD_SCENE or TOD_NO_TRANSITION is set).
 +    if (MoviePlayer::Instance && g_KapowEngine && g_KapowEngine->m_ShouldStartGame)
 +    {
-+        const bool skipPressed = (std::getenv("TOD_SKIP_INTRO") != nullptr) ||
++        // TOD_SKIP_INTRO (or --skip-intro, which sets it) is the reliable
++        // test-mode skip: it does not depend on the intro script thread
++        // reaching its input-wait state, on physical key state, or on frame
++        // timing. The latch keeps it idempotent if the cutscene script
++        // allocates a fresh MoviePlayer: stop it again silently instead of
++        // letting the movie restart, and only log the first skip.
++        static const bool skipIntroEnv = std::getenv("TOD_SKIP_INTRO") != nullptr;
++        static bool introSkipped = false;
++
++        const bool skipPressed = skipIntroEnv ||
 +            (g_InputKeyboard &&
 +             ((g_InputKeyboard->m_ButtonStates_1[0x01] & 0x80) != 0 ||  // DIK_ESCAPE
 +              (g_InputKeyboard->m_ButtonStates_1[0x1C] & 0x80) != 0 ||  // DIK_RETURN
@@ -9214,8 +9275,19 @@ index dd6b912..3081f24 100644
 +
 +        if ((skipPressed || movieFinished) && !std::getenv("TOD_NO_MOVIE_FALLBACK"))
 +        {
-+            std::fprintf(stderr, "[MoviePlayer] %s; transitioning to Overdose.scene\n",
-+                         skipPressed ? "skipped by user" : "cutscene finished");
++            if (skipIntroEnv)
++            {
++                if (!introSkipped)
++                {
++                    std::fprintf(stderr, "[MoviePlayer] intro skipped (TOD_SKIP_INTRO); transitioning to Overdose.scene\n");
++                    introSkipped = true;
++                }
++            }
++            else
++            {
++                std::fprintf(stderr, "[MoviePlayer] %s; transitioning to Overdose.scene\n",
++                             skipPressed ? "skipped by user" : "cutscene finished");
++            }
 +            MoviePlayer::Instance->StopAndClear();
 +
 +            if (!std::getenv("TOD_SCENE") && !std::getenv("TOD_NO_TRANSITION") &&
@@ -9223,6 +9295,12 @@ index dd6b912..3081f24 100644
 +            {
 +                g_KapowEngine->m_SceneName = "/data/Overdose_THE_GAME/Overdose.scene";
 +            }
++        }
++        else if (skipIntroEnv && introSkipped)
++        {
++            // Latch is set but the block above did not fire this frame (e.g.
++            // TOD_NO_MOVIE_FALLBACK): make sure a restarted movie is stopped.
++            MoviePlayer::Instance->StopAndClear();
 +        }
 +    }
 +#endif
@@ -9301,7 +9379,7 @@ index dd6b912..3081f24 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1479,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1505,10 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9312,7 +9390,7 @@ index dd6b912..3081f24 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1500,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1526,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9328,7 +9406,7 @@ index dd6b912..3081f24 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1525,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1551,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9336,7 +9414,7 @@ index dd6b912..3081f24 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1533,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1559,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9345,7 +9423,7 @@ index dd6b912..3081f24 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2034,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2060,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -24060,7 +24138,7 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..8733e6e 100644
+index 9a2c0fd..cbfef58 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
 @@ -9,6 +9,14 @@
@@ -24163,7 +24241,7 @@ index 9a2c0fd..8733e6e 100644
  
      if (!args[0])
          return;
-@@ -772,4 +798,131 @@ void TextBox::Register()
+@@ -772,4 +798,141 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -24181,7 +24259,17 @@ index 9a2c0fd..8733e6e 100644
 +    if (!m_FontAsset || !m_FontAsset.m_AssetPtr)
 +        return;
 +
-+    Font* font = m_FontAsset.GetAsset<FontAsset>()->m_Font;
++    FontAsset* fontAsset = m_FontAsset.GetAsset<FontAsset>();
++    if (!fontAsset)
++        return;
++
++    // Scene font assets can reach Render without ever being materialised
++    // (m_Font still holds the serialized relative offset); create the live
++    // Font lazily so glyphs actually draw.
++    if (!fontAsset->EnsureLiveFont())
++        return;
++
++    Font* font = fontAsset->m_Font;
 +    if (!font || !font->FontTexture)
 +        return;
 +

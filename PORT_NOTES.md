@@ -6232,3 +6232,27 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `[0x180]=4` first), `Thread_6CECE0` state-0 `[0x41C]` self-trigger
   (`{[0x434]}` arg), wrapper @0x612733 callers. Next slice: port
   state-6 block + pin `[0x38C]`/`[0x434]` writers.
+
+## 243. Reliable intro skip for testing + lazy font materialization (2026-12-09)
+
+- `--skip-intro` CLI flag (main_native.cpp sets TOD_SKIP_INTRO=1) and the
+  existing TOD_SKIP_INTRO env hook in KapowEngineClass::UpdateGame now form
+  the reliable test-mode skip: latched, logged once, stops the intro movie
+  via MoviePlayer::StopAndClear and transitions straight to
+  /data/Overdose_THE_GAME/Overdose.scene, without depending on the intro
+  script thread, physical key state, or frame timing (the previous mlai
+  harness injected DIK_RETURN at frame 45000). Verified: with --skip-intro
+  the run logs "[MoviePlayer] intro skipped (TOD_SKIP_INTRO)" and reaches
+  the gameplay scene directly.
+- Text invisibility (artwork OK, no text anywhere) root-caused via gdb on a
+  live run: TextBox::Render was called every frame but Font::DrawText never
+  fired; the bound FontAsset's m_Font held the serialized relative offset
+  (0xc15a0ff3 in two separate runs), not a live Font*. FontAsset::
+  ApplyAssetData only materialised the Font for AssetType::ZERO, while scene
+  fonts arrive via the THREE instantiate path. Fix: FontAsset::
+  EnsureLiveFont() materialises lazily and idempotently (tracked in a
+  MaterializedFonts set), called from ApplyAssetData (all types) and from
+  TextBox::Render before drawing. After the fix: baked-font creations rose
+  6 -> 16 per run and TOD_TEXTSLOT_DUMP shows score textboxes resolving
+  strings (BronzeScoreTB_number='3000' etc.).
+- Build links, --script-selftest passes.
