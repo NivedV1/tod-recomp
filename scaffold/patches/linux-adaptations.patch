@@ -627,7 +627,7 @@ index e819da4..015c3ac 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..7942799 100644
+index 047aed2..b6ac848 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -807,7 +807,22 @@ index 047aed2..7942799 100644
  
                  child = child->m_NextSibling;
                  continue;
-@@ -343,13 +475,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
+@@ -294,6 +426,14 @@ void AssetManager::GetPlatformSpecificPath(String& outStr, const char* respath,
+ 
+ const char* AssetManager::GetResourcePathSceneRelative(const char* const path)
+ {
++    //  Scene fragment assets instantiated from block records can have
++    //  a null path (record offset field never converted); native
++    //  crashes the same way if reached, so callers must not rely on
++    //  it - but teardown (Scene::Destroy -> GetFragment -> GetName)
++    //  reaches it legitimately. Pass null through (String handles it).
++    if (!path)
++        return path;
++
+     const String& scenename = m_LoadedAssetsNames.back();
+     if (strncmp(path, scenename.m_Str, scenename.m_Length))
+         if (strstr(scenename.m_Str, "/data/") &&
+@@ -343,13 +483,13 @@ void AssetHeaderStruct_t::FingerprintDecoder::PrepareKey(const char* key)
  void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
  {
      uint32_t uVar1;
@@ -825,7 +840,7 @@ index 047aed2..7942799 100644
      uint32_t local_8;
      uint32_t local_4;
  
-@@ -360,7 +492,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -360,7 +500,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
      round = 2;
      do
      {
@@ -834,7 +849,7 @@ index 047aed2..7942799 100644
          if ((uVar6 & 1) == 0)
          {
              uVar3 = uVar6 >> 1 & _f38;
-@@ -392,7 +524,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -392,7 +532,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -843,7 +858,7 @@ index 047aed2..7942799 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -421,7 +553,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -421,7 +561,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -852,7 +867,7 @@ index 047aed2..7942799 100644
          if ((uVar3 & 1) == 0)
          {
              uVar3 = uVar3 >> 1 & _f38;
-@@ -452,7 +584,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -452,7 +592,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
                  local_8 = 1;
              }
          }
@@ -861,7 +876,7 @@ index 047aed2..7942799 100644
          if ((uVar3 & 1) == 0)
          {
              uVar6 = uVar3 >> 1 & _f38;
-@@ -484,7 +616,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
+@@ -484,7 +624,7 @@ void AssetHeaderStruct_t::FingerprintDecoder::DecodeInternal(char* key)
              }
          }
  
@@ -870,7 +885,7 @@ index 047aed2..7942799 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -621,6 +753,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -621,6 +761,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
  
      file->SetPosAligned(0);
      file->Read(resourcesInfoBuffer, resourcesInfoSize);
@@ -885,7 +900,7 @@ index 047aed2..7942799 100644
  
      std::vector<Asset*> ResList;
  
-@@ -655,9 +795,37 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -655,9 +803,37 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
              *it = currasset;
  
              CompiledAssetInfo readyasset(CompiledAssetInfo::tAssetType::ZERO, nullptr, nullptr, 0, 2, -1);
@@ -925,7 +940,7 @@ index 047aed2..7942799 100644
  
              currasset->m_ResourceTimestamp = fileTimestamp;
              currasset->m_Flags.ReferenceCount = -1;
-@@ -693,7 +861,12 @@ Entity* AssetManager::FindFirstEntity()
+@@ -693,7 +869,12 @@ Entity* AssetManager::FindFirstEntity()
  
  Entity* AssetManager::FindNextEntity(Entity* node)
  {
@@ -939,7 +954,7 @@ index 047aed2..7942799 100644
      if (nodeid)
          return (m_NodesList[(nodeid >> 20) & 7][nodeid & 0xFF8FFFFF]);
      else
-@@ -759,12 +932,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+@@ -759,12 +940,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
      if (i >= m_ResourcesInstancesList.size())
          return m_ResourcesInstancesList[0];
  
@@ -956,7 +971,7 @@ index 047aed2..7942799 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -866,28 +1038,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+@@ -866,28 +1046,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
          const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
  
          std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
@@ -992,7 +1007,7 @@ index 047aed2..7942799 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,13 +1081,17 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +1089,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -1015,7 +1030,7 @@ index 047aed2..7942799 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -935,6 +1102,12 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -935,6 +1110,12 @@ Node* AssetManager::FindEntityById(const int id)
  
      foundEntIndex = id & 0xFF8FFFFF;
      foundBlockId = ((id >> 20) & 7) - 1;
@@ -1028,16 +1043,52 @@ index 047aed2..7942799 100644
      auto& entList = m_NodesList[foundBlockId];
  
      if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
-@@ -1044,40 +1217,47 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
-                 if (occupiedAssetIndex >= m_ResourcesInstancesList.size())
-                     break;
-             }
+@@ -1010,17 +1191,22 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+     if (m_ResourcesInstancesList.size() <= 1)
+         return;
+ 
++    //  Native @875910 (observed): scans are bounded by the list count
++    //  before every read; the inner loop ends when the index reaches
++    //  the count, then the outer pass repeats while anything was
++    //  destroyed. (The previous do/while(occupiedAssetIndex) form
++    //  read one past the end when the scan exhausted the list.)
+     bool danglingAssetFound;
+     do
+     {
+         danglingAssetFound = false;
+         unsigned int occupiedAssetIndex = 1;
+-        while (!m_ResourcesInstancesList[occupiedAssetIndex])
+-        {
++        while (occupiedAssetIndex < m_ResourcesInstancesList.size() &&
++               !m_ResourcesInstancesList[occupiedAssetIndex])
+             occupiedAssetIndex++;
+-            if (occupiedAssetIndex >= m_ResourcesInstancesList.size())
+-                return;
+-        }
 +
-+            // Native @0x8759cb checks the index before the next array access
-+            // and restarts the outer scan instead of reading past the end.
-+            if (occupiedAssetIndex >= m_ResourcesInstancesList.size())
-+                break;
-         } while (occupiedAssetIndex);
++        if (occupiedAssetIndex >= m_ResourcesInstancesList.size())
++            return;
+ 
+         do
+         {
+@@ -1035,49 +1221,46 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+                 danglingAssetFound = true;
+             }
+ 
+-            if (++occupiedAssetIndex >= m_ResourcesInstancesList.size())
+-                break;
+-
+-            while (!m_ResourcesInstancesList[occupiedAssetIndex])
+-            {
++            ++occupiedAssetIndex;
++            while (occupiedAssetIndex < m_ResourcesInstancesList.size() &&
++                   !m_ResourcesInstancesList[occupiedAssetIndex])
+                 occupiedAssetIndex++;
+-                if (occupiedAssetIndex >= m_ResourcesInstancesList.size())
+-                    break;
+-            }
+-        } while (occupiedAssetIndex);
++        } while (occupiedAssetIndex < m_ResourcesInstancesList.size());
      } while (danglingAssetFound);
  }
  
@@ -1097,7 +1148,7 @@ index 047aed2..7942799 100644
      return NULL;
  }
  
-@@ -1198,9 +1378,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1381,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -1113,7 +1164,7 @@ index 047aed2..7942799 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1576,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1579,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -1145,7 +1196,7 @@ index 047aed2..7942799 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1641,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1644,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -1631,7 +1682,7 @@ index 93797bb..531e941 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/BaseAsset.cpp b/TOD1/BaseAsset.cpp
-index eac0df0..053cdfe 100644
+index eac0df0..996f358 100644
 --- a/TOD1/BaseAsset.cpp
 +++ b/TOD1/BaseAsset.cpp
 @@ -1,7 +1,24 @@
@@ -1695,7 +1746,7 @@ index eac0df0..053cdfe 100644
  }
  
  bool Asset::stub3(unsigned char a1, int, int)
-@@ -148,6 +179,9 @@ Asset::Asset(bool dontmakeglobal)
+@@ -148,22 +179,69 @@ Asset::Asset(bool dontmakeglobal)
  
  const char* Asset::GetName() const
  {
@@ -1705,7 +1756,15 @@ index eac0df0..053cdfe 100644
      //  NOTE: a special list to keep last open resources is an editor leftover.
      static unsigned int LastOpenResourceIndex;
      unsigned int resind = LastOpenResourceIndex;
-@@ -157,13 +191,52 @@ const char* Asset::GetName() const
+     LastOpenResourceIndex = (LastOpenResourceIndex + 1) % 10;
+-    OpenResourcesList[resind] = g_AssetManager->GetResourcePathSceneRelative(m_ResourcePath);
++    //  Placement-reconstruct instead of operator= (which frees the
++    //  old buffer): a slot buffer can already have been freed via an
++    //  aliased String (double-free in operator= during teardown,
++    //  traces 60-69 - root aliasing writer not yet identified; the
++    //  previous buffer is leaked, bounded by the 10-entry ring).
++    new (&OpenResourcesList[resind]) String(g_AssetManager->GetResourcePathSceneRelative(m_ResourcePath));
+ 
      return OpenResourcesList[resind].m_Str;
  }
  
@@ -1759,7 +1818,7 @@ index eac0df0..053cdfe 100644
      res->~Asset();
  
      if (res->m_Flags.NotUsed)
-@@ -195,9 +268,19 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
+@@ -195,9 +273,19 @@ void Asset::Instantiate(CompiledAssetInfo* assetBuffer, Asset* assetPtr)
  {
      //  NOTE: first instantiate call will fill basic asset structure fields: vmt pointer, name pointer and global id.
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
@@ -1780,7 +1839,7 @@ index eac0df0..053cdfe 100644
  
      if (assetBuffer->AssetType == CompiledAssetInfo::tAssetType::THREE)
          assetPtr->m_GlobalResourceId = g_AssetManager->AddAssetReference(assetPtr);
-@@ -316,7 +399,11 @@ void Asset::SetResourcePath(const char* const respath)
+@@ -316,7 +404,11 @@ void Asset::SetResourcePath(const char* const respath)
  
      size_t respathlen = strlen(respath);
      m_ResourcePath = new char[respathlen + 1];
@@ -1793,7 +1852,7 @@ index eac0df0..053cdfe 100644
  }
  
  void Asset::_851430(CompiledAssetInfo* assetInfoPtr, CompiledAssetInfo** assetInfoDataPtr)
-@@ -341,8 +428,28 @@ void AssetLoader::LoadAssetByName(const char* const name)
+@@ -341,8 +433,28 @@ void AssetLoader::LoadAssetByName(const char* const name)
      String respath;
      g_AssetManager->GetResourcePath(respath, name);
      m_AssetPtr = g_AssetManager->FindLoadedAsset(respath.m_Str);
@@ -3620,7 +3679,7 @@ index 630dd5c..be415a2 100644
 +    m_Id._3 |= 1;
 +}
 diff --git a/TOD1/Defragmentator.cpp b/TOD1/Defragmentator.cpp
-index 42dfc1f..288c4bc 100644
+index 42dfc1f..96c7af5 100644
 --- a/TOD1/Defragmentator.cpp
 +++ b/TOD1/Defragmentator.cpp
 @@ -4,6 +4,9 @@
@@ -3633,7 +3692,26 @@ index 42dfc1f..288c4bc 100644
  void DefragmentatorBase::MarkSpaceAsOccupied(int chunkind)
  {
      m_AllocatedSpace[chunkind].m_Flags.Occupied = true;
-@@ -179,7 +182,59 @@ void Defragmentator::Defragment()
+@@ -38,10 +41,16 @@ void DefragmentatorBase::FreeChunk(int chunkind)
+ {
+     if (m_AllocatedSpace[chunkind].m_ScriptThreadPtr)
+     {
++        //  Native @47BD40: _1 clear -> destructor call (arg 0: no
++        //  self-delete) + pool ReleaseMemory; _1 set -> ReleaseMemory
++        //  only. The port's ScriptThreads are plain-new heap objects
++        //  (registered into chunks by FindScriptThreadSpaceIndex), so
++        //  the _1-clear branch must delete WITHOUT also pool-freeing
++        //  the same pointer (double free, trace59 teardown crash).
+         if (m_AllocatedSpace[chunkind].m_Flags._1 == 0)
+             delete m_AllocatedSpace[chunkind].m_ScriptThreadPtr;
+-
+-        MemoryManager::ReleaseMemory((void*)m_AllocatedSpace[chunkind].m_ScriptThreadPtr, m_AllocatedSpace[chunkind].m_Flags.Alignment != 0);
++        else
++            MemoryManager::ReleaseMemory((void*)m_AllocatedSpace[chunkind].m_ScriptThreadPtr, m_AllocatedSpace[chunkind].m_Flags.Alignment != 0);
+         m_AllocatedSpace[chunkind].m_ScriptThreadPtr = nullptr;
+         m_AllocatedSpace[chunkind].m_Flags.Size = NULL;
+     }
+@@ -179,7 +188,59 @@ void Defragmentator::Defragment()
      stub6();
  }
  
@@ -3694,7 +3772,7 @@ index 42dfc1f..288c4bc 100644
  void Defragmentator::DefragmentMemory()
  {
      m_LastDefragmentationTime = Timer::GetMilliseconds();
-@@ -191,7 +246,65 @@ void Defragmentator::DefragmentMemory()
+@@ -191,7 +252,65 @@ void Defragmentator::DefragmentMemory()
  
      LogDump::LogA("Phase 1.1\n");
  
@@ -9965,6 +10043,98 @@ index c62e4ce..7968498 100644
  }
  
  void MemoryCards::GetLastModifiedTimeAsNumber(int* args)
+diff --git a/TOD1/MemoryManager.cpp b/TOD1/MemoryManager.cpp
+index 4e2f566..9927145 100644
+--- a/TOD1/MemoryManager.cpp
++++ b/TOD1/MemoryManager.cpp
+@@ -180,6 +180,31 @@ DefragmentatorBase* MemoryManager::GetDefragmentator(AllocatorIndex allocind)
+     return AllocatorsList[allocind]->Defragmentator;
+ }
+ 
++    //  Native @4778D0 finds the allocator by walking the sorted
++    //  AllocatorsBuffersData space starts (largest start <= ptr);
++    //  that is only sound when spaces are disjoint and sorted, which
++    //  the native static arenas are but this port's separately
++    //  malloc'd arenas are not guaranteed to be (TEMP arena pointers
++    //  got routed to the DEFAULT system allocator and freed with
++    //  operator delete, trace60). Route by containing range instead,
++    //  falling back to DEFAULT for system-heap pointers in the gaps.
++Allocator* MemoryManager::FindAllocatorByRange(void* ptr)
++{
++    for (int i = 0; i < AllocatorsBuffersTotal; ++i)
++    {
++        Allocator* allocator = AllocatorsBuffersData[i].m_Allocator;
++        if (!allocator || allocator == AllocatorsList[DEFAULT])
++            continue;
++
++        char* space = (char*)AllocatorsBuffersData[i].m_AllocatedSpacePtr;
++        const int size = allocator->GetAllocatedSpaceSize();
++        if (space && size > 0 && (char*)ptr >= space && (char*)ptr < space + size)
++            return allocator;
++    }
++
++    return AllocatorsList[DEFAULT];
++}
++
+ void MemoryManager::ReleaseMemory(void* ptr, bool aligned)
+ {
+     if (Released)
+@@ -192,39 +217,18 @@ void MemoryManager::ReleaseMemory(void* ptr, bool aligned)
+ 
+     EnterCriticalSection(&AllocatorsCriticalSection);
+ 
+-    // NOTE: figure out which allocator has allocated this memory and use it's method to free memory.
+-    int ind = AllocatorsBuffersTotal - 1;
+-    void* _allocspace = nullptr;
+-    if (ptr < AllocatorsBuffersData[ind].m_AllocatedSpacePtr)
+-    {
+-        do
+-        {
+-            _allocspace = AllocatorsBuffersData[--ind].m_AllocatedSpacePtr;
+-        } while (ptr < _allocspace);
+-    }
+-
++    Allocator* allocator = FindAllocatorByRange(ptr);
+     if (aligned)
+-        AllocatorsBuffersData[ind].m_Allocator->FreeAligned(ptr);
++        allocator->FreeAligned(ptr);
+     else
+-        AllocatorsBuffersData[ind].m_Allocator->Free(ptr);
++        allocator->Free(ptr);
+ 
+     LeaveCriticalSection(&AllocatorsCriticalSection);
+ }
+ 
+ Allocator* MemoryManager::GetAllocatorByMemoryPointer(void* ptr)
+ {
+-    int allocInd = AllocatorsBuffersTotal - 1;
+-    void* _spaceptr = nullptr;
+-
+-    if (ptr < AllocatorsBuffersData[AllocatorsBuffersTotal].m_AllocatedSpacePtr)
+-    {
+-        do
+-        {
+-            _spaceptr = AllocatorsBuffersData[allocInd--].m_AllocatedSpacePtr;
+-        } while (ptr < _spaceptr);
+-    }
+-
+-    return AllocatorsBuffersData[allocInd].m_Allocator;
++    return FindAllocatorByRange(ptr);
+ }
+ 
+ void* MemoryManager::Realloc(void* oldptr, size_t newsize, bool a3)
+diff --git a/TOD1/MemoryManager.h b/TOD1/MemoryManager.h
+index 162a8e5..6d03ec7 100644
+--- a/TOD1/MemoryManager.h
++++ b/TOD1/MemoryManager.h
+@@ -15,6 +15,7 @@ protected:
+     static void     CreateAllocators(); // @478440
+     static void     InitAllocator(Allocator& alloc, AllocatorIndex allocind, const char* const allocname, unsigned int allocsize); // @477630
+     static void     InitAllocatorsBuffers(); // @4776A0
++    static Allocator* FindAllocatorByRange(void* ptr); // port-side routing helper for @4778D0
+ 
+     static void* BufferPtr; // @A3B09C
+     static void* BuffersPtr[TOTAL]; // @A3B0A0
 diff --git a/TOD1/MeshBuffer.cpp b/TOD1/MeshBuffer.cpp
 index 23e9ff0..d9f88cf 100644
 --- a/TOD1/MeshBuffer.cpp
@@ -12595,7 +12765,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..bb35739 100644
+index 5cb12f7..5eb42f1 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -12769,7 +12939,7 @@ index 5cb12f7..bb35739 100644
 +                    matches = String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length);
 +                }
 +            }
-+
+ 
 +            if (matches)
 +            {
 +                if (!foundNode)
@@ -12779,7 +12949,7 @@ index 5cb12f7..bb35739 100644
 +                    LogDump::LogA("FindNode: duplicate node name '%s' under '%s'\n", nodeName, m_Name ? m_Name : "");
 +            }
 +        }
- 
++
 +        if (foundNode)
 +            return foundNode;
 +        // Port fallback: the fast vector can be stale/empty for this
@@ -13234,13 +13404,13 @@ index 5cb12f7..bb35739 100644
 +        return;
 +
 +    if (!m_ScriptEntity || !m_ScriptEntity->Script || !m_Parameters)
-         return;
- 
++        return;
++
 +    // Out-of-range selectors are a safe no-op in the port; the native caller
 +    // is expected to pass a valid property index.
 +    if (propertyId >= m_ScriptEntity->Script->m_PropertiesList.size())
-+        return;
-+
+         return;
+ 
 +    // Native @0x86B4B0 then reads the 2-bit property-presence field at
 +    // m_Parameters[propertyId / 16] (the presence bitmask occupies the first
 +    // m_PropertiesBlocksTotal words, see Scriptbaked::CalculateSize). A field
@@ -13528,7 +13698,7 @@ index 5cb12f7..bb35739 100644
 +        if (offset < 0 || offset >= (int)script->GlobalPropertiesList.size())
 +            return;
 +        scriptpropertyinfo = &script->GlobalPropertiesList[offset];
-     }
++    }
 +
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
@@ -13540,7 +13710,7 @@ index 5cb12f7..bb35739 100644
 +                          scriptpropertyinfo ? (void*)(scriptpropertyinfo->Setter) : nullptr,
 +                          scriptpropertyinfo && scriptpropertyinfo->ReturnType ? scriptpropertyinfo->ReturnType->TypeName.m_Str : "?",
 +                          script ? (int)(scriptpropertyinfo ? 0 : 0) : -1);
-+    }
+     }
 +#endif
 +    if (scriptpropertyinfo && scriptpropertyinfo->Setter)
 +        scriptpropertyinfo->ReturnType->CallSetterFunction(
@@ -13997,7 +14167,31 @@ index 5cb12f7..bb35739 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2205,9 +2742,65 @@ void Node::CalculateLod(unsigned int a1)
+@@ -2191,7 +2728,22 @@ const char* Node::GetFragment() const
+         return m_Fragment->m_Name;
+ 
+     if (m_Fragment->m_FragmentRes)
+-        return m_Fragment->m_FragmentRes.GetAsset<FragmentAsset>()->GetName();
++    {
++        FragmentAsset* fragmentAsset = m_Fragment->m_FragmentRes.GetAsset<FragmentAsset>();
++
++        //  The asset may already have been destroyed by an earlier
++        //  teardown pass (Reset's dangling sweep frees it while the
++        //  Scene's holder still points at it; ~Asset nulls its
++        //  registry slot). Treat unregistered assets as absent
++        //  instead of dereferencing freed memory (trace57 crash in
++        //  Scene::Destroy -> GetFragment -> GetName).
++        if (fragmentAsset && fragmentAsset->m_GlobalResourceId >= 0 &&
++            static_cast<size_t>(fragmentAsset->m_GlobalResourceId) < g_AssetManager->m_ResourcesInstancesList.size() &&
++            g_AssetManager->m_ResourcesInstancesList[fragmentAsset->m_GlobalResourceId] == fragmentAsset)
++            return fragmentAsset->GetName();
++
++        return nullptr;
++    }
+ 
+     return nullptr;
+ }
+@@ -2205,9 +2757,65 @@ void Node::CalculateLod(unsigned int a1)
              chld->CalculateLod(a1);
  }
  
@@ -14064,7 +14258,7 @@ index 5cb12f7..bb35739 100644
  }
  
  AuxQuadTree* Node::GetEntityQuadTreeOrParentQuadTree() const
-@@ -2246,12 +2839,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2246,12 +2854,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -14079,7 +14273,7 @@ index 5cb12f7..bb35739 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2853,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2868,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
@@ -14114,7 +14308,7 @@ index 5cb12f7..bb35739 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2890,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2905,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -14183,7 +14377,7 @@ index 5cb12f7..bb35739 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +3003,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +3018,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -14191,7 +14385,7 @@ index 5cb12f7..bb35739 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +3017,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +3032,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -14200,7 +14394,7 @@ index 5cb12f7..bb35739 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3193,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3208,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -20917,7 +21111,7 @@ index e5b8f98..e5c40bd 100644
  {
      if (!m_StreamedWAV)
 diff --git a/TOD1/SoundSlot.cpp b/TOD1/SoundSlot.cpp
-index 0df6dfb..47d3af7 100644
+index 0df6dfb..8b0396b 100644
 --- a/TOD1/SoundSlot.cpp
 +++ b/TOD1/SoundSlot.cpp
 @@ -1,4 +1,8 @@
@@ -21034,7 +21228,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  const bool SoundSlot::HasHardPause() const
-@@ -322,6 +354,9 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
+@@ -322,20 +354,39 @@ void SoundSlot::SetHasStaticMode(const bool enabled)
  
  const char* const SoundSlot::GetStreamingSound()
  {
@@ -21044,7 +21238,13 @@ index 0df6dfb..47d3af7 100644
      delete[] m_StreamingSoundName;
  
      if (!m_StreamingSoundResource)
-@@ -332,10 +367,25 @@ const char* const SoundSlot::GetStreamingSound()
+         return nullptr;
+ 
+-    m_StreamingSoundName = new char[52];
+-    strcpy(m_StreamingSoundName, m_StreamingSoundResource.m_AssetPtr->GetName());
++    const char* streamingName = m_StreamingSoundResource.m_AssetPtr->GetName();
++    m_StreamingSoundName = new char[strlen(streamingName) + 5];
++    strcpy(m_StreamingSoundName, streamingName);
      strcpy(strrchr(m_StreamingSoundName, '.'), ".wav");
  
      return m_StreamingSoundName;
@@ -21070,7 +21270,7 @@ index 0df6dfb..47d3af7 100644
      if (sound && (m_SoundResource || !m_Sound.Empty()))
      {
          LogDump::LogA("ERROR: You cannot specify a STREAMED sound-file on a SoundSlot, if you already have specified a NON-STREAMED sound-file. Clear the NON-STREAMED sound-file first, before selecting a STREAMED sound-file.\n");
-@@ -363,6 +413,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
+@@ -363,6 +414,7 @@ void SoundSlot::SetStreamingSound(const char* const sound)
  
      if (m_StreamingSoundResource)
          m_Flags.HasStreamedSound = 1;
@@ -21078,7 +21278,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  const bool SoundSlot::Is3DEnabled() const
-@@ -414,6 +465,9 @@ const bool SoundSlot::IsPlaying() const
+@@ -414,6 +466,9 @@ const bool SoundSlot::IsPlaying() const
  
  const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
  {
@@ -21088,7 +21288,7 @@ index 0df6dfb..47d3af7 100644
      if (!m_StreamingSoundResource)
          return nullptr;
  
-@@ -424,6 +478,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
+@@ -424,6 +479,7 @@ const char* const SoundSlot::GetStreamingSoundFullPathDirect() const
      StreamingSoundPath = buffer;
  
      return StreamingSoundPath.m_Str;
@@ -21096,7 +21296,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  const int SoundSlot::GetGroup() const
-@@ -448,7 +503,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
+@@ -448,7 +504,9 @@ void SoundSlot::SetGlobalTimePitchFactor(const float factor) const
  
  void SoundSlot::PlayAt(int* args)
  {
@@ -21107,7 +21307,7 @@ index 0df6dfb..47d3af7 100644
      Play_Impl(pos);
  }
  
-@@ -502,11 +559,29 @@ void SoundSlot::LoadResource(int* args)
+@@ -502,11 +560,29 @@ void SoundSlot::LoadResource(int* args)
  
  void SoundSlot::UnLoadResource(int* args)
  {
@@ -21137,7 +21337,7 @@ index 0df6dfb..47d3af7 100644
      AllocateStream_Impl((Node*)args[0], args[1] != 0);
  }
  
-@@ -542,7 +617,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
+@@ -542,7 +618,8 @@ void SoundSlot::AddSoundEmitter(SoundEmitter* soundemitter)
  
  void SoundSlot::RemoveSoundEmitter(SoundEmitter* soundemitter)
  {
@@ -21147,7 +21347,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  void SoundSlot::LoadSoundResource(const char* const sound)
-@@ -565,9 +641,144 @@ void SoundSlot::LoadSoundResource(const char* const sound)
+@@ -565,9 +642,144 @@ void SoundSlot::LoadSoundResource(const char* const sound)
      }
  }
  
@@ -21293,7 +21493,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  void SoundSlot::StopSound()
-@@ -580,8 +791,10 @@ void SoundSlot::StopSound()
+@@ -580,8 +792,10 @@ void SoundSlot::StopSound()
  
          sndBuffer->Stop(m_StreamBufferIndex);
  
@@ -21304,7 +21504,7 @@ index 0df6dfb..47d3af7 100644
      }
  }
  
-@@ -616,6 +829,12 @@ void SoundSlot::SetUnPause()
+@@ -616,6 +830,12 @@ void SoundSlot::SetUnPause()
  
  bool SoundSlot::LoadRes(const bool b)
  {
@@ -21317,7 +21517,7 @@ index 0df6dfb..47d3af7 100644
      if (m_Flags.StaticMode)
          return false;
  
-@@ -648,6 +867,7 @@ bool SoundSlot::LoadRes(const bool b)
+@@ -648,6 +868,7 @@ bool SoundSlot::LoadRes(const bool b)
          LogDump::LogA("Couldn't find Sound-file '%s'.\n", m_Sound.m_Str);
          return false;
      }
@@ -21325,7 +21525,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  const char* const SoundSlot::GetSoundName()
-@@ -668,6 +888,12 @@ const char* const SoundSlot::GetSoundName()
+@@ -668,6 +889,12 @@ const char* const SoundSlot::GetSoundName()
  
  bool SoundSlot::UnloadRes(const bool b)
  {
@@ -21338,7 +21538,7 @@ index 0df6dfb..47d3af7 100644
      if (m_Flags.StaticMode || m_StreamingSoundResource)
          return false;
  
-@@ -688,11 +914,27 @@ bool SoundSlot::UnloadRes(const bool b)
+@@ -688,11 +915,27 @@ bool SoundSlot::UnloadRes(const bool b)
  
      m_SoundResource.m_AssetPtr = nullptr;
      return true;
@@ -21366,7 +21566,7 @@ index 0df6dfb..47d3af7 100644
      if (m_StreamingSoundResource)
      {
          if (Scene::SceneInstance->m_PlayMode == Scene::PlayMode::MODE_STOP || !m_StreamBuffer)
-@@ -723,10 +965,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
+@@ -723,10 +966,15 @@ void SoundSlot::AllocateStream_Impl(Node* allocationCallbackNode, const bool ste
              m_StreamAllocationCallback = nullptr;
          }
      }
@@ -21382,7 +21582,7 @@ index 0df6dfb..47d3af7 100644
      if (!m_StreamBuffer)
          return;
  
-@@ -734,8 +981,12 @@ void SoundSlot::DeallocateStream_Impl()
+@@ -734,8 +982,12 @@ void SoundSlot::DeallocateStream_Impl()
          m_SoundEmittersList[i]->m_SoundSlot = nullptr;
  
      m_SoundEmittersList.clear();
@@ -21395,7 +21595,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  void SoundSlot::DumpStreamedSoundsToConsole()
-@@ -863,6 +1114,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
+@@ -863,6 +1115,12 @@ void SoundSlot::UpdateSoundGroups(const float timePassed)
  
  bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const bool monosound, const bool loopedsound)
  {
@@ -21408,7 +21608,7 @@ index 0df6dfb..47d3af7 100644
      delete GlobalStreamedSound;
  
      GlobalSoundLooped = loopedsound;
-@@ -874,16 +1131,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
+@@ -874,16 +1132,18 @@ bool SoundSlot::AllocateGlobalStreamedSound(const char* const soundname, const b
  
      delete GlobalStreamedSound;
      return false;
@@ -21428,7 +21628,7 @@ index 0df6dfb..47d3af7 100644
              return false;
  
      GlobalStreamedSound->field_B = GlobalStreamedSound->field_A;
-@@ -893,9 +1152,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
+@@ -893,9 +1153,7 @@ bool SoundSlot::PlayGlobalStreamedSound()
  
      GlobalStreamedSound->SetVolume(0, 1.f);
      GlobalStreamedSound->SetFrequency(0, 1.f);
@@ -21439,7 +21639,7 @@ index 0df6dfb..47d3af7 100644
  }
  
  bool SoundSlot::StopGlobalStreamedSound()
-@@ -914,7 +1171,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
+@@ -914,7 +1172,9 @@ bool SoundSlot::SetVolumePitchGlobalStreamedSound(const float volume, const floa
          return false;
  
      float volumeModifier = 0;
@@ -40305,10 +40505,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..39614e6 100644
+index a3bc365..497f4a8 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,1078 @@
+@@ -1,16 +1,1181 @@
 +// master_control script class.
 +//
 +// Constructor 0x72EE70 (Scriptbaked call 0x72EEA2) in the unpacked
@@ -41131,7 +41331,110 @@ index a3bc365..39614e6 100644
 +    static void State_72BD70(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bd70, true); }
 +    static void State_72BDE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bde0, true); }
 +    static void State_72BE50(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72be50, true); }
-+    static void State_72C100(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c100, true); }
++    // Native 0x72C100-0x72C156 (objdump), state handler for 0x447
++    // (Proc_72BCE0 group):
++    //   eax = CurrentScriptNode ([0xA3B75C]) @0x72C100; esi = thread
++    //     (stack arg [esp+8] after the first push) @0x72C106;
++    //     edi = [eax+0x18] params @0x72C10B (entry edi is overwritten,
++    //     it is not the params base);
++    //   push 0; push esi; call 0x72B2D0 @0x72C111 (args (thread,0),
++    //     caller cleans 8 @0x72C119, return value unused);
++    //   gate @0x72C116-11E: [thread+0x3C]!=0 -> Decrease tail @0x72C152;
++    //   TriggerGlobalScript(-3, null) (0x869E60 @0x72C127) on params[0x28];
++    //   gate @0x72C12C-131 -> tail;
++    //   TriggerGlobalScript(-9, null) (@0x72C13A) on params[0x2C];
++    //   gate @0x72C13F-144 -> tail;
++    //   TriggerGlobalScript(-12, null) (@0x72C14D) on params[0x30];
++    //   tail @0x72C152: ecx = thread; jmp DecreaseStateMessageCount
++    //     (0x48CD50). The gates are bare [thread+0x3C] tests, not
++    //     PopFromStackAndSetCurrent.
++    // Params words (5-word journal header + member index):
++    //   0x28/4=10 -> member 5, property 0xB4A CheatCtrl:Entity
++    //     (helper 0x72B530: FindNode("CheatCtrl" @0x9C64F4) on the
++    //     params[0x24] MasterCtrlAux node, _86B4B0(5) store @0x72B710-719);
++    //   0x2C/4=11 -> member 6, property 0x6C2 InputCtrl:Entity
++    //     (FindNode("InputCtrl" @0x9C6114) on params[0x24], _86B4B0(6)
++    //     store @0x72B5C4-CD);
++    //   0x30/4=12 -> member 7, property 0x6C6 RealtimeInputCtrl:Entity
++    //     (FindNode("RealTimeInputCtrl" @0x9C6544) on CurrentScriptNode,
++    //     _86B4B0(7) store @0x72B5F3-FC; cf. State_72C580).
++    // Negative ids select MethodsList[-2-id]: -3 -> idx1, -9 -> idx7,
++    // -12 -> idx10; idx10 on master_control_realtime_input_ctrl is
++    // method 0x3ED (State_7563D0 -> AssignControlsFromCache).
++    // Deviations: 0x72B2D0 is a SecuROM thunk (jmp [0x12AFAA0]; the
++    // slot points at 0x13132A0 in .securom, runtime-resolved) stubbed
++    // inline (TodScriptStub(...,false), execution continues, as in
++    // Proc_72C650's 0x72A870 and the realtime 0x62E110 precedent; the
++    // only other caller, helper 0x72B530 @0x72BA93, uses the same
++    // (thread,0) contract and discards the return). Unchecked native
++    // param-node dereferences are null-guarded (as in State_72D870).
++    // Dispatch-entry audit (bounded): no push 0x447 trigger send in
++    // the listing (0x447 appears only imm32-pushed at its own
++    // AddMethod registration @0x72F5D8 and a sequential registration
++    // @0x4AC451), and no TriggerGlobalScript(0x447/-29) exists in
++    // the port (incl. Proc_72C650); the seven real-text push -29
++    // sends (@0x56A2E7, 0x56C710, 0x741151, 0x7442B6, 0x7A87E9,
++    // 0x7A8944, 0x7EB19D) target params-derived nodes of other
++    // scripts. The 0x447 sender is therefore not a ported native
++    // segment (presumably compiled master_control script bytecode);
++    // Proc_758D60's lazy fallback stays until the runtime dispatch
++    // trace proves the real -12 -> 0x3ED dispatch below.
++    static void State_72C100(ScriptThread* t, void*)
++    {
++        if (!t)
++            return;
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        const auto paramNode = [](Node* holder, int byteOffset) -> Node* {
++            if (!holder || !holder->m_Parameters)
++                return nullptr;
++            return (Node*)(uintptr_t)holder->m_Parameters[byteOffset / 4];
++        };
++        static const bool missionTrace = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        const auto traceSend = [&](int byteOffset, int id) {
++            if (!missionTrace)
++                return;
++            Node* const target = paramNode(node, byteOffset);
++            std::fprintf(stderr,
++                         "[mission-trace] 72C100 (0x447) send id=%d params%02X=%p name='%s' type='%s'\n",
++                         id, byteOffset, (void*)target,
++                         target && target->m_Name ? target->m_Name : "(null)",
++                         target && target->m_ScriptEntity && target->m_ScriptEntity->TypeName.m_Str
++                             ? target->m_ScriptEntity->TypeName.m_Str : "(null)");
++        };
++
++        // deviation: 0x72B2D0 SecuROM thunk (thread,0), return unused
++        TodScriptStub(t, "master_control", 0x72b2d0, false);
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        traceSend(0x28, -3);
++        if (Node* const target28 = paramNode(node, 0x28))
++            target28->TriggerGlobalScript(-3, nullptr);
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        traceSend(0x2c, -9);
++        if (Node* const target2c = paramNode(node, 0x2c))
++            target2c->TriggerGlobalScript(-9, nullptr);
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        traceSend(0x30, -12);
++        if (Node* const target30 = paramNode(node, 0x30))
++            target30->TriggerGlobalScript(-12, nullptr);
++        t->DecreaseStateMessageCount();
++    }
 +    // Native writes live in CacheScriptNode's parameter block. The port's
 +    // scripts/cache.h is still a stub with m_ScriptSize == 0, so only use the
 +    // real block when it is large enough; otherwise keep the same values in a

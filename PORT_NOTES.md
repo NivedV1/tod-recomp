@@ -5955,6 +5955,32 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 242. Ported heap-fix set from NivedV1/TOD_tools linux-port (M6, 2026-12-09)
+
+- Reviewed user's `NivedV1/TOD_tools` `linux-port` branch (15 commits
+  dated 2026-12-09). Already present locally: `Node::SetName`
+  sized alloc, `TextBox::SetTextresMode` delete+null, `Node::Destroy`
+  first-child loop, collision-list range-for, SDL mouse/keyboard
+  `Process()` wiring in `Platform_Engine_Linux`.
+- Ported now: `MemoryManager::FindAllocatorByRange` routing
+  (ReleaseMemory/GetAllocatorByMemoryPointer by containing range,
+  DEFAULT fallback — replaces sorted-start walk, trace60 class);
+  `DefragmentatorBase::FreeChunk` exclusive delete/release branches
+  (trace59 double-free); `Asset::GetName` ring-slot placement
+  reconstruct (1f68975); `Node::GetFragment` registry-occupant
+  guard (5ba04a6); `GetResourcePathSceneRelative` null pass-through
+  (f717807); `DestroyDanglingAssets` count-bounded scans (c00ddd0);
+  `SoundSlot` streaming-name buffer sized `strlen+5` (eb96022;
+  Folder/Fragment sites already fixed locally).
+- Skipped deliberately: `40ccd15` init_cache registration regen
+  (our init_cache port already covers the chain; wholesale replace
+  would lose local slices), `6b73b25` menu-confirm device poll
+  (our authored State_727290 path verified working), SDL wiring
+  commits (already equivalent locally).
+- Verified: build pass; short run shows no free()/invalid lines
+  through load + StartScreen Enter. Full chain re-verification
+  pending the long background run (old binary) + a fresh run.
+
 ## 241. Command-id shift regression fixed via name resolution (M6, 2026-12-09)
 
 - Regression from the casing dedupe (7897ce1): port command ids
