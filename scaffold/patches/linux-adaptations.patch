@@ -37298,10 +37298,10 @@ index e919c80..809ec77 100644
  		//	TODO: add members and methods to master_control_pedestrian_path_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_realtime_input_ctrl.h b/TOD1/scripts/master_control_realtime_input_ctrl.h
-index 5763901..8637ad6 100644
+index 5763901..8174b7c 100644
 --- a/TOD1/scripts/master_control_realtime_input_ctrl.h
 +++ b/TOD1/scripts/master_control_realtime_input_ctrl.h
-@@ -1,16 +1,475 @@
+@@ -1,16 +1,1035 @@
 +// master_control_realtime_input_ctrl script class.
 +//
 +// Native ctor 0x75DB40 in the unpacked EXE (objdump linear listing):
@@ -37371,8 +37371,9 @@ index 5763901..8637ad6 100644
 +// Ported bodies: Proc_7552C0 (field_60), State_75D7E0 (0x13B),
 +// Proc_75D760 (saved by 75D7E0, not a registered handler),
 +// Proc_7563F0 (handler pushed by 75D760; its frame is what idx25
-+// matches), State_75D430 (idx24) and State_75D8E0 (idx25). All other
-+// handlers/bodies are env-gated TodScriptStub stubs so registration
++// matches), State_75D430 (idx24), State_75D8E0 (idx25) and
++// Proc_758D60 (the deferred saved method 75D430/75D8E0 install).
++// All other handlers/bodies are env-gated TodScriptStub stubs so registration
 +// indices and groups stay exact. AddLocal counts per proc in native
 +// order: 7552C0 x1, 7563F0 x1, 756640 x2, 756FF0 x11, 758350 x1,
 +// 758890 x1, 758D60 x3, 7553F0 x1, 759DC0 x14, 75B6D0 x1, 75BD00 x4,
@@ -37517,6 +37518,566 @@ index 5763901..8637ad6 100644
 +        t->PushToCallStack(&Proc_7563F0, 0, t->CurrentCallStackNode(), nullptr);
 +    }
 +
++    // Native 0x758D60 (objdump 0x758D60-0x759B34; jump table at
++    // 0x759B34, 47 entries states 0..0x2E): esi = thread,
++    // ebp = [frame+0]->node, edi = [node+0x18] params, ebx = &slot0.
++    // 3 stack slots: 0 int (last ctrl-pressed result), 1 float (idle
++    // timer), 2 int (triggered flag, cleared at poll1). state > 0x2E
++    // and states 20/23/29..34 -> pop tail at 0x759B1D
++    // (addw [thread+0x34],-3; PopFromCallstack) = DropStackSlots(3).
++    // Gates are the usual 0x48E8F0 saved tail via Gate(t, idx, 3):
++    // -1 -> pop tail, 1 -> plain return, else fall through (the gate
++    // itself sets the resume state to its index). Explicit
++    // SetCurrentStackState writes occur only at states 6 (sleep),
++    // 8, 10, 13, 15, 37 (sleep), 39, 41 and 45 (frame waits).
++    // Cache node identities (init_cache.h StoreCacheFind): params
++    // 0x254 = MasterControl, 0x25C = MissionCtrl, 0x264 = HUD,
++    // 0x2F8/0x2FC = Top/Bottom_Shutter, 0x314 = UberBlackScreen.
++    // Grouped behaviour:
++    //   A init (0..5, sleep ->6): AdjustStackSize(3);
++    //     node->_86B4B0(0x32); params[0xD8]=1; shutters get
++    //     TriggerGlobalScript(0x293, null) (0x86A340 at 0x758DC4 /
++    //     0x758E01); scene gets TriggerScript(0x46,0x4B,{1})
++    //     (0x86A2B0 at 0x758E42). If UberBlackScreen exists and is
++    //     enabled (IsDisabled 0x88C8D0 == 0) and its property 0x28
++    //     (0x86A6A0) is != 0.0f ([0x9B3490]), jump to state 8 wait.
++    //     Else: stubbed 0x62E110 (0x758EF2), Uber property 0x28 = 1.0f
++    //     (0x86A6C0 at 0x758F40), TriggerGlobalScript(-4,
++    //     {Uber, 0.3f}) (0x869E60 at 0x758F7B) on MasterControl
++    //     params[0x60]; state 6, SetSleepTime(0.3f, true).
++    //   B waits (7..12): gate7 -> state8 wait; gate9 -> state10
++    //     wait; gate11 -> TriggerGlobalScript(-5, null)
++    //     (0x869E60 at 0x75907D) on HUD params[0x30]; gate12 ->
++    //     state13 wait.
++    //   C polls (13..28): gate14 clears slot1 (timer). Shared
++    //     0x314 check (0x75931C): Uber missing or IsDisabled != 0
++    //     -> poll1; else state15 wait (gate16 rechecks). Polls use
++    //     controls = params[0x10] (ControlSetup node) with this
++    //     node's params fields as float control ids: poll1
++    //     Down(0x70) else Pressure(0x80)>0.3 -> 0x3C2 arg0; poll2
++    //     Down(0x74) else Pressure(0x84)>0.3 -> arg1; poll3
++    //     Pressed(0x78)==1 else Pressure(0x88)>0.3 -> arg2; poll4
++    //     Pressed(0x7C)==1 else Pressure(0x8C)>0.3 -> arg3; poll5
++    //     Pressed(0x90) -> arg6; poll6 Pressed(0x94) -> arg4;
++    //     poll7 Pressed(0x98) -> arg8; poll7b Pressed(0xA4) ->
++    //     arg7. Each sets slot2=1, result word [esp+0x24]=1 and
++    //     TriggerGlobalScript(0x3C2,{arg}) (0x86A340) on HUD
++    //     params[0x30], then gates 17/18/21/24/25/26/27/28
++    //     (gates 20/23 are never pushed; they map to pop).
++    //   D poll8 + Uber reset (35..41): Pressed_Impl(0xA0) with
++    //     slot2==0, slot1 > 0.11f ([0x9BF768]) and HUD params[0x50]
++    //     == 7 and MasterControl-params[0x4C]->_869E80(0x12) != 1
++    //     -> stubbed 0x62E110 (0x7599F0), Uber property 0x28 = 1.0f,
++    //     TriggerGlobalScript(-4,{Uber,0.3f}) (0x759A78) on
++    //     MasterControl params[0x60]; state 37 sleep 0.3s, gate38
++    //     -> state39 wait, gate40 -> state41 wait.
++    //   E HUD/MissionCtrl arm (42..43): HUD params[0x30]
++    //     AddScriptProperty(0xAC,{1}) (0x869EA0 at 0x7591D6);
++    //     TriggerGlobalScript(-7,{1}) (0x869E60 at 0x7591F5) on the
++    //     HUD node; then MissionCtrl->_86B4B0(0x1D) and
++    //     MissionCtrl params[0x80] = 1 (0x759237/0x759243). This
++    //     store is the ONLY MissionCtrl touch in the function: no
++    //     TriggerGlobalScript/TriggerScript send to MissionCtrl and
++    //     no -13/-26/0x369/0x273/0x354 send exists in 758D60.
++    //   F poll9 + timer loop (44..46): Down_Impl(0xC0) &&
++    //     Pressed_Impl(0xB8) -> slot2=1 and
++    //     TriggerGlobalScript(0x3D8, null) (0x86A340 at 0x7592B0)
++    //     on HUD params[0x30]; gate44 -> if slot2: slot1=0 else
++    //     slot1 += Scene::RealTimePassed ([0xA3DCC0]), capped to
++    //     10.0f above 100.0f ([0x9B39C0]/[0x9B3BA8]); state45 wait;
++    //     gate46 -> back to the 0x314 check (poll1 clears slot2).
++    // Cache254 params[0xA8] (cleared by 75D430/75D8E0 via
++    // MarkCache254) is neither read nor written anywhere in
++    // 758D60 (no +0xA8 in the listing); Cache254 is used only as
++    // the holder for params[0x60] (-4 target) and params[0x4C]
++    // (_869E80 target). The A8=1 reset lives in Proc_7563F0
++    // states 1/2 (MarkCache254(1)).
++    // Float constants read from the EXE .rdata: [0x9B3490]=0.0f,
++    // [0x9B33EC]=1.0f, [0x9B74EC]=0.3f, [0x9BF768]=0.11f,
++    // [0x9B39C0]=100.0f, [0x9B3BA8]=10.0f; sleep immediates are
++    // the same 0.3f bits (0x3E99999A).
++    // Deviations: native unchecked dereferences (node/params,
++    // Cache nodes, HUD/MasterControl holders, scene, controls) are
++    // null-guarded (pop tail / skip / goto poll9 as noted inline);
++    // GetControlPressure (0x925410) has no public ForScript wrapper
++    // and its Impl is private, so it is stubbed inline
++    // (TodScriptStub, pressure modelled as 0.0f: the four
++    // pressure-only 0x3C2 triggers never fire, the Down/Pressed
++    // paths are unaffected); 0x62E110 (SecuROM thunk into
++    // 0x44F946) is stubbed inline as in init_cache state 6, so its
++    // {UberBlackScreen, [0xA3B590]} pair and the [0xA3B75C] global
++    // write are not modelled; 0x869E60 sends go through
++    // TriggerGlobalScript like the 0x86A340 sends (master_control
++    // State_72D870 precedent: the port method falls back to the
++    // ScriptsList where 0x869E60 does not); the [esp+0x24] result
++    // word is modelled as resultWord (it is the AddScriptProperty
++    // value buffer reused for polls and for MissionCtrl
++    // params[0x80]).
++    static void Proc_758D60(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        Node* const node = t->CurrentCallStackNode();
++        uint32_t* const params = (node && node->m_Parameters) ? node->m_Parameters : nullptr;
++        if (!node || !params)
++        {
++            t->DropStackSlots(3);
++            return;
++        }
++        ControlSetup* const controls =
++            (ControlSetup*)(uintptr_t)ParamNode(node, 0x10);
++        auto paramF = [&](int byteOffset) -> float {
++            const uint32_t bits = params[byteOffset / 4];
++            return *(const float*)&bits;
++        };
++        auto slotF = [&](int index) -> float& {
++            return *(float*)&t->ParameterSlot((unsigned int)index);
++        };
++        auto ctrlDown = [&](float control) -> bool {
++            return controls && controls->IsControlDownForScript(control);
++        };
++        auto ctrlPressed = [&](float control) -> bool {
++            return controls && controls->IsControlPressedForScript(control);
++        };
++        auto ctrlPressure = [&](float control) -> float {
++            (void)control;
++            TodScriptStub(t, "master_control_realtime_input_ctrl", 0x925410, false);
++            return 0.0f;
++        };
++        auto trigger3c2 = [&](int arg) {
++            Node* const target = ParamNode(CacheParamNode(0x264), 0x30);
++            if (!target)
++                return;
++            int pair[1] = { arg };
++            target->TriggerGlobalScript(0x3c2, pair);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 0x3c2 hud30 arg=%d node='%s'\n",
++                             arg, target->m_Name ? target->m_Name : "(null)");
++        };
++
++        Node* node314 = nullptr;
++        Node* target = nullptr;
++        int resultWord = 0;
++        int oneWord = 1;
++        int tmpInt = 0;
++        float tmpFloat = 0.0f;
++        bool flagA = false;
++        bool flagB = false;
++        const float sleep03 = 0.3f;
++        int pairMinus4[2] = { 0, 0 };
++
++        const int state = t->CurrentStackState();
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 758D60 entry state=%d node='%s'\n",
++                         state, node->m_Name ? node->m_Name : "(null)");
++        if (state < 0 || state > 0x2e)
++        {
++            t->DropStackSlots(3);
++            return;
++        }
++        switch (state)
++        {
++        case 0: goto s0;
++        case 1: goto g1;
++        case 2: goto g2;
++        case 3: goto g3;
++        case 4: goto g4;
++        case 5: goto g5;
++        case 6: case 7: goto g7;
++        case 8: case 9: goto g9;
++        case 10: case 11: goto g11;
++        case 12: goto g12;
++        case 13: case 14: goto g14;
++        case 15: case 16: goto g16;
++        case 17: goto g17;
++        case 18: goto g18;
++        case 19: goto g19;
++        case 20: goto popTailLabel;
++        case 21: goto g21;
++        case 22: goto g22;
++        case 23: goto popTailLabel;
++        case 24: goto g24;
++        case 25: goto g25;
++        case 26: goto g26;
++        case 27: goto g27;
++        case 28: goto g28;
++        case 29: case 30: case 31: case 32: case 33: case 34: goto popTailLabel;
++        case 35: goto g35;
++        case 36: goto g36;
++        case 37: case 38: goto g38;
++        case 39: case 40: goto g40;
++        case 41: case 42: goto g42;
++        case 43: goto g43;
++        case 44: goto g44;
++        case 45: case 46: goto g46;
++        default: t->DropStackSlots(3); return;
++        }
++
++    s0:
++        t->AdjustStackSize(3);
++        node->_86B4B0(0x32);
++        params[0xd8 / 4] = 1;
++        if ((target = CacheParamNode(0x2f8)))
++        {
++            target->TriggerGlobalScript(0x293, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 0x293 top_shutter node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g1:
++        if (Gate(t, 1, 3))
++            return;
++        if ((target = CacheParamNode(0x2fc)))
++        {
++            target->TriggerGlobalScript(0x293, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 0x293 bottom_shutter node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g2:
++        if (Gate(t, 2, 3))
++            return;
++        if (Node* const sceneNode = (Node*)node->GetScene())
++        {
++            oneWord = 1;
++            sceneNode->TriggerScript(0x46, 0x4b, (const uint8_t*)&oneWord);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 scene TriggerScript 0x46/0x4b node='%s'\n",
++                             sceneNode->m_Name ? sceneNode->m_Name : "(null)");
++        }
++    g3:
++        if (Gate(t, 3, 3))
++            return;
++        node314 = CacheParamNode(0x314);
++        if (!node314)
++            goto setState8;
++        tmpInt = 0;
++        node314->IsDisabled((bool*)&tmpInt);
++        if (tmpInt == 0)
++        {
++            tmpFloat = 0.0f;
++            node314->GetScriptEntityPropertyValue(0x28, (uint8_t*)&tmpFloat);
++            if (tmpFloat != 0.0f)
++                goto setState8;
++        }
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e110, false);
++    g4:
++        if (Gate(t, 4, 3))
++            return;
++        node314 = CacheParamNode(0x314);
++        if (node314)
++        {
++            float one = 1.0f;
++            node314->CallPropertySetter(0x28, &one);
++        }
++        if ((target = ParamNode(CacheParamNode(0x254), 0x60)))
++        {
++            pairMinus4[0] = (int)(uintptr_t)node314;
++            pairMinus4[1] = *(const int*)&sleep03;
++            target->TriggerGlobalScript(-4, pairMinus4);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 -4 master60(uber,0.3) node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g5:
++        if (Gate(t, 5, 3))
++            return;
++        t->SetCurrentStackState(6);
++        t->SetSleepTime(sleep03, true);
++        return;
++    g7:
++        if (Gate(t, 7, 3))
++            return;
++    setState8:
++        t->SetCurrentStackState(8);
++        t->WaitOneFrame();
++        return;
++    g9:
++        if (Gate(t, 9, 3))
++            return;
++        t->SetCurrentStackState(10);
++        t->WaitOneFrame();
++        return;
++    g11:
++        if (Gate(t, 11, 3))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x30)))
++        {
++            target->TriggerGlobalScript(-5, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 -5 hud30 node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g12:
++        if (Gate(t, 12, 3))
++            return;
++        t->SetCurrentStackState(13);
++        t->WaitOneFrame();
++        return;
++    g14:
++        if (Gate(t, 14, 3))
++            return;
++        slotF(1) = 0.0f;
++        goto check314;
++    g16:
++        if (Gate(t, 16, 3))
++            return;
++    check314:
++        node314 = CacheParamNode(0x314);
++        if (!node314)
++            goto poll1;
++        tmpInt = 0;
++        node314->IsDisabled((bool*)&tmpInt);
++        if (tmpInt != 0)
++            goto poll1;
++        t->SetCurrentStackState(15);
++        t->WaitOneFrame();
++        return;
++    poll1:
++        t->ParameterSlot(2) = 0;
++        if (ctrlDown(paramF(0x70)))
++            goto pollTrigger0;
++        if (ctrlPressure(paramF(0x80)) <= sleep03)
++        {
++            resultWord = 0;
++            goto poll2;
++        }
++    pollTrigger0:
++        resultWord = 1;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(0);
++    g17:
++        if (Gate(t, 17, 3))
++            return;
++    poll2:
++        if (ctrlDown(paramF(0x74)))
++            goto pollTrigger1;
++        if (ctrlPressure(paramF(0x84)) <= sleep03)
++        {
++            resultWord = 0;
++            goto poll3setup;
++        }
++    pollTrigger1:
++        resultWord = 1;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(1);
++    g18:
++        if (Gate(t, 18, 3))
++            return;
++    poll3setup:
++        t->ParameterSlot(0) = 0;
++        flagA = ctrlPressed(paramF(0x78));
++        t->ParameterSlot(0) = flagA ? 1 : 0;
++        resultWord = t->ParameterSlot(0);
++    g19:
++        if (Gate(t, 19, 3))
++            return;
++        if (t->ParameterSlot(0) == 1)
++            goto pollTrigger2;
++        if (ctrlPressure(paramF(0x88)) <= sleep03)
++        {
++            resultWord = 0;
++            goto poll4setup;
++        }
++    pollTrigger2:
++        resultWord = 1;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(2);
++    g21:
++        if (Gate(t, 21, 3))
++            return;
++    poll4setup:
++        t->ParameterSlot(0) = 0;
++        flagA = ctrlPressed(paramF(0x7c));
++        t->ParameterSlot(0) = flagA ? 1 : 0;
++        resultWord = t->ParameterSlot(0);
++    g22:
++        if (Gate(t, 22, 3))
++            return;
++        if (t->ParameterSlot(0) == 1)
++            goto pollTrigger3;
++        if (ctrlPressure(paramF(0x8c)) <= sleep03)
++        {
++            resultWord = 0;
++            goto poll5;
++        }
++    pollTrigger3:
++        resultWord = 1;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(3);
++    g24:
++        if (Gate(t, 24, 3))
++            return;
++    poll5:
++        flagA = ctrlPressed(paramF(0x90));
++        resultWord = flagA ? 1 : 0;
++        if (!flagA)
++            goto poll6;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(6);
++    g25:
++        if (Gate(t, 25, 3))
++            return;
++        goto poll8;
++    poll6:
++        flagA = ctrlPressed(paramF(0x94));
++        resultWord = flagA ? 1 : 0;
++        if (!flagA)
++            goto poll7;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(4);
++    g26:
++        if (Gate(t, 26, 3))
++            return;
++        goto poll8;
++    poll7:
++        flagA = ctrlPressed(paramF(0x98));
++        resultWord = flagA ? 1 : 0;
++        if (!flagA)
++            goto poll7b;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(8);
++    g27:
++        if (Gate(t, 27, 3))
++            return;
++        goto poll8;
++    poll7b:
++        flagA = ctrlPressed(paramF(0xa4));
++        resultWord = flagA ? 1 : 0;
++        if (!flagA)
++            goto poll8;
++        t->ParameterSlot(2) = 1;
++        trigger3c2(7);
++    g28:
++        if (Gate(t, 28, 3))
++            return;
++    poll8:
++        flagA = ctrlPressed(paramF(0xa0));
++        if (!flagA)
++            goto poll9;
++        if (t->ParameterSlot(2) != 0)
++            goto poll9;
++        if (slotF(1) <= 0.11f)
++            goto poll9;
++        t->ParameterSlot(2) = 1;
++        {
++            Node* const hud = CacheParamNode(0x264);
++            const uint32_t hud50 = (hud && hud->m_Parameters)
++                ? hud->m_Parameters[0x50 / 4] : 0;
++            if (hud50 != 7)
++                goto poll9;
++            target = ParamNode(CacheParamNode(0x254), 0x4c);
++            if (!target)
++                goto poll9;
++            tmpInt = (int)hud50;
++            target->_869E80(0x12, &tmpInt);
++            if (tmpInt == 1)
++                goto poll9;
++        }
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 758D60 poll8 uber reset path\n");
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e110, false);
++    g35:
++        if (Gate(t, 35, 3))
++            return;
++        node314 = CacheParamNode(0x314);
++        if (node314)
++        {
++            float one = 1.0f;
++            node314->CallPropertySetter(0x28, &one);
++        }
++        if ((target = ParamNode(CacheParamNode(0x254), 0x60)))
++        {
++            pairMinus4[0] = (int)(uintptr_t)node314;
++            pairMinus4[1] = *(const int*)&sleep03;
++            target->TriggerGlobalScript(-4, pairMinus4);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 -4 master60(uber,0.3) node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g36:
++        if (Gate(t, 36, 3))
++            return;
++        t->SetCurrentStackState(37);
++        t->SetSleepTime(sleep03, true);
++        return;
++    g38:
++        if (Gate(t, 38, 3))
++            return;
++        t->SetCurrentStackState(39);
++        t->WaitOneFrame();
++        return;
++    g40:
++        if (Gate(t, 40, 3))
++            return;
++        t->SetCurrentStackState(41);
++        t->WaitOneFrame();
++        return;
++    g42:
++        if (Gate(t, 42, 3))
++            return;
++        target = ParamNode(CacheParamNode(0x264), 0x30);
++        resultWord = 1;
++        if (target && target->m_ScriptEntity && target->m_ScriptEntity->Script)
++            target->AddScriptProperty(0xac, &resultWord);
++        target = CacheParamNode(0x264);
++        if (target)
++        {
++            oneWord = 1;
++            target->TriggerGlobalScript(-7, &oneWord);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 -7 hud node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g43:
++        if (Gate(t, 43, 3))
++            return;
++        if ((target = CacheParamNode(0x25c)))
++        {
++            target->_86B4B0(0x1d);
++            if (target->m_Parameters)
++                target->m_Parameters[0x80 / 4] = (uint32_t)resultWord;
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 758D60 missionctrl params80=%d node='%s'\n",
++                             resultWord, target->m_Name ? target->m_Name : "(null)");
++        }
++    poll9:
++        flagA = ctrlDown(paramF(0xc0));
++        flagB = ctrlPressed(paramF(0xb8));
++        if (flagA && flagB)
++        {
++            t->ParameterSlot(2) = 1;
++            if ((target = ParamNode(CacheParamNode(0x264), 0x30)))
++            {
++                target->TriggerGlobalScript(0x3d8, nullptr);
++                if (MissionTraceOn())
++                    std::fprintf(stderr, "[mission-trace] realtime 758D60 0x3d8 hud30 node='%s'\n",
++                                 target->m_Name ? target->m_Name : "(null)");
++            }
++        }
++    g44:
++        if (Gate(t, 44, 3))
++            return;
++        if (t->ParameterSlot(2) != 0)
++            slotF(1) = 0.0f;
++        else
++        {
++            slotF(1) += Scene::RealTimePassed;
++            if (slotF(1) > 100.0f)
++                slotF(1) = 10.0f;
++        }
++        t->SetCurrentStackState(45);
++        t->WaitOneFrame();
++        return;
++    g46:
++        if (Gate(t, 46, 3))
++            return;
++        goto check314;
++    popTailLabel:
++        t->DropStackSlots(3);
++        return;
++    }
++
 +    // Registered handlers whose native machines are not ported in this
 +    // slice: env-gated stubs (thread form waits one frame and keeps
 +    // the frame, as in the sibling ports).
@@ -37527,7 +38088,6 @@ index 5763901..8637ad6 100644
 +    static void Proc_758350(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758350, false); }
 +    static void Proc_756640(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756640, false); }
 +    static void Proc_758890(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758890, false); }
-+    static void Proc_758D60(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758d60, false); }
 +    static void Proc_7553F0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7553f0, false); }
 +    static void Proc_75BD00(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75bd00, false); }
 +

@@ -5612,3 +5612,23 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `0x759B34`) is the next slice — mission forwarding presumably there.
 - `Node::FindNode` slow-walk fallback added (fast path returned nil
   on stale/empty FastFind at early broadcasts, no fallback).
+
+## 216. Proc_758D60 ported (poll loop); entry via Trigger_Root_Mission next (M6, 2026-12-09)
+
+- `Proc_758D60` ported (46-state realtime poll machine, realtime
+  header). Verified runtime: init states run (shutters, scene
+  trigger), then it sits in the state-45 poll loop (188k entry
+  traces in 400 s) — arm states 41–43 (`MissionCtrl params[0x80]=1`)
+  unreachable headless, likely because the realtime `params[0x10]`
+  controls node is never assigned (polls skip to poll-9 via null
+  guards). No mission send exists in `758D60`; its only MissionCtrl
+  touch is the `params[0x80]=1` store, and no ported reader of that
+  word exists in `master_mission_ctrl.h`.
+- Automatic entry candidate (native asm, subagent E): 
+  `Trigger_Root_Mission` `FUN_7FFD60` sends `-5 {missionIndex,1}` to
+  MissionCtrl when `CommonParams[0x84]==params[0x04] &&
+  params[0x1C]==1 && params[0x08]==2` — port header is a stub.
+  `State_78EBD0` (0x208) with args[1]!=0 installs `Proc_788590`,
+  whose state 0 sends `-13` mode 5 to MasterControl (→ `0x1EF` →
+  realtime chain already verified). Next: port `FUN_7FFD60` and its
+  dispatch entry (`Scene::Start` broadcast scope).
