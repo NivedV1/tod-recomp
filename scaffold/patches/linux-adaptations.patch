@@ -25534,18 +25534,781 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..4a31fa2 100644
+index da95044..853c5fe 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -3,7 +3,7 @@ class HUD_intermission : public Scriptbaked
+@@ -1,16 +1,759 @@
++// HUD_intermission script class.
++//
++// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
++// open in this session, no evidence IDs): Scriptbaked("HUD_intermission"
++// @0x9C3588, "Node" @0x9BDE64, false, true), field_60 = 0x6AE490, 248
++// AddMember calls (0x48AF10; defaults are the .rdata strings read from
++// the EXE, e.g. @0x9C357C "-300.000000", @0x9B36E4 "false"), 32 AddMethod
++// calls (0x48A690; triples parsed below), 31 AddLocal calls (0x48A700;
++// local DataType* globals passed null, as in master_control_load_ctrl),
++// CalculateSize() (0x48AA60).
++//
++// Dispatch verdict for FUN_006CA2D0 (body @0x6CA2DD, entry thunk at
++// 0x6CA2D0 jmp [0x12AE994]; also reached by the SecuROM stub at
++// 0x4135E5 jmp 0x6CA2DD): it has NO AddMethod registration in this ctor
++// (no triple names 0x6CA2D0 as handler or body) and is not a thread
++// handler. It is a plain helper called directly, with
++// CurrentScriptNode preset to the HUD_intermission node, from:
++//   - Proc_6CE3C0 @0x6CE579 (params[0x180]==6 block @0x6CE4FC, after
++//     the -19 {0x5A,1.0f} send to MasterControl params[0x3C]; entered
++//     only if params[0x330]==1 || params[0x29C]==1),
++//   - Proc_6CE3C0 @0x6CE7AB (params[0x180]==4 block @0x6CE735, same
++//     send and same [0x330]/[0x29C] guard),
++//   - Proc_6CE3C0 @0x6CE928 (params[0x180]==3 block @0x6CE88C, after
++//     the 0x53/0x54 marks; no [0x330]/[0x29C] guard),
++//   - Proc_6CECE0 @0x6CEE7F (jump-table state 0, @0x6CED1D block
++//     falling through to @0x6CEE56: if params[0x2C0]!=0, mark 0xA0,
++//     clear params[0x2C0], call).
++// Proc_6CE3C0 itself is called from the 0x3C2 method body 0x6D3190
++// (handler 0x6CECE0) @0x6D31F8. Neither Proc_6CE3C0 nor Proc_6CECE0
++// (0x5D-state jump table @0x6D29B4) is ported yet, and this header was
++// a bare stub with no Proc_6CECE0 cluster before this edit, so
++// Proc_6CA2D0 is not reached in the port until those dispatchers are
++// wired (same file). Note the guard contradiction at the first two
++// call sites: reaching the 0x406 segment inside 6CA2D0 requires
++// params[0x29C]==0 and params[0x330]==0 (see below), so the live
++// 0x406 path can only come via @0x6CE928 or @0x6CEE7F, or via a
++// params[0x29C]/[0x330] change between the call-site guard and the
++// callee checks (none exists in the listing).
++//
++// Ported here: Proc_6CA2D0 limited to the entry cascade that reaches
++// the -19 send (@0x6CB82B in the block @0x6CB7F6), the kind-switch
++// element check (@0x6CB8A3), the 0x406 send (@0x6CC1C7 in the block
++// @0x6CC141) and the kind==0 -20 send (@0x6CBBE9, dead as noted
++// inline), plus the shared arm tail (@0x6CC7F8/@0x6CC081) and epilogue
++// tails (@0x6CC903/@0x6CC905/@0x6CC913). Deviations: the
++// params[0x29C]!=0 entry branch (@0x6CA31A), the params[0x280]/
++// [0x284]/[0x294]/[0x330] alternate branches, the params[0x174]==3
++// branch (@0x6CB86F, helper 0x6C43E0 + self 0x49F), and the other
++// kind-switch branches (kinds 1,2,3,4,7,8,9,0x10,0x14,0xC,0xD,0xE,0xF)
++// are not ported (documented no-op exits via the tail); native
++// unchecked list/element dereferences are null/bounds-guarded; the
++// repeated mark 0x7F before each kind comparison is collapsed to one
++// (the _86B4B0 bitmap set is idempotent); 0x62E140 is inlined as in
++// Triger_Root_Mission (SetFlags gated on Common params[0x84/0x88]).
++// Handler/bodies other than field_60 (0x6AE490, ported) are stubs:
++// handlers park (HUD_root ThreadAlt shape) and bodies only Decrease,
++// because the native jump-table handlers (0x6CECE0, 0x6D5800,
++// 0x6D4270, 0x6D55B0) and method bodies are not ported yet.
++// Env gate TOD_MISSION_TRACE adds the 6CA2D0 send diagnostics.
+ class HUD_intermission : public Scriptbaked
+ {
++    static Node* ParamNode(Node* node, int byteOffset)
++    {
++        if (!node || !node->m_Parameters)
++            return nullptr;
++        return (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
++    }
++    static Node* CacheParamNode(int byteOffset) { return ParamNode(CacheScriptNode, byteOffset); }
++    static bool MissionTraceOn()
++    {
++        static const bool enabled = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        return enabled;
++    }
++    // list(s_taxizapoptions) at [0xA3B860] = GlobalScriptsArray[47];
++    // element stride is its Size (dwords), as in master_control_load_ctrl.
++    static int TaxiListElementSize()
++    {
++        DataType* const listType = (DataType*)GlobalScriptsArray[47];
++        return (listType && listType->Size) ? (int)listType->Size : 1;
++    }
++    static int ListLength(uint32_t listValue)
++    {
++        if (!listValue)
++            return 0;
++        return (int)((const uint32_t*)(uintptr_t)listValue)[0x08 / 4];
++    }
++    static uint32_t ListWordAt(uint32_t listValue, int index, int elementSize)
++    {
++        if (!listValue || elementSize <= 0)
++            return 0;
++        const uint32_t* const holder =
++            (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
++        if (!holder)
++            return 0;
++        const uint32_t* const data = (const uint32_t*)(uintptr_t)holder[1];
++        if (!data)
++            return 0;
++        return data[index * elementSize];
++    }
++    // Tail @0x6CC903: saved call stack ([thread+0x3C]) -> plain return
++    // @0x6CC913; else fall through to @0x6CC905 self Trigger(0, null)
++    // @0x6CC90C (86A340 on edi with id 0). This helper never Decreases:
++    // native callers (6CE3C0/6CECE0) own the message count.
++    static void Tail903(ScriptThread* t, Node* node)
++    {
++        if (t && t->HasSavedCallStack())
++            return;
++        if (node)
++            node->TriggerGlobalScript(0, nullptr);
++    }
++    // 0x62E140 inlined (see Triger_Root_Mission): argNode != Common
++    // params[0x84] and Common params[0x88]==0 -> SetFlags((f&0xFFE)|1).
++    static void Dispatch62E140(uint32_t argWord)
++    {
++        if (!CommonScriptNode || !CommonScriptNode->m_Parameters)
++            return;
++        Node* const argNode = (Node*)(uintptr_t)argWord;
++        Node* const player = ParamNode(CommonScriptNode, 0x84);
++        if (argNode && argNode != player && CommonScriptNode->m_Parameters[0x88 / 4] == 0)
++            argNode->SetFlags((int)((*(const uint32_t*)&argNode->m_Flags & 0xffe) | 1u));
++    }
++    // Shared arm tail @0x6CC7F8 (ebp slot word is 1 in every caller):
++    // mark 0xA0, params[0x32C]=1, self Trigger(0x29A, null) (86A340
++    // @0x6CC818, args word 0), params[0x2C0]=1, then the @0x6CC903 gate.
++    static void ArmTail(ScriptThread* t, Node* node, uint32_t* params)
++    {
++        node->_86B4B0(0xa0);
++        params[0x32c / 4] = 1;
++        node->TriggerGlobalScript(0x29a, nullptr);
++        params[0x2c0 / 4] = 1;
++        Tail903(t, node);
++    }
++
++    // Native FUN_006CA2D0 body @0x6CA2DD (see header for the ported
++    // slice and deviations). Register state on entry: edi = current
++    // HUD_intermission node, esi = [edi+0x18] params, ebx = 0,
++    // ebp = 1 in the cascade, arg1 (stack [esp+0x38]) = ScriptThread*.
++    // Reachability of the kind switch (reverse jump-target scan):
++    // the only entry is @0x6CA87A je 0x6CB18E, which needs
++    // params[0x29C]==0 (entry je @0x6CA314), params[0x280]==0 and
++    // params[0x284]==0 (@0x6CA7B9), params[0x294]==0 (@0x6CA870);
++    // then params[0x330]==0 (@0x6CB18E je 0x6CB7F6). The entry list
++    // computation @0x6CA2E9 (type [0xA3B7C4] at params[0x17C] in
++    // params[0x178]) is dead (eax overwritten @0x6CA31A) and marks
++    // 0x4E on the node (@0x6CA2E4).
++    static void Proc_6CA2D0(ScriptThread* t)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters || !t)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        node->_86B4B0(0x4e);
++        if ((int)params[0x29c / 4] != 0)
++            return; // deviation: @0x6CA31A branch not ported
++        if (params[0x280 / 4] != 0 || params[0x284 / 4] != 0)
++            return; // deviation: @0x6CA7CD branch not ported
++        if (params[0x294 / 4] != 0)
++            return; // deviation: @0x6CA880 branch not ported
++        if (params[0x330 / 4] != 0)
++            return; // deviation: @0x6CB19A [0x2D8] switch not ported
++
++        const int state174 = (int)params[0x174 / 4];
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6CA2D0 entry 174=%d 32C=%u 330=%u node='%s'\n",
++                         state174, params[0x32c / 4], params[0x330 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++
++        if (state174 == 5)
++        {
++            // Block @0x6CB7F6: mark 0xAC, params[0x2F0]=0.
++            node->_86B4B0(0xac);
++            params[0x2f0 / 4] = 0;
++            if (params[0x32c / 4] == 0)
++            {
++                // @0x6CB842: mark 0xAC again, mark 0xB9, [0x2F0]=0,
++                // ebp=1, jmp @0x6CC7F8 arm tail.
++                node->_86B4B0(0xac);
++                node->_86B4B0(0xb9);
++                params[0x2f0 / 4] = 0;
++                ArmTail(t, node, params);
++                return;
++            }
++            // @0x6CB82B: TriggerGlobalScript(-19, null) via 0x869E60
++            // (args word pushed is 0) on MissionCtrl (Cache [0x25C]);
++            // -19 dispatches MissionCtrl method index 17 (0x363).
++            Node* const mission = CacheParamNode(0x25c);
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CA2D0 -19 send missionctrl='%s'\n",
++                             mission && mission->m_Name ? mission->m_Name : "(null)");
++            if (mission)
++                mission->TriggerGlobalScript(-19, nullptr);
++            Tail903(t, node);
++            return;
++        }
++        if (state174 == 3)
++            return; // deviation: @0x6CB86F helper 0x6C43E0 + self 0x49F not ported
++
++        // Kind switch @0x6CB8A3: mark 0x7F @0x6CB8A3, element =
++        // params[0x23C] list (type [0xA3B860]) at index params[0x24C]
++        // (no native bounds check; guarded here), [elem+0x20]==0 ->
++        // tail @0x6CC905 (unconditional self Trigger(0) @0x6CB8CD je).
++        node->_86B4B0(0x7f);
++        const int elemSize = TaxiListElementSize();
++        const int elemIndex = (int)params[0x24c / 4];
++        const uint32_t listValue = params[0x23c / 4];
++        const int elemCount = elemSize > 0 ? ListLength(listValue) / elemSize : 0;
++        const uint32_t elemWord = (elemIndex >= 0 && elemIndex < elemCount)
++            ? ListWordAt(listValue, elemIndex, elemSize) : 0;
++        if (!elemWord || *(const int*)((const char*)(uintptr_t)elemWord + 0x20) == 0)
++        {
++            node->TriggerGlobalScript(0, nullptr);
++            return;
++        }
++        const int elemKind = *(const int*)((const char*)(uintptr_t)elemWord + 0x10);
++
++        if (elemKind == 0xb)
++        {
++            // Segment @0x6CC141 (je target of @0x6CBAC4 kind==0xB):
++            // params[0x32C]==0 -> mark 0xAC, [0x2F0]=1, mark 0xB9
++            // (@0x6CC7EC), arm tail. Else send 0x406 and arm the
++            // two 0x62E140 dispatches for params[0x78]/[0x58].
++            if (params[0x32c / 4] == 0)
++            {
++                node->_86B4B0(0xac);
++                params[0x2f0 / 4] = 1;
++                node->_86B4B0(0xb9);
++                ArmTail(t, node, params);
++                return;
++            }
++            Node* const master = CacheParamNode(0x254);
++            if (master)
++            {
++                master->_86B4B0(0x3f); // @0x6CC166 (ecx = master node)
++                if (master->m_Parameters)
++                    master->m_Parameters[0x110 / 4] = 1; // ebp==1 store @0x6CC176
++            }
++            Node* const target = ParamNode(master, 0x4c);
++            node->_86B4B0(0x7f); // @0x6CC198
++            Node* const argNode = *(Node**)(uintptr_t)elemWord; // [elem+0] @0x6CC1BC
++            int argPair[1] = { (int)(uintptr_t)argNode };
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CA2D0 406 send arg='%s' target='%s'\n",
++                             argNode && argNode->m_Name ? argNode->m_Name : "(null)",
++                             target && target->m_Name ? target->m_Name : "(null)");
++            if (target)
++                target->TriggerGlobalScript(0x406, argPair); // 86A340 @0x6CC1D0
++            if (t->HasSavedCallStack())
++                return; // @0x6CC1DC jne @0x6CC913
++            Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6CC1F9
++            if (t->HasSavedCallStack())
++                return; // @0x6CC206 jne @0x6CC913
++            Dispatch62E140(params[0x58 / 4]); // 62E140 @0x6CC223
++            Tail903(t, node); // @0x6CC230 jmp @0x6CC903
++            return;
++        }
++
++        if (elemKind == 0)
++        {
++            // Fallthrough @0x6CBBB8 (kind==0): re-check [0x174]==5.
++            // Dead in the native flow (the ==5 case already took the
++            // -19 segment above and exited), ported in place.
++            if (state174 == 5)
++            {
++                if (params[0x32c / 4] != 0)
++                {
++                    // @0x6CBBE9: TriggerGlobalScript(-20, null) via
++                    // 0x869E60 on MissionCtrl; -20 -> index 18 (0x364).
++                    Node* const mission = CacheParamNode(0x25c);
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] 6CA2D0 -20 send missionctrl='%s'\n",
++                                     mission && mission->m_Name ? mission->m_Name : "(null)");
++                    if (mission)
++                        mission->TriggerGlobalScript(-20, nullptr);
++                    if (t->HasSavedCallStack())
++                        return; // @0x6CBC3F jne @0x6CC913
++                }
++                else
++                {
++                    // @0x6CBBF6: marks 0xAC/0xB9, [0x2F0]=1, mark 0xA0,
++                    // [0x32C]=1, self 0x29A, [0x2C0]=1 (arm tail).
++                    node->_86B4B0(0xac);
++                    node->_86B4B0(0xb9);
++                    params[0x2f0 / 4] = 1;
++                    ArmTail(t, node, params);
++                    return;
++                }
++            }
++            // @0x6CBC45: [0x174]==6|9 -> [0x32C]!=0: tail @0x6CC905;
++            // ==0: mark 0xAC, [0x2F0]=1, @0x6CC081 arm tail. Else tail.
++            if (state174 == 6 || state174 == 9)
++            {
++                if (params[0x32c / 4] != 0)
++                {
++                    node->TriggerGlobalScript(0, nullptr);
++                    return;
++                }
++                node->_86B4B0(0xac);
++                params[0x2f0 / 4] = 1;
++                node->_86B4B0(0xb9);
++                ArmTail(t, node, params);
++                return;
++            }
++            node->TriggerGlobalScript(0, nullptr);
++            return;
++        }
++
++        // Deviation: kinds 1,2,3,4,7,8,9,0x10,0x14,0xC,0xD,0xE,0xF and
++        // unknown kinds take their native blocks / tail @0x6CC905;
++        // only the tail exit is modelled here.
++        node->TriggerGlobalScript(0, nullptr);
++    }
++
++    // Thread handlers. 0x6AE490 (field_60) is ported: states 0/1/2,
++    // gate 2 (@0x6AE4AD 48E8F0), park = state 1 + sleeping with
++    // deadline -1 (@0x6AE4C0, MarkSleepingNoFrameWait); other states
++    // and gate -1 -> PopFromCallstack (@0x6AE4F1 -> 48E470).
++    static void ThreadMain_6AE490(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 1 || state == 2)
++        {
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(2);
++                if (result == -1)
++                {
++                    t->PopFromCallstack();
++                    return;
++                }
++                if (result == 1)
++                    return;
++            }
++        }
++        else if (state != 0)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++    // Remaining native handlers are jump-table state machines
++    // (0x6CECE0: 0x5D states, 0x6D5800: 0x1F, 0x6D4270: 0x13,
++    // 0x6D55B0: 10; 0x6AEeb0 state 0 has Cache/HUD side effects) and
++    // are not ported. Park stubs follow the HUD_root ThreadAlt shape
++    // (state 0 -> state 1 + sleep -1; states 1/2 gate 2; else pop).
++    static void ParkThread(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 1 || state == 2)
++        {
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(2);
++                if (result == -1)
++                {
++                    t->PopFromCallstack();
++                    return;
++                }
++                if (result == 1)
++                    return;
++            }
++            t->SetCurrentStackState(1);
++            t->SetSleepTime(-1.0f, false);
++            return;
++        }
++        if (state != 0)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        t->SetCurrentStackState(1);
++        t->SetSleepTime(-1.0f, false);
++    }
++    static void Thread_6CECE0(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6AEeb0(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6D5800(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6D4270(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6D55B0(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6D32E0(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6D3860(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6AE540(ScriptThread* t) { ParkThread(t); }
++    static void Thread_6D3A30(ScriptThread* t) { ParkThread(t); }
++
++    // Method bodies are not ported (Decrease only, as in
++    // master_control_load_ctrl's unported state handlers; never the
++    // TodScriptStub unwind, which would empty this node's thread
++    // callstack). Names are the native body addresses from the ctor
++    // triples; ids/groups are registered faithfully in the ctor.
++    static void State_6D2B30(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x11F
++    static void State_6C0BA0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x161
++    static void State_6D3290(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x20E
++    static void State_6D6600(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x20F
++    static void State_6C5CA0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x210
++    static void State_6C5CC0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x211
++    static void State_6D6AC0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x29A
++    static void State_6B3280(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x34E
++    static void State_6AF160(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C2 (handler 6D5800)
++    static void State_6D3190(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C2 (handler 6CECE0; calls Proc_6CE3C0 natively)
++    static void State_6CD840(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C3 (handler 6D5800)
++    static void State_6CD7F0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C3 (handler 6CECE0)
++    static void State_6B3240(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3D8
++    static void State_6AEF60(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3FE
++    static void State_6AEF90(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x403
++    static void State_6C0C10(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x464
++    static void State_6C0C30(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x465
++    static void State_6B32E0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x466
++    static void State_6B3300(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x467
++    static void State_6D62D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x482
++    static void State_6D6630(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49D
++    static void State_6D6AF0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49E
++    static void State_6D3260(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49F
++    static void State_6D6B20(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A0
++    static void State_6D6A90(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A1
++    static void State_6AE500(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A5
++    static void State_6AE530(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A6
++    static void State_6AEFB0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A7
++    static void State_6AEFE0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A8
++    static void State_6AF010(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A9
++    static void State_6AF040(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4AA
++    static void State_6B3320(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4AB
++
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("HUD_intermission", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("HUD_intermission", "Node", false, false);
- 		
- 		//	TODO: add members and methods to HUD_intermission.
- 		
+-		
+-		//	TODO: add members and methods to HUD_intermission.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    HUD_intermission() : Scriptbaked("HUD_intermission", "Node", false, true)
++    {
++        field_60 = &ThreadMain_6AE490;
++
++        AddMember(0xf6d, 0, 0);
++        AddMember(0xf6e, 0, 0);
++        AddMember(0xf6f, 0, 0);
++        AddMember(0xf70, 0, 0);
++        AddMember(0xf71, 0, 0);
++        AddMember(0xf72, 0, 0);
++        AddMember(0xeb8, 0, 0);
++        AddMember(0xeb9, 0, 0);
++        AddMember(0xf73, 0, 0);
++        AddMember(0xf74, 0, 0);
++        AddMember(0xf75, (char*)"-300.000000", 0);
++        AddMember(0xf76, (char*)"false", 0);
++        AddMember(0xc1a, 0, 0);
++        AddMember(0xf77, 0, 0);
++        AddMember(0xeb7, 0, 0);
++        AddMember(0xf78, 0, 0);
++        AddMember(0xf79, 0, 0);
++        AddMember(0xf7a, 0, 0);
++        AddMember(0xf7b, 0, 0);
++        AddMember(0xf7c, 0, 0);
++        AddMember(0xf7d, 0, 0);
++        AddMember(0xf7e, 0, 0);
++        AddMember(0xf7f, 0, 0);
++        AddMember(0xf80, 0, 0);
++        AddMember(0xf81, 0, 0);
++        AddMember(0xf82, 0, 0);
++        AddMember(0xf83, 0, 0);
++        AddMember(0xf84, 0, 0);
++        AddMember(0xf85, 0, 0);
++        AddMember(0xf86, 0, 0);
++        AddMember(0xf87, 0, 0);
++        AddMember(0xf88, 0, 0);
++        AddMember(0xf89, 0, 0);
++        AddMember(0xf8a, (char*)"0", 0);
++        AddMember(0xf8b, (char*)"11", 0);
++        AddMember(0xf8c, (char*)"0", 0);
++        AddMember(0xf8d, (char*)"0", 0);
++        AddMember(0xf8e, (char*)"0", 0);
++        AddMember(0xf8f, (char*)"false", 0);
++        AddMember(0xf90, (char*)"0", 0);
++        AddMember(0xf91, (char*)"0", 0);
++        AddMember(0xf92, (char*)"0", 0);
++        AddMember(0xf93, (char*)"1", 0);
++        AddMember(0xf94, (char*)"2", 0);
++        AddMember(0xf95, (char*)"-1", 0);
++        AddMember(0xb60, (char*)"false", 0);
++        AddMember(0xf96, 0, 0);
++        AddMember(0xf97, 0, 0);
++        AddMember(0xf98, (char*)"0", 0);
++        AddMember(0xf99, (char*)"0", 0);
++        AddMember(0xf9a, (char*)"false", 0);
++        AddMember(0xf9b, (char*)"0.000000", 0);
++        AddMember(0xf9c, (char*)"0.000000", 0);
++        AddMember(0xf9d, (char*)"0.000000", 0);
++        AddMember(0xf9e, (char*)"0.000000", 0);
++        AddMember(0xf9f, (char*)"1", 0);
++        AddMember(0xfa0, (char*)"1", 0);
++        AddMember(0xfa1, (char*)"0.000000", 0);
++        AddMember(0xfa2, (char*)"false", 0);
++        AddMember(0xfa3, (char*)"false", 0);
++        AddMember(0xfa4, 0, 0);
++        AddMember(0xfa5, 0, 0);
++        AddMember(0xfa6, (char*)"false", 0);
++        AddMember(0xeab, 0, 0);
++        AddMember(0xfa7, 0, 0);
++        AddMember(0xfa8, 0, 0);
++        AddMember(0xfa9, 0, 0);
++        AddMember(0xfaa, (char*)"-1", 0);
++        AddMember(0xeb1, (char*)"-1", 0);
++        AddMember(0xeaa, 0, 0);
++        AddMember(0x7d5, (char*)"0", 0);
++        AddMember(0xb5c, (char*)"false", 0);
++        AddMember(0xfab, 0, 0);
++        AddMember(0xfac, 0, 0);
++        AddMember(0xfad, (char*)"0", 0);
++        AddMember(0x7fc, (char*)"0", 0);
++        AddMember(0x7fb, (char*)"", 0);
++        AddMember(0xc01, (char*)"0", 0);
++        AddMember(0xfae, 0, 0);
++        AddMember(0xc05, 0, 0);
++        AddMember(0xfaf, 0, 0);
++        AddMember(0xc1e, 0, 0);
++        AddMember(0xc1d, (char*)"15", 0);
++        AddMember(0xc1c, (char*)"0", 0);
++        AddMember(0x820, (char*)"-1", 0);
++        AddMember(0xfb0, 0, 0);
++        AddMember(0xfb1, (char*)"0", 0);
++        AddMember(0xfb2, (char*)"0", 0);
++        AddMember(0xfb3, (char*)"false", 0);
++        AddMember(0xfb4, (char*)"false", 0);
++        AddMember(0xfb5, (char*)"0.000000", 0);
++        AddMember(0xfb6, 0, 0);
++        AddMember(0xfb7, 0, 0);
++        AddMember(0xfb8, (char*)"0", 0);
++        AddMember(0xfb9, (char*)"0", 0);
++        AddMember(0xfba, (char*)"0", 0);
++        AddMember(0xfbb, (char*)"false", 0);
++        AddMember(0xfbc, (char*)"false", 0);
++        AddMember(0xfbd, (char*)"false", 0);
++        AddMember(0xfbe, (char*)"1", 0);
++        AddMember(0xfbf, 0, 0);
++        AddMember(0xfc0, 0, 0);
++        AddMember(0xfc1, 0, 0);
++        AddMember(0xfc2, 0, 0);
++        AddMember(0xfc3, 0, 0);
++        AddMember(0xfc4, 0, 0);
++        AddMember(0xfc5, 0, 0);
++        AddMember(0xfc6, 0, 0);
++        AddMember(0xfc7, 0, 0);
++        AddMember(0xfc8, 0, 0);
++        AddMember(0xfc9, (char*)"0", 0);
++        AddMember(0xfca, (char*)"0", 0);
++        AddMember(0xfcb, (char*)"0", 0);
++        AddMember(0xfcc, 0, 0);
++        AddMember(0xa5e, 0, 0);
++        AddMember(0xfcd, 0, 0);
++        AddMember(0xa5f, 0, 0);
++        AddMember(0xfce, 0, 0);
++        AddMember(0xfcf, 0, 0);
++        AddMember(0xfd0, 0, 0);
++        AddMember(0xfd1, 0, 0);
++        AddMember(0xfd2, 0, 0);
++        AddMember(0xf20, 0, 0);
++        AddMember(0xfd3, 0, 0);
++        AddMember(0xfd4, 0, 0);
++        AddMember(0xfd5, 0, 0);
++        AddMember(0xfd6, 0, 0);
++        AddMember(0xe9e, 0, 0);
++        AddMember(0xfd7, 0, 0);
++        AddMember(0xfd8, (char*)"6", 0);
++        AddMember(0xfd9, (char*)"2", 0);
++        AddMember(0xea4, (char*)"0", 0);
++        AddMember(0xfda, (char*)"0", 0);
++        AddMember(0xfdb, (char*)"false", 0);
++        AddMember(0xfdc, (char*)"false", 0);
++        AddMember(0xfdd, (char*)"false", 0);
++        AddMember(0xfde, (char*)"false", 0);
++        AddMember(0xfdf, (char*)"false", 0);
++        AddMember(0xfe0, (char*)"false", 0);
++        AddMember(0xfe1, (char*)"false", 0);
++        AddMember(0xfe2, (char*)"false", 0);
++        AddMember(0xfe3, (char*)"false", 0);
++        AddMember(0xfe4, (char*)"false", 0);
++        AddMember(0xfe5, (char*)"false", 0);
++        AddMember(0xfe6, (char*)"false", 0);
++        AddMember(0xfe7, (char*)"false", 0);
++        AddMember(0xfe8, (char*)"false", 0);
++        AddMember(0xfe9, (char*)"false", 0);
++        AddMember(0xfea, (char*)"false", 0);
++        AddMember(0xfeb, (char*)"false", 0);
++        AddMember(0xfec, (char*)"false", 0);
++        AddMember(0xfed, (char*)"false", 0);
++        AddMember(0xfee, (char*)"false", 0);
++        AddMember(0xfef, (char*)"false", 0);
++        AddMember(0xff0, (char*)"false", 0);
++        AddMember(0xff1, (char*)"true", 0);
++        AddMember(0xff2, (char*)"false", 0);
++        AddMember(0xff3, (char*)"false", 0);
++        AddMember(0xff4, (char*)"false", 0);
++        AddMember(0xff5, (char*)"false", 0);
++        AddMember(0xff6, (char*)"false", 0);
++        AddMember(0xff7, (char*)"false", 0);
++        AddMember(0xff8, (char*)"false", 0);
++        AddMember(0xff9, (char*)"false", 0);
++        AddMember(0xffa, (char*)"false", 0);
++        AddMember(0xffb, (char*)"false", 0);
++        AddMember(0xffc, 0, 0);
++        AddMember(0xffd, 0, 0);
++        AddMember(0xffe, (char*)"false", 0);
++        AddMember(0xfff, (char*)"true", 0);
++        AddMember(0x1000, (char*)"false", 0);
++        AddMember(0x1001, (char*)"false", 0);
++        AddMember(0xcb8, (char*)"true", 0);
++        AddMember(0x1002, (char*)"false", 0);
++        AddMember(0x1003, (char*)"true", 0);
++        AddMember(0xeba, (char*)"false", 0);
++        AddMember(0xebb, (char*)"false", 0);
++        AddMember(0xebd, (char*)"false", 0);
++        AddMember(0xebc, (char*)"false", 0);
++        AddMember(0x1004, (char*)"false", 0);
++        AddMember(0x1005, (char*)"1", 0);
++        AddMember(0xea5, (char*)"false", 0);
++        AddMember(0x1006, (char*)"0.000000", 0);
++        AddMember(0x1007, 0, 0);
++        AddMember(0x1008, 0, 0);
++        AddMember(0x1009, 0, 0);
++        AddMember(0x100a, (char*)"true", 0);
++        AddMember(0x100b, (char*)"false", 0);
++        AddMember(0x100c, 0, 0);
++        AddMember(0x100d, 0, 0);
++        AddMember(0x100e, (char*)"0.680000 0.680000 1.000000", 0);
++        AddMember(0x100f, (char*)"0.700000 0.700000 1.000000", 0);
++        AddMember(0x1010, (char*)"0.100000", 0);
++        AddMember(0x1011, (char*)"true", 0);
++        AddMember(0x1012, (char*)"false", 0);
++        AddMember(0x1013, (char*)"0.000000", 0);
++        AddMember(0x1014, (char*)"0.000000", 0);
++        AddMember(0x1015, (char*)"0.000000", 0);
++        AddMember(0xd15, 0, 0);
++        AddMember(0xd16, 0, 0);
++        AddMember(0x1016, (char*)"0.000000", 0);
++        AddMember(0x1017, (char*)"0.000000", 0);
++        AddMember(0x1018, (char*)"-1", 0);
++        AddMember(0xc4a, (char*)"-1", 0);
++        AddMember(0xc48, (char*)"false", 0);
++        AddMember(0xc49, (char*)"0", 0);
++        AddMember(0x1019, 0, 0);
++        AddMember(0x101a, 0, 0);
++        AddMember(0xebe, (char*)"false", 0);
++        AddMember(0xead, (char*)"0", 0);
++        AddMember(0xeaf, (char*)"0", 0);
++        AddMember(0xeae, (char*)"0", 0);
++        AddMember(0x101b, (char*)"0", 0);
++        AddMember(0x101c, (char*)"0", 0);
++        AddMember(0xeb6, (char*)"81", 0);
++        AddMember(0x101d, (char*)"310", 0);
++        AddMember(0x101e, (char*)"309", 0);
++        AddMember(0x101f, (char*)"49", 0);
++        AddMember(0x1020, (char*)"50", 0);
++        AddMember(0x1021, (char*)"146", 0);
++        AddMember(0x1022, (char*)"147", 0);
++        AddMember(0x1023, (char*)"148", 0);
++        AddMember(0xea8, (char*)"286", 0);
++        AddMember(0x1024, (char*)"183", 0);
++        AddMember(0x1025, (char*)"184", 0);
++        AddMember(0x1026, (char*)"102", 0);
++        AddMember(0x1027, (char*)"103", 0);
++        AddMember(0x1028, (char*)"7", 0);
++        AddMember(0x1029, (char*)"311", 0);
++        AddMember(0x102a, (char*)"0", 0);
++        AddMember(0x102b, (char*)"0", 0);
++        AddMember(0x102c, (char*)"0.320000 0.300000 1.000000", 0);
++        AddMember(0x102d, (char*)"0.400000 0.300000 1.000000", 0);
++        AddMember(0x102e, 0, 0);
++        AddMember(0xe74, 0, 0);
++        AddMember(0x102f, (char*)"false", 0);
++        AddMember(0x1030, (char*)"false", 0);
++        AddMember(0x1031, (char*)"false", 0);
++        AddMember(0x1032, (char*)"false", 0);
++        AddMember(0x1033, (char*)"false", 0);
++        AddMember(0x1034, (char*)"false", 0);
++        AddMember(0x1035, (char*)"false", 0);
++        AddMember(0x1036, (char*)"-1", 0);
++        AddMember(0x1037, (char*)"-1", 0);
++        AddMember(0x1038, (char*)"true", 0);
++        AddMember(0x84d, (char*)"0", 0);
++        AddMember(0x1039, (char*)"false", 0);
++        AddMember(0x103a, (char*)"0", 0);
++
++        AddMethod(0x11f, &Thread_6CECE0, &State_6D2B30);
++        AddMethod(0x161, &ThreadMain_6AE490, &State_6C0BA0);
++        AddMethod(0x20e, &Thread_6CECE0, &State_6D3290);
++        AddMethod(0x20f, &Thread_6CECE0, &State_6D6600);
++        AddMethod(0x210, &Thread_6CECE0, &State_6C5CA0);
++        AddMethod(0x211, &Thread_6CECE0, &State_6C5CC0);
++        AddMethod(0x29a, &Thread_6CECE0, &State_6D6AC0);
++        AddMethod(0x34e, &Thread_6CECE0, &State_6B3280);
++        AddMethod(0x3c2, &Thread_6D5800, &State_6AF160);
++        AddMethod(0x3c2, &Thread_6CECE0, &State_6D3190);
++        AddMethod(0x3c3, &Thread_6D5800, &State_6CD840);
++        AddMethod(0x3c3, &Thread_6CECE0, &State_6CD7F0);
++        AddMethod(0x3d8, &Thread_6CECE0, &State_6B3240);
++        AddMethod(0x3fe, &Thread_6CECE0, &State_6AEF60);
++        AddMethod(0x403, &Thread_6CECE0, &State_6AEF90);
++        AddMethod(0x464, &ThreadMain_6AE490, &State_6C0C10);
++        AddMethod(0x465, &ThreadMain_6AE490, &State_6C0C30);
++        AddMethod(0x466, &Thread_6CECE0, &State_6B32E0);
++        AddMethod(0x467, &Thread_6CECE0, &State_6B3300);
++        AddMethod(0x482, &Thread_6AEeb0, &State_6D62D0);
++        AddMethod(0x49d, &Thread_6CECE0, &State_6D6630);
++        AddMethod(0x49e, &Thread_6CECE0, &State_6D6AF0);
++        AddMethod(0x49f, &Thread_6CECE0, &State_6D3260);
++        AddMethod(0x4a0, &Thread_6CECE0, &State_6D6B20);
++        AddMethod(0x4a1, &Thread_6CECE0, &State_6D6A90);
++        AddMethod(0x4a5, &ThreadMain_6AE490, &State_6AE500);
++        AddMethod(0x4a6, &ThreadMain_6AE490, &State_6AE530);
++        AddMethod(0x4a7, &Thread_6CECE0, &State_6AEFB0);
++        AddMethod(0x4a8, &Thread_6CECE0, &State_6AEFE0);
++        AddMethod(0x4a9, &Thread_6CECE0, &State_6AF010);
++        AddMethod(0x4aa, &Thread_6D4270, &State_6AF040);
++        AddMethod(0x4ab, &Thread_6D55B0, &State_6B3320);
++
++        // 31 AddLocal calls in native order (handler counts:
++        // 6AE490x1, 6AEeb0x1, 6CECE0x11, 6D32E0x4, 6D3860x1,
++        // 6AE540x1, 6D3A30x2, 6D4270x6, 6D55B0x2, 6D5800x2); local
++        // DataType* globals are passed null (see header).
++        AddLocal(&ThreadMain_6AE490, nullptr);
++        AddLocal(&Thread_6AEeb0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6CECE0, nullptr);
++        AddLocal(&Thread_6D32E0, nullptr);
++        AddLocal(&Thread_6D32E0, nullptr);
++        AddLocal(&Thread_6D32E0, nullptr);
++        AddLocal(&Thread_6D32E0, nullptr);
++        AddLocal(&Thread_6D3860, nullptr);
++        AddLocal(&Thread_6AE540, nullptr);
++        AddLocal(&Thread_6D3A30, nullptr);
++        AddLocal(&Thread_6D3A30, nullptr);
++        AddLocal(&Thread_6D4270, nullptr);
++        AddLocal(&Thread_6D4270, nullptr);
++        AddLocal(&Thread_6D4270, nullptr);
++        AddLocal(&Thread_6D4270, nullptr);
++        AddLocal(&Thread_6D4270, nullptr);
++        AddLocal(&Thread_6D4270, nullptr);
++        AddLocal(&Thread_6D55B0, nullptr);
++        AddLocal(&Thread_6D55B0, nullptr);
++        AddLocal(&Thread_6D5800, nullptr);
++        AddLocal(&Thread_6D5800, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new HUD_intermission();
++    }
+ };
+ 
+-HUD_intermission::Create();
+\ No newline at end of file
++HUD_intermission::Create();
 diff --git a/TOD1/scripts/HUD_menues.h b/TOD1/scripts/HUD_menues.h
 index 2b8a1eb..22d79fc 100644
 --- a/TOD1/scripts/HUD_menues.h

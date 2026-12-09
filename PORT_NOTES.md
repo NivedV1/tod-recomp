@@ -5687,6 +5687,26 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   Queue stays empty until that sender runs (consumer re-checks on
   wake, so late enqueue still drives the chain).
 
+## 222. FUN_6CA2D0 ported (dispatchers still stub) (M6, 2026-12-09)
+
+- `HUD_intermission.h` was a bare stub; now full ctor (248 members,
+  32 methods, 31 locals, field_60 `ThreadMain_6AE490`) +
+  `Proc_6CA2D0` ported: entry cascade to kind-switch, `0x406` segment
+  (arm-tail when `params[0x32C]==0`, else send on MasterControl
+  `params[0x4C]` LoadCtrl), `-19` segment (@0x6CB82B, kind==5),
+  `-20` segment (derived dead code, ported in place). Other kind
+  branches documented no-ops.
+- Reachability gates for 0x406: `params[0x29C]==0`, `[0x280]==
+  [0x284]==0`, `[0x294]==0`, `[0x330]==0`, `params[0x174]!=5,3`,
+  element kind `[elem+0x10]==0xB`, `[elem+0x20]!=0`.
+- Dispatchers `Proc_6CE3C0` (called from method 0x3C2 body
+  `0x6D3190`) and `Proc_6CECE0` state 0 remain stubs — `Proc_6CA2D0`
+  uncalled at runtime. `758D60` sends `0x3C2` to HUD `params[0x30]`
+  (inferred HUD_intermission instance) on control presses; headless
+  idle never sends (controls node unassigned → polls skip to poll-9).
+  Next: port `Proc_6CECE0` state-0 fallthrough + `Proc_6CE3C0`
+  state-3 call sites in the same header.
+
 ## 220. 74A8F0 tail ported; queue seeded empty (M6, 2026-12-09)
 
 - `Proc_74A8F0` tail (states 0xA–0x14) ported in
