@@ -6006,6 +6006,31 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   gated (2FC=0, 28C=0, 108=0). Next link is `Proc_6CA2D0` first
   entry via mouse-hover chain ([0x388]) or `Thread_6D32E0` arm.
 
+## 246. SpriteState union bug fixed; 6CD890/6C5CE0 ported (M6, 2026-12-09)
+
+- `Sprite::m_SpriteState` was a union of four `unsigned char`
+  fields (all aliasing one byte). Native is a dword bitfield
+  @+0xA0: bit0 MouseEventsEnabled (`test @8F4AF5`), bit1 MouseOver
+  (`test @8F4C11`); ctor clears bits 0-1 (`and ~3 @8F6BE8`).
+  Effect: with byte=1, gate passed but MouseOver also read 1 —
+  mouse-over dispatched every frame, mouse-enter NEVER fired.
+  Fixed to bitfield struct (size/offsets unchanged, 164 assert).
+- Ported `Proc_6CD890` (all [0x174] case arms) and `Proc_6C5CE0`
+  from objdump; wired 6 call sites. Neither writes [0x398]/[0x174].
+  Writer scan (0x6C0000–0x6D7000, constant-disp): [0x398] has ZERO
+  stores (authored/indexed, unlocated); [0x174] writers are
+  `State_6D62D0` (ported; value = Cache[0x264].params[0x50]) and
+  `Thread_6D3A30 @0x6D3D9D` (unported ParkThread stub; value =
+  frame slot [esp+0x20], provenance untraced) — prime [0x174]==2
+  candidate.
+- Headless mouse injection added (`TOD_INJECT_MOUSE_X/Y`,
+  `TOD_INJECT_MOUSE_SWEEP=1` 8x6 grid in `InputMouse_Linux::Process`;
+  scaffold copy synced). Verified: enter events fire (One_TB…
+  Seven_TB, entry, ValueArrow*), 0x3FF×5278, gate cell
+  Cache[0x264][0x50]=1, mode4 0x3C3×526. Still blocked:
+  [0x398]=0 gates FUN_6CC920 case4 ([0x388] never set). Next:
+  port Thread_6D3A30.
+
 ## 243. QuadTree insert chain + State_72C100 ported (M6, 2026-12-09)
 
 - Ported upstream `0f8a501` QuadTree insert chain verbatim

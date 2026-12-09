@@ -22055,7 +22055,7 @@ index 0df6dfb..8b0396b 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..934ebe3 100644
+index 17d947a..e2a52a7 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
 @@ -1,4 +1,6 @@
@@ -22141,8 +22141,26 @@ index 17d947a..934ebe3 100644
      ScreenResolution screenres;
      g_GfxInternal->GetScreenResolution(screenres);
      screenres =
-@@ -682,6 +717,14 @@ void Sprite::TriggerMouseCallbacks()
+@@ -680,8 +715,32 @@ void Sprite::TriggerMouseCallbacks()
+             }
+             else
              {
++#ifdef PLATFORM_LINUX
++                if (std::getenv("TOD_TRACE_MOUSE") && (*it)->m_SpriteState.MouseOver)
++                {
++                    static int mouseOverTrueCount = 0;
++                    if (mouseOverTrueCount++ < 20)
++                        std::fprintf(stderr, "[mouse] inside-but-over sprite='%s' pos=(%.0f,%.0f) size=(%.0f,%.0f) mouse=(%ld,%ld) stateBytes=%02x %02x %02x %02x\n",
++                                     (*it)->m_Name ? (*it)->m_Name : "(null)",
++                                     spritepos.x, spritepos.y,
++                                     (double)(*it)->m_SpriteSize_X, (double)(*it)->m_SpriteSize_Y,
++                                     (long)mousepos.x, (long)mousepos.y,
++                                     ((const unsigned char*)&(*it)->m_SpriteState)[0],
++                                     ((const unsigned char*)&(*it)->m_SpriteState)[1],
++                                     ((const unsigned char*)&(*it)->m_SpriteState)[2],
++                                     ((const unsigned char*)&(*it)->m_SpriteState)[3]);
++                }
++#endif
                  if ((*it)->m_SpriteState.MouseOver == false)
                  {
 +#ifdef PLATFORM_LINUX
@@ -22156,7 +22174,7 @@ index 17d947a..934ebe3 100644
                      (*it)->TriggerGlobalScript(OnMouseEnterCommand, 0);
                      (*it)->m_SpriteState.MouseOver = true;
                  }
-@@ -690,4 +733,209 @@ void Sprite::TriggerMouseCallbacks()
+@@ -690,4 +749,209 @@ void Sprite::TriggerMouseCallbacks()
              }
          }
      }
@@ -22370,7 +22388,7 @@ index 17d947a..934ebe3 100644
 +#endif
 \ No newline at end of file
 diff --git a/TOD1/Sprite.h b/TOD1/Sprite.h
-index 1772852..b747da1 100644
+index 1772852..ebaad52 100644
 --- a/TOD1/Sprite.h
 +++ b/TOD1/Sprite.h
 @@ -75,6 +75,12 @@ protected:
@@ -22386,7 +22404,30 @@ index 1772852..b747da1 100644
      float               m_Angle;
      FrameBuffer        *m_FrameBuffer;
      char                m_Opacity;
-@@ -118,6 +124,9 @@ protected:
+@@ -107,17 +113,27 @@ protected:
+             unsigned    _30 : 1;
+         };
+     }                   m_SpriteFlags;
+-    union
++    //  Native: dword @+0xA0 bitfield — bit0 MouseEventsEnabled
++    //  (test @8F4AF5), bit1 MouseOver (test @8F4C11); ctor clears
++    //  bits 0-1 (@8F6BE8 and ~3). Was a union of bytes (all four
++    //  fields aliased one byte: Enabled=true then Over=false left
++    //  the shared byte 0/1, so enter could never fire while over
++    //  fired every frame — headless mouse traces, §246).
++    struct
+     {
+-        unsigned char   MouseEventsEnabled;
+-        unsigned char   MouseOver;
+-        unsigned char   c;
+-        unsigned char   d;
++        unsigned        MouseEventsEnabled : 1;
++        unsigned        MouseOver : 1;
++        unsigned        c : 1;
++        unsigned        d : 1;
++        unsigned        _pad : 28;
+     }                   m_SpriteState;
+ 
  public:
      Sprite(); // @8F6AA0
      virtual ~Sprite();  //  @8F6C30
@@ -26415,10 +26456,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..f1fd427 100644
+index da95044..0b4f808 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,4169 @@
+@@ -1,16 +1,4827 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -26465,8 +26506,9 @@ index da95044..f1fd427 100644
 +// 1/2 -> 6CD530/6CD6B0, 3/4 -> 28C/108-gated 6CA2D0 calls, 5 ->
 +// [0x300]!=0 send -> 6CD890, 6 -> [0x180]=4 send -> 330/29C-gated
 +// call @0x6CE579 else 0x4A0/0x4A1 fallback, 7 -> [0x304]!=0 send
-+// -> 6C5CE0; helpers 6CD530/6CD6B0/6CD890/6C5CE0 are deviation
-+// no-ops), and State_6D3190 body ported.
++// -> 6C5CE0; helpers 6CD530/6CD6B0 are deviation no-ops,
++// 6CD890/6C5CE0 ported below with all call sites), and
++// State_6D3190 body ported.
 +// Other 6CECE0 states (0x15..0x38, 0x39/0x3A/0x3B, Park stub) and
 +// Proc_6CE3C0 params[0x180] states 0,1,2 stay unported.
 +// True member mapping (derived this session): port CalculateSize
@@ -27658,9 +27700,9 @@ index da95044..f1fd427 100644
 +    // different block from the [0x38C]==6 sub-block: it gates on
 +    // params[0x300]==1 (ShowTriangle, authored false, no cluster
 +    // mov writers), sends -19 {0x5A,0.5f} ([0x9B37C8]=0.5f), then
-+    // calls 6CD890 (deviation no-op). Direct state 7 (@0x6CE66C)
++    // calls 6CD890. Direct state 7 (@0x6CE66C)
 +    // gates on params[0x304]==1 (ShowCircle, authored false),
-+    // same 0.5f send via @0x6CE678, then 6C5CE0 (deviation).
++    // same 0.5f send via @0x6CE678, then 6C5CE0.
 +    // State 4 (@0x6CE735): params[0x2FC]!=1 (cmp vs ecx=1 @0x6CE735)
 +    // -> Tail51 unconditional. Else send -19 {0x5A,1.0f} (869E60
 +    // @0x6CE773; float [0x9B33EC]=1.0f) on MasterControl
@@ -27704,7 +27746,7 @@ index da95044..f1fd427 100644
 +    // [0x38C]==5 (@0x6CE5AA): mark 0x50, test [0x300] @0x6CE5B3,
 +    // [0x180]=6 @0x6CE5BB, ==0 -> Tail51; else shared send
 +    // @0x6CE6F6 (-19 {0x5A,0.5f}), saved -> plain ret, call 6CD890
-+    // @0x6CE72B (deviation), post-call Tail51.
++    // @0x6CE72B, post-call Tail51.
 +    // [0x38C]==6 (@0x6CE4FC): mark 0x50, [0x180]=4 @0x6CE50D, send
 +    // -19 {0x5A,1.0f} @0x6CE541, saved -> plain ret @0x6CE54F.
 +    // [0x330]==1 || [0x29C]==1 (exact, @0x6CE555-56A) -> Current=
@@ -27715,8 +27757,8 @@ index da95044..f1fd427 100644
 +    // -> Tail51, else Trigger(0x4A1,null) @0x6CE801 + Tail51.
 +    // [0x38C]==7 (@0x6CE4CD): mark 0x50, test [0x304] @0x6CE4D6,
 +    // [0x180]=7 @0x6CE4DE, ==0 -> Tail51; else send @0x6CE678
-+    // (0.5f), saved -> plain ret, call 6C5CE0 @0x6CE6C6
-+    // (deviation), post-call Tail51. [0x38C]==1/2 (6CD530/6CD6B0
++    // (0.5f), saved -> plain ret, call 6C5CE0 @0x6CE6C6,
++    // post-call Tail51. [0x38C]==1/2 (6CD530/6CD6B0
 +    // deviation no-ops) have no 330/29C/28C/108 gates but those
 +    // helpers store none of those words (bounded scan), so they
 +    // do not break the 6CA2D0 circle either.
@@ -27821,7 +27863,12 @@ index da95044..f1fd427 100644
 +                sendTarget6->TriggerGlobalScript(-19, argPair6); // @0x6CE70E (869E60)
 +            if (t && t->HasSavedCallStack())
 +                return; // @0x6CE71C jne @0x6CECD6 plain ret
-+            // deviation: Proc_6CD890(t,0) @0x6CE72B not ported (no-op)
++            ScriptThread::CurrentScriptNode = node; // @0x6CE725
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CE3C0 call 6CD890 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6CD890(t); // @0x6CE72B (t,0)
 +            Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
 +            return;
 +        }
@@ -27839,7 +27886,12 @@ index da95044..f1fd427 100644
 +                sendTarget7->TriggerGlobalScript(-19, argPair7); // @0x6CE6A9 (869E60)
 +            if (t && t->HasSavedCallStack())
 +                return; // @0x6CE6B7 jne @0x6CECD6 plain ret
-+            // deviation: Proc_6C5CE0(t,0) @0x6CE6C6 not ported (no-op)
++            ScriptThread::CurrentScriptNode = node; // @0x6CE6C0
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CE3C0 call 6C5CE0 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6C5CE0(t); // @0x6CE6C6 (t,0)
 +            Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
 +            return;
 +        }
@@ -27942,7 +27994,12 @@ index da95044..f1fd427 100644
 +                    sendTarget5->TriggerGlobalScript(-19, argPair5); // @0x6CE70E (869E60)
 +                if (t && t->HasSavedCallStack())
 +                    return; // @0x6CE71C jne @0x6CECD6 plain ret
-+                // deviation: Proc_6CD890(t,0) @0x6CE72B not ported (no-op)
++                ScriptThread::CurrentScriptNode = node; // @0x6CE725
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CE3C0 call 6CD890 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6CD890(t); // @0x6CE72B (t,0)
 +                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
 +                return;
 +            }
@@ -28002,7 +28059,12 @@ index da95044..f1fd427 100644
 +                    sendTargetC7->TriggerGlobalScript(-19, argPairC7); // @0x6CE6A9 (869E60)
 +                if (t && t->HasSavedCallStack())
 +                    return; // @0x6CE6B7 jne @0x6CECD6 plain ret
-+                // deviation: Proc_6C5CE0(t,0) @0x6CE6C6 not ported (no-op)
++                ScriptThread::CurrentScriptNode = node; // @0x6CE6C0
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CE3C0 call 6C5CE0 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6C5CE0(t); // @0x6CE6C6 (t,0)
 +                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
 +                return;
 +            }
@@ -28831,6 +28893,634 @@ index da95044..f1fd427 100644
 +        // sprite positioning not ported (native ret @0x6C6C9F /
 +        // plain ret @0x6C758C for other [0xD4] values).
 +    }
++    // Native Proc_6C5CE0 (body @0x6C5CE0-0x6C5FD8; next proc
++    // 0x6C5FE0 is the Proc_6C5FE0 thunk): plain helper; callers
++    // push (thread, 0) and preset CurrentScriptNode ([0xA3B75C])
++    // to the HUD_intermission node (Thread_6CECE0 @0x6CEF19,
++    // Proc_6CE3C0 @0x6CE6C6). edi = node, esi = params at entry;
++    // esi is overwritten with the thread pointer on the
++    // [0x28C]!=0 path (@0x6C5D03, params dead there). Common tail
++    // @0x6C5FC4: Trigger(0x49D, null) on the node (86A340,
++    // ecx=edi); saved-stack exits ([thread+0x3C]!=0) plain ret
++    // @0x6C5FD1. Param stores (bounded listing): [0x294]=0
++    // (@0x6C5D7F/@0x6C5E68), [0x274]=1, [0x2B4]=1, [0x260]=1,
++    // [0x2A8]=1, [0x298]=1, [0x3EC]=0x138, [0x2F0]=0, [0x32C]=1,
++    // [0x2C8]=1; no [0x398]/[0x174]/[0x330]/[0x28C]/[0x108]/
++    // [0x388]/[0x380] stores. Deviations: SecuROM-thunk callees
++    // 0x6B9DA0 (@0x6C5D0B, [0x130]>2) / 0x6C58F0 (@0x6C5D23,
++    // [0x130]<=2) / 0x6B9960 (@0x6C5E85) not ported (no-op;
++    // jmp [0x12AF6B4]/[0x12AF888]/[0x12AFED4] .securom stubs);
++    // unchecked node/params/Cache derefs null-guarded;
++    // 0x62E140/0x62E110 modelled via the Dispatch* helpers
++    // (native presets Current=Common [0xA3B590] @0x6C5D99/
++    // @0x6C5E04; modelled on the CommonScriptNode global,
++    // CurrentScriptNode untouched); 0x869E60 sends modelled as
++    // TriggerGlobalScript (Proc_6CA2D0 precedent).
++    static void Proc_6C5CE0(ScriptThread* t)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6C5CE0 entry 28C=%u 130=%d 154=%d 174=%d 294=%u 330=%u 398=%u node='%s'\n",
++                         params[0x28c / 4], (int)params[0x130 / 4],
++                         (int)params[0x154 / 4], (int)params[0x174 / 4],
++                         params[0x294 / 4], params[0x330 / 4],
++                         params[0x398 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        if (params[0x28c / 4] != 0) // cmp eax,ebx=0 @0x6C5CF8 je @0x6C5D3B
++        {
++            // deviation: Proc_6B9DA0(t,0) @0x6C5D0B ([0x130]>2) /
++            // Proc_6C58F0(t,0) @0x6C5D23 ([0x130]<=2) not ported (no-op)
++            if (t && t->HasSavedCallStack())
++                return; // jne @0x6C5FD1 plain ret
++            node->TriggerGlobalScript(0x49d, nullptr); // jmp @0x6C5FC4 (86A340)
++            return;
++        }
++        const int state154 = (int)params[0x154 / 4]; // @0x6C5D3B
++        if (state154 == 2) // cmp eax,2 @0x6C5D4E jne @0x6C5FC2
++        {
++            if ((int)params[0x174 / 4] == 7 && params[0x294 / 4] == 1)
++            {
++                // cmp [esi+0x174],7 @0x6C5D57 / cmp [esi+0x294],ebp=1 @0x6C5D64
++                node->_86B4B0(0x95); // @0x6C5D77
++                params[0x294 / 4] = 0; // ebx @0x6C5D7F
++                Dispatch62E140(params[0x58 / 4]); // 62E140 @0x6C5D9F (Current=Common)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6C5FD1
++                Node* const node25c = CacheParamNode(0x25c);
++                const uint32_t gate88 =
++                    (node25c && node25c->m_Parameters)
++                        ? node25c->m_Parameters[0x88 / 4] : 0; // [eax+0x88] @0x6C5DC3
++                if (gate88 == 0) // je @0x6C5E1C
++                {
++                    node->_86B4B0(0x88); // @0x6C5E21
++                    params[0x260 / 4] = 1; // ebp @0x6C5E26
++                }
++                else
++                {
++                    node->_86B4B0(0x8d); // @0x6C5DD4
++                    params[0x274 / 4] = 1; // ebp @0x6C5DE0 (before mark 0x9D)
++                    node->_86B4B0(0x9d); // @0x6C5DE6
++                    params[0x2b4 / 4] = 1; // ebp @0x6C5DF2
++                    Dispatch62E110Clear(ParamNode(node, 0x70)); // 62E110 @0x6C5E0A (Current=Common)
++                    if (t && t->HasSavedCallStack())
++                        return; // jne @0x6C5FD1 via @0x6C5FC0
++                }
++            }
++        }
++        else if (state154 == 1) // cmp eax,ebp=1 @0x6C5D46 je @0x6C5E31
++        {
++            int prop1b = 0;
++            if (Node* const node13c = ParamNode(node, 0x13c))
++                node13c->_869E80(0x1b, &prop1b); // @0x6C5E3E (ecx=[esi+0x13C])
++            if (prop1b == 0) // cmp slot,ebx=0 @0x6C5E43 jne @0x6C5FC2
++            {
++                if (params[0x294 / 4] == 1) // cmp [esi+0x294],ebp @0x6C5E4D jne @0x6C5EC5
++                {
++                    node->_86B4B0(0x95); // @0x6C5E5C
++                    params[0x294 / 4] = 0; // ebx @0x6C5E68 (before mark 0x9A)
++                    node->_86B4B0(0x9a); // @0x6C5E6E
++                    params[0x2a8 / 4] = 1; // ebp @0x6C5E78
++                    // deviation: Proc_6B9960(t,0) @0x6C5E85 not ported (no-op;
++                    // native CurrentScriptNode=node preset @0x6C5E7F)
++                    if (t && t->HasSavedCallStack())
++                        return; // jne @0x6C5FD1
++                    node->_86B4B0(0x96); // @0x6C5E9F
++                    params[0x298 / 4] = 1; // ebp @0x6C5EAB (before mark 0xE5)
++                    node->_86B4B0(0xe5); // @0x6C5EB1
++                    params[0x3ec / 4] = 0x138; // @0x6C5EB6
++                }
++                else if (params[0x330 / 4] == 1 && params[0x26c / 4] == 1)
++                {
++                    // @0x6C5EC5: cmp [esi+0x330],ebp / cmp [esi+0x26C],ebp,
++                    // either !=1 -> tail @0x6C5FC2
++                    if (params[0x32c / 4] == 0) // cmp [esi+0x32C],ebx @0x6C5EDD je @0x6C5F76
++                    {
++                        node->_86B4B0(0xac); // @0x6C5F7D
++                        params[0x2f0 / 4] = 0; // ebx @0x6C5F89 (before mark 0xB9)
++                        node->_86B4B0(0xb9); // @0x6C5F8F
++                        params[0x32c / 4] = 1; // ebp @0x6C5F9B (before mark 0xA2)
++                        node->_86B4B0(0xa2); // @0x6C5FA1
++                        params[0x2c8 / 4] = 1; // ebp @0x6C5FAE (before Trigger)
++                        node->TriggerGlobalScript(0x29a, nullptr); // 86A340 @0x6C5FB4
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6C5FD1 via @0x6C5FC0
++                    }
++                    else
++                    {
++                        Node* const sendTarget = ParamNode(CacheParamNode(0x254), 0x3c);
++                        float oneF = 1.0f; // [0x9B33EC] @0x6C5EF1
++                        int argPair19[2] = { 0x5f, *(int*)&oneF }; // @0x6C5F0C/14
++                        if (sendTarget)
++                            sendTarget->TriggerGlobalScript(-19, argPair19); // @0x6C5F1A (869E60)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6C5FD1
++                        Node* const target25c = CacheParamNode(0x25c);
++                        int argPair5[2] = { (int)params[0x150 / 4], 0 }; // @0x6C5F39/4D
++                        if (target25c)
++                            target25c->TriggerGlobalScript(-5, argPair5); // @0x6C5F55 (869E60)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6C5FD1
++                        node->TriggerGlobalScript(0x11f, nullptr); // 86A340 @0x6C5F6A
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6C5FD1 via @0x6C5FC0
++                    }
++                }
++            }
++        }
++        node->TriggerGlobalScript(0x49d, nullptr); // tail @0x6C5FC4 (86A340)
++    }
++    // 6CD890 common exit: @0x6CE3A5 saved!=0 -> plain ret
++    // @0x6CE3B5; else (or direct jmp @0x6CE3A7) Trigger(0x49D,
++    // null) on the node (@0x6CE3AE 86A340, ecx=edi) + ret. The id
++    // arrives via the .securom stub @0x7EAA12
++    // (ror([0x12AE684], [0x12E0B20]&31) xchg'd into the pushed-0
++    // arg slot @0x6CE3A7): file dwords 0x24E800 ror 11 = 0x49D
++    // (derived this session from the EXE bytes).
++    static void Tail49D_6CD890(ScriptThread* t, Node* node, bool checkSaved)
++    {
++        if (checkSaved && t && t->HasSavedCallStack())
++            return;
++        if (node)
++            node->TriggerGlobalScript(0x49d, nullptr); // @0x6CE3AE (86A340)
++    }
++    // Native Proc_6CD890 (body @0x6CD890-0x6CE3AE; epilogue
++    // @0x6CE3B5 sits in the next procedure slot): plain helper;
++    // callers push (thread, 0) and preset CurrentScriptNode to
++    // the HUD_intermission node (Thread_6CECE0 @0x6CEEBF,
++    // Proc_6CE3C0 @0x6CE72B). edi = node, esi = params at entry;
++    // ebx = thread is loaded per-case ([esp+0x30]). Dispatch on
++    // params[0x174] (@0x6CD8A0): 1 -> fall-through @0x6CD8E0,
++    // 7 -> @0x6CDB4D, 9 -> @0x6CDEB0, 6 -> @0x6CDF15, 5 ->
++    // @0x6CDFC7, 2 -> @0x6CDFFF, other -> Tail49D @0x6CE3A7.
++    // Param stores (bounded listing): [0x29C]=0, [0x17C]=0,
++    // [0x420]=0, [0x278]=1, [0x254]=1, [0x2A4]=0, [0x268]=0,
++    // [0x294]=1, [0x25C]=0, [0x264]=1, [0x2F0]=1/0, [0x32C]=1,
++    // [0x2C4]=1, [0x2E4]=0, [0x26C]=0; no [0x398]/[0x174]/
++    // [0x330]/[0x28C]/[0x108]/[0x388]/[0x380] stores ([0x330] and
++    // [0x28C] are read only, in case 2 / elsewhere). Deviations:
++    // callees Proc_6C9B20 (body @0x6C9B20-0x6CA2D0), Proc_6C1BD0
++    // and Proc_6B02A0 (real bodies), and SecuROM thunk
++    // Proc_6B1820 not ported (no-op); Proc_6B1320 (@0x6CDE00) is
++    // the existing traced stub above; unchecked derefs
++    // null-guarded; 0x869E60 sends modelled as
++    // TriggerGlobalScript (push-0 args -> nullptr per the
++    // @0x6CBBE9/-20 and @0x6D6357/-9 precedents; lea-slot sends
++    // -19/-5/-9 carry their arg pairs); 0x62E140/0x62E110 via
++    // the Dispatch* helpers (native Current=Common presets
++    // modelled on the CommonScriptNode global).
++    static void Proc_6CD890(ScriptThread* t)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        const int state174 = (int)params[0x174 / 4]; // @0x6CD8A0
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6CD890 entry 174=%d 29C=%u 12C=%d 420=%u 250=%u 2A4=%u 32C=%u 330=%u 398=%u node='%s'\n",
++                         state174, params[0x29c / 4],
++                         (int)params[0x12c / 4], params[0x420 / 4],
++                         params[0x250 / 4], params[0x2a4 / 4],
++                         params[0x32c / 4], params[0x330 / 4],
++                         params[0x398 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        if (state174 == 1) // fall-through @0x6CD8E0
++        {
++            if (params[0x29c / 4] != 0) // test @0x6CD8E6 je @0x6CDACD
++            {
++                if (params[0x12c / 4] == 1) // cmp [esi+0x12C],ebp=1 @0x6CD8EE jne @0x6CD939
++                {
++                    Node* const node80 = ParamNode(node, 0x80);
++                    int prop21 = 0;
++                    if (node80)
++                        node80->_869E80(0x21, &prop21); // @0x6CD907
++                    Dispatch62E140((uint32_t)prop21); // 62E140 @0x6CD926 (Current=Common)
++                    if (t && t->HasSavedCallStack())
++                        return; // jne @0x6CE3B5
++                }
++                node->_86B4B0(0x97); // @0x6CD940
++                params[0x29c / 4] = 0; // @0x6CD949 (before mark 0x4F)
++                node->_86B4B0(0x4f); // @0x6CD953
++                params[0x17c / 4] = 0; // @0x6CD95F
++                Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6CD97B (Current=Common)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                if (params[0x420 / 4] == 1) // cmp [esi+0x420],ebp @0x6CD98E jne @0x6CDA15
++                {
++                    node->_86B4B0(0xee); // @0x6CD99D
++                    params[0x420 / 4] = 0; // @0x6CD9A9 (before mark 0x8E)
++                    node->_86B4B0(0x8e); // @0x6CD9B3
++                    params[0x278 / 4] = 1; // ebp @0x6CD9BF
++                    Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6CD9D7 (Current=Common)
++                    if (t && t->HasSavedCallStack())
++                        return; // jne @0x6CE3B5
++                    Dispatch62E110Clear(ParamNode(node, 0x70)); // 62E110 @0x6CDA03 (Current=Common)
++                    Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                    return;
++                }
++                // [0x420]!=1 block @0x6CDA15:
++                node->_86B4B0(0x85); // @0x6CDA1A
++                params[0x254 / 4] = 1; // ebp @0x6CDA1F
++                Node* const node390 = CacheParamNode(0x390);
++                int prop31 = 0;
++                if (node390)
++                    node390->_869E80(0x31, &prop31); // @0x6CDA3B (ecx=Cache[0x390])
++                int prop30 = 0;
++                if (node390)
++                    node390->_869E80(0x30, &prop30); // @0x6CDA63
++                Node* const node80b = ParamNode(node, 0x80);
++                int args472[4] = { prop31, 0, prop30, 0 }; // @0x6CDA49/4F/7C/80
++                if (node80b)
++                    node80b->TriggerGlobalScript(0x472, args472); // 86A340 @0x6CDA84
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5 (@0x6CDA8C, ebp=0)
++                int fbits = 0;
++                if (node80b)
++                    node80b->GetScriptEntityPropertyValue(0xc4b, (uint8_t*)&fbits); // 86A6A0 @0x6CDAA2
++                int args473[1] = { fbits }; // @0x6CDABD
++                if (node80b)
++                    node80b->TriggerGlobalScript(0x473, args473); // 86A340 @0x6CDAC3
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A2
++                return;
++            }
++            // [0x29C]==0 @0x6CDACD:
++            if (params[0x250 / 4] != 0) // jne @0x6CDCF3
++            {
++                // deviation: Proc_6C9B20(t,0) @0x6CDCFA not ported (no-op)
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                return;
++            }
++            if (params[0x2a4 / 4] == 0) // je @0x6CE3A7
++            {
++                Tail49D_6CD890(t, node, false);
++                return;
++            }
++            node->_86B4B0(0x99); // @0x6CDAF0
++            params[0x2a4 / 4] = 0; // ebx=0 @0x6CDAFB (before mark 0x4F)
++            node->_86B4B0(0x4f); // @0x6CDB01
++            params[0x17c / 4] = 0; // ebx @0x6CDB0D (before mark 0x85)
++            node->_86B4B0(0x85); // @0x6CDB13
++            params[0x254 / 4] = 1; // ebp @0x6CDB1B
++            Dispatch62E140(params[0x64 / 4]); // 62E140 @0x6CDB3B (Current=Common)
++            Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5 (cmp vs ebx=0 @0x6CDB46)
++            return;
++        }
++        if (state174 == 7) // je @0x6CDB4D
++        {
++            if (params[0x29c / 4] != 0) // test @0x6CDB53 je @0x6CDCE9
++            {
++                if (params[0x12c / 4] == 1) // cmp eax,ebp=1 @0x6CDB6A jne @0x6CDBAD
++                {
++                    Node* const node80 = ParamNode(node, 0x80);
++                    int prop21 = 0;
++                    if (node80)
++                        node80->_869E80(0x21, &prop21); // @0x6CDB7B
++                    Dispatch62E140((uint32_t)prop21); // 62E140 @0x6CDB9A (Current=Common)
++                    if (t && t->HasSavedCallStack())
++                        return; // jne @0x6CE3B5
++                }
++                node->_86B4B0(0x97); // @0x6CDBB4
++                params[0x29c / 4] = 0; // @0x6CDBBD (before mark 0x4F)
++                node->_86B4B0(0x4f); // @0x6CDBC7
++                params[0x17c / 4] = 0; // @0x6CDBD3
++                Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6CDBEF (Current=Common)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                if (params[0x420 / 4] == 1) // cmp [esi+0x420],ebp @0x6CDC02 jne @0x6CDC89
++                {
++                    node->_86B4B0(0xee); // @0x6CDC11
++                    params[0x420 / 4] = 0; // @0x6CDC1D (before mark 0x8E)
++                    node->_86B4B0(0x8e); // @0x6CDC27
++                    params[0x278 / 4] = 1; // ebp @0x6CDC33
++                    Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6CDC4B (Current=Common)
++                    if (t && t->HasSavedCallStack())
++                        return; // jne @0x6CE3B5
++                    Dispatch62E110Clear(ParamNode(node, 0x70)); // 62E110 @0x6CDC77 (Current=Common)
++                    Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                    return;
++                }
++                if (params[0x2a8 / 4] == 0) // test @0x6CDC8F je @0x6CDCD4
++                {
++                    node->_86B4B0(0x89); // @0x6CDCD9
++                    params[0x264 / 4] = 1; // ebp @0x6CDCDE
++                    Tail49D_6CD890(t, node, false); // jmp @0x6CE3A7
++                    return;
++                }
++                node->_86B4B0(0x8a); // @0x6CDC98 (ecx=edi from @0x6CDC08)
++                params[0x268 / 4] = 0; // @0x6CDCA4 (before mark 0x95)
++                node->_86B4B0(0x95); // @0x6CDCAE
++                params[0x294 / 4] = 1; // ebp @0x6CDCB5
++                // deviation: Proc_6C1BD0(t,0) @0x6CDCC2 not ported (no-op;
++                // native CurrentScriptNode=node preset @0x6CDCBC)
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                return;
++            }
++            // [0x29C]==0 @0x6CDCE9:
++            if (params[0x250 / 4] != 0) // je @0x6CDD0C else fall-through @0x6CDCF3
++            {
++                // deviation: Proc_6C9B20(t,0) @0x6CDCFA not ported (no-op)
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                return;
++            }
++            if (params[0x268 / 4] != 0) // test @0x6CDD12 je @0x6CDD8D
++            {
++                node->_86B4B0(0x8a); // @0x6CDD1D
++                params[0x268 / 4] = 0; // @0x6CDD29 (before mark 0x95)
++                node->_86B4B0(0x95); // @0x6CDD33
++                params[0x294 / 4] = 1; // @0x6CDD3B
++                Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6CDD5F (Current=Common)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                // deviation: Proc_6C1BD0(t,0) @0x6CDD7B not ported (no-op;
++                // native CurrentScriptNode=node preset @0x6CDD75)
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                return;
++            }
++            if (params[0x25c / 4] != 0) // test @0x6CDD93 je @0x6CDE4B
++            {
++                node->_86B4B0(0x87); // @0x6CDDA2
++                params[0x25c / 4] = 0; // @0x6CDDAE (before mark 0x95)
++                node->_86B4B0(0x95); // @0x6CDDB8
++                params[0x294 / 4] = 1; // @0x6CDDC8
++                Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6CDDE4 (Current=Common)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                ScriptThread::CurrentScriptNode = node; // @0x6CDDFA
++                Proc_6B1320(t); // @0x6CDE00 (t,0); traced stub above
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                if (Node* const node80 = ParamNode(node, 0x80))
++                    node80->TriggerGlobalScript(0x475, nullptr); // 86A340 @0x6CDE20
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                // deviation: Proc_6C1BD0(t,0) @0x6CDE39 not ported (no-op;
++                // native CurrentScriptNode=node preset @0x6CDE33)
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                return;
++            }
++            if (params[0x32c / 4] != 0) // test @0x6CDE51 jne @0x6CE3A7
++            {
++                Tail49D_6CD890(t, node, false);
++                return;
++            }
++            // [0x32C]==0 arm @0x6CDE59:
++            node->_86B4B0(0xac); // @0x6CDE60
++            params[0x2f0 / 4] = 1; // ebp @0x6CDE71 (before mark 0xB9)
++            node->_86B4B0(0xb9); // @0x6CDE77
++            params[0x32c / 4] = 1; // ebp @0x6CDE83 (before mark 0xA1)
++            node->_86B4B0(0xa1); // @0x6CDE89
++            params[0x2c4 / 4] = 1; // ebp @0x6CDE97 (before Trigger)
++            node->TriggerGlobalScript(0x29a, nullptr); // 86A340 @0x6CDE9D
++            Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++            return;
++        }
++        if (state174 == 9) // je @0x6CDEB0
++        {
++            if (params[0x32c / 4] != 0) // test @0x6CDEB6 jne @0x6CE3A7
++            {
++                Tail49D_6CD890(t, node, false);
++                return;
++            }
++            node->_86B4B0(0xac); // @0x6CDEC5
++            params[0x2f0 / 4] = 1; // ebp @0x6CDED6 (before mark 0xB9)
++            node->_86B4B0(0xb9); // @0x6CDEDC
++            params[0x32c / 4] = 1; // ebp @0x6CDEE8 (before mark 0xA1)
++            node->_86B4B0(0xa1); // @0x6CDEEE
++            params[0x2c4 / 4] = 1; // ebp @0x6CDEFC (before Trigger)
++            node->TriggerGlobalScript(0x29a, nullptr); // 86A340 @0x6CDF02
++            Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++            return;
++        }
++        if (state174 == 6) // je @0x6CDF15
++        {
++            if (params[0x32c / 4] == 0) // test @0x6CDF1B je @0x6CDF70
++            {
++                node->_86B4B0(0xac); // @0x6CDF77
++                params[0x2f0 / 4] = 1; // ebp @0x6CDF88 (before mark 0xB9)
++                node->_86B4B0(0xb9); // @0x6CDF8E
++                params[0x32c / 4] = 1; // ebp @0x6CDF9A (before mark 0xA1)
++                node->_86B4B0(0xa1); // @0x6CDFA0
++                params[0x2c4 / 4] = 1; // ebp @0x6CDFAE (before Trigger)
++                node->TriggerGlobalScript(0x29a, nullptr); // 86A340 @0x6CDFB4
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                return;
++            }
++            if (Node* const node80 = ParamNode(node, 0x80))
++                node80->TriggerGlobalScript(0x475, nullptr); // 86A340 @0x6CDF2C
++            if (t && t->HasSavedCallStack())
++                return; // jne @0x6CE3B5
++            Node* const node294 = CacheParamNode(0x294);
++            int argPair9[2] = { (int)(uintptr_t)node294, 0 }; // @0x6CDF55/59
++            if (node294)
++                node294->TriggerGlobalScript(-9, argPair9); // @0x6CDF61 (869E60)
++            Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++            return;
++        }
++        if (state174 == 5) // je @0x6CDFC7
++        {
++            if (params[0x32c / 4] == 0) // test @0x6CDFCD je @0x6CDE59
++            {
++                node->_86B4B0(0xac); // @0x6CDE60
++                params[0x2f0 / 4] = 1; // ebp @0x6CDE71 (before mark 0xB9)
++                node->_86B4B0(0xb9); // @0x6CDE77
++                params[0x32c / 4] = 1; // ebp @0x6CDE83 (before mark 0xA1)
++                node->_86B4B0(0xa1); // @0x6CDE89
++                params[0x2c4 / 4] = 1; // ebp @0x6CDE97 (before Trigger)
++                node->TriggerGlobalScript(0x29a, nullptr); // 86A340 @0x6CDE9D
++                Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++                return;
++            }
++            Node* const node25c = CacheParamNode(0x25c);
++            if (node25c)
++                node25c->TriggerGlobalScript(-20, nullptr); // @0x6CDFEC (869E60, push 0)
++            Tail49D_6CD890(t, node, true); // jmp @0x6CE3A5
++            return;
++        }
++        if (state174 == 2) // je @0x6CDFFF (ebx=thread, ebp=0)
++        {
++            if (params[0x330 / 4] != 0 && params[0x26c / 4] == 0)
++            {
++                // cmp [esi+0x330],ebp=0 @0x6CE00D je @0x6CE263;
++                // cmp [esi+0x26C],ebp @0x6CE013 jne @0x6CE263
++                const int state2dc = (int)params[0x2dc / 4]; // @0x6CE01F
++                if (state2dc == 2) // cmp eax,2 @0x6CE040 jne @0x6CE263
++                {
++                    if (params[0x32c / 4] == 0) // cmp [esi+0x32C],ebp @0x6CE049 je @0x6CE0B4
++                    {
++                        node->_86B4B0(0xac); // @0x6CE0BB
++                        params[0x2f0 / 4] = 0; // ebp @0x6CE0C7 (before mark 0xA1)
++                        node->_86B4B0(0xa1); // @0x6CE0CD
++                        params[0x2c4 / 4] = 1; // ebp=1 @0x6CE0DE (before mark 0xB9)
++                        node->_86B4B0(0xb9); // @0x6CE0E4
++                        params[0x32c / 4] = 1; // ebp @0x6CE0E9
++                        node->TriggerGlobalScript(0x29a, nullptr); // @0x6CE248 (86A340 @0x6CE251)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE25B
++                    }
++                    else
++                    {
++                        Node* const node25c = CacheParamNode(0x25c);
++                        if (node25c)
++                            node25c->TriggerGlobalScript(-23, nullptr); // @0x6CE067 (869E60, push 0)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE06F
++                        if (node25c)
++                            node25c->TriggerGlobalScript(-24, nullptr); // @0x6CE08B (869E60, push 0)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE093
++                        node->TriggerGlobalScript(0x11f, nullptr); // 86A340 @0x6CE0A1
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE0A9, else jmp @0x6CE263
++                    }
++                }
++                else if (state2dc == 3) // cmp eax,3 @0x6CE037 je @0x6CE0F4
++                {
++                    if (params[0x32c / 4] == 0) // cmp [esi+0x32C],ebp @0x6CE0F4 je @0x6CE20D
++                    {
++                        node->_86B4B0(0xac); // @0x6CE214
++                        params[0x2f0 / 4] = 0; // ebp @0x6CE220 (before mark 0xB9)
++                        node->_86B4B0(0xb9); // @0x6CE226
++                        params[0x32c / 4] = 1; // ebp=1 @0x6CE237 (before mark 0xA1)
++                        node->_86B4B0(0xa1); // @0x6CE23D
++                        params[0x2c4 / 4] = 1; // ebp @0x6CE242
++                        node->TriggerGlobalScript(0x29a, nullptr); // @0x6CE248 (86A340 @0x6CE251)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE25B
++                    }
++                    else
++                    {
++                        Node* const sendTarget = ParamNode(CacheParamNode(0x254), 0x3c);
++                        float oneF = 1.0f; // [0x9B33EC] @0x6CE114
++                        int argPair19[2] = { 0x5f, *(int*)&oneF }; // @0x6CE123/2F
++                        if (sendTarget)
++                            sendTarget->TriggerGlobalScript(-19, argPair19); // @0x6CE135 (869E60)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE13D
++                        Node* const target25c = CacheParamNode(0x25c);
++                        int argPair5[2] = { (int)params[0x150 / 4], 0 }; // @0x6CE160/164
++                        if (target25c)
++                            target25c->TriggerGlobalScript(-5, argPair5); // jmp @0x6CE08B (869E60)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE090
++                        node->TriggerGlobalScript(0x11f, nullptr); // @0x6CE09F (86A340)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE0A9, else jmp @0x6CE263
++                    }
++                }
++                else if (state2dc == 0xb) // cmp eax,0xB @0x6CE02E je @0x6CE16F
++                {
++                    if (params[0x32c / 4] == 0) // cmp [esi+0x32C],ebp @0x6CE16F je @0x6CE20D
++                    {
++                        node->_86B4B0(0xac); // @0x6CE214
++                        params[0x2f0 / 4] = 0; // ebp @0x6CE220 (before mark 0xB9)
++                        node->_86B4B0(0xb9); // @0x6CE226
++                        params[0x32c / 4] = 1; // ebp=1 @0x6CE237 (before mark 0xA1)
++                        node->_86B4B0(0xa1); // @0x6CE23D
++                        params[0x2c4 / 4] = 1; // ebp @0x6CE242
++                        node->TriggerGlobalScript(0x29a, nullptr); // @0x6CE248 (86A340 @0x6CE251)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE25B
++                    }
++                    else
++                    {
++                        Node* const master = CacheParamNode(0x254);
++                        Node* const node5c = ParamNode(master, 0x5c);
++                        Node* const node48 = ParamNode(node5c, 0x48);
++                        uint32_t addPair[2] = { (uint32_t)(uintptr_t)node48, 1 }; // @0x6CE19D/A1
++                        if (node48)
++                            node48->AddScriptProperty(0x16, addPair); // 869EA0 @0x6CE1A9 (ecx=[eax+0x48])
++                        if (node5c)
++                            node5c->TriggerGlobalScript(-18, nullptr); // jmp @0x6CE087 (869E60, push 0)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE090
++                        node->TriggerGlobalScript(0x11f, nullptr); // @0x6CE09F (86A340)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE0A9, else jmp @0x6CE263
++                    }
++                }
++                else if (state2dc == 0xa) // cmp eax,0xA @0x6CE025 je @0x6CE1CA
++                {
++                    if (params[0x32c / 4] == 0) // cmp [esi+0x32C],ebp @0x6CE1CA je @0x6CE1FB
++                    {
++                        node->_86B4B0(0xa9); // @0x6CE202
++                        params[0x2e4 / 4] = 0; // ebp @0x6CE207
++                        node->_86B4B0(0xac); // @0x6CE214
++                        params[0x2f0 / 4] = 0; // ebp @0x6CE220 (before mark 0xB9)
++                        node->_86B4B0(0xb9); // @0x6CE226
++                        params[0x32c / 4] = 1; // ebp=1 @0x6CE237 (before mark 0xA1)
++                        node->_86B4B0(0xa1); // @0x6CE23D
++                        params[0x2c4 / 4] = 1; // ebp @0x6CE242
++                        node->TriggerGlobalScript(0x29a, nullptr); // @0x6CE248 (86A340 @0x6CE251)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE25B
++                    }
++                    else
++                    {
++                        Node* const master = CacheParamNode(0x254);
++                        Node* const node4c = ParamNode(master, 0x4c);
++                        if (node4c)
++                            node4c->TriggerGlobalScript(0x403, nullptr); // 86A340 @0x6CE1F1 (push 0)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE090 (jmp @0x6CE1F6)
++                        node->TriggerGlobalScript(0x11f, nullptr); // @0x6CE09F (86A340)
++                        if (t && t->HasSavedCallStack())
++                            return; // jne @0x6CE3B5 @0x6CE0A9, else jmp @0x6CE263
++                    }
++                }
++                // other [0x2DC] -> continuation @0x6CE263 (jne @0x6CE043)
++            }
++            // Shared continuation @0x6CE263 (ebp=0 on every entry):
++            if ((int)params[0x14c / 4] > 0 && params[0x26c / 4] != 0)
++            {
++                // cmp [esi+0x14C],ebp jle @0x6CE3A7 @0x6CE269;
++                // cmp [esi+0x26C],ebp je @0x6CE3A7 @0x6CE275
++                node->_86B4B0(0x8b); // @0x6CE282
++                params[0x26c / 4] = 0; // ebp @0x6CE28E
++                Dispatch62E140(params[0x5c / 4]); // 62E140 @0x6CE2A4 (Current=Common)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                // deviation: Proc_6B02A0(t,0) @0x6CE2BF not ported (no-op;
++                // native CurrentScriptNode=node preset @0x6CE2B9)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                // deviation: Proc_6B1820(t,0) @0x6CE2DA not ported (no-op;
++                // native CurrentScriptNode=node preset @0x6CE2D4)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                Dispatch62E110Clear(ParamNode(node, 0x60)); // 62E110 @0x6CE304 (Current=Common)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                Node* const node80 = ParamNode(node, 0x80);
++                int prop3b = 0;
++                if (node80)
++                    node80->_869E80(0x3b, &prop3b); // @0x6CE324
++                int args472[4] = { prop3b, 0, 0, 0 }; // @0x6CE33D/41/45/49
++                if (node80)
++                    node80->TriggerGlobalScript(0x472, args472); // 86A340 @0x6CE34D
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                int fbits = 0;
++                if (node80)
++                    node80->GetScriptEntityPropertyValue(0xc4b, (uint8_t*)&fbits); // 86A6A0 @0x6CE367
++                int args473[1] = { fbits }; // @0x6CE382
++                if (node80)
++                    node80->TriggerGlobalScript(0x473, args473); // 86A340 @0x6CE388
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CE3B5
++                ScriptThread::CurrentScriptNode = node; // @0x6CE394
++                Proc_6C5FE0(t); // @0x6CE39A (t,0)
++                Tail49D_6CD890(t, node, true); // @0x6CE3A2 (post-call cmp)
++                return;
++            }
++            Tail49D_6CD890(t, node, false); // @0x6CE3A7 via @0x6CE263 jle/je
++            return;
++        }
++        Tail49D_6CD890(t, node, false); // other [0x174] -> @0x6CE3A7
++    }
 +    // Native 0x6CECE0 handler (jump table @0x6D29B4, 0x5D states
 +    // from [[t+0x40]+8] @0x6CED00; >0x5C -> pop tail @0x6D298C).
 +    // Ported here: state 0 entry segment @0x6CED1D (Adjust(0xF)
@@ -28853,7 +29543,8 @@ index da95044..f1fd427 100644
 +    // entry @0x6CF271), by the 174-switch jne @0x6CF1F4 (other),
 +    // and by every branch's final shared gate (@0x6D28A5) on
 +    // result 0 / no saved stack. Deviations (documented no-ops):
-+    // helpers 0x6CD890, 0x6C5CE0, 0x6B2130, 0x6B1260 and branch
++    // helpers 0x6B2130, 0x6B1260 (0x6CD890/0x6C5CE0 ported above
++    // with their state-0 gate-4/5 call sites) and branch
 +    // third calls (0x6C2670/0x6C29A0/0x6C1BD0; the 0x6C5FE0 third
 +    // call in branches 1/6/7/8/9 is ported above), branch-2
 +    // helpers 0x6B02A0/0x6C7810/0x6C31C0 and its [0x13C] tail
@@ -29033,7 +29724,11 @@ index da95044..f1fd427 100644
 +            node->_86B4B0(0xa1);
 +            params[0x2c4 / 4] = 0;
 +            ScriptThread::CurrentScriptNode = node;
-+            // deviation: Proc_6CD890(t,0) @0x6CEEBF not ported (no-op)
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CECE0 call 6CD890 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6CD890(t); // @0x6CEEBF (t,0)
 +            goto gate4_resume;
 +        }
 +        if (params[0x2c8 / 4] != 0)
@@ -29041,7 +29736,11 @@ index da95044..f1fd427 100644
 +            node->_86B4B0(0xa2);
 +            params[0x2c8 / 4] = 0;
 +            ScriptThread::CurrentScriptNode = node;
-+            // deviation: Proc_6C5CE0(t,0) @0x6CEF19 not ported (no-op)
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CECE0 call 6C5CE0 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6C5CE0(t); // @0x6CEF19 (t,0)
 +            goto gate5_resume;
 +        }
 +        goto continuation;
