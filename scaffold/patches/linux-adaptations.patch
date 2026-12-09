@@ -37298,18 +37298,497 @@ index e919c80..809ec77 100644
  		//	TODO: add members and methods to master_control_pedestrian_path_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_realtime_input_ctrl.h b/TOD1/scripts/master_control_realtime_input_ctrl.h
-index 5763901..b7532d8 100644
+index 5763901..8637ad6 100644
 --- a/TOD1/scripts/master_control_realtime_input_ctrl.h
 +++ b/TOD1/scripts/master_control_realtime_input_ctrl.h
-@@ -3,7 +3,7 @@ class master_control_realtime_input_ctrl : public Scriptbaked
+@@ -1,16 +1,475 @@
++// master_control_realtime_input_ctrl script class.
++//
++// Native ctor 0x75DB40 in the unpacked EXE (objdump linear listing):
++// Scriptbaked call 0x48A530 at 0x75DB72 with args pushed
++// (0x9C6E2C "master_control_realtime_input_ctrl", 0x9BDE64 "Node", 0, 1),
++// i.e. ("master_control_realtime_input_ctrl", "Node", false, true) --
++// note a4=true here (the old stub header had false,false), a singleton
++// guard byte at 0xA3AFBC and allocator vtable at 0xA3AFC0 are the usual
++// MSVC static-init shape and are not modelled. field_60 is stored at
++// 0x75DB88: mov [esi+0x60], 0x7552C0. Then 52 AddMember calls
++// (0x48AF10; non-null defaults are the string literals pushed:
++// 0x9B36D4 "true" for member 46 (0x915), 0x9B36E4 "false" for members
++// 49/50/51 (0x6C7/0xCA7/0x944); all others pushed (id, 0, 0)),
++// 35 AddMethod calls (0x48A690; push order per triple is
++// body, handler, id -- port AddMethod(id, handler, body)),
++// 44 AddLocal calls (0x48A700; native local types are the DataType*
++// globals [0xA3CEB8]/[0xA3CEC0]/[0xA3CEC4]/[0xA3CE98]/[0xA3CEE0] or 0,
++// passed null here as in the sibling ports), then CalculateSize()
++// (0x48AA60 at 0x75E4FC).
++//
++// Native registration table (index: id, handler, body), from the
++// 0x75DB40 push triples in registration order:
++//   0: 0x13B 0x7552C0 0x75D7E0    18: 0x3EF 0x75BD00 0x75D510
++//   1: 0x13C 0x7552C0 0x755330    19: 0x3EF 0x7563F0 0x7564E0
++//   2: 0x13D 0x759DC0 0x75B630    20: 0x3EF 0x758D60 0x759C50
++//   3: 0x36B 0x7552C0 0x7553C0    21: 0x3EF 0x7553F0 0x759D00
++//   4: 0x3A1 0x7563F0 0x75D820    22: 0x3EF 0x759DC0 0x75B190
++//   5: 0x3A1 0x758D60 0x759CA0    23: 0x3F0 0x7563F0 0x756500
++//   6: 0x3A4 0x7563F0 0x75D880    24: 0x3F1 0x75BD00 0x75D430
++//   7: 0x3A4 0x758D60 0x759BF0    25: 0x3F1 0x7563F0 0x75D8E0
++//   8: 0x3D1 0x7563F0 0x75DA00    26: 0x3F2 0x758350 0x758780
++//   9: 0x3E0 0x7563F0 0x75DA60    27: 0x3F2 0x758890 0x758D10
++//  10: 0x3ED 0x7552C0 0x7563D0    28: 0x3F2 0x7563F0 0x756550
++//  11: 0x3EE 0x7552C0 0x755390    29: 0x3F3 0x7563F0 0x75D940
++//  12: 0x3EF 0x75B6D0 0x75BBA0    30: 0x3F4 0x7563F0 0x75D9A0
++//  13: 0x3EF 0x755550 0x75D5F0    31: 0x3F5 0x75BD00 0x75D490
++//  14: 0x3EF 0x756FF0 0x758120    32: 0x3F5 0x7563F0 0x75DAC0
++//  15: 0x3EF 0x758350 0x7587D0    33: 0x3F6 0x7563F0 0x7565A0
++//  16: 0x3EF 0x756640 0x756BA0    34: 0x3F7 0x7563F0 0x7565F0
++//  17: 0x3EF 0x758890 0x758C50
++// Groups under the port's CalculateSize (ScriptDatabase.cpp:2749-2760:
++// contiguous runs of the same method *id* share the first entry's
++// m_PropertyBlockId): 0x13B/0x13C/0x13D/0x36B len1, 0x3A1 (idx4) len2,
++// 0x3A4 (idx6) len2, 0x3D1/0x3E0/0x3ED/0x3EE len1, 0x3EF (idx12) len11,
++// 0x3F0 len1, 0x3F1 (idx24) len2, 0x3F2 (idx26) len3, 0x3F3/0x3F4 len1,
++// 0x3F5 (idx31) len2, 0x3F6/0x3F7 len1. Negative dispatch ids select
++// index -2-id (_48A7E0): -2->0 (0x13B), -11->9 (0x3E0), -26->24 (0x3F1),
++// -33->31 (0x3F5), -36->34 (0x3F7).
++//
++// Thread-creation verdict for index 24 (from _48A1B0,
++// ScriptDatabase.cpp:2782-2790): the group walk from first=24 covers
++// grouplen=2 entries whose handlers are 0x75BD00 (idx24) and 0x7563F0
++// (idx25); neither equals field_60 (0x7552C0), so _48A1B0(node, 24)
++// returns false on a threadless node. Creation instead goes through
++// idx0: -2/0x13B has handler == field_60, so _48A1B0(node, 0)
++// succeeds, runs body 0x75D7E0, which stores Proc_75D760 as the saved
++// method under field_60; Proc_75D760 in turn pushes a Proc_7563F0
++// frame. A subsequent -26 on the now-live thread takes _48A7E0's
++// existing-thread path, scans the frames, matches the 0x7563F0 frame
++// against group entry 25 and calls body 0x75D8E0 (had a 0x75BD00
++// frame been present, entry 24's body 0x75D430 would be the match;
++// both bodies are ported below and differ only in the handler passed
++// to StoreMethodInformation). This is the sequence master_control's
++// State_72D870 drives: TriggerGlobalScript(-2) then (-26) on
++// params[0x30] (this node, member 7 of master_control).
++//
++// Ported bodies: Proc_7552C0 (field_60), State_75D7E0 (0x13B),
++// Proc_75D760 (saved by 75D7E0, not a registered handler),
++// Proc_7563F0 (handler pushed by 75D760; its frame is what idx25
++// matches), State_75D430 (idx24) and State_75D8E0 (idx25). All other
++// handlers/bodies are env-gated TodScriptStub stubs so registration
++// indices and groups stay exact. AddLocal counts per proc in native
++// order: 7552C0 x1, 7563F0 x1, 756640 x2, 756FF0 x11, 758350 x1,
++// 758890 x1, 758D60 x3, 7553F0 x1, 759DC0 x14, 75B6D0 x1, 75BD00 x4,
++// 755550 x1, 75D760 x3 (44 total).
+ class master_control_realtime_input_ctrl : public Scriptbaked
+ {
++    static Node* ParamNode(Node* node, int byteOffset)
++    {
++        if (!node || !node->m_Parameters)
++            return nullptr;
++        return (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
++    }
++    static Node* CacheParamNode(int byteOffset) { return ParamNode(CacheScriptNode, byteOffset); }
++
++    // Saved-callstack gate (0x48E8F0): -1 drops stackSlots and pops,
++    // 1 returns with the frame in place (load_ctrl Gate idiom).
++    static bool Gate(ScriptThread* t, int index, int stackSlots)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(index);
++        if (result == -1)
++        {
++            t->DropStackSlots(stackSlots);
++            return true;
++        }
++        return result == 1;
++    }
++    static bool MissionTraceOn()
++    {
++        static const bool enabled = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        return enabled;
++    }
++
++    // Native bodies 0x75D430/0x75D8E0 and Proc_7563F0 states 1/2 all do:
++    //   node = [CacheScriptNode params +0x254] ([0xA3B58C]->params[0x254])
++    //   node->_86B4B0(0x25); node->params[0xA8] = value
++    // (native dereferences unchecked; null guards are port-side).
++    static void MarkCache254(int value)
++    {
++        Node* const node = CacheParamNode(0x254);
++        if (!node)
++            return;
++        node->_86B4B0(0x25);
++        if (node->m_Parameters)
++            node->m_Parameters[0xa8 / 4] = (uint32_t)value;
++    }
++
++    // Native 0x7552C0, field_60: plain park ThreadMain with no stack
++    // adjustment (its single AddLocal entry has a null type).
++    // state 0 -> park; states 1/2 -> saved gate index 2
++    // (-1 -> PopFromCallstack via 0x755321 jmp 0x48E470, 1 -> return,
++    // else park); any other state -> pop. Park is the shared tail at
++    // 0x7552F0: state=1, clear bit25/set bit24 (Sleeping), deadline -1.
++    static void Proc_7552C0(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            // fall through to park
++        }
++        else if (state == 1 || state == 2)
++        {
++            if (Gate(t, 2, 0))
++                return;
++        }
++        else
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    // Native 0x7563F0 (jump table 0x7564C4, states 0..4):
++    //   0:   AdjustStackSize(1); state=1; WaitOneFrame tail
++    //        (test bit28, [thread+0x30] = scene counter + 1)
++    //   1,2: saved gate index 2 (-1 -> drop 1 slot + pop at 0x7564B5,
++    //        1 -> plain return); else MarkCache254(1), then the
++    //        state=3 sleep tail
++    //   3,4: saved gate index 4 (same exits); else the sleep tail
++    //   >4:  drop 1 slot, pop (0x7564B5: dec word [thread+0x34])
++    // Sleep tail (0x75649B): state=3; SetSleepTime(-1.0f, false)
++    // (push bf800000, push 0, call 0x48F2E0).
++    static void Proc_7563F0(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 0)
++        {
++            t->AdjustStackSize(1);
++            t->SetCurrentStackState(1);
++            t->WaitOneFrame();
++            return;
++        }
++        if (state == 1 || state == 2)
++        {
++            if (Gate(t, 2, 1))
++                return;
++            MarkCache254(1);
++        }
++        else if (state == 3 || state == 4)
++        {
++            if (Gate(t, 4, 1))
++                return;
++        }
++        else
++        {
++            t->DropStackSlots(1);
++            return;
++        }
++        t->SetCurrentStackState(3);
++        t->SetSleepTime(-1.0f, false);
++    }
++
++    // Native 0x75D760, saved method installed by State_75D7E0 (not a
++    // registered handler; 3 AddLocal entries):
++    //   state 0 -> AdjustStackSize(3) (0x48E6A0), then shared tail
++    //   state 1/2 -> saved gate index 2 (-1 -> 0x75D796:
++    //     [thread+0x34] -= 3 and PopFromCallstack 0x48E470; 1 -> ret)
++    //   other -> same pop tail
++    // Tail (0x75D7AE): state=1;
++    // PushToCallStack(Proc_7563F0, 0, frame node, [0xA3BD84]) via
++    // 0x48E700; ret. The [0xA3BD84] dummy is passed null (sibling
++    // convention).
++    static void Proc_75D760(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 0)
++            t->AdjustStackSize(3);
++        else if (state == 1 || state == 2)
++        {
++            if (Gate(t, 2, 3))
++                return;
++        }
++        else
++        {
++            t->DropStackSlots(3);
++            return;
++        }
++        t->SetCurrentStackState(1);
++        t->PushToCallStack(&Proc_7563F0, 0, t->CurrentCallStackNode(), nullptr);
++    }
++
++    // Registered handlers whose native machines are not ported in this
++    // slice: env-gated stubs (thread form waits one frame and keeps
++    // the frame, as in the sibling ports).
++    static void Proc_759DC0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759dc0, false); }
++    static void Proc_75B6D0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75b6d0, false); }
++    static void Proc_755550(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755550, false); }
++    static void Proc_756FF0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756ff0, false); }
++    static void Proc_758350(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758350, false); }
++    static void Proc_756640(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756640, false); }
++    static void Proc_758890(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758890, false); }
++    static void Proc_758D60(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758d60, false); }
++    static void Proc_7553F0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7553f0, false); }
++    static void Proc_75BD00(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75bd00, false); }
++
++    // Native 0x75D7E0, state handler for 0x13B (idx0, entry broadcast
++    // and the -2 creation entry):
++    //   call 0x755F10(thread, &slot)   (0x75D7F3)
++    //   StoreMethodInformation via 0x48CE10 (a2=0 variant):
++    //     (Proc_7552C0, 0, Proc_75D760, CurrentScriptNode, [0xA3BD84])
++    //   DecreaseStateMessageCount() (0x48CD50)
++    // Deviation: the helper's slot is never read -- there is no test
++    // of the local between the call (0x75D7F3) and the add esp,8 /
++    // Store pushes (0x75D7FE-0x75D80F), so the Store is unconditional
++    // in the listing. 0x755F10 itself is a thunk through
++    // [0x12B02A8] (REA: thunk to 0x13133D0, SecuROM region), so its
++    // semantics are not observed in the plain listing; the call is
++    // omitted here and only the unconditional Store is reproduced.
++    // The [0xA3BD84] global is passed null (sibling convention).
++    static void State_75D7E0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        t->StoreMethodInformation(&Proc_7552C0, 0, &Proc_75D760, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75D7E0 (0x13b idx0) store 75D760 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x75D430, state handler for 0x3F1 at idx24 (handler
++    // 0x75BD00): Cache254 node mark 0x25 + params[0xA8]=0, then
++    //   StoreMethodInformation via 0x48CDF0 (a2=-1 variant):
++    //     (Proc_75BD00, -1, Proc_758D60, CurrentScriptNode, [0xA3BD84])
++    //   jmp DecreaseStateMessageCount()
++    // No -13/-26/0x369 send and no MissionCtrl reference exists in
++    // this body (full listing 0x75D430-0x75D47C): the only observable
++    // effects are the Cache254 mark/clear and the deferred saved
++    // method, which promotes to Proc_758D60 the next time a
++    // 0x75BD00 frame passes a PopFromStackAndSetCurrent gate.
++    static void State_75D430(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        MarkCache254(0);
++        t->StoreMethodInformation(&Proc_75BD00, -1, &Proc_758D60, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75D430 (0x3f1 idx24) cache254 a8=0 store 758D60 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
++
++    // Native 0x75D8E0, state handler for 0x3F1 at idx25 (handler
++    // 0x7563F0): identical to 0x75D430 except the Store field_0 is
++    // Proc_7563F0 (0x75D91C push 0x7563F0, call 0x48CDF0). This is the
++    // entry _48A7E0's existing-thread scan matches after a -2
++    // creation, because the live frame on the thread is 0x7563F0
++    // (pushed by Proc_75D760), not 0x75BD00.
++    static void State_75D8E0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        MarkCache254(0);
++        t->StoreMethodInformation(&Proc_7563F0, -1, &Proc_758D60, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75D8E0 (0x3f1 idx25) cache254 a8=0 store 758D60 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
++
++    // State handlers not ported in this slice: env-gated stubs
++    // (state form unwinds, as in the sibling ports).
++    static void State_755330(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755330, true); }
++    static void State_75B630(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75b630, true); }
++    static void State_7553C0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7553c0, true); }
++    static void State_75D820(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d820, true); }
++    static void State_759CA0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759ca0, true); }
++    static void State_75D880(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d880, true); }
++    static void State_759BF0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759bf0, true); }
++    static void State_75DA00(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75da00, true); }
++    static void State_75DA60(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75da60, true); }
++    static void State_7563D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7563d0, true); }
++    static void State_755390(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755390, true); }
++    static void State_75BBA0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75bba0, true); }
++    static void State_75D5F0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d5f0, true); }
++    static void State_758120(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758120, true); }
++    static void State_7587D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7587d0, true); }
++    static void State_756BA0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756ba0, true); }
++    static void State_758C50(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758c50, true); }
++    static void State_75D510(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d510, true); }
++    static void State_7564E0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7564e0, true); }
++    static void State_759C50(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759c50, true); }
++    static void State_759D00(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759d00, true); }
++    static void State_75B190(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75b190, true); }
++    static void State_756500(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756500, true); }
++    static void State_758780(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758780, true); }
++    static void State_758D10(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758d10, true); }
++    static void State_756550(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756550, true); }
++    static void State_75D940(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d940, true); }
++    static void State_75D9A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d9a0, true); }
++    static void State_75D490(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d490, true); }
++    static void State_75DAC0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75dac0, true); }
++    static void State_7565A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7565a0, true); }
++    static void State_7565F0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7565f0, true); }
++
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("master_control_realtime_input_ctrl", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("master_control_realtime_input_ctrl", "Node", false, false);
- 		
- 		//	TODO: add members and methods to master_control_realtime_input_ctrl.
- 		
+-		
+-		//	TODO: add members and methods to master_control_realtime_input_ctrl.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    master_control_realtime_input_ctrl() : Scriptbaked("master_control_realtime_input_ctrl", "Node", false, true)
++    {
++        field_60 = &Proc_7552C0;
++
++        AddMember(0x945, 0, 0);
++        AddMember(0x8be, 0, 0);
++        AddMember(0x8d2, 0, 0);
++        AddMember(0xc81, 0, 0);
++        AddMember(0xc82, 0, 0);
++        AddMember(0xc83, 0, 0);
++        AddMember(0xc84, 0, 0);
++        AddMember(0xc85, 0, 0);
++        AddMember(0xc86, 0, 0);
++        AddMember(0xc87, 0, 0);
++        AddMember(0xc88, 0, 0);
++        AddMember(0xc89, 0, 0);
++        AddMember(0xc8a, 0, 0);
++        AddMember(0xc8b, 0, 0);
++        AddMember(0xc8c, 0, 0);
++        AddMember(0xc8d, 0, 0);
++        AddMember(0xc8e, 0, 0);
++        AddMember(0xc8f, 0, 0);
++        AddMember(0xc90, 0, 0);
++        AddMember(0xc91, 0, 0);
++        AddMember(0xc92, 0, 0);
++        AddMember(0xc93, 0, 0);
++        AddMember(0xc94, 0, 0);
++        AddMember(0x947, 0, 0);
++        AddMember(0xc55, 0, 0);
++        AddMember(0xc56, 0, 0);
++        AddMember(0xc95, 0, 0);
++        AddMember(0xc96, 0, 0);
++        AddMember(0xc97, 0, 0);
++        AddMember(0xc98, 0, 0);
++        AddMember(0xc99, 0, 0);
++        AddMember(0xc9a, 0, 0);
++        AddMember(0xc59, 0, 0);
++        AddMember(0xc57, 0, 0);
++        AddMember(0xc58, 0, 0);
++        AddMember(0xc9b, 0, 0);
++        AddMember(0xc9c, 0, 0);
++        AddMember(0xc5d, 0, 0);
++        AddMember(0xc9d, 0, 0);
++        AddMember(0xc9e, 0, 0);
++        AddMember(0xc9f, 0, 0);
++        AddMember(0xca0, 0, 0);
++        AddMember(0xca1, 0, 0);
++        AddMember(0xca2, 0, 0);
++        AddMember(0xca3, 0, 0);
++        AddMember(0xca4, 0, 0);
++        AddMember(0x915, (char*)"true", 0);
++        AddMember(0xca5, 0, 0);
++        AddMember(0xca6, 0, 0);
++        AddMember(0x6c7, (char*)"false", 0);
++        AddMember(0xca7, (char*)"false", 0);
++        AddMember(0x944, (char*)"false", 0);
++
++        AddMethod(0x13b, &Proc_7552C0, &State_75D7E0);
++        AddMethod(0x13c, &Proc_7552C0, &State_755330);
++        AddMethod(0x13d, &Proc_759DC0, &State_75B630);
++        AddMethod(0x36b, &Proc_7552C0, &State_7553C0);
++        AddMethod(0x3a1, &Proc_7563F0, &State_75D820);
++        AddMethod(0x3a1, &Proc_758D60, &State_759CA0);
++        AddMethod(0x3a4, &Proc_7563F0, &State_75D880);
++        AddMethod(0x3a4, &Proc_758D60, &State_759BF0);
++        AddMethod(0x3d1, &Proc_7563F0, &State_75DA00);
++        AddMethod(0x3e0, &Proc_7563F0, &State_75DA60);
++        AddMethod(0x3ed, &Proc_7552C0, &State_7563D0);
++        AddMethod(0x3ee, &Proc_7552C0, &State_755390);
++        AddMethod(0x3ef, &Proc_75B6D0, &State_75BBA0);
++        AddMethod(0x3ef, &Proc_755550, &State_75D5F0);
++        AddMethod(0x3ef, &Proc_756FF0, &State_758120);
++        AddMethod(0x3ef, &Proc_758350, &State_7587D0);
++        AddMethod(0x3ef, &Proc_756640, &State_756BA0);
++        AddMethod(0x3ef, &Proc_758890, &State_758C50);
++        AddMethod(0x3ef, &Proc_75BD00, &State_75D510);
++        AddMethod(0x3ef, &Proc_7563F0, &State_7564E0);
++        AddMethod(0x3ef, &Proc_758D60, &State_759C50);
++        AddMethod(0x3ef, &Proc_7553F0, &State_759D00);
++        AddMethod(0x3ef, &Proc_759DC0, &State_75B190);
++        AddMethod(0x3f0, &Proc_7563F0, &State_756500);
++        AddMethod(0x3f1, &Proc_75BD00, &State_75D430);
++        AddMethod(0x3f1, &Proc_7563F0, &State_75D8E0);
++        AddMethod(0x3f2, &Proc_758350, &State_758780);
++        AddMethod(0x3f2, &Proc_758890, &State_758D10);
++        AddMethod(0x3f2, &Proc_7563F0, &State_756550);
++        AddMethod(0x3f3, &Proc_7563F0, &State_75D940);
++        AddMethod(0x3f4, &Proc_7563F0, &State_75D9A0);
++        AddMethod(0x3f5, &Proc_75BD00, &State_75D490);
++        AddMethod(0x3f5, &Proc_7563F0, &State_75DAC0);
++        AddMethod(0x3f6, &Proc_7563F0, &State_7565A0);
++        AddMethod(0x3f7, &Proc_7563F0, &State_7565F0);
++
++        AddLocal(&Proc_7552C0, nullptr);
++        AddLocal(&Proc_7563F0, nullptr);
++        AddLocal(&Proc_756640, nullptr);
++        AddLocal(&Proc_756640, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_756FF0, nullptr);
++        AddLocal(&Proc_758350, nullptr);
++        AddLocal(&Proc_758890, nullptr);
++        AddLocal(&Proc_758D60, nullptr);
++        AddLocal(&Proc_758D60, nullptr);
++        AddLocal(&Proc_758D60, nullptr);
++        AddLocal(&Proc_7553F0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_759DC0, nullptr);
++        AddLocal(&Proc_75B6D0, nullptr);
++        AddLocal(&Proc_75BD00, nullptr);
++        AddLocal(&Proc_75BD00, nullptr);
++        AddLocal(&Proc_75BD00, nullptr);
++        AddLocal(&Proc_75BD00, nullptr);
++        AddLocal(&Proc_755550, nullptr);
++        AddLocal(&Proc_75D760, nullptr);
++        AddLocal(&Proc_75D760, nullptr);
++        AddLocal(&Proc_75D760, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new master_control_realtime_input_ctrl();
++    }
+ };
+ 
+-master_control_realtime_input_ctrl::Create();
+\ No newline at end of file
++master_control_realtime_input_ctrl::Create();
 diff --git a/TOD1/scripts/master_control_resource_ctrl.h b/TOD1/scripts/master_control_resource_ctrl.h
 index 2535116..eef151b 100644
 --- a/TOD1/scripts/master_control_resource_ctrl.h

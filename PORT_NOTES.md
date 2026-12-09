@@ -5593,3 +5593,22 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   Sprite only); player spawn completes at scene load. Alternate
   native −26→MissionCtrl sender exists in load_ctrl cluster
   (`0x74B5FC`, function `0x748840`, port stub `Proc_748840`).
+
+## 215. Realtime-input registrations restored; −26 handled (M6, 2026-12-09)
+
+- `master_control_realtime_input_ctrl` was an empty stub (0 members,
+  0 methods, wrong compiled flag). Reconstructed from native ctor
+  `0x75DB40`: 52 members, **35 methods**, 44 locals, `field_60 =
+  Proc_7552C0`. Port `CalculateSize` groups contiguous same-id runs:
+  `0x3F1` group is first=24 len2 (entries idx24/25, handlers
+  `0x75BD00`/`0x7563F0`).
+- Thread creation for −26 cannot come from `_48A1B0(node,24)` (neither
+  group handler is `field_60`); it comes via idx0 (`-2`/`0x13B`,
+  handler == `field_60`): body `0x75D7E0` stores `Proc_75D760`, which
+  pushes a `Proc_7563F0` frame; later −26 matches entry 25.
+- Verified runtime: `-2` and `-26` both `dispatched=1 why=handled`;
+  `75D8E0` body fires (Cache254 params[0xA8]=0, stores deferred
+  `Proc_758D60`). `Proc_758D60` (46-state machine, jump table
+  `0x759B34`) is the next slice — mission forwarding presumably there.
+- `Node::FindNode` slow-walk fallback added (fast path returned nil
+  on stale/empty FastFind at early broadcasts, no fallback).
