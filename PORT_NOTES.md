@@ -5955,6 +5955,26 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 237. State-6/8 ported; circle-breaker is FUN_6D32E0 arming [0x2C0] (M6, 2026-12-09)
+
+- True member mapping (offset-711 property ids): `[0x28C]` =
+  InsideOptionsMenu (m147, false), `[0x38C]` = CurrentMouseClickAction
+  (m205, authored 0), `[0x41C]` = CancelUserChosenControlInput (m237,
+  false), `[0x434]` = ForwardKey (m243, −1), `[0x108]` = isOptionValue
+  (m50), `[0x184]` = LastKeyInput (m81). Thread_6CECE0 state-0
+  self-trigger therefore passes −1 → dead dispatch natively too.
+- `Proc_6CE3C0` direct state-6 (@0x6CE6D0) and state-7 ported
+  (`[0x300]`/`[0x304]==1` gates, −19 {0x5A,0.5f} sends); state-8
+  entry + second dispatch ported (`[0x388]==1` shortcut else
+  `[0x394]` prop3 refresh of `[0x38C]`; sub-6 requires
+  `[0x330]==1||[0x29C]==1` — same guard as state 4, no circle break).
+- Circle-breaker (inferred, asm): `FUN_6D32E0` states 1/2 set
+  `params[0x2C0]=1` (@0x6D37F7) → Thread_6CECE0 state-0 `[0x2C0]`
+  path calls `Proc_6CA2D0` ungated. Reached after `State_6D6A90`
+  (0x4A1 body) installs the 6D32E0 frame; 0x4A1 is sent by the
+  arg4 fallback when `[0x414]!=1 && [0x2A4]==0` (runtime values
+  satisfy this). Both bodies still stubs — next slice.
+
 ## 236. First-entry circle: 6CA2D0 entry paths all gated by 6C8D06 outputs (M6, 2026-12-09)
 
 - Runtime diag: arg4block entry `2FC=0 330=0 29C=0 414=0`; arg3block

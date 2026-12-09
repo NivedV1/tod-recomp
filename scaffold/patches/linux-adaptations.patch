@@ -25579,10 +25579,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..f84ff96 100644
+index da95044..635b6c5 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,3115 @@
+@@ -1,16 +1,3411 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25600,9 +25600,11 @@ index da95044..f84ff96 100644
 +// (no triple names 0x6CA2D0 as handler or body) and is not a thread
 +// handler. It is a plain helper called directly, with
 +// CurrentScriptNode preset to the HUD_intermission node, from:
-+//   - Proc_6CE3C0 @0x6CE579 (params[0x180]==6 block @0x6CE4FC, after
-+//     the -19 {0x5A,1.0f} send to MasterControl params[0x3C]; entered
-+//     only if params[0x330]==1 || params[0x29C]==1),
++//   - Proc_6CE3C0 @0x6CE579 (params[0x180]==8 second-dispatch
++//     params[0x38C]==6 sub-block @0x6CE4FC, after the -19
++//     {0x5A,1.0f} send to MasterControl params[0x3C]; entered only
++//     if params[0x330]==1 || params[0x29C]==1; direct
++//     params[0x180]==6 @0x6CE6D0 does NOT call it (6CD890 instead)),
 +//   - Proc_6CE3C0 @0x6CE7AB (params[0x180]==4 block @0x6CE735, same
 +//     send and same [0x330]/[0x29C] guard),
 +//   - Proc_6CE3C0 @0x6CE928 (params[0x180]==3 block @0x6CE88C, after
@@ -25617,19 +25619,54 @@ index da95044..f84ff96 100644
 +// the params[0x2D4]=0 block @0x6CF293 (gates 4..8, the 174 switch,
 +// gate 0x58, @0x6D28EB tail; see Thread_6CECE0 below), Proc_6CE3C0
 +// state-3 block @0x6CE88C..0x6CE928 (timer guard, marks 0x53/0x54,
-+// [0x190]=1, call, Tail51 post-call) and state-4 block @0x6CE735
++// [0x190]=1, call, Tail51 post-call), state-4 block @0x6CE735
 +// ([0x2FC]==1 gate, -19 {0x5A,1.0f} send, saved-stack gate,
 +// [0x330]/[0x29C] OR guard -> call @0x6CE7AB, 0x4A0/0x4A1 fallback,
-+// shared Tail51), and State_6D3190 body ported.
++// shared Tail51), direct state-6 block @0x6CE6D0 ([0x300]==1 gate,
++// -19 {0x5A,0.5f} send -> 6CD890), direct state-7 block @0x6CE66C
++// ([0x304]==1 gate, -19 {0x5A,0.5f} -> 6C5CE0) and state-8 entry
++// @0x6CE439 with its [0x38C] second dispatch @0x6CE487 (values
++// 1/2 -> 6CD530/6CD6B0, 3/4 -> 28C/108-gated 6CA2D0 calls, 5 ->
++// [0x300]!=0 send -> 6CD890, 6 -> [0x180]=4 send -> 330/29C-gated
++// call @0x6CE579 else 0x4A0/0x4A1 fallback, 7 -> [0x304]!=0 send
++// -> 6C5CE0; helpers 6CD530/6CD6B0/6CD890/6C5CE0 are deviation
++// no-ops), and State_6D3190 body ported.
 +// Other 6CECE0 states (0x15..0x38, 0x39/0x3A/0x3B, Park stub) and
-+// other 6CE3C0 params[0x180] blocks stay unported (documented at
-+// each site).
-+// Note the guard contradiction at the first two
-+// call sites: reaching the 0x406 segment inside 6CA2D0 requires
-+// params[0x29C]==0 and params[0x330]==0 (see below), so the live
-+// 0x406 path can only come via @0x6CE928 or @0x6CEE7F, or via a
-+// params[0x29C]/[0x330] change between the call-site guard and the
-+// callee checks (none exists in the listing).
++// Proc_6CE3C0 params[0x180] states 0,1,2 stay unported.
++// True member mapping (derived this session): port CalculateSize
++// puts member 0 at word 16; type sizes are vector=3/quaternion=4
++// words else 1 (DataType.h:41-42), types from properties.txt at
++// database index id-711 (711 builtin properties register first;
++// 711+5283=5994=SCRIPT_PROPERTIES_TOTAL; direct id indexing
++// scores 48/160 default/type matches vs 160/160 at offset 711).
++// Targets: [0x108] w66 member50 isOptionValue:truth "false";
++// [0x184] w97 member81 LastKeyInput:integer "0"; [0x28C] w163
++// member147 InsideOptionsMenu:truth "false"; [0x38C] w227
++// member205 CurrentMouseClickAction:integer "0"; [0x41C] w263
++// member237 CancelUserChosenControlInput:truth "false";
++// [0x434] w269 member243 ForwardKey:integer "-1". Total 274
++// words (0x448 bytes). [0x38C] writers (cluster mov scan):
++// @0x6CE47A (state-8 prop3 fetch), @0x6CC9B6 (=0) and @0x6CCDA4
++// (prop3 fetch) in FUN_6CC920 cases 5/4. [0x434] has no mov
++// stores anywhere in the EXE listing (bounded scan) and [0x41C]
++// only its Thread_6CECE0 clear @0x6CEDBC: the state-0
++// self-Trigger(0x3C2,{[0x434]}) would pass authored -1 (dead
++// dispatch in 6CE3C0) unless authored data sets them.
++// First-entry verdict (inferred): [0x38C]==6 does NOT break the
++// circle (same 330/29C guard as state 4). The ungated breaker
++// is Thread_6CECE0 state-0 [0x2C0] call, armed outside 6CA2D0
++// by FUN_6D32E0 state1/2 @0x6D37F7 ([0x2C0]=1 + frame install
++// @0x6D3815), itself installed by State_6D6A90 (0x4A1 body
++// @0x6D6A90, currently a Decrease stub here) sent from the
++// state-4/[0x38C]==6 fallback when [0x414]!=1 and [0x2A4]==0;
++// alternatively branch2 ([0x174]==2) sets [0x330]=1 @0x6CFA4E.
++// Note the guard contradiction at the [0x330]/[0x29C]-guarded
++// call sites (@0x6CE579/@0x6CE7AB): reaching the 0x406 segment
++// inside 6CA2D0 requires params[0x29C]==0 and params[0x330]==0
++// (see below), so the live 0x406 path can only come via
++// @0x6CE928 (states 3/2 and [0x38C]==3/4) or @0x6CEE7F, or via a
++// params[0x29C]/[0x330] change between the call-site guard and
++// the callee checks (none exists in the listing).
 +//
 +// Ported here: Proc_6CA2D0 limited to the entry cascade that reaches
 +// the -19 send (@0x6CB82B in the block @0x6CB7F6), the kind-switch
@@ -26770,10 +26807,21 @@ index da95044..f84ff96 100644
 +    // node read from CurrentScriptNode [0xA3B75C] at entry
 +    // @0x6CE3C7). Entry guard params[0x1A0]!=0 -> Tail51 @0x6CECC1.
 +    // Dispatch on params[0x180] (@0x6CE3E0; ecx=1 preset @0x6CE3EE,
-+    // ebx=3 @0x6CE3FB, ebp=2 @0x6CE408): state 3 block @0x6CE88C and
-+    // state 4 block @0x6CE735 are ported; states 0,1,2,6,7,8 (incl.
-+    // the guarded 6CA2D0 call @0x6CE579 in the state-8 inner
-+    // [0x38C]==6 sub-block @0x6CE4FC) are deviation no-op returns.
++    // ebx=3 @0x6CE3FB, ebp=2 @0x6CE408): 0->@0x6CEB02, 1->@0x6CE932,
++    // 3->@0x6CE88C, 2->@0x6CE80B, 4->@0x6CE735, 6->@0x6CE6D0,
++    // 7->@0x6CE66C, 8->fall-through @0x6CE439, else Tail51.
++    // Ported: states 3,4,6,7,8. States 0,1,2 are deviation no-op
++    // returns. State 8 second dispatch on params[0x38C] (@0x6CE487;
++    // ecx=1/ebp=2/ebx=3 still live): 0/other -> Tail51, 1 ->
++    // @0x6CE655 call 6CD530, 2 -> @0x6CEBA1 call 6CD6B0, 3 ->
++    // @0x6CE629, 4 -> @0x6CE5EA, 5 -> @0x6CE5AA, 6 -> @0x6CE4FC,
++    // 7 -> fall-through @0x6CE4CD. Direct state 6 (@0x6CE6D0) is a
++    // different block from the [0x38C]==6 sub-block: it gates on
++    // params[0x300]==1 (ShowTriangle, authored false, no cluster
++    // mov writers), sends -19 {0x5A,0.5f} ([0x9B37C8]=0.5f), then
++    // calls 6CD890 (deviation no-op). Direct state 7 (@0x6CE66C)
++    // gates on params[0x304]==1 (ShowCircle, authored false),
++    // same 0.5f send via @0x6CE678, then 6C5CE0 (deviation).
 +    // State 4 (@0x6CE735): params[0x2FC]!=1 (cmp vs ecx=1 @0x6CE735)
 +    // -> Tail51 unconditional. Else send -19 {0x5A,1.0f} (869E60
 +    // @0x6CE773; float [0x9B33EC]=1.0f) on MasterControl
@@ -26802,6 +26850,37 @@ index da95044..f84ff96 100644
 +    // params[0x188] or params[0x184]!=3 (exit iff elapsed <= [0x188]
 +    // and [0x184]==3). Proceed: mark 0x53, [0x18C]=timer, mark 0x54,
 +    // [0x190]=1, call Proc_6CA2D0 @0x6CE928, post-call Tail51.
++    // State 8 entry (@0x6CE439; ecx=1): params[0x388]==1 -> @0x6CE44D
++    // directly (params[0x38C] preserved); else params[0x394]==0 ->
++    // Tail51 via @0x6CE4F3. At @0x6CE44D: params[0x388]!=0 -> skip
++    // fetch; ==0 -> node at params[0x394] (MouseCurrentOverEntity,
++    // authored null) _869E80(3,&slot) @0x6CE465, mark 0xCD, store
++    // params[0x38C]=slot @0x6CE47A (deviation: null node guarded,
++    // slot stays 0 -> Tail51). Second dispatch @0x6CE487:
++    // [0x38C]==3 (@0x6CE629): [0x28C]==0/[0x108]==0 -> Tail51; else
++    // mark 0x50, [0x180]=3 (ebx), jmp @0x6CE908 (mark 0x54,
++    // [0x190]=1, call @0x6CE928) + post-call Tail51.
++    // [0x38C]==4 (@0x6CE5EA): same 28C/108 gates; mark 0x50,
++    // [0x180]=2 (ebp), mark 0x54, [0x190]=0, jmp @0x6CE91B call.
++    // [0x38C]==5 (@0x6CE5AA): mark 0x50, test [0x300] @0x6CE5B3,
++    // [0x180]=6 @0x6CE5BB, ==0 -> Tail51; else shared send
++    // @0x6CE6F6 (-19 {0x5A,0.5f}), saved -> plain ret, call 6CD890
++    // @0x6CE72B (deviation), post-call Tail51.
++    // [0x38C]==6 (@0x6CE4FC): mark 0x50, [0x180]=4 @0x6CE50D, send
++    // -19 {0x5A,1.0f} @0x6CE541, saved -> plain ret @0x6CE54F.
++    // [0x330]==1 || [0x29C]==1 (exact, @0x6CE555-56A) -> Current=
++    // node, call Proc_6CA2D0 @0x6CE579, post-call Tail51. Else
++    // fallback @0x6CE583: [0x414]==1 -> self Trigger(0x4A0,null)
++    // @0x6CE5A0 + Tail51 @0x6CECBA (NO [0x11C]/[0x120] check,
++    // unlike state 4); [0x414]!=1 -> @0x6CE7EA shared: [0x2A4]!=0
++    // -> Tail51, else Trigger(0x4A1,null) @0x6CE801 + Tail51.
++    // [0x38C]==7 (@0x6CE4CD): mark 0x50, test [0x304] @0x6CE4D6,
++    // [0x180]=7 @0x6CE4DE, ==0 -> Tail51; else send @0x6CE678
++    // (0.5f), saved -> plain ret, call 6C5CE0 @0x6CE6C6
++    // (deviation), post-call Tail51. [0x38C]==1/2 (6CD530/6CD6B0
++    // deviation no-ops) have no 330/29C/28C/108 gates but those
++    // helpers store none of those words (bounded scan), so they
++    // do not break the 6CA2D0 circle either.
 +    static void Proc_6CE3C0(ScriptThread* t)
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
@@ -26875,8 +26954,224 @@ index da95044..f84ff96 100644
 +            Tail51_6CE3C0(t, node, true); // jmp @0x6CECBA
 +            return;
 +        }
++        if (state180 == 6) // direct block @0x6CE6D0 (not @0x6CE4FC)
++        {
++            if (MissionTraceOn())
++            {
++                static bool state6Traced = false;
++                if (!state6Traced)
++                {
++                    state6Traced = true;
++                    std::fprintf(stderr,
++                                 "[mission-trace] 6CE3C0 state6 entry 300=%u 304=%u 330=%u 29C=%u 38C=%d node='%s'\n",
++                                 params[0x300 / 4], params[0x304 / 4],
++                                 params[0x330 / 4], params[0x29c / 4],
++                                 (int)params[0x38c / 4],
++                                 node->m_Name ? node->m_Name : "(null)");
++                }
++            }
++            if (params[0x300 / 4] != 1) // cmp [esi+0x300],ecx=1 @0x6CE6D0
++            {
++                Tail51_6CE3C0(t, node, false); // jne @0x6CECC1
++                return;
++            }
++            Node* const sendTarget6 = ParamNode(CacheParamNode(0x254), 0x3c);
++            float halfF6 = 0.5f; // [0x9B37C8] @0x6CE6F6
++            int argPair6[2] = { 0x5a, *(int*)&halfF6 }; // @0x6CE700/708
++            if (sendTarget6)
++                sendTarget6->TriggerGlobalScript(-19, argPair6); // @0x6CE70E (869E60)
++            if (t && t->HasSavedCallStack())
++                return; // @0x6CE71C jne @0x6CECD6 plain ret
++            // deviation: Proc_6CD890(t,0) @0x6CE72B not ported (no-op)
++            Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++            return;
++        }
++        if (state180 == 7) // direct block @0x6CE66C
++        {
++            if (params[0x304 / 4] != 1) // cmp [esi+0x304],ecx=1 @0x6CE66C
++            {
++                Tail51_6CE3C0(t, node, false); // jne @0x6CECC1
++                return;
++            }
++            Node* const sendTarget7 = ParamNode(CacheParamNode(0x254), 0x3c);
++            float halfF7 = 0.5f; // [0x9B37C8] @0x6CE680
++            int argPair7[2] = { 0x5a, *(int*)&halfF7 }; // @0x6CE69B/6A3
++            if (sendTarget7)
++                sendTarget7->TriggerGlobalScript(-19, argPair7); // @0x6CE6A9 (869E60)
++            if (t && t->HasSavedCallStack())
++                return; // @0x6CE6B7 jne @0x6CECD6 plain ret
++            // deviation: Proc_6C5CE0(t,0) @0x6CE6C6 not ported (no-op)
++            Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++            return;
++        }
++        if (state180 == 8) // entry @0x6CE439, second dispatch @0x6CE487
++        {
++            // [0x388]==1 -> @0x6CE44D; else [0x394]==0 -> Tail51.
++            if (params[0x388 / 4] != 1 && params[0x394 / 4] == 0)
++            {
++                Tail51_6CE3C0(t, node, false); // je @0x6CE4F3 -> @0x6CECC1
++                return;
++            }
++            if (params[0x388 / 4] == 0) // jne @0x6CE487 else (@0x6CE451)
++            {
++                Node* const node394 = ParamNode(node, 0x394);
++                int prop3 = 0;
++                if (node394)
++                    node394->_869E80(3, &prop3); // @0x6CE465 (ecx=[esi+0x394])
++                node->_86B4B0(0xcd); // @0x6CE471
++                params[0x38c / 4] = (uint32_t)prop3; // @0x6CE47A
++            }
++            if (MissionTraceOn())
++            {
++                static bool state8Traced = false;
++                if (!state8Traced)
++                {
++                    state8Traced = true;
++                    std::fprintf(stderr,
++                                 "[mission-trace] 6CE3C0 state8 entry 388=%u 394=%u 38C=%d 330=%u 29C=%u 300=%u 304=%u node='%s'\n",
++                                 params[0x388 / 4], params[0x394 / 4],
++                                 (int)params[0x38c / 4], params[0x330 / 4],
++                                 params[0x29c / 4], params[0x300 / 4],
++                                 params[0x304 / 4],
++                                 node->m_Name ? node->m_Name : "(null)");
++                }
++            }
++            const int click38c = (int)params[0x38c / 4]; // @0x6CE487
++            if (click38c == 1) // je @0x6CE655
++            {
++                // deviation: Proc_6CD530(t,0) @0x6CE662 not ported (no-op)
++                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++                return;
++            }
++            if (click38c == 2) // je @0x6CEBA1
++            {
++                // deviation: Proc_6CD6B0(t,0) @0x6CEBAE not ported (no-op)
++                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++                return;
++            }
++            if (click38c == 3) // je @0x6CE629
++            {
++                if (params[0x28c / 4] == 0 || params[0x108 / 4] == 0)
++                {
++                    Tail51_6CE3C0(t, node, false); // je @0x6CECC1 x2
++                    return;
++                }
++                node->_86B4B0(0x50); // @0x6CE645
++                params[0x180 / 4] = 3; // ebx @0x6CE64A
++                node->_86B4B0(0x54); // @0x6CE908
++                params[0x190 / 4] = 1; // @0x6CE911
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 6CE3C0 call 6CA2D0 arg=8/38C=3 node='%s'\n",
++                                 node->m_Name ? node->m_Name : "(null)");
++                Proc_6CA2D0(t); // @0x6CE928 via @0x6CE91B (Current presupplied)
++                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++                return;
++            }
++            if (click38c == 4) // je @0x6CE5EA
++            {
++                if (params[0x28c / 4] == 0 || params[0x108 / 4] == 0)
++                {
++                    Tail51_6CE3C0(t, node, false); // je @0x6CECC1 x2
++                    return;
++                }
++                node->_86B4B0(0x50); // @0x6CE606
++                params[0x180 / 4] = 2; // ebp @0x6CE60B
++                node->_86B4B0(0x54); // @0x6CE615
++                params[0x190 / 4] = 0; // @0x6CE61A
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 6CE3C0 call 6CA2D0 arg=8/38C=4 node='%s'\n",
++                                 node->m_Name ? node->m_Name : "(null)");
++                Proc_6CA2D0(t); // @0x6CE928 via @0x6CE91B
++                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++                return;
++            }
++            if (click38c == 5) // je @0x6CE5AA
++            {
++                node->_86B4B0(0x50); // @0x6CE5AE
++                params[0x180 / 4] = 6; // @0x6CE5BB ([0x300] tested @0x6CE5B3)
++                if (params[0x300 / 4] == 0)
++                {
++                    Tail51_6CE3C0(t, node, false); // je @0x6CECC1
++                    return;
++                }
++                Node* const sendTarget5 = ParamNode(CacheParamNode(0x254), 0x3c);
++                float halfF5 = 0.5f; // [0x9B37C8] @0x6CE6F6
++                int argPair5[2] = { 0x5a, *(int*)&halfF5 }; // @0x6CE700/708
++                if (sendTarget5)
++                    sendTarget5->TriggerGlobalScript(-19, argPair5); // @0x6CE70E (869E60)
++                if (t && t->HasSavedCallStack())
++                    return; // @0x6CE71C jne @0x6CECD6 plain ret
++                // deviation: Proc_6CD890(t,0) @0x6CE72B not ported (no-op)
++                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++                return;
++            }
++            if (click38c == 6) // je @0x6CE4FC (state-8 inner block)
++            {
++                node->_86B4B0(0x50); // @0x6CE500
++                params[0x180 / 4] = 4; // @0x6CE50D
++                Node* const sendTargetC6 = ParamNode(CacheParamNode(0x254), 0x3c);
++                float oneF6 = 1.0f; // [0x9B33EC] @0x6CE505
++                int argPairC6[2] = { 0x5a, *(int*)&oneF6 }; // @0x6CE533/53B
++                if (sendTargetC6)
++                    sendTargetC6->TriggerGlobalScript(-19, argPairC6); // @0x6CE541 (869E60)
++                if (t && t->HasSavedCallStack())
++                    return; // @0x6CE54F jne @0x6CECD6 plain ret
++                if (params[0x330 / 4] == 1 || params[0x29c / 4] == 1)
++                {
++                    ScriptThread::CurrentScriptNode = node; // @0x6CE573
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] 6CE3C0 call 6CA2D0 arg=8/38C=6 330=%u 29C=%u node='%s'\n",
++                                     params[0x330 / 4], params[0x29c / 4],
++                                     node->m_Name ? node->m_Name : "(null)");
++                    Proc_6CA2D0(t); // @0x6CE579
++                    Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++                    return;
++                }
++                // Fallback @0x6CE583: [0x414]==1 -> 0x4A0 with NO
++                // [0x11C]/[0x120] check (unlike state 4 @0x6CE7B5).
++                if (params[0x414 / 4] == 1) // cmp [esi+0x414],eax=1 @0x6CE58B
++                {
++                    node->TriggerGlobalScript(0x4a0, nullptr); // @0x6CE5A0 (86A340)
++                    Tail51_6CE3C0(t, node, true); // jmp @0x6CECBA
++                    return;
++                }
++                if (params[0x2a4 / 4] != 0) // @0x6CE7EA (shared)
++                {
++                    Tail51_6CE3C0(t, node, false); // jne @0x6CECC1
++                    return;
++                }
++                node->TriggerGlobalScript(0x4a1, nullptr); // @0x6CE801 (86A340)
++                Tail51_6CE3C0(t, node, true); // jmp @0x6CECBA
++                return;
++            }
++            if (click38c == 7) // fall-through @0x6CE4CD
++            {
++                node->_86B4B0(0x50); // @0x6CE4D1
++                params[0x180 / 4] = 7; // @0x6CE4DE ([0x304] tested @0x6CE4D6)
++                if (params[0x304 / 4] == 0)
++                {
++                    Tail51_6CE3C0(t, node, false); // je @0x6CECC1
++                    return;
++                }
++                Node* const sendTargetC7 = ParamNode(CacheParamNode(0x254), 0x3c);
++                float halfF7c = 0.5f; // [0x9B37C8] @0x6CE680
++                int argPairC7[2] = { 0x5a, *(int*)&halfF7c }; // @0x6CE69B/6A3
++                if (sendTargetC7)
++                    sendTargetC7->TriggerGlobalScript(-19, argPairC7); // @0x6CE6A9 (869E60)
++                if (t && t->HasSavedCallStack())
++                    return; // @0x6CE6B7 jne @0x6CECD6 plain ret
++                // deviation: Proc_6C5CE0(t,0) @0x6CE6C6 not ported (no-op)
++                Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++                return;
++            }
++            Tail51_6CE3C0(t, node, false); // [0x38C]==0/other -> @0x6CECC1
++            return;
++        }
 +        if (state180 != 3)
-+            return; // deviation: other 6CE3C0 blocks not ported
++            return; // deviation: states 0,1,2 blocks not ported
 +        if (MissionTraceOn())
 +        {
 +            static bool arg3Traced = false;
@@ -26997,9 +27292,10 @@ index da95044..f84ff96 100644
 +    // 28C payload. Proc_6BC580 stores only [0x150]/[0x13C]/[0x154]/
 +    // [0x14C]/[0x140]/[0x144]/[0x148] (to ret @0x6BCAB0): neither
 +    // helper populates [0x28C]/[0xB4], so neither is ported here.
-+    // (Member-name mapping for word45/word163 is not claimed:
-+    // naive word-16 indexing (member29/member147) ignores the
-+    // vector/quaternion-size members preceding both slots.)
++    // (True member mapping derived: word163=[0x28C] member147
++    // InsideOptionsMenu:truth "false" and word66=[0x108] member50
++    // isOptionValue:truth "false"; naive word-16 indexing would
++    // misname both -- see header/Proc_6CE3C0 comments.)
 +    // Else (path A): mark 0xF5 @0x6C602E, params[0x43C]=0
 +    // @0x6C603A; [0xC8]==0 -> js @0x6C6040 straight to the flag
 +    // segment. Else loop @0x6C6050 over [0xC8] items (marks
