@@ -25574,10 +25574,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..0b1d8f3 100644
+index da95044..d194298 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,1005 @@
+@@ -1,16 +1,1082 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25637,7 +25637,8 @@ index da95044..0b1d8f3 100644
 +// (the _86B4B0 bitmap set is idempotent); 0x62E140 is inlined as in
 +// Triger_Root_Mission (SetFlags gated on Common params[0x84/0x88]).
 +// Handler/bodies other than field_60 (0x6AE490, ported), 6CECE0
-+// state 0 and State_6D3190 (above) are stubs: handlers park
++// state 0, State_6D3190 (above) and State_6C0BA0 (below) are
++// ported; the rest are stubs: handlers park
 +// (HUD_root ThreadAlt shape) and bodies only Decrease, because the
 +// remaining jump-table states (0x6CECE0 1..0x5C, 0x6D5800,
 +// 0x6D4270, 0x6D55B0) and method bodies are not ported yet.
@@ -25650,9 +25651,12 @@ index da95044..0b1d8f3 100644
 +// 0x11F, handler 6CECE0) also fails the walk, while -3 (idx1 =
 +// group 0x161) would create it if dispatched (inferred from
 +// _48A7E0's first=-2-id). Registration below is already faithful
-+// (no fix needed); a 6CECE0 frame for _48A7E0 to dispatch the
-+// 0x3C2 body arises only via StoreMethodInformation promotions
-+// from other (unported) bodies.
++// (no fix needed); State_6C0BA0 (ported below) stores
++// (6AE490, 0, 6AEeb0, node, [0xA3BBC0]), so promotion pushes a
++// 6AEeb0 frame; a 6CECE0 frame for _48A7E0 to dispatch the 0x3C2
++// body arises only via the 0x482 body 0x6D62D0's
++// StoreMethodInformation(6AEeb0, -1, 6CECE0, ...) promotion
++// (still unported).
 +// Env gate TOD_MISSION_TRACE adds the 6CA2D0 send diagnostics.
  class HUD_intermission : public Scriptbaked
  {
@@ -26154,14 +26158,87 @@ index da95044..0b1d8f3 100644
 +    static void Thread_6AE540(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D3A30(ScriptThread* t) { ParkThread(t); }
 +
-+    // Method bodies are not ported except State_6D3190 below
-+    // (Decrease only, as in master_control_load_ctrl's unported
-+    // state handlers; never the TodScriptStub unwind, which would
-+    // empty this node's thread callstack). Names are the native
-+    // body addresses from the ctor triples; ids/groups are
-+    // registered faithfully in the ctor.
++    // Method bodies are not ported except State_6D3190 and
++    // State_6C0BA0 below (the latter with its 0x6BDA80 helper
++    // stubbed — see there). The rest are Decrease only, as in
++    // master_control_load_ctrl's unported state handlers; never the
++    // TodScriptStub unwind, which would empty this node's thread
++    // callstack). Names are the native body addresses from the ctor
++    // triples; ids/groups are registered faithfully in the ctor.
 +    static void State_6D2B30(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x11F
-+    static void State_6C0BA0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x161
++    // Native 0x6BDA80 (0x6BDA80-0x6C0B91, ~3345 asm lines): the big
++    // HUD init helper for State_6C0BA0. It runs per-name node lookups
++    // (0x88EB60) storing into params[0x80], [0x40]..[0x60], ... with
++    // marks 0x72-0x74 and params[0x208]/[0x20C]=0.0f,
++    // [0x210]=[0x9B37CC], then repeated mark 0x49 / 0xE9 blocks,
++    // params[0x32C]=0, calls 0x6BCAC0 / 0x6B2CD0 / 0x6AEA10 (each
++    // followed by a saved-stack bail to the epilogue @0x6C0B67) and
++    // TriggerGlobalScript(0x468, null) on params[0x80] (@0x6C0B39
++    // via 0x86A340). *slot is written 1 only at @0x6C0B61, after all
++    // of that completes with no saved call stack ([thread+0x3C])
++    // appearing at any checkpoint; every bail leaves *slot untouched.
++    // DEVIATION: 0x6BDA80 is not ported; this stub models only the
++    // slot contract (*slot = 1 iff the thread has no saved call
++    // stack), so the install in State_6C0BA0 proceeds. All of its
++    // node/param population, marks and the 0x468 trigger are missing
++    // until it is ported.
++    static void Proc_6BDA80(ScriptThread* t, int* slot)
++    {
++        if (slot && t && !t->HasSavedCallStack())
++            *slot = 1;
++    }
++    // Native 0x6C0BA0, body of 0x161 (handler 6AE490): edi =
++    // CurrentScriptNode ([0xA3B75C] @0x6C0BA7), esi = thread arg
++    // (@0x6C0BA2). slot is the pushed-ecx stack slot (@0x6C0BA0,
++    // &slot pushed @0x6C0BAD; the port passes a distinct
++    // zero-initialised local, as in State_78CDA0/State_8003D0):
++    //   Proc_6BDA80(thread, &slot) @0x6C0BB3;
++    //   slot == 0 -> Decrease tail @0x6C0C00 (@0x6C0BBF je);
++    //   0x62E140(thread, &node) @0x6C0BD9 with CurrentScriptNode
++    //     temporarily = [0xA3B590] (CommonScriptNode, @0x6C0BD3) and
++    //     the &node slot preset to edi (@0x6C0BCF) — inlined as
++    //     Dispatch62E140 (no temporary [0xA3B75C] write, per this
++    //     file's precedent; native never restores it in this body);
++    //   [thread+0x3C] != 0 -> Decrease tail (@0x6C0BDE-E6 jne);
++    //   StoreMethodInformation(6AE490, 0, 6AEeb0, node, [0xA3BBC0])
++    //     via thunk 0x48CE10 @0x6C0BF9-BFB (pushes [0xA3BBC0] @0x6C0BE8,
++    //     edi, 6AEeb0, 6AE490; the wrapper @0x48CE10 inserts phase 0
++    //     and forwards to 0x48CD70);
++    //   DecreaseStateMessageCount() tail @0x6C0C00 (0x48CD50).
++    // NOTE the next handler is 0x6AEeb0, not 0x6CECE0: promotion
++    // (ScriptThread::EnqueueScriptMethod: phase 0 -> ready when
++    // field_0 == top frame 6AE490) then pushes a 6AEeb0 frame. A
++    // 6CECE0 frame arises only later, via the 0x482 body 0x6D62D0's
++    // StoreMethodInformation(6AEeb0, -1, 6CECE0, node, [0xA3BBC0])
++    // @0x6D65D6-E9 (still unported).
++    // DEVIATIONS: 0x6BDA80 not ported (stub above); the [0xA3BBC0]
++    // Scriptbaked* global is passed null (State_8003D0/State_78CDA0
++    // precedent); native unchecked derefs are null-guarded.
++    static void State_6C0BA0(ScriptThread* t, void*) // 0x161
++    {
++        if (!t)
++            return;
++        Node* const node = ScriptThread::CurrentScriptNode;
++        int slot = 0;
++        Proc_6BDA80(t, &slot);
++        if (slot == 0)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        Dispatch62E140((uint32_t)(uintptr_t)node);
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] HUD161 install 6AEeb0 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->StoreMethodInformation(&ThreadMain_6AE490, 0, &Thread_6AEeb0, node, nullptr);
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_6D3290(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x20E
 +    static void State_6D6600(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x20F
 +    static void State_6C5CA0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x210

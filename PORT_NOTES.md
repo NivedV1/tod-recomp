@@ -5704,6 +5704,20 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `Proc_75D760`, `Proc_7563F0` states) for the `params[0x10]`
   ControlSetup assignment source.
 
+## 227. HUD 0x161 installs 6AEeb0; 6D62D0 store next (M6, 2026-12-09)
+
+- `State_6C0BA0` (0x161) ported: helper `0x6BDA80` stubbed to its
+  slot contract (param population + `0x468` trigger missing),
+  `Dispatch62E140` inline, saved-stack gate, then
+  `StoreMethodInformation(6AE490, 0, 6AEeb0, …)` — the installed
+  next handler is `6AEeb0`, **not** `6CECE0` (corrects §226 guess).
+- Verified runtime: `HUD161 install 6AEeb0` fires; HUD thread
+  created via 0x161 broadcast (`frames=2`); `0x3C2` dispatch now
+  exits `no-frame-match` (was `no-thread`). Remaining chain:
+  `6AEeb0` frame → `0x482` body `6D62D0` store
+  `(6AEeb0,-1,6CECE0,…)` → promotion pushes `6CECE0` → `0x3C2`
+  handled → `6D3190` → `6CE3C0` → `6CA2D0` → `0x406` send.
+
 ## 226. HUD params[0x30] stored; 0x3C2 thread creation fails (M6, 2026-12-09)
 
 - `HUD_root` member 10 = `InterMissionHUD` (0x7D4). Store site is in
