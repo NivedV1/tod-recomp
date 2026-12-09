@@ -5955,6 +5955,22 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 238. Arg4 gate blocks fallback; first-entry still open (M6, 2026-12-09)
+
+- Runtime diag: `6CE3C0 arg4block entry 2FC=0 330=0 29C=0 414=0`
+  every call — `[0x2FC]!=1` → Tail51 before the `0x4A0/0x4A1`
+  fallback (fallback is *behind* the gate, not an alternative).
+  Arg3 block likewise blocked (`28C=0 108=0`, timer=0 at entry).
+- `InterMission_HUD` authored record: only builtin Node props —
+  all script members at ctor defaults (`[0x28C]`=false,
+  `[0x41C]`=0, `[0x434]` ForwardKey=−1, `[0x38C]`=0 by true
+  offset-711 mapping). Thread_6CECE0 state-0 self-trigger passes
+  −1 → dead dispatch natively too.
+- Only native `0x4A1` sends are registrations + the arg4 fallback
+  itself. Remaining first-entry candidates: `[0x41C]`/`[0x2C0]`
+  writers in Thread_6CECE0 branches, `6CD890` helper (state-6
+  deviation no-op), wrapper @0x612733 callers. Next slice.
+
 ## 237. State-6/8 ported; circle-breaker is FUN_6D32E0 arming [0x2C0] (M6, 2026-12-09)
 
 - True member mapping (offset-711 property ids): `[0x28C]` =

@@ -25579,10 +25579,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..635b6c5 100644
+index da95044..5b13fd8 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,3411 @@
+@@ -1,16 +1,3613 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25657,7 +25657,8 @@ index da95044..635b6c5 100644
 +// is Thread_6CECE0 state-0 [0x2C0] call, armed outside 6CA2D0
 +// by FUN_6D32E0 state1/2 @0x6D37F7 ([0x2C0]=1 + frame install
 +// @0x6D3815), itself installed by State_6D6A90 (0x4A1 body
-+// @0x6D6A90, currently a Decrease stub here) sent from the
++// @0x6D6A90, ported below with the Thread_6D32E0 arm segment)
++// sent from the
 +// state-4/[0x38C]==6 fallback when [0x414]!=1 and [0x2A4]==0;
 +// alternatively branch2 ([0x174]==2) sets [0x330]=1 @0x6CFA4E.
 +// Note the guard contradiction at the [0x330]/[0x29C]-guarded
@@ -25696,7 +25697,9 @@ index da95044..635b6c5 100644
 +// Handler/bodies other than field_60 (0x6AE490, ported), 6CECE0
 +// state 0 + @0x6CEF43 continuation to the [0x2D4] clear block,
 +// Thread_6AEeb0 entry segment + gate, State_6D3190
-+// (above), State_6C0BA0 and State_6D62D0 (below) are ported; the
++// (above), State_6C0BA0, State_6D62D0, State_6D6A90 and
++// Thread_6D32E0 (state-0 selector/sleep tail deviation,
++// states 1/2 + arm segment + gate 3; below) are ported; the
 +// rest are stubs: handlers park
 +// (HUD_root ThreadAlt shape) and bodies only Decrease, because the
 +// remaining jump-table states (0x6CECE0 0x15..0x38/0x39..0x3B,
@@ -28283,7 +28286,168 @@ index da95044..635b6c5 100644
 +    static void Thread_6D5800(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D4270(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D55B0(ScriptThread* t) { ParkThread(t); }
-+    static void Thread_6D32E0(ScriptThread* t) { ParkThread(t); }
++    // Native 0x6D32E0 handler (@0x6D32E0-0x6D3848; jump table
++    // @0x6D384C: 0->0x6D3313, 1->0x6D3729, 2->0x6D3729,
++    // 3->0x6D381A; state>3 -> ja pop tail @0x6D3834). Entry:
++    // ebx=thread, ebp=[[t+0x40]] frame node, edi=[ebp+0x18]
++    // params, esi=&stack[LocalOffset] (word0 target node,
++    // words1-3 scale floats, words4-6 pos floats).
++    // State 0 @0x6D3313: AdjustStackSize(10) @0x6D3317 (push 0xA,
++    // 48E6A0) zeroes locals; local0 selector @0x6D332C-33A0:
++    // ([0x280]!=0 || [0x284]!=0) ? ([0x28C]!=0 ? mark 0x1C
++    // @0x6D334A + local0=[0xB0][[0xCC]*elemSize] @0x6D3353-72 :
++    // local0 stays 0) : (mark 0x80 @0x6D3376 +
++    // local0=[0x240][[0x24C]*elemSize] @0x6D3382-A0), elemSize =
++    // [[0xA3B8A8]+0x24]; local0==0 -> arm @0x6D37EB (je
++    // @0x6D33A6). This is the first-entry runtime path
++    // ([0x280]|[0x284]!=0 and [0x28C]==0). DEVIATION: native
++    // non-zero compute @0x6D33AC-0x6D3704 (GetPos 483620 /
++    // 8FD1C0 / 8FD200 / 88D6C0, consts [0x9BF0C4]/[0x9B363C])
++    // not ported; modelled by the native tail only: state=1
++    // @0x6D3715 + SetSleepTime(0.1f,true) @0x6D371C (48F2E0,
++    // push 1 / push 0x3DCCCCCD), so states 1/2 run next wake
++    // with zeroed locals 1-6.
++    // States 1/2 @0x6D3729: gate2 (no saved [t+0x3C] -> fall
++    // through; else PopFromStackAndSetCurrent(2) @0x6D3734:
++    // -1 -> pop tail @0x6D3834, 1 -> plain ret @0x6D3841, else
++    // fall through). Fall-through @0x6D374B: TextBox
++    // SetTextScale 8FD200 @0x6D3796 on local0 with
++    // {local[1],local[2],local[3],0.0f}, then Node::SetPos
++    // 88D6C0 @0x6D37E6 with {local[4],local[5],local[6],0.0f}
++    // (args are frame locals, not .rdata consts; only w=0.0).
++    // Arm @0x6D37EB (shared by the state-0 zero shortcut and
++    // states 1/2): node mark 0xA0 @0x6D37F2, params[0x2C0]=1
++    // @0x6D37F7, pushes ([0xA3BBC0], ebp=node, 0x6CECE0,
++    // 0x6D32E0) call 48CDF0 @0x6D3815 = StoreMethodInformation
++    // (6D32E0,-1,6CECE0,node,[0xA3BBC0]) (48CDF0 inserts phase
++    // -1; [0xA3BBC0] passed null, State_6D62D0 precedent).
++    // Gate3 @0x6D381A (fall-through and state-3 entry): no
++    // saved -> pop tail; else PopFromStackAndSetCurrent(3)
++    // @0x6D3825: 1 -> plain ret @0x6D3841, -1/other -> pop
++    // tail @0x6D3834 ([t+0x34]-=10 + PopFromCallstack =
++    // DropStackSlots(10), releasing the state-0 Adjust(10)).
++    // DEVIATIONS: null target skips both setters (native
++    // unchecked [esi] deref); [0xB0]/[0x240] reads
++    // bounds-guarded (ListWordAt); null node/params ->
++    // ParkThread (Thread_6CECE0 precedent).
++    static void Thread_6D32E0(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 3)
++        {
++            t->DropStackSlots(10); // ja 0x6D3834 pop tail
++            return;
++        }
++        Node* node = t->CurrentCallStackNode(); // ebp = [[t+0x40]] @0x6D32F6
++        if (!node)
++            node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            ParkThread(t);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters; // edi=[ebp+0x18] @0x6D3300
++        const int elemSize = EntityListElementSize(); // [[0xA3B8A8]+0x24]
++        switch (state)
++        {
++        case 1:
++        case 2: goto gate2_resume;
++        case 3: goto gate3_resume;
++        default: break; // state 0
++        }
++    state0_entry:
++        t->AdjustStackSize(10); // @0x6D3317 (48E6A0)
++        if (params[0x280 / 4] != 0 || params[0x284 / 4] != 0) // @0x6D332C-33C
++        {
++            if (params[0x28c / 4] != 0) // je 0x6D33A2 else: local0 stays 0
++            {
++                node->_86B4B0(0x1c); // @0x6D334A
++                const int idx = (int)params[0xcc / 4]; // @0x6D335C
++                const int count = elemSize > 0
++                    ? ListLength(params[0xb0 / 4]) / elemSize : 0;
++                const uint32_t elem = (idx >= 0 && idx < count)
++                    ? ListWordAt(params[0xb0 / 4], idx, elemSize) : 0; // @0x6D3363-72
++                t->LocalSlot(0) = (int)elem;
++            }
++        }
++        else
++        {
++            node->_86B4B0(0x80); // @0x6D3376
++            const int idx = (int)params[0x24c / 4]; // @0x6D3387
++            const int count = elemSize > 0
++                ? ListLength(params[0x240 / 4]) / elemSize : 0;
++            const uint32_t elem = (idx >= 0 && idx < count)
++                ? ListWordAt(params[0x240 / 4], idx, elemSize) : 0; // @0x6D3391-A0
++            t->LocalSlot(0) = (int)elem;
++        }
++        if (t->LocalSlot(0) != 0) // je 0x6D37EB @0x6D33A6 else
++        {
++            // deviation: native compute @0x6D33AC-0x6D3704 not
++            // ported; native tail only (state=1 + sleep 0.1s)
++            t->SetCurrentStackState(1); // @0x6D3715 ([[t+0x40]+8]=1)
++            t->SetSleepTime(0.1f, true); // @0x6D371C (48F2E0)
++            return;
++        }
++        goto arm;
++    gate2_resume:
++        if (t->HasSavedCallStack()) // test [ebx+0x3C] @0x6D3729
++        {
++            const int result = t->PopFromStackAndSetCurrent(2); // @0x6D3734 (48E8F0)
++            if (result == -1)
++            {
++                t->DropStackSlots(10); // je 0x6D3834 pop tail
++                return;
++            }
++            if (result == 1)
++                return; // je 0x6D3841 plain ret (new frame on top)
++        }
++        // fall-through @0x6D374B: setters on local0 ([esi])
++        {
++            Node* const target = (Node*)(uintptr_t)t->LocalSlot(0);
++            if (target) // deviation: native unchecked deref guarded
++            {
++                const float scale[4] = {
++                    *(const float*)&t->LocalSlot(1), // [esi+4] @0x6D374E
++                    *(const float*)&t->LocalSlot(2),
++                    *(const float*)&t->LocalSlot(3),
++                    0.0f }; // xorps w @0x6D378A
++                ((TextBox*)target)->SetTextScale(scale); // 8FD200 @0x6D3796
++                target->SetPos(Vector4f(
++                    *(const float*)&t->LocalSlot(4), // [esi+0x10] @0x6D379B
++                    *(const float*)&t->LocalSlot(5),
++                    *(const float*)&t->LocalSlot(6),
++                    0.0f)); // 88D6C0 @0x6D37E6
++            }
++        }
++        goto arm;
++    arm:
++        node->_86B4B0(0xa0); // @0x6D37F2 (86B4B0, ecx=ebp)
++        params[0x2c0 / 4] = 1; // @0x6D37F7 ([edi+0x2C0]=1)
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6D32E0 arm2C0 state=%d 2C0=%u node='%s'\n",
++                         state, params[0x2c0 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        // pushes ([0xA3BBC0], node, 6CECE0, 6D32E0) -> 48CDF0
++        // inserts phase -1 = (handler=6D32E0 current frame,
++        // -1, method=6CECE0, node, [0xA3BBC0]->null)
++        t->StoreMethodInformation(&Thread_6D32E0, -1, &Thread_6CECE0, node, nullptr); // @0x6D3815
++    gate3_resume:
++        if (!t->HasSavedCallStack()) // je 0x6D3834 @0x6D381A-1F
++        {
++            t->DropStackSlots(10); // pop tail @0x6D3834
++            return;
++        }
++        {
++            const int result = t->PopFromStackAndSetCurrent(3); // @0x6D3825 (48E8F0)
++            if (result == 1)
++                return; // je 0x6D3841 plain ret (new frame on top)
++            t->DropStackSlots(10); // -1/other -> pop tail @0x6D3834
++            return;
++        }
++    }
 +    static void Thread_6D3860(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6AE540(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D3A30(ScriptThread* t) { ParkThread(t); }
@@ -28652,7 +28816,45 @@ index da95044..635b6c5 100644
 +    static void State_6D6AF0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49E
 +    static void State_6D3260(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49F
 +    static void State_6D6B20(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A0
-+    static void State_6D6A90(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A1
++    // Native 0x6D6A90, body of 0x4A1 (handler 6CECE0;
++    // AddMethod(0x4a1,&Thread_6CECE0,&State_6D6A90) in the ctor
++    // below). The whole body @0x6D6A90-0x6D6AB6 has no marks,
++    // stores, sends or gates before the install: eax=[0xA3BBC0]
++    // @0x6D6A90, ecx=[0xA3B75C] CurrentScriptNode @0x6D6A95,
++    // esi=thread arg ([esp+8] after push esi, @0x6D6A9C), pushes
++    // ([0xA3BBC0], ecx=node, 0x6D32E0, 0x6CECE0) @0x6D6AA0-A7,
++    // ecx=esi, call 0x48CDF0 @0x6D6AAE. 48CDF0 is the 4-arg
++    // wrapper inserting phase -1 over 0x48CD70 (cf. 0x48CE10
++    // inserting phase 0), so the push shape maps to the port's
++    // 5-arg StoreMethodInformation(handler=6CECE0 current frame,
++    // phase=-1, method=6D32E0, node, [0xA3BBC0]->nullptr) --
++    // exactly the State_6D62D0 precedent in this file (its
++    // pushes ([0xA3BBC0],node,6CECE0,6AEeb0) via 48CDF0 @0x6D65E9
++    // port as (6AEeb0,-1,6CECE0,node,nullptr)). Tail @0x6D6AB3-B6:
++    // ecx=esi, pop esi, jmp 0x48CD50 DecreaseStateMessageCount.
++    // Promotion (ScriptThread.cpp EnqueueScriptMethod, unedited):
++    // field_0=6CECE0 matches the top 6CECE0 frame, phase -1
++    // deferred; the next Enqueue converts -1->1 (returns -1, no
++    // push) and a second Enqueue pushes the 6D32E0 frame
++    // (initial state 0) and returns 1. Decrease does not enqueue.
++    // DEVIATION: native unchecked CurrentScriptNode/thread
++    // derefs null-guarded (no install without a node).
++    static void State_6D6A90(ScriptThread* t, void*) // 0x4A1
++    {
++        Node* const node = ScriptThread::CurrentScriptNode; // [0xA3B75C] @0x6D6A95
++        if (!node || !t)
++        {
++            if (t)
++                t->DecreaseStateMessageCount(); // tail @0x6D6AB6 (48CD50)
++            return;
++        }
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6D6A90 install 6D32E0 node='%s'\n",
++                         node->m_Name ? node->m_Name : "(null)");
++        t->StoreMethodInformation(&Thread_6CECE0, -1, &Thread_6D32E0, node, nullptr); // @0x6D6AAE (48CDF0)
++        t->DecreaseStateMessageCount(); // tail @0x6D6AB6 (48CD50)
++    }
 +    static void State_6AE500(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A5
 +    static void State_6AE530(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A6
 +    static void State_6AEFB0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x4A7
