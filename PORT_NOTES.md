@@ -5701,6 +5701,7 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   creation also unresolved (no 0x13A/0x13B group; −3 would create
   via idx1 group 0x161 if ever sent).
 - Next: realtime thread-init audit (`Proc_7552C0` field_60,
+  `Proc_7552C0` field_60,
   `Proc_75D760`, `Proc_7563F0` states) for the `params[0x10]`
   ControlSetup assignment source.
 
@@ -5953,3 +5954,20 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   loads; entry must come from elsewhere first. Native candidate:
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
+
+## 236. First-entry circle: 6CA2D0 entry paths all gated by 6C8D06 outputs (M6, 2026-12-09)
+
+- Runtime diag: arg4block entry `2FC=0 330=0 29C=0 414=0`; arg3block
+  `28C=0 108=0 130=0 184=0 188=15 timer=0`. Both `Proc_6CE3C0`
+  call paths to `Proc_6CA2D0` are gated by values only `Proc_6C8D06`
+  writes (`[0x28C]=1`, `[0x108]=1` in its [0x284]!=0 branch).
+- `InterMission_HUD` fragment record (node 0x10113) authors only
+  builtin Node props — no script members. Ctor defaults:
+  `[0x28C]` member147=false, `[0x41C]` last member=0, `[0x38C]`
+  member214='81', `[0x188]`='15'. Word→member mapping past
+  multi-word members unverified (`[0x434]` out of member range).
+- Remaining candidate first-entries: `Proc_6CE3C0` state-6 block
+  (@0x6CE4FC, `[0x38C]==6` under state-8, call @0x6CE579, sets
+  `[0x180]=4` first), `Thread_6CECE0` state-0 `[0x41C]` self-trigger
+  (`{[0x434]}` arg), wrapper @0x612733 callers. Next slice: port
+  state-6 block + pin `[0x38C]`/`[0x434]` writers.
