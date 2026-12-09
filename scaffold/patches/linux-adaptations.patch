@@ -22055,7 +22055,7 @@ index 0df6dfb..8b0396b 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..9939b80 100644
+index 17d947a..934ebe3 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
 @@ -1,4 +1,6 @@
@@ -22141,7 +22141,22 @@ index 17d947a..9939b80 100644
      ScreenResolution screenres;
      g_GfxInternal->GetScreenResolution(screenres);
      screenres =
-@@ -690,4 +725,209 @@ void Sprite::TriggerMouseCallbacks()
+@@ -682,6 +717,14 @@ void Sprite::TriggerMouseCallbacks()
+             {
+                 if ((*it)->m_SpriteState.MouseOver == false)
+                 {
++#ifdef PLATFORM_LINUX
++                    if (std::getenv("TOD_TRACE_MOUSE"))
++                        std::fprintf(stderr, "[mouse] enter sprite='%s' pos=(%.0f,%.0f) size=(%.0f,%.0f) mouse=(%ld,%ld)\n",
++                                     (*it)->m_Name ? (*it)->m_Name : "(null)",
++                                     spritepos.x, spritepos.y,
++                                     (double)(*it)->m_SpriteSize_X, (double)(*it)->m_SpriteSize_Y,
++                                     (long)mousepos.x, (long)mousepos.y);
++#endif
+                     (*it)->TriggerGlobalScript(OnMouseEnterCommand, 0);
+                     (*it)->m_SpriteState.MouseOver = true;
+                 }
+@@ -690,4 +733,209 @@ void Sprite::TriggerMouseCallbacks()
              }
          }
      }
@@ -26400,7 +26415,7 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..e51e92f 100644
+index da95044..f1fd427 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
 @@ -1,16 +1,4169 @@
@@ -29963,8 +29978,8 @@ index da95044..e51e92f 100644
 +        params[0x380 / 4] = modeWord; // @0x6CD80E / @0x6CD85E
 +        if (MissionTraceOn())
 +            std::fprintf(stderr,
-+                         "[mission-trace] %s 0x3c3 body arg0=0x%x mode380=%u node='%s'\n",
-+                         tag, arg0Word, modeWord,
++                         "[mission-trace] %s 0x3c3 body arg0=0x%x mode380=%u 398=%u node='%s'\n",
++                         tag, arg0Word, modeWord, params[0x398 / 4],
 +                         node->m_Name ? node->m_Name : "(null)");
 +        ScriptThread::CurrentScriptNode = node; // @0x6CD81A / @0x6CD86A
 +        FUN_6CC920(t, arg0Word); // @0x6CD82A / @0x6CD87A
