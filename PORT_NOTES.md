@@ -5704,6 +5704,21 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `Proc_75D760`, `Proc_7563F0` states) for the `params[0x10]`
   ControlSetup assignment source.
 
+## 226. HUD params[0x30] stored; 0x3C2 thread creation fails (M6, 2026-12-09)
+
+- `HUD_root` member 10 = `InterMissionHUD` (0x7D4). Store site is in
+  the Method_13A helper (SecuROM-dispatched fragments @0x8297CD):
+  `FindNode("InterMission_HUD")` → `_86B4B0(10)` → `params[0x30]`.
+  Bounded slice ported in `Method_13A`; remaining 18 helper stores
+  still stubbed. Verified: store trace fires, `params30` non-null.
+- Chain now: `758D60` poll6 fires under held Enter → `0x3C2` sends
+  to `InterMission_HUD` — but dispatch exits
+  `no-thread->48A1B0 result=0` (group first=8 len2, neither handler
+  is field_60). HUD thread is never created: the `0x161` broadcast
+  (713440 state3) should create it via field_60-walk, but its body
+  `State_6C0BA0` is a Decrease-only stub and presumably installs the
+  `6CECE0` frame natively. Next slice.
+
 ## 225. database_input_ID mistyping fixed; HUD params[0x30] next (M6, 2026-12-09)
 
 - Root cause of −1 control ids: `LoadScript` resolves parent types

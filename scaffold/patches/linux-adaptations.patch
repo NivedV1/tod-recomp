@@ -12582,7 +12582,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..f8734ca 100644
+index 5cb12f7..d6c3093 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -13916,7 +13916,7 @@ index 5cb12f7..f8734ca 100644
 +    // _48A7E0 is still skipped when Script is null, and the fallback still
 +    // runs exactly when _48A7E0 did not dispatch.
 +    static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
-+    const bool trace13a = trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452 || scriptId < 0);
++    const bool trace13a = trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452 || scriptId == 0x3c2 || scriptId < 0);
 +    ScriptThread* const preThread = (trace13a && m_ScriptData) ? m_ScriptData->m_ScriptThread : nullptr;
 +    const bool preSuspended = preThread && preThread->m_ThreadFlags.Suspended;
 +    const size_t preFrames = preThread ? preThread->m_CallStack.size() : 0;
@@ -16825,7 +16825,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..7187196 100644
+index e2b4fec..085c9a5 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -18111,7 +18111,7 @@ index e2b4fec..7187196 100644
 +    auto trace13aExit = [&](int code, const char* why, bool result, size_t firstIdx) -> bool
 +    {
 +        static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
-+        if (trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452 || scriptId < 0) && node)
++        if (trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452 || scriptId == 0x3c2 || scriptId < 0) && node)
 +        {
 +            static std::map<std::pair<const void*, int>, char> seen13a;
 +            static int lines13a = 0;
@@ -26752,10 +26752,10 @@ index d3c5437..8fddc95 100644
  		//	TODO: add members and methods to HUD_reward_power_up.
  		
 diff --git a/TOD1/scripts/HUD_root.h b/TOD1/scripts/HUD_root.h
-index 9a42fb3..7fd48ca 100644
+index 9a42fb3..a390e9d 100644
 --- a/TOD1/scripts/HUD_root.h
 +++ b/TOD1/scripts/HUD_root.h
-@@ -1,16 +1,173 @@
+@@ -1,16 +1,212 @@
 +// HUD_root script class.
 +//
 +// Constructor data read from the shipped EXE at 0x6fb4d0 (local objdump
@@ -26775,8 +26775,9 @@ index 9a42fb3..7fd48ca 100644
 +// Duplicate ids are expected: _48A1B0 uses field_60 to pick the entry whose
 +// thread handler matches the class's designated handler.
 +//
-+// The native method bodies are not ported. Stubs keep the thread tickable and
-+// preserve the exact ids/grouping, but do not implement HUD behaviour.
++// The native method bodies are not ported, except the member-10 store in
++// Method_13A (see below). Stubs keep the thread tickable and preserve the
++// exact ids/grouping, but do not implement HUD behaviour.
  class HUD_root : public Scriptbaked
  {
 +    static void Trace(const char* label)
@@ -26850,8 +26851,46 @@ index 9a42fb3..7fd48ca 100644
 +
 +    static void Method_13A(ScriptThread* t, void*)
 +    {
-+        // FUN_006faed0 (ev_9899aec2…) only calls thunk_FUN_013151c0 and
-+        // FUN_0048cd50; the thunk is unresolved, so reproduce the latter.
++        // Native 0x6faed0: call helper(thread, &local) then tail-jmp
++        // DecreaseStateMessageCount (0x48cd50). The helper is reached via
++        // thunk 0x6fa310 -> [0x12af6b0] = 0x13151c0 (SecuROM stub into the
++        // 0xcb86d0 dispatcher, arg 0x401127; PORT_NOTES §§68/126). Its
++        // resolved body fragments start at 0x8297cd (entry thunk 0x8297c0
++        // -> [0x12af814] = 0x1315560, same dispatcher) and resolve every
++        // Entity member slot by FindNode (0x88eb60) + _86B4B0(memberIndex)
++        // + store to [params+off], with a saved-callstack gate
++        // ([thread+0x3c]) after each store -- the same shape as
++        // master_control's helper 0x72b530. Only the first slot is ported
++        // here; the remaining 18 stores stay stubbed.
++        //
++        // Slot: member 10 = AddMember(0x7d4) = InterMissionHUD:Entity
++        // (properties.txt index 0x7d4-711 = 1293; word 12 = 2-word header +
++        // 10, byte offset 0x30). Native slice:
++        //   0x8297dc edi = CurrentScriptNode ([0xa3b75c]); esi = [edi+0x18]
++        //   0x8297ec FindNode_Impl(edi, "InterMission_HUD" @0x9c4184)
++        //   0x82980e push 0xa; ecx = edi; call 0x86b4b0 (_86B4B0(10))
++        //   0x82982f mov [esi+0x30], ecx     <- the store
++        //   0x829832 gate: [thread+0x3c] != 0 exits the helper (skips the
++        //     remaining members; no effect on this single-slot slice).
++        // Null guards are port-side (native dereferences edi/esi unchecked).
++        // This is the slot Proc_758D60 poll6 sends method 0x3c2 to via
++        // ParamNode(Cache[0x264] "HUD", 0x30); it was NULL until now.
++        if (Node* const node = ScriptThread::CurrentScriptNode)
++        {
++            if (node->m_Parameters)
++            {
++                int findArgs[2] = { 0, (int)(uintptr_t)"InterMission_HUD" };
++                node->FindNode_Impl(findArgs);
++                node->_86B4B0(10);
++                node->m_Parameters[0x30 / 4] = (uint32_t)(uintptr_t)findArgs[0];
++                if (std::getenv("TOD_MISSION_TRACE"))
++                    std::fprintf(stderr, "[mission-trace] HUD_root store params30=%p\n",
++                                 (void*)(uintptr_t)findArgs[0]);
++            }
++        }
++        // Tail: native helper returns to 0x6faed0, which decreases and ends.
++        // StartBody (two idle frames) is the pre-existing port stub keeping
++        // the thread tickable; the native body installs no frames here.
 +        t->DecreaseStateMessageCount();
 +        StartBody(t, "[HUD_root] method 0x13a (6faed0)\n");
 +    }
