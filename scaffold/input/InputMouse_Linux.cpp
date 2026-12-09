@@ -93,6 +93,8 @@ void Input::Mouse::Process()
             if (injX) x = std::atoi(injX);
             if (injY) y = std::atoi(injY);
         }
+        if (std::getenv("TOD_INJECT_MOUSE_BUTTON"))
+            buttons |= SDL_BUTTON(SDL_BUTTON_LEFT);
     }
 #endif
     m_Position_X = x;

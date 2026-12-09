@@ -26456,10 +26456,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..0b4f808 100644
+index da95044..b7f178b 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,4827 @@
+@@ -1,16 +1,5247 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -26577,7 +26577,8 @@ index da95044..0b4f808 100644
 +// Thread_6AEeb0 entry segment + gate, State_6D3190
 +// (above), State_6C0BA0, State_6D62D0, State_6D6A90 and
 +// Thread_6D32E0 (state-0 selector/sleep tail deviation,
-+// states 1/2 + arm segment + gate 3; below) are ported; the
++// states 1/2 + arm segment + gate 3; below) and Thread_6D3A30
++// (full 0x19-state jump-table port; below) are ported; the
 +// rest are stubs: handlers park
 +// (HUD_root ThreadAlt shape) and bodies only Decrease, because the
 +// remaining jump-table states (0x6CECE0 0x15..0x38/0x39..0x3B,
@@ -30338,7 +30339,426 @@ index da95044..0b4f808 100644
 +    }
 +    static void Thread_6D3860(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6AE540(ScriptThread* t) { ParkThread(t); }
-+    static void Thread_6D3A30(ScriptThread* t) { ParkThread(t); }
++    // 0x48E8F0 gate inside 6D3A30 (Gate6CECE0 analogue; the pop
++    // tail @0x6D41F1 is WORD [thread+0x34]-=2 + PopFromCallstack =
++    // DropStackSlots(2), releasing the state-0 AdjustStackSize(2)):
++    // no saved stack ([thread+0x3C]==0) -> fall through; Pop result
++    // -1 -> pop tail, 1 -> plain return @0x6D41FE, else fall through.
++    static bool Gate6D3A30(ScriptThread* t, int index)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(index);
++        if (result == -1)
++        {
++            t->DropStackSlots(2); // pop tail @0x6D41F1
++            return true;
++        }
++        return result == 1;
++    }
++    // Native 0x6D3A30 handler (jump table @0x6D4208, 0x19 states
++    // from [[t+0x40]+8] @0x6D3A49; >0x18 -> ja pop tail @0x6D41F1;
++    // next proc 0x6D55B0; no VM thunk at entry). ebx = node
++    // [[t+0x40]] @0x6D3A44, edi = params [ebx+0x18] @0x6D3A53,
++    // ebp = &stack[LocalOffset] (LocalSlot base) @0x6D3A4F, saved
++    // to [esp+0x10] @0x6D3A56 and rebuilt @0x6D3C74/@0x6D3E4E.
++    // State map (jump-table entry -> gate Pop index): 0 entry
++    // @0x6D3A67 (AdjustStackSize(2), [0x2B8] branch: !=0 marks
++    // 0x9E/0xA9 + clears [0x2B8]/[0x2E4] + Cache[0x314] prop-0x28
++    // setter 1.0f + Master[0x60] -4 send {node314,0.3f} -> gate 1;
++    // ==0 && [0x2BC]==1: mark 0x9F, [0x2BC]=0, state=0x14 + frame
++    // wait; ==0 && [0x2BC]!=1 -> tail registration), 1->gate1
++    // @0x6D3B07 (then state=2 + SetSleepTime(0.3f,true)), 2/3->
++    // gate3 @0x6D3B9E (state=4 + frame wait), 4/5->gate5 @0x6D3BCC
++    // (state=6 + frame wait), 6/7->gate7 @0x6D3C25 (mark 0xAC,
++    // [0x2F0]=0, Cache[0x25C] -18 send), 8->gate8 @0x6D3C88,
++    // 9->gate9 @0x6D3D53, 0xA..0x12->gates A..0x12 in address
++    // order, 0x13->special gate @0x6D40AB (no saved / result 0 ->
++    // tail registration, result 1 -> plain ret, -1 -> pop tail),
++    // 0x14/0x15->gate 0x15 @0x6D40D9, 0x16->gate 0x16 @0x6D4147,
++    // 0x17->gate 0x17 @0x6D418E, 0x18->gate @0x6D41D7 after the tail
++    // StoreMethodInformation (no saved / -1 / other -> pop tail,
++    // 1 -> plain ret). Resume states are the gate indices
++    // themselves (Gate6D3A30 sets m_Current=idx).
++    // [0x174] provenance (observed): the sole store @0x6D3D9D reads
++    // eax=[esp+0x20] @0x6D3D97, whose defining insn is
++    // @0x6D3D8E mov [esp+0x24],edx with the push 0x4D active (==
++    // base+0x20 slot; the same slot held 1 @0x6D3CBD and the
++    // prop-0x17 fetch @0x6D3D21, both consumed earlier), where
++    // edx = Cache[0x264].params[0x50] (@0x6D3D75-87). So this body
++    // writes params[0x174] := Cache264 params[0x50] only; no ==2
++    // write exists in it. No [0x398]/[0x2C0]/[0x388]/[0x330]/[0x2FC]
++    // access in any form in the listing (constant-disp grep NONE;
++    // the only indexed stores are LocalSlot(0) @0x6D3D2E [eax] and
++    // LocalSlot(1) @0x6D4065 [ebp+4], the only indexed read is the
++    // prop fetch [eax+edx*4] @0x6D3D19 with
++    // edx=params[0x38]*[[0xA3BC2C]+0x24]). Other params stores:
++    // [0x2B8]=0 @0x6D3A93, [0x2BC]=0 @0x6D3B62, [0x2F0]=0
++    // @0x6D3C53/@0x6D4015, [0x108]=0 @0x6D3E93, [0x32C]=0 @0x6D3FC0,
++    // [0x2E0]=0 @0x6D3FD6 / =1 @0x6D41B4, [0x2D4]=1 @0x6D3FEC,
++    // [0x2EC]=1 @0x6D4002, [0x1A4]=0 @0x6D402B, [0x2E4]=0
++    // @0x6D3AA6/@0x6D410F / =1 @0x6D403A. Callees: 48E6A0 Adjust(2),
++    // 48E8F0 gates, 48F2E0 sleep, 48CDF0 tail install, 48E470 pop
++    // tail (DropStackSlots), 86B4B0 marks, 86A6C0 setter, 869E60
++    // sends (-4/-18/-10/-19/-5), 869E80 fetch, 86A340 triggers,
++    // 62E140 x4 inlined (Dispatch62E140 precedent). DEVIATIONS:
++    // Proc_6B0F80(t,0) @0x6D3DAA (SecuROM thunk) and
++    // Proc_6BC580(t,0) @0x6D406F (State_6D62D0 precedent; its
++    // stores are [0x13C]..[0x154] only) not ported (no-op, flow
++    // continues to the next gate); the prop-0x17 fetch is
++    // null/bounds-guarded (a missing entry leaves frameSlot=1);
++    // the -10 send is modelled single-word (native argPair word1
++    // frame slot is never written on this path). No Proc_6CA2D0 /
++    // Proc_6CE3C0 call exists in this body.
++    static void Thread_6D3A30(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 0x18)
++        {
++            t->DropStackSlots(2); // ja 0x6D41F1 pop tail
++            return;
++        }
++        Node* node = t->CurrentCallStackNode(); // ebx = [[t+0x40]] @0x6D3A44
++        if (!node)
++            node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            ParkThread(t);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters; // edi = [ebx+0x18] @0x6D3A53
++        // Temporaries shared across goto labels (declared before
++        // the dispatch so no goto jumps over an initialization).
++        Node* node80;
++        Node* node314;
++        Node* sendTarget;
++        Node* cache25c;
++        int argPair[2];
++        int frameSlot;
++        switch (state)
++        {
++        case 0:     goto state0_entry;
++        case 1:     goto gate1_resume;
++        case 2:     goto gate3_resume; // table [2] = [3] = 0x6D3B9E
++        case 3:     goto gate3_resume;
++        case 4:     goto gate5_resume; // table [4] = [5] = 0x6D3BCC
++        case 5:     goto gate5_resume;
++        case 6:     goto gate7_resume; // table [6] = [7] = 0x6D3C25
++        case 7:     goto gate7_resume;
++        case 8:     goto gate8_resume;
++        case 9:     goto gate9_resume;
++        case 0xa:   goto gateA_resume;
++        case 0xb:   goto gateB_resume;
++        case 0xc:   goto gateC_resume;
++        case 0xd:   goto gateD_resume;
++        case 0xe:   goto gateE_resume;
++        case 0xf:   goto gateF_resume;
++        case 0x10:  goto gate10_resume;
++        case 0x11:  goto gate11_resume;
++        case 0x12:  goto gate12_resume;
++        case 0x13:  goto gate13_resume;
++        case 0x14:  goto gate15_resume; // table [0x14] = [0x15] = 0x6D40D9
++        case 0x15:  goto gate15_resume;
++        case 0x16:  goto gate16_resume;
++        case 0x17:  goto gate17_resume;
++        case 0x18:  goto gate18_resume;
++        default:    ParkThread(t); return; // unreachable (range-checked above)
++        }
++
++    state0_entry:
++        t->AdjustStackSize(2); // @0x6D3A6B (48E6A0, push 2)
++        if (MissionTraceOn())
++        {
++            static bool entryTraced = false;
++            if (!entryTraced)
++            {
++                entryTraced = true;
++                std::fprintf(stderr,
++                             "[mission-trace] 6D3A30 state0 entry Adjust=2 2B8=%u 2BC=%u 174=%d node='%s'\n",
++                             params[0x2b8 / 4], params[0x2bc / 4],
++                             (int)params[0x174 / 4],
++                             node->m_Name ? node->m_Name : "(null)");
++            }
++        }
++        if (params[0x2b8 / 4] != 0) // cmp [edi+0x2B8],ebp=0 @0x6D3A78; je @0x6D3B49
++        {
++            node->_86B4B0(0x9e); // @0x6D3A87 (86B4B0, ecx=ebx)
++            node->_86B4B0(0xa9); // @0x6D3A99 (store @0x6D3A93 interleaved)
++            params[0x2b8 / 4] = 0; // @0x6D3A93 ([edi+0x2B8]=ebp=0)
++            params[0x2e4 / 4] = 0; // @0x6D3AA6
++            node314 = CacheParamNode(0x314); // [[0xA3B58C]+0x18]+0x314 @0x6D3AB4
++            float oneF = 1.0f; // [0x9B33EC] @0x6D3A9E
++            if (node314)
++                node314->CallPropertySetter(0x28, &oneF); // @0x6D3AC7 (86A6C0)
++            sendTarget = ParamNode(CacheParamNode(0x254), 0x60); // @0x6D3AF7
++            float point3F = 0.3f; // [0x9B74EC] @0x6D3ADA
++            argPair[0] = (int)(uintptr_t)node314; // [esp+0x10] @0x6D3AE2
++            argPair[1] = *(int*)&point3F; // [esp+0x1C]+pushes @0x6D3AFC
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-4, argPair); // @0x6D3B02 (869E60)
++            goto gate1_resume;
++        }
++        // [0x2B8]==0 path @0x6D3B49:
++        if (params[0x2bc / 4] != 1) // cmp [edi+0x2BC],1 @0x6D3B49; jne tail
++            goto tail_register;
++        node->_86B4B0(0x9f); // @0x6D3B5D
++        params[0x2bc / 4] = 0; // @0x6D3B62
++        t->SetCurrentStackState(0x14); // @0x6D3B6B ([[t+0x40]+8]=0x14)
++        t->WaitOneFrame(); // frame-wait tail @0x6D3B72..0x6D3B9D
++        return;
++    gate1_resume: // state 1 entry @0x6D3B07 (48E8F0 Pop(1))
++        if (Gate6D3A30(t, 1))
++            return;
++        // fall-through @0x6D3B29:
++        t->SetCurrentStackState(2); // @0x6D3B35 ([[t+0x40]+8]=2)
++        t->SetSleepTime(0.3f, true); // @0x6D3B3C (48F2E0; push 1 / push 0x3E99999A)
++        return;
++    gate3_resume: // states 2/3 entry @0x6D3B9E (Pop(3))
++        if (Gate6D3A30(t, 3))
++            return;
++        t->SetCurrentStackState(4); // @0x6D3BC3
++        t->WaitOneFrame(); // jmp frame-wait tail @0x6D3BF8
++        return;
++    gate5_resume: // states 4/5 entry @0x6D3BCC (Pop(5))
++        if (Gate6D3A30(t, 5))
++            return;
++        t->SetCurrentStackState(6); // @0x6D3BF1
++        t->WaitOneFrame(); // fall-through frame-wait tail @0x6D3BF8
++        return;
++    gate7_resume: // states 6/7 entry @0x6D3C25 (Pop(7))
++        if (Gate6D3A30(t, 7))
++            return;
++        // fall-through @0x6D3C47 (locals ptr rebuilt @0x6D3C74-84):
++        node->_86B4B0(0xac); // @0x6D3C4E
++        params[0x2f0 / 4] = 0; // @0x6D3C53
++        sendTarget = CacheParamNode(0x25c); // @0x6D3C65
++        if (sendTarget)
++            sendTarget->TriggerGlobalScript(-18, nullptr); // @0x6D3C6F (869E60; push 0 / push -18)
++        goto gate8_resume;
++    gate8_resume: // state 8 entry @0x6D3C88 (Pop(8))
++        if (Gate6D3A30(t, 8))
++            return;
++        // fall-through @0x6D3CAA: ebp = Cache[0x25C] node:
++        cache25c = CacheParamNode(0x25c); // [edx+0x25C] @0x6D3CB3
++        frameSlot = 1; // @0x6D3CBD mov [esp+0x24],1 (push 0x1A active) = base+0x20 slot
++        if (cache25c)
++            cache25c->_86B4B0(0x1a); // @0x6D3CC5 (ecx=ebp)
++        if (cache25c && cache25c->m_Parameters)
++            cache25c->m_Parameters[0x74 / 4] = (uint32_t)frameSlot; // @0x6D3CD1 ([eax+0x74]=ecx)
++        if (cache25c)
++            cache25c->_86B4B0(0x4); // @0x6D3CEB (ecx=Cache[0x25C] @0x6D3CDD)
++        // Prop-0x17 fetch @0x6D3CF0-21: list = Cache25C params[0x1C]
++        // (ebp @0x6D3CE6), index = Cache25C params[0x38] *
++        // [[0xA3BC2C]+0x24] (imul @0x6D3D0F), entry = [data+idx*4]
++        // @0x6D3D19, fetch node = [entry+0x10] @0x6D3D1C,
++        // _869E80(0x17,&frameSlot) @0x6D3D21 (ecx=fetch node).
++        // [0xA3BC2C] = GlobalScriptsArray[290] (list(s_mission_data)).
++        if (cache25c && cache25c->m_Parameters)
++        {
++            const uint32_t listValue = cache25c->m_Parameters[0x1c / 4];
++            const int missionIndex = (int)cache25c->m_Parameters[0x38 / 4];
++            DataType* const missionListType = (DataType*)GlobalScriptsArray[290];
++            const int missionElemSize =
++                (missionListType && missionListType->Size) ? (int)missionListType->Size : 1;
++            const int missionCount = missionElemSize > 0
++                ? ListLength(listValue) / missionElemSize : 0;
++            Node* fetchNode = nullptr;
++            if (missionIndex >= 0 && missionIndex < missionCount) // deviation: native unchecked
++            {
++                const uint32_t entryWord =
++                    ListWordAt(listValue, missionIndex, missionElemSize);
++                if (entryWord)
++                    fetchNode = (Node*)(uintptr_t)(
++                        (const uint32_t*)(uintptr_t)entryWord)[0x10 / 4]; // [ecx+0x10] @0x6D3D1C
++            }
++            if (fetchNode)
++                fetchNode->_869E80(0x17, &frameSlot); // @0x6D3D21 (869E80)
++        }
++        t->LocalSlot(0) = frameSlot; // @0x6D3D2E mov [eax],edx (eax = locals ptr saved @0x6D3C84)
++        {
++            // -10 send @0x6D3D4E (869E60, ecx=Cache[0x25C] @0x6D3D3E):
++            // argPair word0 = 1 @0x6D3D46; word1 frame slot
++            // [esp+0x14] is never written on this path in the
++            // listing, so the send is modelled single-word.
++            int arg10[1] = { 1 };
++            if (cache25c)
++                cache25c->TriggerGlobalScript(-10, arg10);
++        }
++        goto gate9_resume;
++    gate9_resume: // state 9 entry @0x6D3D53 (Pop(9))
++        if (Gate6D3A30(t, 9))
++            return;
++        // fall-through @0x6D3D75: edx = Cache[0x264].params[0x50]:
++        {
++            Node* const cache264 = CacheParamNode(0x264); // @0x6D3D7E
++            const uint32_t val50 = (cache264 && cache264->m_Parameters)
++                ? cache264->m_Parameters[0x50 / 4] : 0; // [ecx+0x50] @0x6D3D87 (deviation: null-guarded)
++            node->_86B4B0(0x4d); // @0x6D3D92 (slot store @0x6D3D8E interleaved)
++            params[0x174 / 4] = val50; // @0x6D3D9D ([edi+0x174]=eax=[esp+0x20] @0x6D3D97, slot written @0x6D3D8E)
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6D3A30 set174=%d cache264_50=%u local0=%d state=%d node='%s'\n",
++                             (int)params[0x174 / 4], val50, t->LocalSlot(0), state,
++                             node->m_Name ? node->m_Name : "(null)");
++            ScriptThread::CurrentScriptNode = node; // @0x6D3DA4 ([0xA3B75C]=ebx)
++            // deviation: Proc_6B0F80(t,0) @0x6D3DAA not ported (no-op)
++        }
++        goto gateA_resume;
++    gateA_resume: // state 0xA entry @0x6D3DB2 (Pop(0xA))
++        if (Gate6D3A30(t, 0xa))
++            return;
++        node80 = ParamNode(node, 0x80); // [edi+0x80] @0x6D3DD4
++        if (node80)
++            node80->TriggerGlobalScript(0x475, nullptr); // @0x6D3DE1 (86A340)
++        goto gateB_resume;
++    gateB_resume: // state 0xB entry @0x6D3DE6 (Pop(0xB))
++        if (Gate6D3A30(t, 0xb))
++            return;
++        node80 = ParamNode(node, 0x80); // @0x6D3E08
++        if (node80)
++            node80->TriggerGlobalScript(0x46e, nullptr); // @0x6D3E15 (86A340)
++        goto gateC_resume;
++    gateC_resume: // state 0xC entry @0x6D3E1A (Pop(0xC))
++        if (Gate6D3A30(t, 0xc))
++            return;
++        node80 = ParamNode(node, 0x80); // @0x6D3E3C
++        if (node80)
++            node80->TriggerGlobalScript(0x46f, nullptr); // @0x6D3E49 (86A340)
++        // fall-through @0x6D3E4E: ebp = locals ptr rebuilt; gate D next.
++        goto gateD_resume;
++    gateD_resume: // state 0xD entry @0x6D3E5E (Pop(0xD))
++        if (Gate6D3A30(t, 0xd))
++            return;
++        node->_86B4B0(0x32); // @0x6D3E84
++        params[0x108 / 4] = 0; // @0x6D3E93
++        Dispatch62E140(params[0xa0 / 4]); // @0x6D3EAD (62E140; Current=Common [0xA3B590] preset, inlined)
++        goto gateE_resume;
++    gateE_resume: // state 0xE entry @0x6D3EB5 (Pop(0xE))
++        if (Gate6D3A30(t, 0xe))
++            return;
++        Dispatch62E140(params[0xa4 / 4]); // @0x6D3EF1 (62E140, Current=Common)
++        goto gateF_resume;
++    gateF_resume: // state 0xF entry @0x6D3EF9 (Pop(0xF))
++        if (Gate6D3A30(t, 0xf))
++            return;
++        Dispatch62E140(params[0xa8 / 4]); // @0x6D3F35 (62E140, Current=Common)
++        goto gate10_resume;
++    gate10_resume: // state 0x10 entry @0x6D3F3D (Pop(0x10))
++        if (Gate6D3A30(t, 0x10))
++            return;
++        Dispatch62E140(params[0xac / 4]); // @0x6D3F79 (62E140, Current=Common)
++        goto gate11_resume;
++    gate11_resume: // state 0x11 entry @0x6D3F81 (Pop(0x11))
++        if (Gate6D3A30(t, 0x11))
++            return;
++        // fall-through @0x6D3FA3: cmp [ebp+0],0 (ebp = LocalSlot(0) ptr):
++        if (t->LocalSlot(0) != 0) // jne @0x6D3FA9 -> mark-A8 tail
++            goto markA8_tail;
++        node->_86B4B0(0xb9); // @0x6D3FB4
++        node->_86B4B0(0xa8); // @0x6D3FCA (store @0x6D3FC0 interleaved)
++        params[0x32c / 4] = 0; // @0x6D3FC0
++        node->_86B4B0(0xa5); // @0x6D3FE0 (store @0x6D3FD6 interleaved)
++        params[0x2e0 / 4] = 0; // @0x6D3FD6
++        node->_86B4B0(0xab); // @0x6D3FF6 (store @0x6D3FEC interleaved)
++        params[0x2d4 / 4] = 1; // @0x6D3FEC
++        node->_86B4B0(0xac); // @0x6D400C (store @0x6D4002 interleaved)
++        params[0x2ec / 4] = 1; // @0x6D4002
++        node->_86B4B0(0x59); // @0x6D401F (store @0x6D4015 interleaved)
++        params[0x2f0 / 4] = 0; // @0x6D4015
++        node->_86B4B0(0xa9); // @0x6D4035 (store @0x6D402B interleaved)
++        params[0x1a4 / 4] = 0; // @0x6D402B
++        params[0x2e4 / 4] = 1; // @0x6D403A (no mark precedes this store)
++        {
++            // eax = Master[0x254].params[0x5C].params[0x4C]
++            // (@0x6D4044-5C); slot [esp+0x20]=eax @0x6D405F (dead
++            // reuse), LocalSlot(1)=eax @0x6D4065:
++            Node* const master5c = ParamNode(CacheParamNode(0x254), 0x5c);
++            const uint32_t val4c = (master5c && master5c->m_Parameters)
++                ? master5c->m_Parameters[0x4c / 4] : 0; // deviation: null-guarded
++            t->LocalSlot(1) = (int)val4c; // @0x6D4065 mov [ebp+4],eax
++            ScriptThread::CurrentScriptNode = node; // @0x6D4069 ([0xA3B75C]=ebx)
++            // deviation: Proc_6BC580(t,0) @0x6D406F not ported (no-op)
++        }
++        goto gate12_resume;
++    markA8_tail: // @0x6D41AA (ecx=ebx @0x6D3FA7, or fall-through @0x6D41A8)
++        node->_86B4B0(0xa8); // @0x6D41AF
++        params[0x2e0 / 4] = 1; // @0x6D41B4
++        goto tail_register;
++    gate12_resume: // state 0x12 entry @0x6D4077 (Pop(0x12))
++        if (Gate6D3A30(t, 0x12))
++            return;
++        node80 = ParamNode(node, 0x80); // @0x6D4099
++        if (node80)
++            node80->TriggerGlobalScript(0x46d, nullptr); // @0x6D40A6 (86A340)
++        goto gate13_resume;
++    gate13_resume: // state 0x13 entry @0x6D40AB (special gate)
++        if (!t->HasSavedCallStack()) // je @0x6D40B0 -> tail registration
++            goto tail_register;
++        {
++            const int result = t->PopFromStackAndSetCurrent(0x13); // @0x6D40BA (48E8F0)
++            if (result == -1) // je @0x6D40BF -> pop tail
++            {
++                t->DropStackSlots(2);
++                return;
++            }
++            if (result == 1) // fall-through plain ret @0x6D40D1
++                return;
++        }
++        goto tail_register; // jne @0x6D40CB (result 0/other) -> tail
++    gate15_resume: // states 0x14/0x15 entry @0x6D40D9 (Pop(0x15))
++        if (Gate6D3A30(t, 0x15))
++            return;
++        node->_86B4B0(0xa9); // @0x6D4102
++        params[0x2e4 / 4] = 0; // @0x6D410F
++        sendTarget = ParamNode(CacheParamNode(0x254), 0x3c); // @0x6D4126-2F
++        {
++            float oneF = 1.0f; // [0x9B33EC] @0x6D4107
++            int arg19[2] = { 0x5f, *(int*)&oneF }; // @0x6D4134/@0x6D413C
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-19, arg19); // @0x6D4142 (869E60)
++        }
++        goto gate16_resume;
++    gate16_resume: // state 0x16 entry @0x6D4147 (Pop(0x16))
++        if (Gate6D3A30(t, 0x16))
++            return;
++        sendTarget = CacheParamNode(0x25c); // @0x6D4181
++        {
++            int arg5[2] = { 0, 0 }; // [esp+0x10]/[esp+0x14] @0x6D4175-79
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-5, arg5); // @0x6D4189 (869E60)
++        }
++        goto gate17_resume;
++    gate17_resume: // state 0x17 entry @0x6D418E (Pop(0x17))
++        if (Gate6D3A30(t, 0x17))
++            return;
++        goto markA8_tail; // fall-through @0x6D41A8 (ecx=ebx) -> mark-A8 block
++    tail_register: // @0x6D41BE
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6D3A30 tail install 6CECE0 state=%d 174=%d node='%s'\n",
++                         state, (int)params[0x174 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        // pushes ([0xA3BBC0], node, 6CECE0, 6D3A30) -> 48CDF0
++        // inserts phase -1 = (handler=6D3A30 current frame,
++        // -1, method=6CECE0, node, [0xA3BBC0]->null):
++        t->StoreMethodInformation(&Thread_6D3A30, -1, &Thread_6CECE0, node, nullptr); // @0x6D41D2
++        // fall-through to gate 0x18 @0x6D41D7:
++    gate18_resume: // state 0x18 entry @0x6D41D7 (special gate)
++        if (!t->HasSavedCallStack()) // je @0x6D41DC -> pop tail @0x6D41F1
++        {
++            t->DropStackSlots(2);
++            return;
++        }
++        {
++            const int result = t->PopFromStackAndSetCurrent(0x18); // @0x6D41E2 (48E8F0)
++            if (result == 1) // je @0x6D41EF -> plain ret @0x6D41FE
++                return;
++        }
++        t->DropStackSlots(2); // -1 (je @0x6D41EA) / other -> pop tail @0x6D41F1
++        return;
++    }
 +
 +    // Method bodies are not ported except State_6D3190 and
 +    // State_6C0BA0 below (the latter with its 0x6BDA80 helper

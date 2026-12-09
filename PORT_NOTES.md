@@ -6031,6 +6031,26 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   [0x398]=0 gates FUN_6CC920 case4 ([0x388] never set). Next:
   port Thread_6D3A30.
 
+## 247. Thread_6D3A30 ported; still undispatched (M6, 2026-12-09)
+
+- Ported `Thread_6D3A30` (0x6D3A30–0x6D4270, jump table 25
+  entries) from objdump. Its [0x174] store @0x6D3D9D also writes
+  Cache[0x264].params[0x50] (frame-slot provenance traced) — no
+  ==2 source; no [0x398]/[0x2C0]/[0x388]/[0x330]/[0x2FC] writes in
+  any form. Tail installs Thread_6CECE0 continuation.
+- Runtime: thread never dispatched in current flow (no entry
+  trace); chain unchanged (arg4block 2FC=0). Remaining ParkThread
+  stubs in cluster: Thread_6D4270, Thread_6D3860, Thread_6AE540.
+- Circle analysis (from file headers + code): Proc_6CA2D0 first
+  entry via Thread_6CECE0 state0 [0x2C0] arm (Thread_6D32E0 ←
+  0x4A1 fallback when [0x414]!=1 && [0x2A4]==0 — both true at
+  runtime, but sender blocks are state-4 ([0x2FC]==1 gate) and
+  state-8 ([0x180]==8, [0x38C]==6/3/4 sub-dispatch). Runtime
+  0x3C2 arg is always 4 → [0x180]=4 → only state-4 block runs,
+  gated by [0x2FC]. State-8 needs [0x180]=8 (0x3C2 arg 8?) or
+  [0x38C] via [0x394] hovered entity prop3 / FUN case4 ([0x398]
+  gate). Next: sibling stubs + mouse-button injection probe.
+
 ## 243. QuadTree insert chain + State_72C100 ported (M6, 2026-12-09)
 
 - Ported upstream `0f8a501` QuadTree insert chain verbatim
