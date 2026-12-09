@@ -8603,7 +8603,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..7760875 100644
+index dd6b912..3081f24 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9301,7 +9301,18 @@ index dd6b912..7760875 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -887,11 +1496,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1479,10 @@ bool KapowEngineClass::UpdateGame()
+     }
+ 
+     Scene::TotalFrames++;
++    //  Once per frame even when Render is skipped for the load screen
++    //  (native inc @89663B is inside Render; skipping Render froze the
++    //  frame-wait counter and deadlocked synced=0 threads — §244).
++    Scene::NewFrameNumber++;
+     Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
+ #if defined VERBOSE_LOG && defined INCLUDE_FIXES
+     LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
+@@ -887,11 +1500,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9317,7 +9328,7 @@ index dd6b912..7760875 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1521,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1525,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9325,7 +9336,7 @@ index dd6b912..7760875 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1529,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1533,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9334,7 +9345,7 @@ index dd6b912..7760875 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2030,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2034,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -15985,7 +15996,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..ac30bba 100644
+index 97ad82f..815f163 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -16476,7 +16487,7 @@ index 97ad82f..ac30bba 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -304,10 +724,10 @@ void Scene::Render()
+@@ -304,23 +724,28 @@ void Scene::Render()
      if (m_CollisionListList.size())
      {
          void* scratchpadMemory = MemoryManager::AllocatorsList[SCRATCHPAD]->AllocateAligned(ALIGN_4BYTES(4 * m_CollisionListList.size() + 127), 64, __FILE__, __LINE__);
@@ -16490,7 +16501,15 @@ index 97ad82f..ac30bba 100644
          }
  
          MemoryManager::ReleaseMemory(scratchpadMemory, true);
-@@ -318,9 +738,10 @@ void Scene::Render()
+     }
+ 
+-    NewFrameNumber++;
++    //  NewFrameNumber++ lives in UpdateGame (once per frame): native
++    //  increments it here (@89663B in Render), but UpdateGame skips
++    //  Render while the load screen is enabled, which froze the
++    //  counter and deadlocked frame-waiting threads (Proc_726E80
++    //  state6 WaitOneFrame never woke when synced=0). See §244.
+ 
      const DWORD64 endTime = __rdtsc();
  }
  
@@ -16502,7 +16521,7 @@ index 97ad82f..ac30bba 100644
      if (!MainQuadTree)
      {
          LogDump::LogA("quadtrees and renderlists not allocated\n");
-@@ -433,11 +854,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
+@@ -433,11 +858,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
      m_SaveLoadState = STATE_DONE;
  }
  
@@ -16516,7 +16535,7 @@ index 97ad82f..ac30bba 100644
  }
  
  void Scene::ClearNodesLists()
-@@ -457,9 +878,60 @@ void Scene::ClearNodesLists()
+@@ -457,9 +882,60 @@ void Scene::ClearNodesLists()
      NodesList.clear();
  }
  
@@ -16578,7 +16597,7 @@ index 97ad82f..ac30bba 100644
  }
  
  Folder_* Scene::GetLoadedBlockByIndex(const unsigned int index) const
-@@ -662,33 +1134,63 @@ void Scene::InstantiateAssetsToLists()
+@@ -662,33 +1138,63 @@ void Scene::InstantiateAssetsToLists()
  
  void Scene::AddCollisionList(CollisionInfo* list)
  {
@@ -16658,7 +16677,7 @@ index 97ad82f..ac30bba 100644
  }
  
  float Scene::GetTimeMultiplier() const
-@@ -741,14 +1243,8 @@ float Scene::GetWindSize() const
+@@ -741,14 +1247,8 @@ float Scene::GetWindSize() const
  
  void Scene::_894810(const int index, const bool enabled)
  {
@@ -16675,7 +16694,7 @@ index 97ad82f..ac30bba 100644
  }
  
  const int Scene::GetPlaymode() const
-@@ -819,10 +1315,104 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +1319,104 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -16781,7 +16800,7 @@ index 97ad82f..ac30bba 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1425,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1429,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -16794,7 +16813,7 @@ index 97ad82f..ac30bba 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1465,11 @@ void Scene::Reset()
+@@ -873,7 +1469,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -16807,7 +16826,7 @@ index 97ad82f..ac30bba 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1697,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1701,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -16818,7 +16837,7 @@ index 97ad82f..ac30bba 100644
              }
          }
      }
-@@ -1172,20 +1770,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1774,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -16847,7 +16866,7 @@ index 97ad82f..ac30bba 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1816,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1820,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -16900,7 +16919,7 @@ index 97ad82f..ac30bba 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1869,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1873,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -17088,7 +17107,7 @@ index 97ad82f..ac30bba 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2114,4 @@ void Scene::Register()
+@@ -1311,4 +2118,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -19323,7 +19342,7 @@ index bc9fc0a..1fe34e8 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..ee6d83a 100644
+index 3deffde..24dee11 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,28 +2,71 @@
@@ -19523,7 +19542,32 @@ index 3deffde..ee6d83a 100644
  
      if (m_ScriptNode)
          m_ThreadFlags.HasScriptNode = true;
-@@ -208,18 +270,35 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -194,6 +256,24 @@ void ScriptThread::Reset()
+ 
+ void ScriptThread::RunActiveThreadFunction()
+ {
++#ifdef PLATFORM_LINUX
++    //  Diagnostic: track a frame-waiting MainCtrl thread's wake decision.
++    static const bool traceWake = std::getenv("TOD_TRACE_WAKE") != nullptr;
++    static int traceWakeCount = 0;
++    const bool traceThis = traceWake && m_ScriptNode && m_ScriptNode->m_Name &&
++        strcmp(m_ScriptNode->m_Name, "MainCtrl") == 0 && m_FrameWaitUntil != -1 &&
++        !m_CallStack.empty() && m_CallStack.back().m_Current == 7 && Scene::TotalFrames > 44000;
++    if (traceThis && traceWakeCount < 80)
++    {
++        traceWakeCount++;
++        std::fprintf(stderr, "[wake] node=MainCtrl sleeping=%d suspended=%d synced=%d frameWait=%d total=%u newFrame=%u deadline=%d state=%d func=%p stackSize=%u\n",
++                     (int)m_ThreadFlags.Sleeping, (int)m_ThreadFlags.Suspended,
++                     (int)m_ThreadFlags.SceneTimeSynced, m_FrameWaitUntil,
++                     Scene::TotalFrames, Scene::NewFrameNumber, m_SleepDeadlineMs,
++                     m_CallStack.back().m_Current, (void*)m_CallStack.back().m_FuncPtr,
++                     (unsigned)m_CallStack.size());
++    }
++#endif
+     if (m_ThreadFlags.Suspended)
+         return;
+ 
+@@ -208,18 +288,35 @@ void ScriptThread::RunActiveThreadFunction()
              else
                  nextWakeTimeMs = Scene::GameTimeMs;
  
@@ -19562,7 +19606,7 @@ index 3deffde..ee6d83a 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -230,19 +309,21 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -230,19 +327,21 @@ void ScriptThread::RunActiveThreadFunction()
      }
      else
      {
@@ -19588,7 +19632,7 @@ index 3deffde..ee6d83a 100644
                      break;
  
                  m_CurrentStackElement->m_FuncPtr(this);
-@@ -255,61 +336,77 @@ void ScriptThread::RunActiveThreadFunction()
+@@ -255,61 +354,92 @@ void ScriptThread::RunActiveThreadFunction()
  
  void ScriptThread::SetSleepTime(const float sleepfor, const bool sleepRealTime)
  {
@@ -19616,6 +19660,21 @@ index 3deffde..ee6d83a 100644
 +    // Native 0x72339a-0x7233bb: test bit 28 (SceneTimeSynced) and store
 +    // frame + 1 in +0x30 so the next scheduler pass sleeps one frame.
 +    m_FrameWaitUntil = (m_ThreadFlags.SceneTimeSynced ? Scene::TotalFrames : Scene::NewFrameNumber) + 1;
++#ifdef PLATFORM_LINUX
++    static const bool traceWait = std::getenv("TOD_TRACE_WAKE") != nullptr;
++    static int traceWaitCount = 0;
++    if (traceWait && m_ScriptNode && m_ScriptNode->m_Name &&
++        strcmp(m_ScriptNode->m_Name, "MainCtrl") == 0 && Scene::TotalFrames > 44000 && traceWaitCount < 40)
++    {
++        traceWaitCount++;
++        std::fprintf(stderr, "[wait] node=MainCtrl frameWaitUntil=%d sleeping=%d suspended=%d synced=%d total=%u newFrame=%u stackSize=%u state=%d func=%p\n",
++                     m_FrameWaitUntil, (int)m_ThreadFlags.Sleeping, (int)m_ThreadFlags.Suspended,
++                     (int)m_ThreadFlags.SceneTimeSynced, Scene::TotalFrames, Scene::NewFrameNumber,
++                     (unsigned)m_CallStack.size(),
++                     m_CallStack.size() ? m_CallStack.back().m_Current : -99,
++                     m_CallStack.size() ? (void*)m_CallStack.back().m_FuncPtr : nullptr);
++    }
++#endif
  }
  
  int ScriptThread::EnqueueScriptMethod()
@@ -19696,7 +19755,7 @@ index 3deffde..ee6d83a 100644
  }
  
  void ScriptThread::_48E8A0()
-@@ -331,20 +428,45 @@ void ScriptThread::ResetCallStack()
+@@ -331,20 +461,45 @@ void ScriptThread::ResetCallStack()
      {
          do
          {
@@ -19748,7 +19807,7 @@ index 3deffde..ee6d83a 100644
  }
  
  const int ScriptThread::GetSceneTime() const
-@@ -379,7 +501,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
+@@ -379,7 +534,12 @@ void ScriptThread::AdjustStackSize(const unsigned int size)
      m_Stack.resize(stacksize);
  
      if (size > 0)
@@ -19762,7 +19821,7 @@ index 3deffde..ee6d83a 100644
  }
  
  void ScriptThread::PushToCallStack(void(*funcPtr)(ScriptThread*), const short argNumber, Node* node, void* dummy)
-@@ -421,24 +548,26 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -421,24 +581,26 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
      }
  
      outInformation = stackInfoPtr;
@@ -19794,7 +19853,7 @@ index 3deffde..ee6d83a 100644
                      outInformation += newTypeSize;
                      stackOffset += argumentsList[j]->Size;
                      dataOffset += newTypeSize;
-@@ -447,10 +576,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
+@@ -447,10 +609,12 @@ int ScriptThread::WriteScriptInformation(int* outInformation) const
          }
      }
  
@@ -19810,7 +19869,7 @@ index 3deffde..ee6d83a 100644
      *outInformation++ = m_ThreadFlags.Priority;
      *outInformation++ = m_ThreadFlags.Suspended;
      dataOffset += 6;
-@@ -483,7 +614,8 @@ void ScriptThread::RunRestAndReset()
+@@ -483,7 +647,8 @@ void ScriptThread::RunRestAndReset()
      while (m_CallStackRef)
      {
          m_ThreadFlags.Sleeping = false;
@@ -19820,7 +19879,7 @@ index 3deffde..ee6d83a 100644
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +625,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +658,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -19864,7 +19923,7 @@ index 3deffde..ee6d83a 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -523,7 +671,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -523,7 +704,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
      while (true)
      {
          size_t paramInd = 0;
@@ -19874,7 +19933,7 @@ index 3deffde..ee6d83a 100644
          if (m_CallStack[i].m_OnParameterOffset < 0)
          {
              m_CallStack[i].m_NodePtr->m_ScriptEntity->Script->GetMethodParams(m_CallStack[i].m_FuncPtr, params);
-@@ -538,6 +687,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -538,6 +720,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
                      }
  
                      argOffset += params[paramInd]->Size;
@@ -19882,7 +19941,7 @@ index 3deffde..ee6d83a 100644
                  } while (paramInd < params.size());
              }
          }
-@@ -575,4 +725,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +758,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -31518,10 +31577,10 @@ index 03b8295..a553a4c 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..4bc238d 100644
+index 4993749..c8a08ae 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,2581 @@
+@@ -1,16 +1,2594 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -33603,9 +33662,16 @@ index 4993749..4bc238d 100644
 +
 +        auto finishDefault = [&]() { t->DropStackSlots(1); };
 +        auto gate = [&](const int index) -> bool {
++            const bool trace726 = std::getenv("TOD_TRACE_726E80") != nullptr;
 +            if (!t->HasSavedCallStack())
++            {
++                if (trace726)
++                    std::fprintf(stderr, "[726E80] gate(%d) no-saved -> proceed\n", index);
 +                return false;
++            }
 +            const int result = t->PopFromStackAndSetCurrent(index);
++            if (trace726)
++                std::fprintf(stderr, "[726E80] gate(%d) result=%d\n", index, result);
 +            if (result == -1)
 +            {
 +                finishDefault();
@@ -33623,6 +33689,8 @@ index 4993749..4bc238d 100644
 +        };
 +
 +        const int state = t->CurrentStackState();
++        if (std::getenv("TOD_TRACE_726E80"))
++            std::fprintf(stderr, "[726E80] entry state=%d frames=%u hasSaved=%d\n", state, Scene::TotalFrames, (int)t->HasSavedCallStack());
 +        if (state < 0 || state > 10)
 +        {
 +            finishDefault();
@@ -33717,9 +33785,13 @@ index 4993749..4bc238d 100644
 +        if (gate(6)) return;
 +        t->SetCurrentStackState(7);
 +        t->WaitOneFrame();
++        if (std::getenv("TOD_TRACE_726E80"))
++            std::fprintf(stderr, "[726E80] state6 WaitOneFrame done\n");
 +        return;
 +    state7_8:
 +        if (gate(8)) return;
++        if (std::getenv("TOD_TRACE_726E80"))
++            std::fprintf(stderr, "[726E80] calling LoadScene\n");
 +        if (tBuiltin)
 +        {
 +            char* sceneArg = (char*)"/data/overdose_the_game/overdose.scene";

@@ -5955,6 +5955,42 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 244. Frame-counter deadlock fixed; authored path reaches Overdose (M6, 2026-12-09)
+
+- Long runs stalled after Enter at StartScreen: load screen enabled,
+  no scene change, main loop ticking normally (gdb samples:
+  `Scene::Update`/`NodeTick`). Traces showed `Proc_726E80` ran
+  states 0–6 (all gates no-saved), set state 7 + `WaitOneFrame`,
+  and never re-entered.
+- Root cause: `WaitOneFrame` for non-scene-time-synced threads waits
+  on `Scene::NewFrameNumber` (@A3DCE0), whose only increment was at
+  the tail of `Scene::Render` (native inc @89663B confirmed in
+  `FUN_00896370`). `UpdateGame` skips `Render` while
+  `g_LoadScreenInfo->m_Enabled` — set by `Proc_726E80` state 2's
+  LoadingTB trigger in the same dispatch — so the counter froze at
+  45000 while `TotalFrames` climbed, and the state-7 wake
+  (`45001 <= 45000`) never fired. `LoadScene` was never called.
+- Native checks (objdump on unpacked EXE; REA provider unavailable
+  this session — Java probe timeout): `Scene` vtable @9CE810 slots
+  +0x18=`FUN_00897450` (Update), +0x20=`FUN_00896370` (Render);
+  `UpdateGame @93CEB0` gates Render on byte `[g_LoadScreenInfo
+  ([0xA3D7E0])+0x14]` (`m_Enabled`, offset confirmed by String size
+  0x10 layout) and increments TotalFrames @A3DCE4 unconditionally;
+  wake logic @48E3DA selects A3DCE4/A3DCE0 by thread bit28 exactly
+  as ported. How retail avoids the same freeze is unresolved
+  (candidates: Enable timing/flag differences in the scripted
+  dispatch chain) — the port fix preserves the observable outcome.
+- Fix: `NewFrameNumber++` moved from `Scene::Render` tail to
+  `KapowEngineClass::UpdateGame` right after `TotalFrames++`
+  (once per frame, unconditional; single Render caller verified).
+  Env-gated traces added (`TOD_TRACE_726E80`, `TOD_TRACE_WAKE`).
+- Verified: `Proc_726E80` state 7 entered next frame, `LoadScene`
+  called, Overdose scene loads via authored path (consumer stored,
+  `BLOCK LOAD (1) StartMap`, `segmentB` with [0x174]=1, `clear2D4`,
+  arg4 block entered). Still blocked downstream: [0x2FC]=0 keeps
+  arg4 from enqueueing (406), [0x174]=1 not 2 for [0x330] — see
+  next slice. No heap errors in the 900 s run; selftests 14/42/16.
+
 ## 243. QuadTree insert chain + State_72C100 ported (M6, 2026-12-09)
 
 - Ported upstream `0f8a501` QuadTree insert chain verbatim
