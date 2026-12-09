@@ -3338,7 +3338,7 @@ index 4a3beb7..17547ec 100644
      static bool             WaitForController; // @A3E168
      static short*           WaitForControllerText; // @A3E164
 diff --git a/TOD1/DataType.cpp b/TOD1/DataType.cpp
-index dc696e6..9c5a72a 100644
+index dc696e6..73807f8 100644
 --- a/TOD1/DataType.cpp
 +++ b/TOD1/DataType.cpp
 @@ -81,34 +81,8 @@ int DataType::MakeCopy(char* a1)
@@ -3434,7 +3434,38 @@ index dc696e6..9c5a72a 100644
              return TypesList[i];
      }
  
-@@ -506,7 +476,15 @@ void DataType::ClearScriptLists()
+@@ -450,12 +420,28 @@ DataType* DataType::LoadScript(const char* script)
+ 
+ EntityType* DataType::GetScriptEntityByName(const char* name)
+ {
+-    if (!TypesList.size())
++    if (!TypesList.size() || !name)
+         return nullptr;
+ 
++    // Exact (case-insensitive) match only, mirroring native @0x862C70
++    // and GetTypeByName above: prefix matching mistypes
++    // database_input_ID(Control) nodes as ControlSetup (registered
++    // first), breaking control registration.
++    const size_t nameLen = strlen(name);
+     for (std::vector<DataType*>::iterator it = TypesList.begin(); it != TypesList.end(); ++it)
+-        if ((*it)->TypeId == TYPE_ENTITY && strncmp((*it)->TypeName.m_Str, name, strlen(name)) == NULL)
++    {
++        if ((*it)->TypeId != TYPE_ENTITY || (*it)->TypeName.m_Length != nameLen)
++            continue;
++        bool equal = true;
++        for (size_t j = 0; j < nameLen; ++j)
++            if (tolower((*it)->TypeName.m_Str[j]) != tolower(name[j]))
++            {
++                equal = false;
++                break;
++            }
++        if (equal)
+             return (EntityType*)(*it);
++    }
+ 
+     return nullptr;
+ }
+@@ -506,7 +492,15 @@ void DataType::ClearScriptLists()
      GlobalCommand::ClearGlobalCommands();
      GlobalProperty::ClearGlobalProperties();
  
@@ -33817,18 +33848,40 @@ index 444511f..0ed1ff8 100644
  		//	TODO: add members and methods to database_havoc_type.
  		
 diff --git a/TOD1/scripts/database_input_ID.h b/TOD1/scripts/database_input_ID.h
-index 849c54e..6271d5e 100644
+index 849c54e..4583e29 100644
 --- a/TOD1/scripts/database_input_ID.h
 +++ b/TOD1/scripts/database_input_ID.h
-@@ -3,7 +3,7 @@ class database_input_ID : public Scriptbaked
+@@ -3,11 +3,26 @@ class database_input_ID : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_input_ID", "Node", false, false);
+-		
+-		//	TODO: add members and methods to database_input_ID.
+-		
 +		Scriptbaked* inst = new Scriptbaked("database_input_ID", "Node", false, false);
++
++		//	Native ctor @0x6463D0: two members, no methods.
++		inst->AddMember(0xa9f, (char*)"0", 0);		//	Specific_ID:integer
++		inst->AddMember(0xe9d, (char*)"true", 0);	//	AllowReMapping:truth
++
+ 		inst->CalculateSize();
++
++		//	Fragment typename is "database_input_ID(Control)": the nodes
++		//	must be Control objects (Control::Create creator, key/keystr
++		//	properties) or ControlSetup::Start_Impl's tControl chain walk
++		//	(native @0x925A60) never registers them. LoadScript resolves
++		//	the parent through GetScriptEntityByName, whose prefix match
++		//	returns tControlSetup for "Control" (it registers first), so
++		//	attach the exact type here through GetTypeByName instead.
++		if (!DataType::GetTypeByName("database_input_ID(Control)"))
++		{
++			if (EntityType* controlType = (EntityType*)DataType::GetTypeByName("Control"))
++				inst->AssignScriptToEntity(controlType);
++		}
  		
- 		//	TODO: add members and methods to database_input_ID.
- 		
+ 		return inst;
+ 	};
 diff --git a/TOD1/scripts/database_junction_point.h b/TOD1/scripts/database_junction_point.h
 index 2943bb9..91185c3 100644
 --- a/TOD1/scripts/database_junction_point.h
@@ -39962,10 +40015,10 @@ index e919c80..809ec77 100644
  		//	TODO: add members and methods to master_control_pedestrian_path_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_realtime_input_ctrl.h b/TOD1/scripts/master_control_realtime_input_ctrl.h
-index 5763901..488d53c 100644
+index 5763901..efd04db 100644
 --- a/TOD1/scripts/master_control_realtime_input_ctrl.h
 +++ b/TOD1/scripts/master_control_realtime_input_ctrl.h
-@@ -1,16 +1,1196 @@
+@@ -1,16 +1,1210 @@
 +// master_control_realtime_input_ctrl script class.
 +//
 +// Native ctor 0x75DB40 in the unpacked EXE (objdump linear listing):
@@ -40443,7 +40496,11 @@ index 5763901..488d53c 100644
 +        auto trigger3c2 = [&](int arg) {
 +            Node* const target = ParamNode(CacheParamNode(0x264), 0x30);
 +            if (!target)
++            {
++                if (MissionTraceOn())
++                    std::fprintf(stderr, "[mission-trace] realtime 758D60 0x3c2 hud30 null arg=%d\n", arg);
 +                return;
++            }
 +            int pair[1] = { arg };
 +            target->TriggerGlobalScript(0x3c2, pair);
 +            if (MissionTraceOn())
@@ -40735,6 +40792,16 @@ index 5763901..488d53c 100644
 +        goto poll8;
 +    poll6:
 +        flagA = ctrlPressed(paramF(0x94));
++        if (MissionTraceOn())
++        {
++            static bool poll6Traced = false;
++            if (!poll6Traced)
++            {
++                poll6Traced = true;
++                std::fprintf(stderr, "[mission-trace] realtime poll6 menu_select pressed=%d raw=0x%x\n",
++                             flagA ? 1 : 0, params[0x94 / 4]);
++            }
++        }
 +        resultWord = flagA ? 1 : 0;
 +        if (!flagA)
 +            goto poll7;

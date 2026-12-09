@@ -5704,6 +5704,29 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `Proc_75D760`, `Proc_7563F0` states) for the `params[0x10]`
   ControlSetup assignment source.
 
+## 225. database_input_ID mistyping fixed; HUD params[0x30] next (M6, 2026-12-09)
+
+- Root cause of −1 control ids: `LoadScript` resolves parent types
+  via prefix `GetScriptEntityByName`, so `database_input_ID(Control)`
+  nodes were mistyped `…(ControlSetup)` (registered first) and never
+  registered by `Start_Impl` (chain contains `tControl` only).
+  `GetScriptEntityByName` now exact-length case-insensitive (native
+  @0x862C70; `GetTypeByName` was already fixed). Authored bindings
+  are in `.main` (`key=28/RETURN` for menu_select,
+  `Specific_ID(0xA9F)`, `AllowReMapping(0xE9D)` — members added to
+  `database_input_ID.h`, plus guarded `tControl`-inheriting type
+  attach). Verified: ids resolve (menu_up=27, menu_select=22,
+  pause=34), poll6 `pressed=1` under held Enter.
+- Poll sends now fire but target is null: `Cache[0x264]` HUD node's
+  `params[0x30]` (HUD_intermission child) is never stored —
+  `HUD_root` method bodies are stubs. Next: port the HUD_root
+  body that stores it (handlers 0x6FA1E0/0x6FA290, methods
+  0x280/0x284).
+- `758D60` lazy controls fallback has a bail-context caveat: helper
+  rows truncate if `HasSavedCallStack()` in that frame representation
+  (native 7563D0 context has none) — passed null thread there;
+  remove once a real `0x3ED` dispatch is proven.
+
 ## 224. Controls assigned; ids −1 (database_input_ID registration) (M6, 2026-12-09)
 
 - Assignment source found: helper `FUN_007559B0` (Cache[0x304] "PC"
