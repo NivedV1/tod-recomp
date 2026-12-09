@@ -5718,6 +5718,27 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `(6AEeb0,-1,6CECE0,…)` → promotion pushes `6CECE0` → `0x3C2`
   handled → `6D3190` → `6CE3C0` → `6CA2D0` → `0x406` send.
 
+## 228. Thread_6AEeb0 + State_6D62D0 ported; 0x482 sender is HUD_root (M6, 2026-12-09)
+
+- `Thread_6AEeb0` entry segment ported (Adjust(1), Cache[0x264]
+  params[0x50]=0, Cache params[0x84C]=0, park state 1; gate-2 pop
+  tail with StackSize dec). Verified: entry trace fires, frames=2.
+- Correction: `Thread_6AEeb0` never calls `6D62D0`. The `0x482`
+  senders are HUD_root bodies `@0x6FA230` (method 0x280, handler
+  0x6FA1E0) and `@0x6FAA90` (0x280, handler 0x6FA290), both sending
+  `0x482` to the node's `params[0x30]` (InterMission_HUD) guarded by
+  `params[0x50]!=0`. Those bodies are still stubs in `HUD_root.h`.
+- `State_6D62D0` ported (full cascade: Cache[0x84C]=1, −3/−9 sends,
+  param block incl. `[0x2D4]=1` + `[0x174]=Cache[0x264].params[0x50]`,
+  −14, Cache[0x264] sub-node sends, store tail
+  `(6AEeb0,-1,6CECE0)`). `Proc_6BC580` helper stubbed (fills
+  `[0x150]/[0x13C]/[0x154]/[0x14C]/[0x140]/[0x144]/[0x148]` from
+  Cache[0x25C] — likely needed later). Promotion phase −1 needs two
+  Enqueue passes (Tick converts, gate-2 pushes) per port model.
+- Next: port HUD_root `0x280` bodies (0x6FA230 + 0x6FAA90) and find
+  their sender; also `Thread_6CECE0` state clearing `[0x2D4]`
+  (@0x6CF2AF) since `State_6D3190` early-exits while set.
+
 ## 226. HUD params[0x30] stored; 0x3C2 thread creation fails (M6, 2026-12-09)
 
 - `HUD_root` member 10 = `InterMissionHUD` (0x7D4). Store site is in

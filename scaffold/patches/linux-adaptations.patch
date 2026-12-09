@@ -25574,10 +25574,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..d194298 100644
+index da95044..21629bd 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,1082 @@
+@@ -1,16 +1,1355 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25637,8 +25637,9 @@ index da95044..d194298 100644
 +// (the _86B4B0 bitmap set is idempotent); 0x62E140 is inlined as in
 +// Triger_Root_Mission (SetFlags gated on Common params[0x84/0x88]).
 +// Handler/bodies other than field_60 (0x6AE490, ported), 6CECE0
-+// state 0, State_6D3190 (above) and State_6C0BA0 (below) are
-+// ported; the rest are stubs: handlers park
++// state 0, Thread_6AEeb0 entry segment + gate, State_6D3190
++// (above), State_6C0BA0 and State_6D62D0 (below) are ported; the
++// rest are stubs: handlers park
 +// (HUD_root ThreadAlt shape) and bodies only Decrease, because the
 +// remaining jump-table states (0x6CECE0 1..0x5C, 0x6D5800,
 +// 0x6D4270, 0x6D55B0) and method bodies are not ported yet.
@@ -25656,7 +25657,11 @@ index da95044..d194298 100644
 +// 6AEeb0 frame; a 6CECE0 frame for _48A7E0 to dispatch the 0x3C2
 +// body arises only via the 0x482 body 0x6D62D0's
 +// StoreMethodInformation(6AEeb0, -1, 6CECE0, ...) promotion
-+// (still unported).
++// (ported below with the Thread_6AEeb0 entry segment; neither is
++// self-invoked: _48A7E0 frame-matches the pushed 6AEeb0 frame,
++// and 0x482 is sent by the 0x280 bodies @0x6FA230/@0x6FAA90 on
++// their params[0x30] node when params[0x50]!=0 - Thread_6AEeb0
++// itself never calls 0x6D62D0 or triggers 0x482).
 +// Env gate TOD_MISSION_TRACE adds the 6CA2D0 send diagnostics.
  class HUD_intermission : public Scriptbaked
  {
@@ -25946,8 +25951,9 @@ index da95044..d194298 100644
 +    }
 +    // Remaining native handlers are jump-table state machines
 +    // (0x6CECE0: 0x5D states, but only state 0 is ported below;
-+    // 0x6D5800: 0x1F, 0x6D4270: 0x13, 0x6D55B0: 10; 0x6AEeb0 state 0
-+    // has Cache/HUD side effects) and are otherwise not ported.
++    // 0x6D5800: 0x1F, 0x6D4270: 0x13, 0x6D55B0: 10; 0x6AEeb0 has no
++    // jump table - entry segment + gate 2 ported below) and are
++    // otherwise not ported.
 +    // Park stubs follow the HUD_root ThreadAlt shape (state 0 ->
 +    // state 1 + sleep -1; states 1/2 gate 2; else pop).
 +    static void ParkThread(ScriptThread* t)
@@ -26149,7 +26155,70 @@ index da95044..d194298 100644
 +        }
 +        ParkContinuation6CECE0(t); // [0x2C4]/[0x2C8]/@0x6CEF43 not ported
 +    }
-+    static void Thread_6AEeb0(ScriptThread* t) { ParkThread(t); }
++    // Native 0x6AEeb0 handler (@0x6AEeb0-0x6AEF55, no jump table;
++    // state = [[t+0x40]+8]): state 0 -> entry @0x6AEEEC; states
++    // 1/2 -> gate 2 @0x6AEEC6 (no saved stack [t+0x3C]==0 -> pop
++    // tail @0x6AEEE0; else PopFromStackAndSetCurrent(2) @0x6AEED1:
++    // -1 -> pop tail, 1 -> plain ret @0x6AEF54, other -> pop tail);
++    // state >2 -> pop tail. Pop tail @0x6AEEE0: dec WORD [t+0x34]
++    // (StackSize - releases the entry AdjustStackSize(1) slot) +
++    // jmp PopFromCallstack (0x48E470); modelled DropStackSlots(1).
++    // Entry state 0: AdjustStackSize(1) call @0x6AEEF1;
++    // CacheParamNode(0x264) mark 0x12 @0x6AEF09 + its
++    // params[0x50]=0 @0x6AEF11; CacheScriptNode mark 0x1F3
++    // @0x6AEF23 + Cache params[0x84C]=0 @0x6AEF31; current
++    // state=1 @0x6AEF47 + SetSleepTime(-1,false) @0x6AEF4E
++    // (0x48F2E0). This handler never dispatches 0x482 or calls
++    // 0x6D62D0 (full listing): it only leaves the 6AEeb0 frame
++    // sleeping at state 1 for _48A7E0 to frame-match the 0x482
++    // message sent by the 0x280 bodies (see State_6D62D0).
++    // Deviation: native unchecked Cache derefs are null-guarded.
++    static void Thread_6AEeb0(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        const int state = t->CurrentStackState();
++        if (state == 1 || state == 2)
++        {
++            if (!t->HasSavedCallStack())
++            {
++                t->DropStackSlots(1); // pop tail @0x6AEEE0
++                return;
++            }
++            const int result = t->PopFromStackAndSetCurrent(2);
++            if (result == 1)
++                return; // plain ret @0x6AEF54 (new frame on top)
++            t->DropStackSlots(1); // -1/other -> pop tail @0x6AEEE0
++            return;
++        }
++        if (state != 0)
++        {
++            t->DropStackSlots(1);
++            return;
++        }
++        Node* const cache264 = CacheParamNode(0x264);
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6AEeb0 entry state=0 adjust=1 cache264='%s' frameNode='%s'\n",
++                         cache264 && cache264->m_Name ? cache264->m_Name : "(null)",
++                         t->CurrentCallStackNode() && t->CurrentCallStackNode()->m_Name
++                             ? t->CurrentCallStackNode()->m_Name : "(null)");
++        t->AdjustStackSize(1); // @0x6AEEF1 (48E6A0)
++        if (cache264)
++        {
++            cache264->_86B4B0(0x12); // @0x6AEF09
++            if (cache264->m_Parameters)
++                cache264->m_Parameters[0x50 / 4] = 0; // @0x6AEF11
++        }
++        if (CacheScriptNode)
++        {
++            CacheScriptNode->_86B4B0(0x1f3); // @0x6AEF23
++            if (CacheScriptNode->m_Parameters)
++                CacheScriptNode->m_Parameters[0x84c / 4] = 0; // @0x6AEF31
++        }
++        t->SetCurrentStackState(1); // @0x6AEF47
++        t->SetSleepTime(-1.0f, false); // @0x6AEF4E (48F2E0)
++    }
 +    static void Thread_6D5800(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D4270(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D55B0(ScriptThread* t) { ParkThread(t); }
@@ -26210,7 +26279,8 @@ index da95044..d194298 100644
 +    // field_0 == top frame 6AE490) then pushes a 6AEeb0 frame. A
 +    // 6CECE0 frame arises only later, via the 0x482 body 0x6D62D0's
 +    // StoreMethodInformation(6AEeb0, -1, 6CECE0, node, [0xA3BBC0])
-+    // @0x6D65D6-E9 (still unported).
++    // @0x6D65D6-E9 (ported below; 0x482 is sent by the 0x280 bodies
++    // @0x6FA230/@0x6FAA90, not by Thread_6AEeb0).
 +    // DEVIATIONS: 0x6BDA80 not ported (stub above); the [0xA3BBC0]
 +    // Scriptbaked* global is passed null (State_8003D0/State_78CDA0
 +    // precedent); native unchecked derefs are null-guarded.
@@ -26313,7 +26383,210 @@ index da95044..d194298 100644
 +    static void State_6C0C30(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x465
 +    static void State_6B32E0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x466
 +    static void State_6B3300(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x467
-+    static void State_6D62D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x482
++    // 0x62E110 inlined (see Dispatch62E140): native body @0x62E115
++    // (thunk 0x62E110 jmp 0x44F946, which jmps back to 0x62E115):
++    // Common params[0x88]!=0 -> nothing; arg==0 -> nothing; else
++    // argNode->SetFlags(flags & 0xFFE) (clear bit 0; no player-node
++    // compare, unlike 0x62E140).
++    static void Dispatch62E110Clear(Node* argNode)
++    {
++        if (!CommonScriptNode || !CommonScriptNode->m_Parameters)
++            return;
++        if (CommonScriptNode->m_Parameters[0x88 / 4] != 0)
++            return;
++        if (!argNode)
++            return;
++        argNode->SetFlags((int)(*(const uint32_t*)&argNode->m_Flags & 0xffeu));
++    }
++    // Native 0x6D62D0, body of 0x482 (handler 6AEeb0; AddMethod
++    // @0x6D7E96-A7): dispatched by _48A7E0 when a 6AEeb0 frame is
++    // on the HUD thread (frame pushed by the 0x161 store, entry
++    // above). The 0x482 sender in the EXE is not this thread:
++    // bodies @0x6FA230 (0x280/handler 0x6FA1E0, registered
++    // @0x6FB686) and @0x6FAA90 (0x280/handler 0x6FA290,
++    // @0x6FB69C) TriggerGlobalScript(0x482,null) on their
++    // params[0x30] node when params[0x50]!=0 (@0x6FA244/@0x6FADDB
++    // via 0x86A340). No direct call to 0x6D62D0 exists in the
++    // listing outside the registration. Body @0x6D62D0-0x6D65FC:
++    // esi=CurrentScriptNode, edi=params, ebx=thread (loaded
++    // @0x6D632E); entry slot saved = [0xA3B760] CurrentLocalOffset
++    // (@0x6D62F0). Cache mark 0x1F3 @0x6D62F4 (ecx still Cache from
++    // @0x6D62D8), Cache params[0x84C]=1 @0x6D6302. master =
++    // CacheParamNode(0x254). Sends via 0x869E60 (direct _48A7E0
++    // wrapper; modelled TriggerGlobalScript as in Proc_6CA2D0):
++    // -3 on master params[0x64] @0x6D6329, -9 on master
++    // params[0x38] @0x6D6357, each followed by the saved-stack
++    // gate ([ebx+0x3C]!=0 -> Decrease tail @0x6D65EE). Param
++    // stores (marks in @ order): 0xB9; [0x32C]=0+0xA8; [0x2E0]=0
++    // +0xA5; [0x2D4]=1+0xAB; [0x2EC]=1+0xAC; [0x2F0]=0+0x59;
++    // [0x1A4]=0+0xA9; [0x2E4]=1; [0x174]=Cache[0x264]
++    // params[0x50] (loaded @0x6D640C before mark 0x4D @0x6D6413,
++    // stored @0x6D6418). Downstream: [0x2D4]=1 makes
++    // State_6D3190 exit at its entry check; [0x174] drives
++    // Proc_6CA2D0's switch; [0x32C]/[0x2F0] gate its arm tails;
++    // [0x2E0]=0 suppresses Thread_6CECE0 state0's 0x49D send.
++    // Stack slot @0x6D6447: [[t+8]+4] base (m_Stack[0] contents,
++    // captured @0x6D635C) at saved CurrentLocalOffset =
++    // master params[0x5C] node's params[0x4C]; modelled
++    // LocalSlotAt(saved,0) (port flattened stack). Then
++    // Proc_6BC580(t,0) @0x6D6451 with CurrentScriptNode=self:
++    // DEVIATION not ported (no-op; native helper fills self
++    // params[0x150]/[0x13C]/[0x154]/[0x14C]/[0x140]/[0x144]/
++    // [0x148] from Cache[0x25C] data), gate @0x6D6456. Sends:
++    // -14 on master params[0x3C] @0x6D6480 (0x869E60); 0x3BC on
++    // Cache[0x264] params[0x14] @0x6D64B0, 0x171 on Cache[0x264]
++    // params[0x18] @0x6D64E0, 0x458 on Cache[0x264] params[0x20]
++    // @0x6D650F and params[0x24] @0x6D653F (all 0x86A340), each
++    // gated. Then Cache[0x264] params[0x40]->_869E80(0,&tmp)
++    // @0x6D656A (0x869E80 -> 0x489E50 GetEntityPropertyValue),
++    // inline 0x62E140(tmp) @0x6D6589 and inline 0x62E110(self)
++    // @0x6D65AE (both preset CurrentScriptNode=Common
++    // [0xA3B590]; modelled via the CommonScriptNode global as
++    // in State_6C0BA0), gated; 0x46D on self params[0x80]
++    // @0x6D65CA, gated. Store tail @0x6D65D6-E9: pushes
++    // ([0xA3BBC0], esi=node, 0x6CECE0, 0x6AEeb0), call 0x48CDF0
++    // (wrapper inserting phase -1 over 0x48CD70) =
++    // StoreMethodInformation(6AEeb0,-1,6CECE0,node,[0xA3BBC0]);
++    // the [0xA3BBC0] Scriptbaked* is passed null (State_6C0BA0
++    // precedent). Always ends Decrease tail @0x6D65EE-F0
++    // (0x48CD50), also every gate's bail. Promotion
++    // (ScriptThread.cpp EnqueueScriptMethod, unedited here):
++    // field_0=6AEeb0 matches the top 6AEeb0 frame, phase -1
++    // deferred - the next Enqueue only converts -1->1 (returns
++    // -1, no push; Tick's per-frame call does this), and a
++    // second Enqueue (the gate-2 PopFromStackAndSetCurrent(2)
++    // inside Thread_6AEeb0 state 1/2, or the next Tick) pushes
++    // the 6CECE0 frame and returns 1. Decrease does not enqueue.
++    // DEVIATIONS: native unchecked Cache/master/target derefs
++    // null-guarded (send/store skipped, flow continues to the
++    // next gate); 0x869E60 sends modelled as TriggerGlobalScript
++    // (adds the ScriptsList fallback - Proc_6CA2D0 precedent);
++    // negative savedLocalOffset guard on the stack-slot store.
++    static void State_6D62D0(ScriptThread* t, void*) // 0x482
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters || !t)
++        {
++            if (t)
++                t->DecreaseStateMessageCount();
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        const int savedLocalOffset = ScriptThread::CurrentLocalOffset; // @0x6D62F0
++        if (CacheScriptNode)
++            CacheScriptNode->_86B4B0(0x1f3); // @0x6D62F4
++        if (CacheScriptNode && CacheScriptNode->m_Parameters)
++            CacheScriptNode->m_Parameters[0x84c / 4] = 1; // @0x6D6302
++        Node* const master = CacheParamNode(0x254);
++        if (Node* const target = ParamNode(master, 0x64))
++            target->TriggerGlobalScript(-3, nullptr); // @0x6D6329 (869E60)
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target = ParamNode(master, 0x38))
++            target->TriggerGlobalScript(-9, nullptr); // @0x6D6357 (869E60)
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        node->_86B4B0(0xb9); // @0x6D6376
++        params[0x32c / 4] = 0; // @0x6D6382
++        node->_86B4B0(0xa8); // @0x6D6388
++        params[0x2e0 / 4] = 0; // @0x6D6394
++        node->_86B4B0(0xa5); // @0x6D639A
++        params[0x2d4 / 4] = 1; // @0x6D63A6
++        node->_86B4B0(0xab); // @0x6D63B0
++        params[0x2ec / 4] = 1; // @0x6D63BC
++        node->_86B4B0(0xac); // @0x6D63C6
++        params[0x2f0 / 4] = 0; // @0x6D63CF
++        node->_86B4B0(0x59); // @0x6D63D5
++        params[0x1a4 / 4] = 0; // @0x6D63E1
++        node->_86B4B0(0xa9); // @0x6D63E7
++        params[0x2e4 / 4] = 1; // @0x6D63EC
++        Node* const cache264 = CacheParamNode(0x264);
++        const uint32_t hud50 = (cache264 && cache264->m_Parameters)
++            ? cache264->m_Parameters[0x50 / 4] : 0; // @0x6D640C
++        node->_86B4B0(0x4d); // @0x6D6413
++        params[0x174 / 4] = hud50; // @0x6D6418
++        if (Node* const slotHolder = ParamNode(master, 0x5c))
++        {
++            if (slotHolder->m_Parameters && savedLocalOffset >= 0)
++                t->LocalSlotAt((unsigned int)savedLocalOffset, 0) =
++                    (int)slotHolder->m_Parameters[0x4c / 4]; // @0x6D6447
++        }
++        // deviation: Proc_6BC580(t,0) @0x6D6451 not ported (no-op)
++        if (t->HasSavedCallStack()) // gate @0x6D6456
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target = ParamNode(master, 0x3c))
++            target->TriggerGlobalScript(-14, nullptr); // @0x6D6480 (869E60)
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target = ParamNode(cache264, 0x14))
++            target->TriggerGlobalScript(0x3bc, nullptr); // @0x6D64B0
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target = ParamNode(cache264, 0x18))
++            target->TriggerGlobalScript(0x171, nullptr); // @0x6D64E0
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target = ParamNode(cache264, 0x20))
++            target->TriggerGlobalScript(0x458, nullptr); // @0x6D650F
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target = ParamNode(cache264, 0x24))
++            target->TriggerGlobalScript(0x458, nullptr); // @0x6D653F
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        int prop0 = 0;
++        if (Node* const target = ParamNode(cache264, 0x40))
++            target->_869E80(0, &prop0); // @0x6D656A (869E80)
++        Dispatch62E140((uint32_t)prop0); // @0x6D6589 (Current=Common)
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        Dispatch62E110Clear(node); // @0x6D65AE (arg slot = self)
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target = ParamNode(node, 0x80))
++            target->TriggerGlobalScript(0x46d, nullptr); // @0x6D65CA
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6D62D0 install 6CECE0 node='%s'\n",
++                         node->m_Name ? node->m_Name : "(null)");
++        t->StoreMethodInformation(&Thread_6AEeb0, -1, &Thread_6CECE0, node, nullptr); // @0x6D65E9 (48CDF0)
++        t->DecreaseStateMessageCount(); // tail @0x6D65EE
++    }
 +    static void State_6D6630(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49D
 +    static void State_6D6AF0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49E
 +    static void State_6D3260(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x49F
