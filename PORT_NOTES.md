@@ -5632,3 +5632,21 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   whose state 0 sends `-13` mode 5 to MasterControl (→ `0x1EF` →
   realtime chain already verified). Next: port `FUN_7FFD60` and its
   dispatch entry (`Scene::Start` broadcast scope).
+
+## 217. Trigger_Root_Mission ported; 0x13A start body next (M6, 2026-12-09)
+
+- `FUN_7FFD60` ported in `Triger_Root_Mission.h` (filename keeps the
+  decompiled typo) with full native registrations (field_60
+  `0x7FFB60`, 11 members, 8 methods, 5 locals). Gate: this
+  `params[0x04]` (Method) == CommonScriptNode `params[0x84]`
+  (PLAYER_NODE); sends `-5 {Start_Mission(member4, default -1), 1}`
+  to MissionCtrl when `Trig_on==1 && mode==2`, or `Trig_on==0 &&
+  (mode==1||mode==0xB)`. Dispatch entry installers `0x204/205/20A/
+  20B/20C` (stamp Method/mode, install `0x7FFCF0` frame) ported.
+- Unreachable yet: the `0x13A` start body (`State_8003D0` →
+  `FUN_8001F0`, stores `0x7FFCF0`/`0x7FFBD0`) is still a stub, so no
+  `0x7FFCF0` frame exists for positive `0x204`-group dispatch.
+  `Scene::Start` broadcast (`start`=0x13A) itself matches native.
+- No `Trigger_Root_Mission` node instance in the scenes loaded so
+  far (bounded grep of verify logs); node may live in the mission
+  block fragment itself. Next: port `State_8003D0`/`FUN_8001F0`.

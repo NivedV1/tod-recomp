@@ -29788,20 +29788,303 @@ index 8d1468c..fab6c7f 100644
  		//	TODO: add members and methods to Trig_disabler.
  		
 diff --git a/TOD1/scripts/Triger_Root_Mission.h b/TOD1/scripts/Triger_Root_Mission.h
-index d6bfed9..038d952 100644
+index d6bfed9..98aaa0b 100644
 --- a/TOD1/scripts/Triger_Root_Mission.h
 +++ b/TOD1/scripts/Triger_Root_Mission.h
-@@ -3,7 +3,9 @@ class Triger_Root_Mission : public Scriptbaked
+@@ -1,16 +1,281 @@
++// Triger_Root_Mission script class (the binary registers the class as
++// "Trigger_Root_Mission", double g; the header/class name keeps the
++// original decompiled typo).
++//
++// Constructor 0x800440 in the unpacked EXE:
++//   Scriptbaked("Trigger_Root_Mission", "Node", false, false),
++//   field_60 = 0x7FFB60, 11 AddMember calls (0x48AF10), 8 AddMethod calls
++//   (0x48A690), 5 AddLocal calls (0x48A700, type argument literally 0),
++//   then CalculateSize() (0x48AA60).
++// Members in registration order (property id, native default string):
++//   0x5BF Actor:Entity "", 0x7FD Method:integer (none),
++//   0x6A8 HasUseCondition:truth "true",
++//   0x6A9 HasUseVehicleCondition:truth "false",
++//   0x7FE Start_Mission:integer "-1", 0x7FF Radar_on_Submap:integer "-1",
++//   0x800 Trig_on:integer "0", 0x801 Delay:number (none),
++//   0x5BA SoundEntity:Entity (none), 0x5B9 Reactivate:truth "false",
++//   0x802 Has_Been_Used_before:truth "false".
++// (Names from the property table, id - 711; defaults are the string
++// literals at 0x9B3356/0x9B36D4/0x9B36E4/0x9BE780/0x9B5108.)
++// Header blocks = (2*11+31)/32 = 1 word and every member size is 1, so
++// member i sits at params word i+1: params[0x04] = Method,
++// params[0x08] = HasUseCondition, params[0x14] = Start_Mission,
++// params[0x1C] = Trig_on.
++//
++// Ported in this slice: Proc_7FFD60 (the saved/AddLocal proc that sends
++// -5 {Start_Mission, 1} to MissionCtrl), its dispatch entry (methods
++// 0x204/0x205/0x20A/0x20B/0x20C, which stamp params[0x04]/params[0x08]
++// and StoreMethodInformation it), and the three byte-identical
++// plain-park thread procs 0x7FFB60/0x7FFBD0/0x7FFCF0. Not ported:
++// State_8003D0 (the 0x13a body, which calls FUN_8001F0 and then stores
++// Proc_7FFCF0/Proc_7FFBD0), State_800080 (0x1d7 body), State_7FFE70
++// (0x209 body, stores Proc_7FFC40) and Proc_7FFC40 itself; those stay
++// Decrease/stub placeholders so the registrations keep their native
++// shapes. Until State_8003D0 is ported no Proc_7FFCF0 frame is installed
++// at scene start, so Proc_7FFD60 is not reachable in engine flow yet.
++// Env gate TOD_MISSION_TRACE adds the trigroot send lines.
+ class Triger_Root_Mission : public Scriptbaked
+ {
++    static Node* ParamNode(Node* node, int byteOffset)
++    {
++        if (!node || !node->m_Parameters)
++            return nullptr;
++        return (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
++    }
++
++    static Node* CacheParamNode(int byteOffset) { return ParamNode(CacheScriptNode, byteOffset); }
++
++    static bool MissionTraceOn()
++    {
++        static const bool enabled = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        return enabled;
++    }
++
++    // Native 0x7FFB60 / 0x7FFBD0 / 0x7FFCF0 are byte-identical plain park
++    // ThreadMains: state 0 parks; states 1/2 take the saved tail with
++    // index 2 (-1 pops, 1 returns, 0 falls through to the park); any
++    // other state pops. Park = SetCurrent(1) + Sleeping, deadline -1
++    // (MarkSleepingNoFrameWait; the discarded 0x48CD00 call on the
++    // not-suspended path is not modelled, as in the sibling ports).
++    static void ParkThreadMain(ScriptThread* t)
++    {
++        const int state = t->CurrentStackState();
++        if (state == 1 || state == 2)
++        {
++            if (t->HasSavedCallStack())
++            {
++                const int result = t->PopFromStackAndSetCurrent(2);
++                if (result == -1)
++                {
++                    t->PopFromCallstack();
++                    return;
++                }
++                if (result == 1)
++                    return;
++            }
++        }
++        else if (state != 0)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        t->SetCurrentStackState(1);
++        t->MarkSleepingNoFrameWait();
++    }
++
++    static void Proc_7FFB60(ScriptThread* t) { ParkThreadMain(t); } // field_60, AddLocal 0
++    static void Proc_7FFBD0(ScriptThread* t) { ParkThreadMain(t); } // AddLocal 1
++
++    // Native 0x7FFC40 (AddLocal 2): 4-state jump-table proc. Not ported:
++    // state 0 parks via SetSleepTime, state 2 sends -5 with
++    // {params[0x24]} to the CacheScriptNode params[0x254] node's
++    // params[0x3C] node, then takes saved tails.
++    static void Proc_7FFC40(ScriptThread* t) { TodScriptStub(t, "Triger_Root_Mission", 0x7ffc40, false); }
++
++    static void Proc_7FFCF0(ScriptThread* t) { ParkThreadMain(t); } // AddLocal 3
++
++    // Native 0x7FFD60 (AddLocal 4, saved proc installed by the
++    // 0x204/0x205/0x20A/0x20B/0x20C state handlers below). State 0 is the
++    // only working state; states 1 and 2 are re-entry points that go
++    // straight to their tails:
++    //   tail1 (entry state 1, and after send site 2): if no saved
++    //     MethodStruct, pop; else PopFromStackAndSetCurrent(1) -
++    //     1 returns without popping, anything else pops.
++    //   tail2 (entry state 2, and after send site 1): same with index 2.
++    // State 0 (0x7FFD8E):
++    //   gate: params[0x04] (Method, stamped from args[0] by the installing
++    //     handler) must equal CommonScriptNode ([0xA3B590]) params[0x84]
++    //     (word 33 of the common script, its PLAYER_NODE member), else pop.
++    //   Trig_on (params[0x1C]) == 1: mode (params[0x08]) must be 2, then
++    //     send site 1 @0x7FFDDB: TriggerGlobalScript(-5, {params[0x14], 1})
++    //     on the CacheScriptNode ([0xA3B58C]) params[0x25C] node
++    //     (MissionCtrl), then tail2.
++    //   Trig_on == 0: mode must be 1 or 0xB, then send site 2 @0x7FFE30:
++    //     the same -5 send, then tail1.
++    //   Any other Trig_on/mode combination pops.
++    // params[0x14] is the authored Start_Mission integer property (member
++    // 4, default -1): the mission-table index State_78EBD0 on MissionCtrl
++    // stores into its params[0x5C] from args[0]. The [esp+0x10] store of 1
++    // at each site is args[1].
++    static void Proc_7FFD60(ScriptThread* t)
++    {
++        auto tailPop = [&t](const int index) {
++            if (t->HasSavedCallStack() && t->PopFromStackAndSetCurrent(index) == 1)
++                return; // resume the saved caller; do not pop this frame
++            t->PopFromCallstack();
++        };
++
++        const int state = t->CurrentStackState();
++        if (state == 1)
++        {
++            tailPop(1);
++            return;
++        }
++        if (state == 2)
++        {
++            tailPop(2);
++            return;
++        }
++        if (state != 0)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++
++        Node* const node = t->CurrentCallStackNode();
++        if (!node || !node->m_Parameters || !CommonScriptNode || !CommonScriptNode->m_Parameters)
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        if (params[0x04 / 4] != CommonScriptNode->m_Parameters[0x84 / 4])
++        {
++            t->PopFromCallstack();
++            return;
++        }
++
++        const int trigOn = (int)params[0x1c / 4];
++        const int mode = (int)params[0x08 / 4];
++        int tailIndex;
++        if (trigOn == 1)
++        {
++            if (mode != 2)
++            {
++                t->PopFromCallstack();
++                return;
++            }
++            tailIndex = 2;
++        }
++        else if (trigOn == 0)
++        {
++            if (mode != 1 && mode != 0xb)
++            {
++                t->PopFromCallstack();
++                return;
++            }
++            tailIndex = 1;
++        }
++        else
++        {
++            t->PopFromCallstack();
++            return;
++        }
++
++        int args[2] = { (int)params[0x14 / 4], 1 };
++        Node* const missionCtrl = CacheParamNode(0x25c);
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 7FFD60 trigroot send%d Start_Mission=%d Trig_on=%d mode=%d missionCtrl='%s'\n",
++                         tailIndex == 2 ? 1 : 2, args[0], trigOn, mode,
++                         missionCtrl && missionCtrl->m_Name ? missionCtrl->m_Name : "(null)");
++        if (missionCtrl)
++            missionCtrl->TriggerGlobalScript(-5, args);
++        tailPop(tailIndex);
++    }
++
++    // Shared shape of the five dispatch-entry state handlers
++    // (0x7FFEA0/0x7FFFC0/0x7FFF00/0x7FFF60/0x800020, methods
++    // 0x204/0x205/0x20A/0x20B/0x20C): mark property 0, stamp
++    // params[0x04] = args[0], mark property 1, stamp params[0x08] = mode,
++    // StoreMethodInformation(Proc_7FFCF0, 0, Proc_7FFD60, node, [0xA3BCF0])
++    // via thunk 0x48CE10, then DecreaseStateMessageCount().
++    static void Install_7FFD60(ScriptThread* t, void* args, const int mode)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (node && node->m_Parameters)
++        {
++            node->_86B4B0(0);
++            node->m_Parameters[0x04 / 4] = args ? (uint32_t)*(const int*)args : 0;
++            node->_86B4B0(1);
++            node->m_Parameters[0x08 / 4] = (uint32_t)mode;
++        }
++        t->StoreMethodInformation(&Proc_7FFCF0, 0, &Proc_7FFD60, node, nullptr);
++        t->DecreaseStateMessageCount();
++    }
++
++    static void State_7FFEA0(ScriptThread* t, void* args) { Install_7FFD60(t, args, 1); }  // 0x204
++    static void State_7FFFC0(ScriptThread* t, void* args) { Install_7FFD60(t, args, 0xb); } // 0x205
++    static void State_7FFF00(ScriptThread* t, void* args) { Install_7FFD60(t, args, 0); }  // 0x20a
++    static void State_7FFF60(ScriptThread* t, void* args) { Install_7FFD60(t, args, 2); }  // 0x20b
++    static void State_800020(ScriptThread* t, void* args) { Install_7FFD60(t, args, 0xc); } // 0x20c
++
++    // State handlers whose native bodies are not ported in this slice.
++    // DecreaseStateMessageCount only (never the TodScriptStub unwind,
++    // which would empty this node's thread callstack):
++    //   0x13a State_8003D0: FUN_8001F0(thread, &slot); if slot != 0,
++    //     StoreMethodInformation(Proc_7FFB60, 0, params[0x1C] == 2 ?
++    //     Proc_7FFBD0 : Proc_7FFCF0, node, [0xA3BCF0]) via 0x48CE10.
++    //     This store is what installs the Proc_7FFCF0 frame the
++    //     0x204-group dispatch matches on, so Proc_7FFD60 stays
++    //     unreachable until it is ported.
++    //   0x1d7 State_800080: params[0x14] == 0x46 special-case walk,
++    //     TriggerScript 0x207/0x200 on Cache264-derived nodes.
++    //   0x209 State_7FFE70: StoreMethodInformation(Proc_7FFBD0, -1,
++    //     Proc_7FFC40, node, [0xA3BCF0]) via 0x48CDF0.
++    static void State_8003D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_800080(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++    static void State_7FFE70(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
++
  public:
- 	static Scriptbaked* Create()
- 	{
+-	static Scriptbaked* Create()
+-	{
 -		static Scriptbaked* inst = new Scriptbaked("Triger_Root_Mission", "Node", false, false);
-+		// The binary registers the class as "Trigger_Root_Mission" (double g);
-+		// the header/class name keeps the original decompiled typo.
-+		Scriptbaked* inst = new Scriptbaked("Trigger_Root_Mission", "Node", false, false);
- 		
- 		//	TODO: add members and methods to Triger_Root_Mission.
- 		
+-		
+-		//	TODO: add members and methods to Triger_Root_Mission.
+-		
+-		inst->CalculateSize();
+-		
+-		return inst;
+-	};
++    Triger_Root_Mission() : Scriptbaked("Trigger_Root_Mission", "Node", false, false)
++    {
++        field_60 = &Proc_7FFB60;
++
++        AddMember(0x5bf, (char*)"", 0);
++        AddMember(0x7fd, 0, 0);
++        AddMember(0x6a8, (char*)"true", 0);
++        AddMember(0x6a9, (char*)"false", 0);
++        AddMember(0x7fe, (char*)"-1", 0);
++        AddMember(0x7ff, (char*)"-1", 0);
++        AddMember(0x800, (char*)"0", 0);
++        AddMember(0x801, 0, 0);
++        AddMember(0x5ba, 0, 0);
++        AddMember(0x5b9, (char*)"false", 0);
++        AddMember(0x802, (char*)"false", 0);
++
++        AddMethod(0x13a, &Proc_7FFB60, &State_8003D0);
++        AddMethod(0x1d7, &Proc_7FFB60, &State_800080);
++        AddMethod(0x204, &Proc_7FFCF0, &State_7FFEA0);
++        AddMethod(0x205, &Proc_7FFCF0, &State_7FFFC0);
++        AddMethod(0x209, &Proc_7FFBD0, &State_7FFE70);
++        AddMethod(0x20a, &Proc_7FFCF0, &State_7FFF00);
++        AddMethod(0x20b, &Proc_7FFCF0, &State_7FFF60);
++        AddMethod(0x20c, &Proc_7FFCF0, &State_800020);
++
++        AddLocal(&Proc_7FFB60, nullptr);
++        AddLocal(&Proc_7FFBD0, nullptr);
++        AddLocal(&Proc_7FFC40, nullptr);
++        AddLocal(&Proc_7FFCF0, nullptr);
++        AddLocal(&Proc_7FFD60, nullptr);
++
++        CalculateSize();
++    }
++
++    static Scriptbaked* Create()
++    {
++        return new Triger_Root_Mission();
++    }
+ };
+ 
+-Triger_Root_Mission::Create();
+\ No newline at end of file
++Triger_Root_Mission::Create();
 diff --git a/TOD1/scripts/Trigger_Activate_Area_Damage.h b/TOD1/scripts/Trigger_Activate_Area_Damage.h
 index 903bcb2..0584f4a 100644
 --- a/TOD1/scripts/Trigger_Activate_Area_Damage.h
