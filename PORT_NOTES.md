@@ -5704,6 +5704,21 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `Proc_75D760`, `Proc_7563F0` states) for the `params[0x10]`
   ControlSetup assignment source.
 
+## 235. Segment B ported; population is Proc_6C8D06 (M6, 2026-12-09)
+
+- `Proc_6C5FE0` segment B ported (B1 menu-option colour/pos loop +
+  tail gates; B2 loop C over `[0x240]`/`[0x23C]` lists with
+  taxi-colour + `[0x70]` SetPos, exit calls `Proc_6C3A10` unless
+  `[0x174]==6`). Verified runtime: B2 entry (294/2A4/29C all 0,
+  `[0x244]`=6 items), loopC exit, 6C3A10 call trace. No `[0x2FC]`
+  store in B (native-verified).
+- Population verdict: `[0x28C]=1` + `[0xB4]` op-9 appends live only
+  in `Proc_6C8D06` (@0x6C9ABA store before `call 6C5FE0` @0x6C9ACB),
+  called from `Proc_6CA2D0` kind branches (@0x6CAB6F..0x6CB07D,
+  8 sites) + wrapper @0x612733. Fragment is not the source.
+  `Proc_6C3A10` reads both slots, stores neither. Next slice:
+  `Proc_6C8D06` + its kind-branch callers.
+
 ## 227. HUD 0x161 installs 6AEeb0; 6D62D0 store next (M6, 2026-12-09)
 
 - `State_6C0BA0` (0x161) ported: helper `0x6BDA80` stubbed to its

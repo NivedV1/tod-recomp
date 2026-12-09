@@ -25574,10 +25574,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..fe6f232 100644
+index da95044..560ab11 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,2136 @@
+@@ -1,16 +1,2369 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25696,6 +25696,14 @@ index da95044..fe6f232 100644
 +    static int EntityListElementSize()
 +    {
 +        DataType* const listType = (DataType*)GlobalScriptsArray[65];
++        return (listType && listType->Size) ? (int)listType->Size : 1;
++    }
++    // list(s_menuoption) at [0xA3B7C4] = GlobalScriptsArray[8]
++    // ((0xA3B7C4-0xA3B7A4)/4); element stride is its Size (dwords),
++    // as in TaxiListElementSize above.
++    static int MenuOptionListElementSize()
++    {
++        DataType* const listType = (DataType*)GlobalScriptsArray[8];
 +        return (listType && listType->Size) ? (int)listType->Size : 1;
 +    }
 +    static int ListLength(uint32_t listValue)
@@ -26177,23 +26185,70 @@ index da95044..fe6f232 100644
 +    // Entry mark 0x1D @0x6C5FF7. Gate: params[0x28C]==0 (@0x6C6006)
 +    // or count = [0xB4] list word [list+8] idiv [0xA3B8A8]+0x24
 +    // (size 65) <= 0 (@0x6C6021) -> alternate segment @0x6C6E88.
-+    // DEVIATION segment @0x6C6E88 not ported (no [0x2FC] store
-+    // exists there): B1 when [0x330]!=0 || [0x280]!=0 || [0x284]!=0
-+    // (@0x6C6E88-EAD): mark 0xF5/0x4E loop over params[0x248] items
-+    // of the [0x178] list (type [0xA3B7C4]; 0x8FCFE0 colour /
-+    // 0x88D6C0 SetPos on the [0x70] sprite), tail @0x6C70AC gated
-+    // [0x174]==7 && [0x280]==1 && MissionCtrl ([0xA3B58C] Cache
-+    // [0x25C]) params[0x88]==0, split on [0x17C]==0 (@0x6C70F1):
-+    // TriggerScript 0x86A2B0 (0x48,0xD3)/(0x46,0xD1), SetPos/
-+    // SetSpriteSize/0x60FA50(0x8B)/0x62E110 on the [0x78] node, or
-+    // @0x6C7261 0x62E140 of it, plain rets @0x6C7260/@0x6C72E6;
-+    // and B2 @0x6C7000 (all three zero): [0x294]==0 || [0x2A4]==0 ->
-+    // loop C @0x6C72F7 over params[0x244] items ([0x240] list vs
-+    // [0x23C] taxi element [elem+0x20], 0x8FCFE0), exit @0x6C756C
-+    // calls Proc_6C3A10(t,0) unless [0x174]==6; else @0x6C72E7
-+    // [0x29C]!=0 -> plain ret. The B [esp+0x1C] slot stores
-+    // (0/1 @0x6C7000/@0x6C72FE/@0x6C72E7) have no read in segment B
-+    // and are not modelled (frame scratch).
++    // Segment B @0x6C6E88 (ported; no [0x2FC] store exists there):
++    // ebp==0 on entry, ebx=1 @0x6C6E8E. B1 when [0x330]!=0 ||
++    // [0x280]!=0 || [0x284]!=0 (@0x6C6E88-EAD; je @0x6C7000 only when
++    // all three are 0): mark 0xF5 @0x6C6EB8, [0x43C]=0, loop while
++    // [0x43C] <= [0x248]-1 (js @0x6C6ECA -> tail): mark 0x4E; index
++    // == [0x17C] (@0x6C6ED6 jne @0x6C702A): TextBox at [elem+4] of the
++    // [0x178] list (type [0xA3B7C4] = list(s_menuoption)) gets
++    // SetTextColor 0x8FCFE0 {0.8,0.14,0,0} ([0x9B3B80]/[0x9BE5C4]),
++    // mark 0x4E again, GetPos 0x483620 on it, SetPos 0x88D6C0
++    // {49.0f ([0x9C3494]), elemPos.y, 0, 0} on the [0x70] node;
++    // !=: zero colour. Mark 0xF5 @0x6C708B, inc [0x43C]. Tail
++    // @0x6C70AC gated [0x174]==7 && [0x280]==1 (ebx) && MissionCtrl
++    // (Cache [0x25C]) params[0x88]==0 (jne @0x6C758C x3), split on
++    // [0x17C]==0 (@0x6C70F1 jne @0x6C7261): mark 0x4E, elem0 of [0x178]
++    // colour {0.48,0.28,0.16,0} ([0x9C3488]/[0x9BF628]/[0x9BE29C]),
++    // TriggerScript 0x86A2B0 (0x48,0xD3,{Cache params[0x2D4]}) on the
++    // [0x78] node, saved -> ret @0x6C717B; SetPos {336,184,0,0}
++    // ([0x9C348C]/[0x9C3370]), SetSpriteSize 0x8F3AA0 {400,380,1,0}
++    // ([0x9BFBE8]/[0x9C3460]/[0x9B33EC]), TriggerScript
++    // (0x46,0xD1,{0, ""@0x9B3356}), saved -> ret @0x6C721C;
++    // SetTextSlotIndex 0x60FA50(0x8B), 0x62E110 on [0x78]
++    // (Current=Common), ret @0x6C7260. !=0: same elem0 colour,
++    // 0x62E140 on [0x78], ret @0x6C72E6.
++    // B2 @0x6C7000 (all three zero): loop C unless [0x294]!=0 &&
++    // [0x2A4]!=0 && [0x29C]!=0 (@0x6C701B jne @0x6C72E7, @0x6C72F1 jne
++    // plain ret; [0x29C]==0 there falls through to loop C). Loop C
++    // @0x6C72F7: mark 0xF5, [0x43C]=0, while [0x43C] <= [0x244]-1:
++    // mark 0x80, elem = [0x240] list item [0x43C] (type [0xA3B8A8]);
++    // index == [0x24C] (@0x6C734D jne @0x6C749B): mark 0x7F, taxi =
++    // [0x23C] item [0x43C] (type [0xA3B860]), colour on elem:
++    // [taxi+0x20]==0 -> {0.48,0.28,0.16,0}, else {0.8,0.14,0,0}
++    // (0x8FCFE0 @0x6C73F1), then GetPos/SetPos {49,elemY,0,0} on
++    // [0x70] as in B1; != [0x24C]: mark 0x7F, colour [taxi+0x20]==0 ->
++    // {0.48,0.28,0.16,0}, else zero. Mark 0xF5, inc. Exit @0x6C756C:
++    // Proc_6C3A10(t,0) @0x6C7584 unless [0x174]==6 (DEVIATION no-op,
++    // as at the path-A converge site; 6C3A10 reads [0x28C]/[0xB4]
++    // @0x6C3A1F/@0x6C3A68 but stores to neither in a bounded scan
++    // @0x6C3A10..6C43xx). The B [esp+0x1C] slot stores have no read
++    // in segment B and are not modelled (frame scratch).
++    // Population of [0x28C]/[0xB4] (bounded asm scan, this session):
++    // the only [esi+0x28C] stores to HUD_intermission params
++    // (esi = [node+0x18], edi = CurrentScriptNode) are in
++    // Proc_6C8D06 (thunk @0x6C8D00): [0x28C]=1 @0x6C9ABA immediately
++    // before its call 6C5FE0 @0x6C9ACB, and [0x28C]=0 @0x6C9D12 /
++    // @0x6C9E77 / @0x6CA17D. The same body appends to the [0xB4]
++    // list via PerformOperation on type [0xA3B8A8]: op 3 (clear)
++    // @0x6C9239 with args {[0xB4]}, op 9 (push_back) @0x6C938C /
++    // @0x6C9436 with args {elem, [0xB4]}. Proc_6C8D06 is called
++    // only from Proc_6CA2D0's unported kind branches
++    // (@0x6CAB6F..@0x6CB07D) plus a jmp wrapper @0x612739, so
++    // Thread_6CECE0-driven entries run with 28C=0 / countB4=0
++    // until those branches dispatch. Other [reg+0x28C] stores in
++    // the listing are stack slots, Cache params (@0x71AD6B), or an
++    // unrelated ebp struct (@0x44FE15); Thread_6CECE0 branches and
++    // the 6D62D0 param block store neither slot. The
++    // InterMission_HUD fragment records (node 0x00100113 in
++    // overdose.main) carry only Node-base scalar/vector props
++    // (keys 1,5,6,8,10,12-19,27-29; name at key 15), no list or
++    // 28C payload. Proc_6BC580 stores only [0x150]/[0x13C]/[0x154]/
++    // [0x14C]/[0x140]/[0x144]/[0x148] (to ret @0x6BCAB0): neither
++    // helper populates [0x28C]/[0xB4], so neither is ported here.
++    // (Member-name mapping for word45/word163 is not claimed:
++    // naive word-16 indexing (member29/member147) ignores the
++    // vector/quaternion-size members preceding both slots.)
 +    // Else (path A): mark 0xF5 @0x6C602E, params[0x43C]=0
 +    // @0x6C603A; [0xC8]==0 -> js @0x6C6040 straight to the flag
 +    // segment. Else loop @0x6C6050 over [0xC8] items (marks
@@ -26244,8 +26299,10 @@ index da95044..fe6f232 100644
 +    // the Thread_6CECE0 caller owns the post-call gate/clear flow.
 +    // DEVIATIONS: unchecked list/elem/node derefs null/bounds-
 +    // guarded (missing [0xCC] element skips set/clear, flow
-+    // converges); 0x62E110/0x62E140 inlined with Current=Common
-+    // as elsewhere in this file.
++    // converges; segment B loop elements/taxi words likewise);
++    // 0x62E110/0x62E140 inlined with Current=Common as elsewhere
++    // in this file; the (0x46,0xD1) empty-string arg word passes
++    // the port's own "" literal instead of .rdata 0x9B3356.
 +    static void Proc_6C5FE0(ScriptThread* t)
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
@@ -26269,7 +26326,183 @@ index da95044..fe6f232 100644
 +            }
 +        }
 +        if (params[0x28c / 4] == 0 || countB4 <= 0) // @0x6C6006/@0x6C6021
-+            return; // deviation: @0x6C6E88 segment not ported (see header)
++        {
++            // Segment B @0x6C6E88 (see header for the full listing):
++            // B1 when any of [0x330]/[0x280]/[0x284] != 0, else B2.
++            if (params[0x330 / 4] != 0 || params[0x280 / 4] != 0 ||
++                params[0x284 / 4] != 0)
++            {
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 6C5FE0 segmentB B1 330=%u 280=%u 284=%u 248=%d 17C=%d node='%s'\n",
++                                 params[0x330 / 4], params[0x280 / 4],
++                                 params[0x284 / 4],
++                                 (int32_t)params[0x248 / 4],
++                                 (int32_t)params[0x17c / 4],
++                                 node->m_Name ? node->m_Name : "(null)");
++                node->_86B4B0(0xf5); // @0x6C6EB8
++                params[0x43c / 4] = 0; // @0x6C6EC4
++                const int menuElemSize = MenuOptionListElementSize(); // [0xA3B7C4]+0x24
++                if ((int)params[0x248 / 4] - 1 >= 0) // js @0x6C6ECA -> tail @0x6C70AC
++                {
++                    for (;;)
++                    {
++                        const int idx = (int)params[0x43c / 4]; // @0x6C6ED0
++                        const uint32_t elemWord = (idx >= 0)
++                            ? ListWordAt(params[0x178 / 4], idx, menuElemSize) : 0;
++                        Node* const elemNode = elemWord
++                            ? *(Node**)(uintptr_t)(elemWord + 4) : nullptr; // [eax+4] @0x6C6F39
++                        if (idx == (int)params[0x17c / 4]) // @0x6C6ED6 jne @0x6C702A
++                        {
++                            node->_86B4B0(0x4e); // @0x6C6EE6
++                            if (elemNode)
++                                ((TextBox*)elemNode)->SetTextColor(
++                                    ColorRGB(0.8f, 0.14f, 0.0f, 0.0f)); // 0x8FCFE0 @0x6C6F3C; [0x9B3B80]/[0x9BE5C4]
++                            node->_86B4B0(0x4e); // @0x6C6F45
++                            if (elemNode)
++                            {
++                                Vector4f elemPos;
++                                elemNode->GetPos(elemPos); // 0x483620 @0x6C6F74
++                                if (Node* const sprite70 = ParamNode(node, 0x70))
++                                    sprite70->SetPos(Vector4f(49.0f, elemPos.y, 0.0f, 0.0f)); // 0x88D6C0 @0x6C6FF6; [0x9C3494]=49
++                            }
++                        }
++                        else
++                        {
++                            node->_86B4B0(0x4e); // @0x6C702A
++                            if (elemNode)
++                                ((TextBox*)elemNode)->SetTextColor(
++                                    ColorRGB(0.0f, 0.0f, 0.0f, 0.0f)); // 0x8FCFE0 @0x6C707F
++                        }
++                        node->_86B4B0(0xf5); // @0x6C708B
++                        params[0x43c / 4]++; // @0x6C7097
++                        if ((int)params[0x43c / 4] > (int)params[0x248 / 4] - 1) // jle @0x6C70A6 else
++                            break;
++                    }
++                }
++                // Tail @0x6C70AC:
++                Node* const mission = CacheParamNode(0x25c); // [0xA3B58C]+0x25C @0x6C70B5
++                if ((int)params[0x174 / 4] != 7 || params[0x280 / 4] != 1 ||
++                    !mission || !mission->m_Parameters ||
++                    mission->m_Parameters[0x88 / 4] != 0)
++                    return; // jne @0x6C758C (@0x6C70C6/@0x6C70D2/@0x6C70E1)
++                Node* const node78 = ParamNode(node, 0x78);
++                const uint32_t elem0Word = ListWordAt(params[0x178 / 4], 0, menuElemSize);
++                Node* const elem0Node = elem0Word
++                    ? *(Node**)(uintptr_t)(elem0Word + 4) : nullptr; // [eax+4] @0x6C7142/@0x6C72AC
++                if ((int)params[0x17c / 4] == 0) // @0x6C70F1 jne @0x6C7261
++                {
++                    node->_86B4B0(0x4e); // @0x6C70F7
++                    if (elem0Node)
++                        ((TextBox*)elem0Node)->SetTextColor(
++                            ColorRGB(0.48f, 0.28f, 0.16f, 0.0f)); // 0x8FCFE0 @0x6C7145; [0x9C3488]/[0x9BF628]/[0x9BE29C]
++                    int triggerArg = 0;
++                    if (CacheScriptNode && CacheScriptNode->m_Parameters)
++                        triggerArg = (int)CacheScriptNode->m_Parameters[0x2d4 / 4]; // [edx+0x2D4] @0x6C7153
++                    if (node78)
++                        node78->TriggerScript(0x48, 0xd3, (const uint8_t*)&triggerArg); // 0x86A2B0 @0x6C716C
++                    if (t->HasSavedCallStack())
++                        return; // @0x6C717B jne @0x6C758C
++                    if (node78)
++                        node78->SetPos(Vector4f(336.0f, 184.0f, 0.0f, 0.0f)); // 0x88D6C0 @0x6C71B4; [0x9C348C]/[0x9C3370]
++                    if (node78)
++                        ((Sprite*)node78)->SetSpriteSize(Vector4f(400.0f, 380.0f, 1.0f, 0.0f)); // 0x8F3AA0 @0x6C71F4; [0x9BFBE8]/[0x9C3460]/[0x9B33EC]
++                    {
++                        // args {0, ""}: native words @0x6C7208/@0x6C720C
++                        // (word1 = .rdata empty-string ptr 0x9B3356;
++                        // deviation: port passes its own "" literal).
++                        const char* emptyStr = "";
++                        int textArgs[2] = { 0, (int)(uintptr_t)emptyStr };
++                        if (node78)
++                            node78->TriggerScript(0x46, 0xd1, (const uint8_t*)textArgs); // 0x86A2B0 @0x6C7214
++                    }
++                    if (t->HasSavedCallStack())
++                        return; // @0x6C721C jne @0x6C758C
++                    if (node78)
++                        ((TextBox*)node78)->SetTextSlotIndex(0x8b); // 0x60FA50 @0x6C7232
++                    Dispatch62E110Clear(node78); // 0x62E110 @0x6C724E (Current=Common)
++                    return; // ret @0x6C7260
++                }
++                node->_86B4B0(0x4e); // @0x6C7261
++                if (elem0Node)
++                    ((TextBox*)elem0Node)->SetTextColor(
++                        ColorRGB(0.48f, 0.28f, 0.16f, 0.0f)); // 0x8FCFE0 @0x6C72AF
++                Dispatch62E140((uint32_t)(uintptr_t)node78); // 0x62E140 @0x6C72D4 (Current=Common)
++                return; // ret @0x6C72E6
++            }
++            // B2 @0x6C7000 (all of [0x330]/[0x280]/[0x284] zero):
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C5FE0 segmentB B2 294=%u 2A4=%u 29C=%u 244=%d node='%s'\n",
++                             params[0x294 / 4], params[0x2a4 / 4],
++                             params[0x29c / 4],
++                             (int32_t)params[0x244 / 4],
++                             node->m_Name ? node->m_Name : "(null)");
++            if (params[0x294 / 4] != 0 && params[0x2a4 / 4] != 0 &&
++                params[0x29c / 4] != 0)
++                return; // @0x6C701B jne @0x6C72E7 -> @0x6C72F1 jne @0x6C758C
++            node->_86B4B0(0xf5); // @0x6C7302
++            params[0x43c / 4] = 0; // @0x6C730E
++            if ((int)params[0x244 / 4] - 1 >= 0) // js @0x6C7314 -> exit @0x6C756C
++            {
++                const int entityElemSize = EntityListElementSize(); // [0xA3B8A8]+0x24
++                const int taxiElemSize = TaxiListElementSize(); // [0xA3B860]+0x24
++                for (;;)
++                {
++                    node->_86B4B0(0x80); // @0x6C7327
++                    const int idx = (int)params[0x43c / 4];
++                    const uint32_t elemWord = (idx >= 0)
++                        ? ListWordAt(params[0x240 / 4], idx, entityElemSize) : 0; // @0x6C734A
++                    TextBox* const elemTb = (TextBox*)(uintptr_t)elemWord;
++                    const uint32_t taxiWord = (idx >= 0)
++                        ? ListWordAt(params[0x23c / 4], idx, taxiElemSize) : 0; // @0x6C737D/@0x6C74BB
++                    const int taxi20 = taxiWord
++                        ? *(const int*)((const char*)(uintptr_t)taxiWord + 0x20) : 0; // cmp [eax+0x20] @0x6C7380/@0x6C74BE
++                    if (idx == (int)params[0x24c / 4]) // @0x6C734D jne @0x6C749B
++                    {
++                        node->_86B4B0(0x7f); // @0x6C735D
++                        if (elemTb)
++                            elemTb->SetTextColor(taxi20 == 0
++                                ? ColorRGB(0.48f, 0.28f, 0.16f, 0.0f) // je @0x6C73B7; [0x9C3488]/[0x9BF628]/[0x9BE29C]
++                                : ColorRGB(0.8f, 0.14f, 0.0f, 0.0f)); // [0x9B3B80]/[0x9BE5C4]; 0x8FCFE0 @0x6C73F1
++                        if (elemTb)
++                        {
++                            Vector4f elemPos;
++                            elemTb->GetPos(elemPos); // 0x483620 @0x6C7400
++                            if (Node* const sprite70 = ParamNode(node, 0x70))
++                                sprite70->SetPos(Vector4f(49.0f, elemPos.y, 0.0f, 0.0f)); // 0x88D6C0 @0x6C7491; [0x9C3494]=49
++                        }
++                    }
++                    else
++                    {
++                        node->_86B4B0(0x7f); // @0x6C749B
++                        if (elemTb)
++                            elemTb->SetTextColor(taxi20 == 0
++                                ? ColorRGB(0.48f, 0.28f, 0.16f, 0.0f) // je @0x6C74F4
++                                : ColorRGB(0.0f, 0.0f, 0.0f, 0.0f)); // 0x8FCFE0 @0x6C753D
++                    }
++                    node->_86B4B0(0xf5); // @0x6C7549
++                    params[0x43c / 4]++; // @0x6C7555
++                    if ((int)params[0x43c / 4] > (int)params[0x244 / 4] - 1) // jle @0x6C7566 else
++                        break;
++                }
++            }
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C5FE0 segmentB loopC exit 174=%d node='%s'\n",
++                             (int32_t)params[0x174 / 4],
++                             node->m_Name ? node->m_Name : "(null)");
++            if (params[0x174 / 4] != 6) // @0x6C756C je @0x6C758C
++            {
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 6C5FE0 segmentB call 6C3A10 node='%s'\n",
++                                 node->m_Name ? node->m_Name : "(null)");
++                // deviation: Proc_6C3A10(t,0) @0x6C7584 not ported
++                // (no-op, as at the path-A converge site below).
++            }
++            return; // @0x6C758C
++        }
 +        node->_86B4B0(0xf5); // @0x6C602E
 +        params[0x43c / 4] = 0; // @0x6C603A
 +        if ((int)params[0xc8 / 4] > 0) // @0x6C6040 js else (loop @0x6C6050)
