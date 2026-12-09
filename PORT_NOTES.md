@@ -5567,3 +5567,29 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   sends −26 → mission `0x369`) never occurs; no `78E8B0` entry trace.
   Consumer is stored and StartMap loads, so next hunt is the `0x1EF`
   sender (authored StartMap trigger vs `Proc_788590` −13 chain).
+
+## 214. Mission chain reaches RealTimeInputCtrl; realtime methods missing (M6, 2026-12-09)
+
+- `MasterControl params[0x30]` is member 7 `RealtimeInputCtrl`
+  (property `0x6C6`, Entity), **not** MissionCtrl — the earlier
+  inference was wrong (both lists have an index 24). Writer is
+  `State_72C580` via helper `0x72B530` (FindNode by name + `_86B4B0(7)`
+  store); only the member-7 store is ported (rest of helper pending).
+- `Proc_713440` state20/21 sends −13 → MasterControl index 11 =
+  `0x1EF` → `State_72D870` sends −2/−26 to RealTimeInputCtrl.
+  Verified runtime: −13 `handled`, `72D870` trace shows correct
+  target after the store landing (below).
+- `Node::FindNode` fast path returned nil without slow-walk fallback
+  when the FastFind vector was stale/empty for the scene (early
+  broadcasts) — slow recursive fallback added. This was why the
+  member-7 store read nil at broadcast time.
+- Negative-id dispatch now traced (`TOD_DISPATCH_TRACE` includes
+  `scriptId < 0`; dedupe key includes id+result). −26 to
+  RealTimeInputCtrl exits `index-oob` (first=24): port registers
+  ≤24 realtime methods, native ctor has 35. Next: port realtime
+  registrations + index-24 (`0x3F1`) body and its thread-creation
+  path (`_48A1B0` field_60 group walk for the −26 group).
+- No authored StartMap trigger exists (fragment is Light/SkyBox/
+  Sprite only); player spawn completes at scene load. Alternate
+  native −26→MissionCtrl sender exists in load_ctrl cluster
+  (`0x74B5FC`, function `0x748840`, port stub `Proc_748840`).

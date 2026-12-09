@@ -12542,7 +12542,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..4382db8 100644
+index 5cb12f7..f8734ca 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -12667,7 +12667,7 @@ index 5cb12f7..4382db8 100644
  Node* Node::FindNode(const char* nodeName)
  {
      if (!nodeName || !nodeName[0])
-@@ -116,13 +176,68 @@ Node* Node::FindNode(const char* nodeName)
+@@ -116,13 +176,71 @@ Node* Node::FindNode(const char* nodeName)
  
      if (g_AssetManager->m_FastFindNodeVector.size())
      {
@@ -12725,9 +12725,13 @@ index 5cb12f7..4382db8 100644
 +            }
 +        }
 +
-+        return foundNode;
++        if (foundNode)
++            return foundNode;
++        // Port fallback: the fast vector can be stale/empty for this
++        // scene at early broadcasts (returns nil above without walking).
++        // Fall through to the slow recursive walk.
      }
-     else
+-    else
      {
          if (m_Name)
          {
@@ -12737,7 +12741,7 @@ index 5cb12f7..4382db8 100644
                  return this;
          }
          else
-@@ -139,48 +254,46 @@ Node* Node::FindNode(const char* nodeName)
+@@ -139,48 +257,46 @@ Node* Node::FindNode(const char* nodeName)
  
          return FindNodeSlowRecursive(nodeName);
      }
@@ -12816,7 +12820,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType)
-@@ -191,7 +304,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+@@ -191,7 +307,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
      if (m_Flags.Volatile || m_Flags._29)
          return;
  
@@ -12825,7 +12829,7 @@ index 5cb12f7..4382db8 100644
      if (!dataBuffer)
          return;
  
-@@ -203,7 +316,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+@@ -203,7 +319,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
      int32_t* nextDataPtr = dataBuffer + 1;
  
      const uint32_t bytesCopied = propertyType->CopyNoAllocate((const char*)propertyValue, (char*)nextDataPtr);
@@ -12834,7 +12838,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outPropertyValue) const
-@@ -211,19 +324,87 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+@@ -211,19 +327,87 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
      m_ScriptEntity->GetPropertyValue(this, m_Parameters, propertyId, outPropertyValue);
  }
  
@@ -12927,7 +12931,7 @@ index 5cb12f7..4382db8 100644
  #ifdef INCLUDE_FIXES
      //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
      ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
-@@ -244,7 +425,7 @@ void Node::SaveScriptData() const
+@@ -244,7 +428,7 @@ void Node::SaveScriptData() const
      if (m_Flags._29 || m_Flags.Volatile)
          return;
  
@@ -12936,7 +12940,7 @@ index 5cb12f7..4382db8 100644
      if (!dataBuffer)
          return;
  
-@@ -267,7 +448,7 @@ void Node::SaveScriptData() const
+@@ -267,7 +451,7 @@ void Node::SaveScriptData() const
          dataBuffer++;
      }
  
@@ -12945,7 +12949,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -278,7 +459,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+@@ -278,7 +462,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
      if (m_Flags._29 || m_Flags.Volatile)
          return;
  
@@ -12954,7 +12958,7 @@ index 5cb12f7..4382db8 100644
      if (!dataBuffer)
          return;
  
-@@ -293,7 +474,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+@@ -293,7 +477,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
      const auto propertyDataSize = propertyType->CopyNoAllocate((char*)param, (char*)dataBuffer);
      dataBuffer += propertyDataSize;
  
@@ -12963,7 +12967,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::_86BB80(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -327,9 +508,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -327,9 +511,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -12976,7 +12980,7 @@ index 5cb12f7..4382db8 100644
          (inPos.a)
      };
  }
-@@ -340,16 +521,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +524,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -13000,7 +13004,7 @@ index 5cb12f7..4382db8 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -357,22 +538,40 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -357,22 +541,40 @@ void Node::SetWorldOrient(const Orientation& orientation)
  
  void Node::_86B4B0(const uint32_t propertyId)
  {
@@ -13049,7 +13053,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval, const int a4) const
-@@ -390,7 +589,7 @@ void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval
+@@ -390,7 +592,7 @@ void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval
  
  void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const outval, const int a4) const
  {
@@ -13058,7 +13062,7 @@ index 5cb12f7..4382db8 100644
      if (buffptr)
      {
          DataType* propertyType = m_ScriptEntity->Script->m_PropertiesList[propertyId].m_Info->m_PropertyType;
-@@ -398,7 +597,7 @@ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const
+@@ -398,7 +600,7 @@ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const
  
          buffptr++[0] = (m_Id.Id << 8) | (m_Id.BlockId - 1) & 0xF000 | ((short)propertyId + (short)entityType->LocalPropertiesList.size() + (short)entityType->TotalLocalProperties) & 0xFFF;
          const int propertynewsize = propertyType->CopyNoAllocate((const char*)value, (char*)(++buffptr));
@@ -13067,7 +13071,7 @@ index 5cb12f7..4382db8 100644
      }
  
      *outval |= a4;
-@@ -470,9 +669,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +672,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -13080,7 +13084,7 @@ index 5cb12f7..4382db8 100644
              inPos.a
          };
      }
-@@ -597,12 +796,26 @@ void Node::SetChildrenPositionToSame()
+@@ -597,12 +799,26 @@ void Node::SetChildrenPositionToSame()
      }
  }
  
@@ -13109,7 +13113,7 @@ index 5cb12f7..4382db8 100644
      }
      else
      {
-@@ -693,10 +906,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +909,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -13127,7 +13131,7 @@ index 5cb12f7..4382db8 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +984,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +987,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -13136,7 +13140,7 @@ index 5cb12f7..4382db8 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -993,9 +1213,44 @@ void Node::MoveLocal(const Vector4f& pos)
+@@ -993,9 +1216,44 @@ void Node::MoveLocal(const Vector4f& pos)
      MoveLocal_Impl(pos);
  }
  
@@ -13182,7 +13186,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::GetBlockIdBelow(int* outBlockId) const
-@@ -1088,6 +1343,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1346,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -13190,7 +13194,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1299,9 +1555,17 @@ void Node::ResolveObject(int* args) const
+@@ -1299,9 +1558,17 @@ void Node::ResolveObject(int* args) const
      ResolveObject_Impl(this, args[0]);
  }
  
@@ -13209,7 +13213,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::GetContactMaterialID(int* args) const
-@@ -1421,56 +1685,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1688,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -13332,7 +13336,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1564,23 +1853,27 @@ void Node::RotateZ_Impl(const float orientZ)
+@@ -1564,23 +1856,27 @@ void Node::RotateZ_Impl(const float orientZ)
      SetOrient(newOrientation);
  }
  
@@ -13374,7 +13378,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::GetBlockIDBelow(int* args) const
-@@ -1655,24 +1948,36 @@ void Node::GetContactFlags(int* args) const
+@@ -1655,24 +1951,36 @@ void Node::GetContactFlags(int* args) const
          args[0] = m_QuadTree->GetContactFlags(args[2]);
  }
  
@@ -13414,7 +13418,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) const
-@@ -1686,9 +1991,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +1994,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -13427,7 +13431,7 @@ index 5cb12f7..4382db8 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +2011,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +2014,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -13440,7 +13444,7 @@ index 5cb12f7..4382db8 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1718,57 +2023,13 @@ void Node::_88D230(const int a1)
+@@ -1718,57 +2026,13 @@ void Node::_88D230(const int a1)
  {
  }
  
@@ -13503,7 +13507,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::SetFlags(int flags)
-@@ -1792,8 +2053,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +2056,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -13518,7 +13522,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::Instantiate()
-@@ -1876,22 +2141,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
+@@ -1876,22 +2144,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
      return &outBounds;
  }
  
@@ -13551,7 +13555,7 @@ index 5cb12f7..4382db8 100644
  
      m_NodePosition = new NodePosition();
  
-@@ -1902,10 +2169,12 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1902,10 +2172,12 @@ Node::Node(unsigned char allocationBitmask)
          m_QuadTree = new AuxQuadTree(this);
  
      if (allocationBitmask & NODE_MASK_FRAGMENT)
@@ -13566,7 +13570,7 @@ index 5cb12f7..4382db8 100644
      m_GlobalIdInSceneList = -1;
  }
  
-@@ -1934,6 +2203,11 @@ void Node::SaveScriptThreadData()
+@@ -1934,6 +2206,11 @@ void Node::SaveScriptThreadData()
      if (!Scene::RewindBuffer2DataPtr)
          return;
  
@@ -13578,7 +13582,7 @@ index 5cb12f7..4382db8 100644
      *Scene::RewindBuffer2DataPtr++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
      if (m_ScriptData && m_ScriptData->m_ScriptThread)
      {
-@@ -1962,7 +2236,7 @@ void Node::StoreScriptData()
+@@ -1962,7 +2239,7 @@ void Node::StoreScriptData()
  
      if (!m_PropertiesSlots[0])
      {
@@ -13587,7 +13591,7 @@ index 5cb12f7..4382db8 100644
          if (entityDataBuffer)
          {
              *entityDataBuffer++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
-@@ -1972,15 +2246,36 @@ void Node::StoreScriptData()
+@@ -1972,15 +2249,36 @@ void Node::StoreScriptData()
                  entityDataBuffer += m_ScriptData->m_ScriptThread->WriteScriptInformation(entityDataBuffer);
              }
  
@@ -13625,7 +13629,7 @@ index 5cb12f7..4382db8 100644
      const int blockinglistid = m_GlobalIdInBlockigList;
      if (blockinglistid >= 0)
      {
-@@ -2000,7 +2295,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2298,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -13634,7 +13638,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2310,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2313,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -13642,7 +13646,7 @@ index 5cb12f7..4382db8 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2317,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2320,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -13653,7 +13657,7 @@ index 5cb12f7..4382db8 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2046,9 +2344,10 @@ Node* Node::GetParent() const
+@@ -2046,9 +2347,10 @@ Node* Node::GetParent() const
      return m_Parent;
  }
  
@@ -13665,7 +13669,7 @@ index 5cb12f7..4382db8 100644
      if (m_Parent == parent)
          return;
  
-@@ -2070,8 +2369,70 @@ void Node::SetParent(const Node* parent)
+@@ -2070,8 +2372,70 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -13738,7 +13742,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::DestroyAddon()
-@@ -2087,18 +2448,25 @@ void Node::DestroyAddon()
+@@ -2087,18 +2451,25 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -13768,7 +13772,7 @@ index 5cb12f7..4382db8 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2527,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2530,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -13776,7 +13780,7 @@ index 5cb12f7..4382db8 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2205,9 +2574,65 @@ void Node::CalculateLod(unsigned int a1)
+@@ -2205,9 +2577,65 @@ void Node::CalculateLod(unsigned int a1)
              chld->CalculateLod(a1);
  }
  
@@ -13843,7 +13847,7 @@ index 5cb12f7..4382db8 100644
  }
  
  AuxQuadTree* Node::GetEntityQuadTreeOrParentQuadTree() const
-@@ -2246,12 +2671,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2246,12 +2674,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -13858,7 +13862,7 @@ index 5cb12f7..4382db8 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2685,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2688,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
@@ -13872,7 +13876,7 @@ index 5cb12f7..4382db8 100644
 +    // _48A7E0 is still skipped when Script is null, and the fallback still
 +    // runs exactly when _48A7E0 did not dispatch.
 +    static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
-+    const bool trace13a = trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452);
++    const bool trace13a = trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452 || scriptId < 0);
 +    ScriptThread* const preThread = (trace13a && m_ScriptData) ? m_ScriptData->m_ScriptThread : nullptr;
 +    const bool preSuspended = preThread && preThread->m_ThreadFlags.Suspended;
 +    const size_t preFrames = preThread ? preThread->m_CallStack.size() : 0;
@@ -13893,7 +13897,7 @@ index 5cb12f7..4382db8 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2722,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2725,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -13962,7 +13966,7 @@ index 5cb12f7..4382db8 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +2835,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2838,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -13970,7 +13974,7 @@ index 5cb12f7..4382db8 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2849,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2852,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -13979,7 +13983,7 @@ index 5cb12f7..4382db8 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3025,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3028,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -16781,7 +16785,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..d93a639 100644
+index e2b4fec..7187196 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -18067,7 +18071,7 @@ index e2b4fec..d93a639 100644
 +    auto trace13aExit = [&](int code, const char* why, bool result, size_t firstIdx) -> bool
 +    {
 +        static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
-+        if (trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452) && node)
++        if (trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452 || scriptId < 0) && node)
 +        {
 +            static std::map<std::pair<const void*, int>, char> seen13a;
 +            static int lines13a = 0;
@@ -35082,10 +35086,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..ebe7f99 100644
+index a3bc365..39614e6 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,1032 @@
+@@ -1,16 +1,1078 @@
 +// master_control script class.
 +//
 +// Constructor 0x72EE70 (Scriptbaked call 0x72EEA2) in the unpacked
@@ -35749,7 +35753,32 @@ index a3bc365..ebe7f99 100644
 +        t->MarkSleepingNoFrameWait();
 +    }
 +    static void State_72D7D0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d7d0, true); }
-+    static void State_72C580(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c580, true); }
++    // Native 0x72C580 (method 0x13a, Proc_72BCE0 group): call 0x72B530(thread,
++    // &local) then DecreaseStateMessageCount. Helper 0x72B530 resolves every
++    // Entity member slot by FindNode (0x88EB60) + _86B4B0(memberIndex) store;
++    // it is NOT ported yet, so all slots except member 7 remain stubbed below.
++    // Member 7 is ported here because State_72D870/Proc_72C650 send -26/-33/
++    // -36/-11 (script indices 24/31/34/9) to params[0x30]: at 0x72B5DB-0x72B5FC
++    // the helper does FindNode("RealTimeInputCtrl" @0x9C6544) on the
++    // CurrentScriptNode, marks property 7, and stores to [params+0x30]
++    // (word 12 = 5-word journal header + member 7, 0x6C6 RealtimeInputCtrl).
++    static void State_72C580(ScriptThread* t, void*)
++    {
++        if (Node* const node = ScriptThread::CurrentScriptNode)
++        {
++            if (node->m_Parameters)
++            {
++                int findArgs[2] = { 0, (int)(uintptr_t)"RealTimeInputCtrl" };
++                node->FindNode_Impl(findArgs);
++                node->_86B4B0(7);
++                node->m_Parameters[0x30 / 4] = (uint32_t)(uintptr_t)findArgs[0];
++                if (std::getenv("TOD_MISSION_TRACE"))
++                    std::fprintf(stderr, "[mission-trace] 72C580 store params30=%p\n",
++                                 (void*)(uintptr_t)findArgs[0]);
++            }
++        }
++        TodScriptStub(t, "master_control", 0x72c580, true);
++    }
 +    static void State_72BEC0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bec0, true); }
 +    static void State_72C410(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c410, true); }
 +    static void State_72C5A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c5a0, true); }
@@ -35788,10 +35817,16 @@ index a3bc365..ebe7f99 100644
 +    //   saved gate again; TriggerGlobalScript(-26, null) on params[0x30];
 +    //   tail: DecreaseStateMessageCount() (0x48CD50).
 +    // Negative ids select MethodsList[-2 - id] on the target node
-+    // (_48A7E0, ScriptDatabase.cpp): -26 -> index 24, which on a
-+    // master_mission_ctrl node is method 0x369 (State_78E8B0 ->
-+    // Proc_78D3F0). Null guards are port-side (native dereferences
-+    // params[0x30]/[0x2C] unchecked).
++    // (_48A7E0, ScriptDatabase.cpp): -26 -> index 24. params[0x30] is
++    // member 7 (5-word journal header + 7 = word 12; property 0x6C6
++    // RealtimeInputCtrl:Entity), resolved by helper 0x72B530 (see
++    // State_72C580) to the RealTimeInputCtrl child node, whose script
++    // master_control_realtime_input_ctrl has 35 methods, so index 24 is
++    // its method 0x3F1. (Not master_mission_ctrl: that script's params
++    // total only 47 words, so Proc_72C650's params[0x30]+0xD8 read would
++    // be out of range on it, while on realtime_input_ctrl (56 words)
++    // 0xD8 is member 50, InCtrlStateMenu.) Null guards are port-side
++    // (native dereferences params[0x30]/[0x2C] unchecked).
 +    static void State_72D870(ScriptThread* t, void*)
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
@@ -35805,6 +35840,21 @@ index a3bc365..ebe7f99 100644
 +                return nullptr;
 +            return (Node*)(uintptr_t)holder->m_Parameters[byteOffset / 4];
 +        };
++
++        // Runtime identity check for params[0x30] (member 7,
++        // RealtimeInputCtrl): the parent session confirms the target
++        // type from this line before trusting the -26 dispatch below.
++        static const bool missionTrace = std::getenv("TOD_MISSION_TRACE") != nullptr;
++        if (missionTrace)
++        {
++            Node* const traceTarget = paramNode(node, 0x30);
++            std::fprintf(stderr,
++                         "[mission-trace] 72D870 (0x1ef) params30=%p name='%s' type='%s'\n",
++                         (void*)traceTarget,
++                         traceTarget && traceTarget->m_Name ? traceTarget->m_Name : "(null)",
++                         traceTarget && traceTarget->m_ScriptEntity && traceTarget->m_ScriptEntity->TypeName.m_Str
++                             ? traceTarget->m_ScriptEntity->TypeName.m_Str : "(null)");
++        }
 +
 +        if (Node* const target30 = paramNode(node, 0x30))
 +        {
