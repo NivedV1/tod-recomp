@@ -5739,6 +5739,22 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   their sender; also `Thread_6CECE0` state clearing `[0x2D4]`
   (@0x6CF2AF) since `State_6D3190` early-exits while set.
 
+## 231. Realtime −5 senders ported; chain reaches 0x3C2 handled (M6, 2026-12-09)
+
+- `Proc_756640` (16 states), `Proc_756FF0` (states 0–12; analog
+  tail stubbed), `Proc_759DC0` (states 0–21; tail stubbed) and
+  installers `State_75DA00/75DA60/75DAC0` ported in realtime header.
+  All four native −5 sends target the Cache[0x264] HUD node itself;
+  `758D60` gate11 port target corrected accordingly (was
+  params[0x30] child).
+- Verified runtime chain: `758D60 −5` → HUD_root `handled` (Alt2
+  frame) → Body B `0x482` send → `6D62D0 install 6CECE0` →
+  `0x3C2 dispatched=1 why=handled`. `State_6D3190` then silently
+  Decreases (its `[0x2D4]!=0` entry gate; `6D62D0` set it to 1).
+- Next: `Thread_6CECE0` segment clearing `[0x2D4]=0` (@0x6CF2AF),
+  after which held polls should drive `6D3190 → 6CE3C0 → 6CA2D0 →
+  406 send → enqueue → BLOCK LOAD (3)`.
+
 ## 230. HUD_root Method_161/284 ported; −5 senders in realtime cluster (M6, 2026-12-09)
 
 - `Method_161` ported: eight `0x11E` sends (params[0xC..0x3C]

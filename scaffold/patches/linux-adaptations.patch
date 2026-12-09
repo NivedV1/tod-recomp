@@ -40842,10 +40842,10 @@ index e919c80..809ec77 100644
  		//	TODO: add members and methods to master_control_pedestrian_path_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_realtime_input_ctrl.h b/TOD1/scripts/master_control_realtime_input_ctrl.h
-index 5763901..efd04db 100644
+index 5763901..410c36a 100644
 --- a/TOD1/scripts/master_control_realtime_input_ctrl.h
 +++ b/TOD1/scripts/master_control_realtime_input_ctrl.h
-@@ -1,16 +1,1210 @@
+@@ -1,16 +1,2377 @@
 +// master_control_realtime_input_ctrl script class.
 +//
 +// Native ctor 0x75DB40 in the unpacked EXE (objdump linear listing):
@@ -40915,8 +40915,21 @@ index 5763901..efd04db 100644
 +// Ported bodies: Proc_7552C0 (field_60), State_75D7E0 (0x13B),
 +// Proc_75D760 (saved by 75D7E0, not a registered handler),
 +// Proc_7563F0 (handler pushed by 75D760; its frame is what idx25
-+// matches), State_75D430 (idx24), State_75D8E0 (idx25) and
-+// Proc_758D60 (the deferred saved method 75D430/75D8E0 install).
++// matches), State_75D430 (idx24), State_75D8E0 (idx25),
++// Proc_758D60 (the deferred saved method 75D430/75D8E0 install),
++// Proc_756640 (full; idx16 handler, installed by State_75DA00),
++// Proc_756FF0 states 0..12 segment (idx14 handler, installed by
++// State_75DA60; states 13..24 analog-math segment stubbed),
++// Proc_759DC0 states 0..21 segment (idx2/idx22 handler, installed by
++// State_75DAC0; states 22..39 stubbed), State_75DA00/75DA60/75DAC0
++// (7563F0-frame installers for the three procs above), State_75B630
++// (idx2 body, full) and State_75B190 (idx22 body from 0x75B269 on;
++// the opening list-pop block 0x75B190-0x75B243 is stubbed).
++// All four -5 sends (75670F in Proc_756640, 7572AE in Proc_756FF0,
++// 75907D in Proc_758D60, 75A1A5 in Proc_759DC0) target the Cache[0x264]
++// HUD node itself (ecx = [CacheParams+0x264], no params[0x30] deref);
++// the params[0x30] child is used only by the 0x869E60/0x86A340 0x3C2 /
++// 0x3D8 sends in Proc_758D60.
 +// All other handlers/bodies are env-gated TodScriptStub stubs so registration
 +// indices and groups stay exact. AddLocal counts per proc in native
 +// order: 7552C0 x1, 7563F0 x1, 756640 x2, 756FF0 x11, 758350 x1,
@@ -41216,8 +41229,13 @@ index 5763901..efd04db 100644
 +    //     params[0x60]; state 6, SetSleepTime(0.3f, true).
 +    //   B waits (7..12): gate7 -> state8 wait; gate9 -> state10
 +    //     wait; gate11 -> TriggerGlobalScript(-5, null)
-+    //     (0x869E60 at 0x75907D) on HUD params[0x30]; gate12 ->
-+    //     state13 wait.
++    //     (0x869E60 at 0x75907D) on the HUD node itself
++    //     (ecx = [CacheParams+0x264] at 0x759073; NO params[0x30]
++    //     deref -- verified in asm 2026-12-09; an earlier port sent
++    //     -5 to ParamNode(HUD,0x30), which could never reach
++    //     HUD_root's thread); gate12 -> state13 wait. (The 0x3C2 /
++    //     0x3D8 sends below DO deref HUD params[0x30], e.g.
++    //     mov ecx,[ecx+0x30] at 0x759416 before push 0x3c2.)
 +    //   C polls (13..28): gate14 clears slot1 (timer). Shared
 +    //     0x314 check (0x75931C): Uber missing or IsDisabled != 0
 +    //     -> poll1; else state15 wait (gate16 rechecks). Polls use
@@ -41321,6 +41339,8 @@ index 5763901..efd04db 100644
 +            return 0.0f;
 +        };
 +        auto trigger3c2 = [&](int arg) {
++            // Native 0x3C2 sites deref HUD params[0x30] (0x759413-0x759419);
++            // contrast the -5 send at gate11, which targets the HUD node.
 +            Node* const target = ParamNode(CacheParamNode(0x264), 0x30);
 +            if (!target)
 +            {
@@ -41499,11 +41519,14 @@ index 5763901..efd04db 100644
 +    g11:
 +        if (Gate(t, 11, 3))
 +            return;
-+        if ((target = ParamNode(CacheParamNode(0x264), 0x30)))
++        // Native @0x75906B-0x75907D: ecx = [CacheParams+0x264] (the HUD
++        // node itself); the params[0x30] child used by the 0x3C2 sends
++        // is NOT dereferenced here.
++        if ((target = CacheParamNode(0x264)))
 +        {
 +            target->TriggerGlobalScript(-5, nullptr);
 +            if (MissionTraceOn())
-+                std::fprintf(stderr, "[mission-trace] realtime 758D60 -5 hud30 node='%s'\n",
++                std::fprintf(stderr, "[mission-trace] realtime -5 hudroot 758D60 node='%s'\n",
 +                             target->m_Name ? target->m_Name : "(null)");
 +        }
 +    g12:
@@ -41789,12 +41812,871 @@ index 5763901..efd04db 100644
 +    // Registered handlers whose native machines are not ported in this
 +    // slice: env-gated stubs (thread form waits one frame and keeps
 +    // the frame, as in the sibling ports).
-+    static void Proc_759DC0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759dc0, false); }
++    // Native 0x759DC0 (objdump 0x759DC0-0x75B0E4; jump table at
++    // 0x75B0E8, 40 entries states 0..0x27): esi = thread,
++    // ecx/ebp = [frame+0]->node (saved [esp+0x14]), ebx = [node+0x18]
++    // params, edi = &slot0. 14 stack slots (AdjustStackSize(0x0E) at
++    // 0x759DFA; pop tail 0x75B0D1 addw [thread+0x34],-14 =
++    // DropStackSlots(14)).
++    // Jump table (from the EXE): 0:0x759DF6 1/2:0x759E64 3:0x759ED3
++    // 4:0x75A008 5:0x75A086 6:0x75A10C 7:0x75A16D 8:0x75A1AA
++    // 9:0x75A207 10:0x75A27F 11:0x75A2C0 12:0x75A310 13:pop
++    // 14:0x75A3A8 15:0x75A4E5 16:0x75A5F2 17:0x75A647 18:0x75A6BA
++    // 19:0x75A72D 20:0x75A7A0 21:0x75A823 22/23:0x75A848
++    // 24/25:0x75A9AE 26/27:0x75AA56 28:0x75AAD4 29:0x75AB2D
++    // 30:0x75AC00 31:0x75AC56 32:0x75ACC2 33:0x75AD2E 34:0x75AD9A
++    // 35:0x75AE16 36/37:0x75Aebc 38/39:0x75B0B7.
++    // PORTED segment (states 0..21, through gate21): init slots
++    //   slot0=0.0, slot1=1.0 ([0x9B33EC]), slot3=110.0 ([0x9C2808]),
++    //   slot4=0.03 ([0x9BE5AC]), slot5=64.0 ([0x9BF250]), slot8=1,
++    //   slot9=0; state 1 + WaitOneFrame tail (0x75AE92 jmp
++    //   [0x12AEC18] into the SecuROM VM; modelled as WaitOneFrame
++    //   like the inline tails in Proc_756640/756FF0).
++    //   gate2 -> _869E80(0x12, ParamNode(MasterControl,0x4C)) ->
++    //     tmp12; tmp12!=0 -> Store(759DC0,-1,7563F0,node) (0x759ECE)
++    //     + gate3. Clamp block (0x759EF5): scene = GetScene(frame
++    //     node); wind = Scene::GetWindSize (0x896110 at 0x759F04);
++    //     slot10 = clamp(wind, 0, 8.0 ([0x9B5D9C])), then
++    //     slot10 = min(slot10, [Cache[0x274] params+0x0C]-1.0) and
++    //     slot11 = max(slot10-1.0, 0) (derived from the
++    //     comiss/jbe chain 0x759F3E-0x759FA0; unordered/NaN cases
++    //     collapse). GetScriptEntityPropertyValue(0xA7A) on
++    //     ParamNode(ParamNode(CommonScriptNode,0x84),0x58);
++    //     slot10 < 3.0 ([0x9B3798]) && prop != 0x1C -> same Store
++    //     (0x75A003) + gate4. MasterControl _86B4B0(0x45)
++    //     (0x75A047); Cache[0x274] params[0x128] = tmp12 (0x75A057);
++    //     0x1EE (0x86A340 at 0x75A081) to ParamNode(HUD,0x24);
++    //     gate5 -> CacheScriptNode _86B4B0(0xD6) (0x75A0D3, ecx is
++    //     the [0xA3B58C] holder unchanged since 0x75A0A8) + stubbed
++    //     [0xA3B8A8] type-65 list-element lookup (0x75A0D8-0x75A0ED,
++    //     unresolved base/index) -> send -15 {0,0} (0x869E60 at
++    //     0x75A107) to ParamNode(MasterControl,0x3C); gate6 ->
++    //     send -19 {0x73, 1.0f} (0x869E60 at 0x75A168) to the same
++    //     node; gate7 -> send -5 (0x869E60 at 0x75A1A5) to the
++    //     Cache[0x264] HUD node itself (ecx = [CacheParams+0x264]
++    //     at 0x75A197); gate8 -> stubbed 0x62E140 (HUD
++    //     params[0x08]); gate9 -> GetScriptEntityPropertyValue
++    //     (0xB3D) on ParamNode(HUD,0x0C) (0x75A248) +
++    //     _869E80(4, result-node) (0x75A258) + stubbed 0x62E110;
++    //     gate10 -> 0x293 (0x86A340) to Cache[0x2F8] (Top_Shutter);
++    //     gate11 -> 0x293 to Cache[0x2FC] (Bottom_Shutter);
++    //     gate12 -> scene send -22 {0.1f ([0x9B38F4])} via 0x86A620
++    //     at 0x75A356 (unmodelled in Node.h; ported as
++    //     TriggerGlobalScript, same (id,args) shape as 0x869E60);
++    //     slot6 = [GameCamera(Cache[0x260])+0xB4] raw float
++    //     (0x75A372); _869E80(8, ParamNode(GameCamera,0x40))
++    //     (0x75A393); 0x3C6 (0x86A340 at 0x75A3A3) to the result
++    //     node; gate14 (the segment at 0x75A332 has no gate13;
++    //     state 13 maps to pop) -> stubbed GFXEffect vignette
++    //     block on Cache[0x29C] (0x8E2C30 GetVignetteTexture +
++    //     0x46 property round-trip + vtable+0x44 compare +
++    //     conditional 0x8E3070 SetVignetteTexture, 0x75A3CA-0x75A4A1;
++    //     GFXEffect.h is not visible in this TU and the compare
++    //     direction is unresolved -- cosmetic setters only);
++    //     _869E80(5, ParamNode(HUD,0x10)) (0x75A4C0); 0x22F
++    //     (0x86A340 at 0x75A4D0) to the result node; gate15 ->
++    //     slot7 = [Cache[0x29C]+0x90] raw float (0x75A51A);
++    //     GetScriptEntityPropertyValue(0x46) on
++    //     ParamNode(Cache[0x29C],0xDC) (0x75A55C); frame node
++    //     _86BB80(0x46) (0x75A56C); stubbed 0x8E3140
++    //     SetNoiseTexture + 0x755290 SetNoiseBlendMode(0) on
++    //     Cache[0x29C]; send -6 {0.5,-1,2,0} (0x869E60 at
++    //     0x75A5ED); gate16 -> send -10 {0,0,0} (0x75A642);
++    //     gate17 -> send -9 {0.5,-1,0.8,0} (0x75A6B5); gate18 ->
++    //     send -11 {6,-1,2.5,0} (0x75A728); gate19 -> send -12
++    //     {6,-1,0.5,0} (0x75A79B); gate20 -> send -8
++    //     {0.5,-1,1.2,0} (0x75A80E); gate21 (0x75A82A: result==1
++    //     plain return, -1 pop, else fall through).
++    // NOT PORTED (stub-pop, documented): states 22..39 -- the
++    //   gate23 fades (0x75A86A: slots 0/1/2/4 camera-term math with
++    //   0x659EF0/0x4ADB10 calls, scene -22 via 0x86A620, state 0x16
++    //   tail; 0x75A9D0/0x75AA78/0x75AE62 rewind branches with
++    //   0x7231F0/0x755240/0x917880), the 0x3E0/0x3C7 sends and
++    //   second GFX phase (states 28..35: 0x86BB80-free -6/-10/-9/
++    //   -11/-12/-8 quintet at 0x75AC22-0x75AE01), and the final
++    //   gate37/gate39 loop (0x75Aebc-0x75B0B6).
++    // Caller/dispatch verdict: the -5 at 0x75A1A5 is in Proc_759DC0
++    // itself, NOT in either registered body (State_75B630 idx2 and
++    // State_75B190 idx22 contain no -5; see below). No direct
++    // call/jmp to 0x759DC0 exists; push-data only (registration
++    // idx2/idx22, AddLocal x14, self back-Stores at 0x759EC7/
++    // 0x759FFC/0x75B609), plus installer Stores:
++    // State_75DAC0 (0x75DB1F: Store(7563F0,-1,759DC0), ported
++    // below) under a live 7563F0 frame, and State_75D490 (idx31,
++    // 0x75D4EE: Store(75BD00,-1,759DC0)) under a 75BD00 frame,
++    // which this port never creates (75BD00 remains a stub proc).
++    // Deviations: null guards; 0x62E110/0x62E140, the [0xA3B8A8]
++    // list lookup, and the GFXEffect setters stubbed inline;
++    // raw node field reads at +0xB4/+0x90 kept as casts.
++    static void Proc_759DC0(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        Node* const node = t->CurrentCallStackNode();
++        uint32_t* const params = (node && node->m_Parameters) ? node->m_Parameters : nullptr;
++        if (!node || !params)
++        {
++            t->DropStackSlots(14);
++            return;
++        }
++        auto slotF = [&](int index) -> float& {
++            return *(float*)&t->ParameterSlot((unsigned int)index);
++        };
++        Node* target = nullptr;
++        int tmp12 = 0;
++        float vec6[4] = { 0.5f, -1.0f, 2.0f, 0.0f };
++        float vec9[4] = { 0.5f, -1.0f, 0.8f, 0.0f };
++        float vec11[4] = { 6.0f, -1.0f, 2.5f, 0.0f };
++        float vec12[4] = { 6.0f, -1.0f, 0.5f, 0.0f };
++        float vec8[4] = { 0.5f, -1.0f, 1.2f, 0.0f };
++        float vecTen[3] = { 0.0f, 0.0f, 0.0f };
++        int pair15[2] = { 0, 0 };
++        float oneF = 1.0f;
++        int pair19[2] = { 0x73, 0 };
++        std::memcpy(&pair19[1], &oneF, sizeof(float));
++
++        const int state = t->CurrentStackState();
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 759DC0 entry state=%d node='%s'\n",
++                         state, node->m_Name ? node->m_Name : "(null)");
++        if (state < 0 || state > 0x27)
++        {
++            t->DropStackSlots(14);
++            return;
++        }
++        switch (state)
++        {
++        case 0: goto s0;
++        case 1: case 2: goto g2;
++        case 3: goto g3seg;
++        case 4: goto g4seg;
++        case 5: goto g5;
++        case 6: goto g6;
++        case 7: goto g7;
++        case 8: goto g8;
++        case 9: goto g9;
++        case 10: goto g10;
++        case 11: goto g11;
++        case 12: goto g12;
++        case 13: goto popTailLabel;
++        case 14: goto g14;
++        case 15: goto g15;
++        case 16: goto g16;
++        case 17: goto g17;
++        case 18: goto g18;
++        case 19: goto g19;
++        case 20: goto g20;
++        case 21: goto g21;
++        default: goto stubTail;
++        }
++
++    s0:
++        t->AdjustStackSize(14);
++        slotF(0) = 0.0f;
++        slotF(1) = 1.0f;
++        slotF(3) = 110.0f;
++        slotF(4) = 0.03f;
++        slotF(5) = 64.0f;
++        t->ParameterSlot(8) = 1;
++        t->ParameterSlot(9) = 0;
++        t->SetCurrentStackState(1);
++        t->WaitOneFrame();
++        return;
++    g2:
++        if (Gate(t, 2, 14))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x254), 0x4c)))
++            target->_869E80(0x12, &tmp12);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 759DC0 tmp12=%d node='%s'\n",
++                         tmp12, target && target->m_Name ? target->m_Name : "(null)");
++        if (tmp12 != 0)
++        {
++            t->StoreMethodInformation(&Proc_759DC0, -1, &Proc_7563F0, node, nullptr);
++            if (Gate(t, 3, 14))
++                return;
++        }
++        goto clampSeg;
++    g3seg:
++        if (Gate(t, 3, 14))
++            return;
++    clampSeg:
++        {
++            float wind = 0.0f;
++            if (Scene* const scene = (Scene*)node->GetScene())
++                wind = scene->GetWindSize();
++            float s10 = wind < 0.0f ? 0.0f : (wind > 8.0f ? 8.0f : wind);
++            Node* const node274 = CacheParamNode(0x274);
++            const float p0c = (node274 && node274->m_Parameters)
++                ? *(const float*)&node274->m_Parameters[0xc / 4] : 0.0f;
++            const float cap = p0c - 1.0f;
++            if (s10 > cap)
++                s10 = cap;
++            slotF(10) = s10;
++            float s11 = s10 - 1.0f;
++            if (s11 < 0.0f)
++                s11 = 0.0f;
++            slotF(11) = s11;
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 759DC0 clamp wind=%f slot10=%f slot11=%f\n",
++                             wind, slotF(10), slotF(11));
++            int propA7A = 0;
++            if ((target = ParamNode(ParamNode(CommonScriptNode, 0x84), 0x58)))
++                target->GetScriptEntityPropertyValue(0xa7a, (uint8_t*)&propA7A);
++            if (s10 < 3.0f && propA7A != 0x1c)
++            {
++                t->StoreMethodInformation(&Proc_759DC0, -1, &Proc_7563F0, node, nullptr);
++                if (Gate(t, 4, 14))
++                    return;
++            }
++        }
++        goto afterStore2;
++    g4seg:
++        if (Gate(t, 4, 14))
++            return;
++    afterStore2:
++        if ((target = CacheParamNode(0x254)))
++            target->_86B4B0(0x45);
++        {
++            Node* const node274 = CacheParamNode(0x274);
++            if (node274 && node274->m_Parameters)
++                node274->m_Parameters[0x128 / 4] = (uint32_t)tmp12;
++        }
++        if ((target = ParamNode(CacheParamNode(0x264), 0x24)))
++            target->TriggerGlobalScript(0x1ee, nullptr);
++    g5:
++        if (Gate(t, 5, 14))
++            return;
++        if (CacheScriptNode)
++            CacheScriptNode->_86B4B0(0xd6);
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0xa3b8a8, false);
++        if ((target = ParamNode(CacheParamNode(0x254), 0x3c)))
++            target->TriggerGlobalScript(-15, pair15);
++    g6:
++        if (Gate(t, 6, 14))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x254), 0x3c)))
++            target->TriggerGlobalScript(-19, pair19);
++    g7:
++        if (Gate(t, 7, 14))
++            return;
++        if ((target = CacheParamNode(0x264)))
++        {
++            target->TriggerGlobalScript(-5, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime -5 hudroot 759DC0 node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g8:
++        if (Gate(t, 8, 14))
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e140, false);
++    g9:
++        if (Gate(t, 9, 14))
++            return;
++        {
++            int tmpNodeVal = 0;
++            if ((target = ParamNode(CacheParamNode(0x264), 0xc)))
++                target->GetScriptEntityPropertyValue(0xb3d, (uint8_t*)&tmpNodeVal);
++            if (tmpNodeVal)
++            {
++                Node* const tmpNode = (Node*)(uintptr_t)tmpNodeVal;
++                int outVal = 0;
++                tmpNode->_869E80(4, &outVal);
++            }
++        }
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e110, false);
++    g10:
++        if (Gate(t, 10, 14))
++            return;
++        if ((target = CacheParamNode(0x2f8)))
++            target->TriggerGlobalScript(0x293, nullptr);
++    g11:
++        if (Gate(t, 11, 14))
++            return;
++        if ((target = CacheParamNode(0x2fc)))
++            target->TriggerGlobalScript(0x293, nullptr);
++    g12:
++        if (Gate(t, 12, 14))
++            return;
++        if (Node* const sceneNode = (Node*)node->GetScene())
++        {
++            float arg01 = 0.1f;
++            sceneNode->TriggerGlobalScript(-22, &arg01);
++        }
++        {
++            Node* const cam260 = CacheParamNode(0x260);
++            slotF(6) = cam260 ? *(const float*)((const char*)cam260 + 0xb4) : 0.0f;
++            int tmpVal = 0;
++            if ((target = ParamNode(cam260, 0x40)))
++                target->_869E80(8, &tmpVal);
++            if (tmpVal)
++            {
++                Node* const tmpNode = (Node*)(uintptr_t)tmpVal;
++                tmpNode->TriggerGlobalScript(0x3c6, nullptr);
++            }
++        }
++    g14:
++        if (Gate(t, 14, 14))
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x8e2c30, false);
++        {
++            int tmpVal = 0;
++            if ((target = ParamNode(CacheParamNode(0x264), 0x10)))
++                target->_869E80(5, &tmpVal);
++            if (tmpVal)
++            {
++                Node* const tmpNode = (Node*)(uintptr_t)tmpVal;
++                tmpNode->TriggerGlobalScript(0x22f, nullptr);
++            }
++        }
++    g15:
++        if (Gate(t, 15, 14))
++            return;
++        {
++            Node* const gfx29c = CacheParamNode(0x29c);
++            slotF(7) = gfx29c ? *(const float*)((const char*)gfx29c + 0x90) : 0.0f;
++            int prop46 = 0;
++            if ((target = ParamNode(gfx29c, 0xdc)))
++                target->GetScriptEntityPropertyValue(0x46, (uint8_t*)&prop46);
++            node->_86BB80(0x46, (const uint32_t*)&prop46);
++            TodScriptStub(t, "master_control_realtime_input_ctrl", 0x8e3140, false);
++            TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755290, false);
++        }
++        if ((target = CacheParamNode(0x29c)))
++            target->TriggerGlobalScript(-6, vec6);
++    g16:
++        if (Gate(t, 16, 14))
++            return;
++        if ((target = CacheParamNode(0x29c)))
++            target->TriggerGlobalScript(-10, vecTen);
++    g17:
++        if (Gate(t, 17, 14))
++            return;
++        if ((target = CacheParamNode(0x29c)))
++            target->TriggerGlobalScript(-9, vec9);
++    g18:
++        if (Gate(t, 18, 14))
++            return;
++        if ((target = CacheParamNode(0x29c)))
++            target->TriggerGlobalScript(-11, vec11);
++    g19:
++        if (Gate(t, 19, 14))
++            return;
++        if ((target = CacheParamNode(0x29c)))
++            target->TriggerGlobalScript(-12, vec12);
++    g20:
++        if (Gate(t, 20, 14))
++            return;
++        if ((target = CacheParamNode(0x29c)))
++            target->TriggerGlobalScript(-8, vec8);
++    g21:
++        if (Gate(t, 21, 14))
++            return;
++        goto stubTail;
++    stubTail:
++        if (state >= 22 || state == 21)
++        {
++            TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759dc0, false);
++            t->DropStackSlots(14);
++        }
++        return;
++    popTailLabel:
++        t->DropStackSlots(14);
++        return;
++    }
 +    static void Proc_75B6D0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75b6d0, false); }
 +    static void Proc_755550(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755550, false); }
-+    static void Proc_756FF0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756ff0, false); }
++    // Native 0x756FF0 (objdump 0x756FF0-0x7580B6; jump table at
++    // 0x7580B8, 25 entries states 0..0x18): esi = thread,
++    // ebp = [frame+0]->node, ebx = [node+0x18] params, edi = &slot0.
++    // NOTE on attribution: the -5 send at 0x7572AE (task brief:
++    // "fn 0x756640") is NOT in Proc_756640, which ends at 0x756B5F;
++    // 0x756FF0 is the next entry point and 0x7572AE is its gate4
++    // segment. Both procs are ported here. 17 stack slots
++    // (AdjustStackSize(0x11) at 0x75702D; pop tail 0x75809F
++    // addw [thread+0x34],-17 = DropStackSlots(17)).
++    // Jump table (from the EXE): 0:0x757029 1:0x757176 2:0x7571BD
++    // 3:0x757202 4:0x757276 5:0x7572B3 6:0x7572FE 7:0x757349
++    // 8:0x7573B2 9:0x75740F 10:0x757469 11:0x757510 12:0x75756B
++    // 13/14:0x7575DD 15:0x757691 16:0x7577B7 17:0x757843
++    // 18:0x757876 19:0x757F67 20:0x757F98 21:0x757FF1 22:0x758049
++    // 23/24:0x757705.
++    // PORTED segment (states 0..12, through the 0.2s sleep):
++    //   init: slots 3..10 = {0,0,0,1, 0,0,0,1} from .rdata globals
++    //     [0x9B70D4..0x9B70E0] (read from the EXE); slot0 =
++    //     ParamNode(Cache[0x29C],0x60); slot12 (off 0x30) = 0.0f;
++    //     slot1 = GameCamera--params[0x14] params[0x0C], slot2 = its
++    //     params[0x10] (Cache[0x260] = GameCamera, init_cache.h).
++    //     slot1==0 -> Store(756FF0,-1,7563F0,node) + gate1 (skipped
++    //     entirely when slot1!=0: jne 0x757198). gate1 -> send -14
++    //     (0xfffffff2, 0x869E60 at 0x7571B8) to
++    //     ParamNode(MasterControl,0x3C) (null args); gate2 -> scene
++    //     TriggerScript(0x46,0x4B,{1}) (0x7571FD); gate3 -> send -8
++    //     (0xfffffff8, 0x869E60 at 0x757271) to Cache[0x29C] with
++    //     {.rdata [0x9B37C8]=0.5, [0x9B355C]=4.0, [0x9B38F0]=0.9, 0};
++    //     gate4 -> send -5 (0xfffffffb, 0x869E60 at 0x7572AE) to the
++    //     Cache[0x264] HUD node itself (ecx = [CacheParams+0x264]
++    //     at 0x7572A0); gate5 -> 0x3BC (0x86A340 at 0x7572F9) to
++    //     ParamNode(HUD,0x14); gate6 -> 0x171 (0x86A340 at
++    //     0x757344) to ParamNode(HUD,0x18); gate7 ->
++    //     _869E80(0, ParamNode(HUD,0x40)) (0x75738B) + stubbed
++    //     0x62E140; gate8 -> stubbed 0x62E140 (HUD params[0x14]);
++    //     gate9 -> stubbed 0x62E110 (HUD params[0x24]); gate10 ->
++    //     _869E80(0x22, (Node*)CacheParams[0x390]) (0x7574BB) then
++    //     0x1C9 (0x86A340 at 0x75750B) to ParamNode(HUD,0x24) with
++    //     {tmp22, [0x9B3364]=-1.0f, CacheParams[0x2D4], 1, 0};
++    //     gate11 -> 0x3D7 (0x86A340 at 0x757556) to
++    //     ParamNode(HUD,0x28); gate12 -> slot16 =
++    //     ([ParamNode(ParamNode(CommonScriptNode,0x84),0x50)+0x64]
++    //     >> 15) & 1 (0x75758D-0x7575C6; raw +0x64 field read),
++    //     state 13, SetSleepTime(0.2f, true).
++    // NOT PORTED (stub-pop, documented): states 13..24 -- the
++    //   second init phase (gate14: _869E80(0x1B)+(-8) on
++    //   GameCamera-params[0x14]; gate15: _869E80(2) into slots
++    //   12..15), the analog-stick poll (0x757727: 0x925370 on
++    //   params[0xB8], conditional -15 to MasterControl), the SSE
++    //   rotation-matrix math (0x757898-0x757F52, calls
++    //   0x4659A0/0x465AA0 sin/cos), the 0x1C1/0x395 sends and the
++    //   -15/-10 sends to GameCamera params[0x14], and the gate24
++    //   wait loop (state 23). On resume at state >=13 this port
++    //   stubs and drops the frame (DropStackSlots(17)).
++    // Caller/dispatch verdict: no direct call/jmp to 0x756FF0;
++    // push-data only: registration idx14 (ctor 0x75E009, handler
++    // for 0x3EF), AddLocal x11 (0x75E21F..), self-Store back to
++    // 7563F0 in State_758120 (0x75832C) and in its own init
++    // (0x75716A), and the installer Store in State_75DA60
++    // (0x75DA97: Store(7563F0,-1,756FF0)), ported below. The live
++    // trigger in the port tree is master_control's
++    // TriggerGlobalScript(-11) on params[0x30] (idx9 body
++    // State_75DA60, handler 7563F0 matches the live frame).
++    static void Proc_756FF0(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        Node* const node = t->CurrentCallStackNode();
++        uint32_t* const params = (node && node->m_Parameters) ? node->m_Parameters : nullptr;
++        if (!node || !params)
++        {
++            t->DropStackSlots(17);
++            return;
++        }
++        Node* target = nullptr;
++        int oneWord = 1;
++        float vec8[4] = { 0.5f, 4.0f, 0.9f, 0.0f };
++
++        const int state = t->CurrentStackState();
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 756FF0 entry state=%d node='%s'\n",
++                         state, node->m_Name ? node->m_Name : "(null)");
++        if (state >= 13 && state <= 0x18)
++            goto stubTail;
++        if (state < 0 || state > 0x18)
++        {
++            t->DropStackSlots(17);
++            return;
++        }
++        switch (state)
++        {
++        case 0: goto s0;
++        case 1: goto g1;
++        case 2: goto g2;
++        case 3: goto g3;
++        case 4: goto g4;
++        case 5: goto g5;
++        case 6: goto g6;
++        case 7: goto g7;
++        case 8: goto g8;
++        case 9: goto g9;
++        case 10: goto g10;
++        case 11: goto g11;
++        case 12: goto g12;
++        default: t->DropStackSlots(17); return;
++        }
++
++    s0:
++        t->AdjustStackSize(17);
++        {
++            // .rdata [0x9B70D4..0x9B70E0] = {0,0,0,1} (twice), slots 3..10.
++            const float init4[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
++            for (int i = 0; i < 8; ++i)
++                *(float*)&t->ParameterSlot((unsigned)(3 + i)) = init4[i & 3];
++            t->ParameterSlot(0) = (int)(uintptr_t)ParamNode(CacheParamNode(0x29c), 0x60);
++            *(float*)&t->ParameterSlot(12) = 0.0f;
++            Node* const cam14 = ParamNode(CacheParamNode(0x260), 0x14);
++            const uint32_t slot1 = (cam14 && cam14->m_Parameters) ? cam14->m_Parameters[0xc / 4] : 0;
++            const uint32_t slot2 = (cam14 && cam14->m_Parameters) ? cam14->m_Parameters[0x10 / 4] : 0;
++            t->ParameterSlot(1) = (int)slot1;
++            t->ParameterSlot(2) = (int)slot2;
++            if (slot1 == 0)
++            {
++                t->StoreMethodInformation(&Proc_756FF0, -1, &Proc_7563F0, node, nullptr);
++                if (Gate(t, 1, 17))
++                    return;
++            }
++            goto afterG1;
++        }
++    g1:
++        if (Gate(t, 1, 17))
++            return;
++    afterG1:
++        if ((target = ParamNode(CacheParamNode(0x254), 0x3c)))
++        {
++            target->TriggerGlobalScript(-14, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 756FF0 -14 master3c node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g2:
++        if (Gate(t, 2, 17))
++            return;
++        if (Node* const sceneNode = (Node*)node->GetScene())
++        {
++            oneWord = 1;
++            sceneNode->TriggerScript(0x46, 0x4b, (const uint8_t*)&oneWord);
++        }
++    g3:
++        if (Gate(t, 3, 17))
++            return;
++        if ((target = CacheParamNode(0x29c)))
++        {
++            target->TriggerGlobalScript(-8, vec8);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 756FF0 -8 gfx29c node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g4:
++        if (Gate(t, 4, 17))
++            return;
++        if ((target = CacheParamNode(0x264)))
++        {
++            target->TriggerGlobalScript(-5, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime -5 hudroot 756FF0 node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g5:
++        if (Gate(t, 5, 17))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x14)))
++            target->TriggerGlobalScript(0x3bc, nullptr);
++    g6:
++        if (Gate(t, 6, 17))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x18)))
++            target->TriggerGlobalScript(0x171, nullptr);
++    g7:
++        if (Gate(t, 7, 17))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x40)))
++        {
++            int tmpInt = 0;
++            target->_869E80(0, &tmpInt);
++        }
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e140, false);
++    g8:
++        if (Gate(t, 8, 17))
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e140, false);
++    g9:
++        if (Gate(t, 9, 17))
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e110, false);
++    g10:
++        if (Gate(t, 10, 17))
++            return;
++        {
++            int tmp22 = 0;
++            if (CacheScriptNode && CacheScriptNode->m_Parameters)
++            {
++                Node* const prop390 =
++                    (Node*)(uintptr_t)CacheScriptNode->m_Parameters[0x390 / 4];
++                if (prop390)
++                    prop390->_869E80(0x22, &tmp22);
++            }
++            Node* const hudNode = CacheParamNode(0x264);
++            const int cache2d4 = (CacheScriptNode && CacheScriptNode->m_Parameters)
++                ? (int)CacheScriptNode->m_Parameters[0x2d4 / 4] : 0;
++            float minusOne = -1.0f;
++            int args1c9[5];
++            args1c9[0] = tmp22;
++            std::memcpy(&args1c9[1], &minusOne, sizeof(float));
++            args1c9[2] = cache2d4;
++            args1c9[3] = 1;
++            args1c9[4] = 0;
++            (void)hudNode;
++            if ((target = ParamNode(CacheParamNode(0x264), 0x24)))
++            {
++                target->TriggerGlobalScript(0x1c9, args1c9);
++                if (MissionTraceOn())
++                    std::fprintf(stderr, "[mission-trace] realtime 756FF0 0x1c9 hud24 node='%s'\n",
++                                 target->m_Name ? target->m_Name : "(null)");
++            }
++        }
++    g11:
++        if (Gate(t, 11, 17))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x28)))
++            target->TriggerGlobalScript(0x3d7, nullptr);
++    g12:
++        if (Gate(t, 12, 17))
++            return;
++        {
++            Node* const node50 = ParamNode(ParamNode(CommonScriptNode, 0x84), 0x50);
++            const uint32_t field64 = node50
++                ? *(const uint32_t*)((const char*)node50 + 0x64) : 0;
++            t->ParameterSlot(16) = (int)((field64 >> 15) & 1);
++        }
++        t->SetCurrentStackState(13);
++        t->SetSleepTime(0.2f, true);
++        return;
++    stubTail:
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756ff0, false);
++        t->DropStackSlots(17);
++        return;
++    }
 +    static void Proc_758350(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758350, false); }
-+    static void Proc_756640(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756640, false); }
++    // Native 0x756640 (objdump 0x756640-0x756B5F; jump table at
++    // 0x756B60, 16 entries states 0..0xF): esi = thread,
++    // ebp = [frame+0]->node, edi = [node+0x18] params, ebx = &slot0.
++    // 2 stack slots: 0 float (idle timer), 1 int (triggered flag).
++    // States 8/9 and >0xF -> pop tail at 0x756B4B
++    // (addw [thread+0x34],-2; PopFromCallstack) = DropStackSlots(2).
++    // Jump table (decoded from the EXE): 0:0x756673 1:0x75669B
++    // 2:0x7566DB 3:0x756714 4:0x756769 5:0x7567BD 6/7:0x7567FF
++    // 8/9:0x756B4B 10:0x7569A4 11:0x7569E5 12:0x756A65 13:0x756AD0
++    // 14/15:0x75684D. Grouped behaviour:
++    //   A init (0..5, sleep ->6): AdjustStackSize(2); scene gets
++    //     TriggerScript(0x46,0x4B,{1}) (0x86A2B0 at 0x756696). gate1 ->
++    //     TriggerGlobalScript(-50, null) (0x869E60 at 0x7566D6) on
++    //     MasterControl params[0x3C]; gate2 -> TriggerGlobalScript(-5,
++    //     null) (0x869E60 at 0x75670F) on the Cache[0x264] HUD node
++    //     itself (ecx = [CacheParams+0x264] at 0x756705); gate3 ->
++    //     stubbed 0x62E140 with HUD params[0x14]; gate4 -> stubbed
++    //     0x62E110 with HUD params[0x48]; gate5 -> state 6,
++    //     SetSleepTime(0.2f, true) (bits 0x3E4CCCCD).
++    //   B poll (6/7 refresh, 14/15 resume): gate7 refreshes slot0 from
++    //     ParamNode(HUD,0x48) property 0x10 (_869E80 at 0x75683C), then
++    //     the shared poll joins at 0x75686F (state 14/15 enter via
++    //     gate15 at 0x75684D). Poll: IsControlPressed_Impl (0x925370)
++    //     on this node's params[0xB4] id via the params[0x10] controls
++    //     node; if pressed, slot1 = IsControlDown_Impl (0x925880) on
++    //     MasterControl-params[0x2C] params[0x64], else the 0x610000
++    //     IsControlDown wrapper on params[0x68]/[0x5C]/[0x60] (each
++    //     short-circuits to slot1=1 at 0x756998; all-false -> 0).
++    //     gate10 -> if slot1==0: TriggerGlobalScript(-15, null)
++    //     (0x869E60 at 0x7569E0) on the MasterControl node itself;
++    //     gate11. Then (0x756A07): UberBlackScreen
++    //     (Cache[0x314]) enabled (IsDisabled==0) -> stubbed 0x62E140,
++    //     gate12. slot0 -= Scene::TimePassed ([0xA3DCC4] at 0x756A8B);
++    //     if slot0 > 0 -> state14 wait tail. Else
++    //     TriggerGlobalScript(0x3D2, null) (0x86A340 at 0x756ABB) on
++    //     ParamNode(HUD,0x48); gate13; slot0 = that node's property
++    //     0x10 (_869E80 at 0x756B06); state 14, WaitOneFrame tail
++    //     (0x756B15: bit28 test, [thread+0x30] = scene counter + 1).
++    // Caller/dispatch verdict: no direct call/jmp to 0x756640 exists
++    // in the whole-.text listing; the address appears only as
++    // push-data: registration idx16 (ctor 0x75E035, handler for
++    // 0x3EF), AddLocal x2 (0x75E1FA/0x75E20C), the back-Store in
++    // State_756BA0 (0x756FD0, matches a live 756640 frame) and the
++    // installer Store in State_75DA00 (0x75DA37:
++    // Store(7563F0,-1,756640)), which is ported below. A 756640 frame
++    // therefore reaches the thread only by promotion from a live
++    // 7563F0 frame after a 0x3D1 (idx8) dispatch runs State_75DA00.
++    // Deviations: 0x62E110/0x62E140 SecuROM thunks stubbed inline
++    // (0x62E110 precedent in Proc_758D60); control ids read from
++    // params words are converted bits->int->float (Proc_758D60
++    // idValue idiom); unchecked native dereferences null-guarded.
++    static void Proc_756640(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        Node* const node = t->CurrentCallStackNode();
++        uint32_t* const params = (node && node->m_Parameters) ? node->m_Parameters : nullptr;
++        if (!node || !params)
++        {
++            t->DropStackSlots(2);
++            return;
++        }
++        ControlSetup* controls = (ControlSetup*)(uintptr_t)ParamNode(node, 0x10);
++        auto paramF = [&](int byteOffset) -> float {
++            const uint32_t bits = params[byteOffset / 4];
++            return *(const float*)&bits;
++        };
++        auto slotF = [&](int index) -> float& {
++            return *(float*)&t->ParameterSlot((unsigned int)index);
++        };
++        auto idValue = [](float control) -> float {
++            uint32_t bits;
++            std::memcpy(&bits, &control, sizeof(bits));
++            return (float)(int32_t)bits;
++        };
++        Node* target = nullptr;
++        int oneWord = 1;
++
++        const int state = t->CurrentStackState();
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 756640 entry state=%d node='%s'\n",
++                         state, node->m_Name ? node->m_Name : "(null)");
++        if (state < 0 || state > 0xf)
++        {
++            t->DropStackSlots(2);
++            return;
++        }
++        switch (state)
++        {
++        case 0: goto s0;
++        case 1: goto g1;
++        case 2: goto g2;
++        case 3: goto g3;
++        case 4: goto g4;
++        case 5: goto g5;
++        case 6: case 7: goto g7seg;
++        case 8: case 9: goto popTailLabel;
++        case 10: goto g10;
++        case 11: goto g11;
++        case 12: goto g12;
++        case 13: goto g13;
++        case 14: case 15: goto g15seg;
++        default: t->DropStackSlots(2); return;
++        }
++
++    s0:
++        t->AdjustStackSize(2);
++        if (Node* const sceneNode = (Node*)node->GetScene())
++        {
++            oneWord = 1;
++            sceneNode->TriggerScript(0x46, 0x4b, (const uint8_t*)&oneWord);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 756640 scene TriggerScript 0x46/0x4b node='%s'\n",
++                             sceneNode->m_Name ? sceneNode->m_Name : "(null)");
++        }
++    g1:
++        if (Gate(t, 1, 2))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x254), 0x3c)))
++        {
++            target->TriggerGlobalScript(-50, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 756640 -50 master3c node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g2:
++        if (Gate(t, 2, 2))
++            return;
++        if ((target = CacheParamNode(0x264)))
++        {
++            target->TriggerGlobalScript(-5, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime -5 hudroot 756640 node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g3:
++        if (Gate(t, 3, 2))
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e140, false);
++    g4:
++        if (Gate(t, 4, 2))
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e110, false);
++    g5:
++        if (Gate(t, 5, 2))
++            return;
++        t->SetCurrentStackState(6);
++        t->SetSleepTime(0.2f, true);
++        return;
++    g7seg:
++        if (Gate(t, 7, 2))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x48)))
++        {
++            float value10 = 0.0f;
++            target->_869E80(0x10, (int*)&value10);
++            slotF(0) = value10;
++        }
++        goto poll;
++    g15seg:
++        if (Gate(t, 15, 2))
++            return;
++    poll:
++        if (!(controls && controls->IsControlPressedForScript(idValue(paramF(0xb4)))))
++            goto uberCheck;
++        {
++            Node* const ctrl2c = ParamNode(CacheParamNode(0x254), 0x2c);
++            auto fieldId = [&](int byteOffset) -> float {
++                return (ctrl2c && ctrl2c->m_Parameters)
++                    ? (float)(int32_t)ctrl2c->m_Parameters[byteOffset / 4] : 0.0f;
++            };
++            const bool anyDown =
++                (controls && controls->IsControlDownForScript(fieldId(0x64))) ||
++                (controls && controls->IsControlDownForScript(fieldId(0x68))) ||
++                (controls && controls->IsControlDownForScript(fieldId(0x5c))) ||
++                (controls && controls->IsControlDownForScript(fieldId(0x60)));
++            t->ParameterSlot(1) = anyDown ? 1 : 0;
++        }
++    g10:
++        if (Gate(t, 10, 2))
++            return;
++        if (t->ParameterSlot(1) != 0)
++            goto uberCheck;
++        if ((target = CacheParamNode(0x254)))
++        {
++            target->TriggerGlobalScript(-15, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 756640 -15 master node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g11:
++        if (Gate(t, 11, 2))
++            return;
++    uberCheck:
++        {
++            Node* const node314 = CacheParamNode(0x314);
++            bool gate12Pending = false;
++            if (node314)
++            {
++                int tmpInt = 0;
++                node314->IsDisabled((bool*)&tmpInt);
++                if (tmpInt == 0)
++                {
++                    TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e140, false);
++                    gate12Pending = true;
++                }
++            }
++            if (!gate12Pending)
++                goto timerStep;
++        }
++    g12:
++        if (Gate(t, 12, 2))
++            return;
++    timerStep:
++        slotF(0) -= Scene::TimePassed;
++        if (slotF(0) > 0.0f)
++            goto waitTail;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x48)))
++        {
++            target->TriggerGlobalScript(0x3d2, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 756640 0x3d2 hud48 node='%s'\n",
++                             target->m_Name ? target->m_Name : "(null)");
++        }
++    g13:
++        if (Gate(t, 13, 2))
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x48)))
++        {
++            float value10 = 0.0f;
++            target->_869E80(0x10, (int*)&value10);
++            slotF(0) = value10;
++        }
++    waitTail:
++        t->SetCurrentStackState(14);
++        t->WaitOneFrame();
++        return;
++    popTailLabel:
++        t->DropStackSlots(2);
++        return;
++    }
 +    static void Proc_758890(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758890, false); }
 +    static void Proc_7553F0(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7553f0, false); }
 +    static void Proc_75BD00(ScriptThread* t) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75bd00, false); }
@@ -41864,14 +42746,109 @@ index 5763901..efd04db 100644
 +    // State handlers not ported in this slice: env-gated stubs
 +    // (state form unwinds, as in the sibling ports).
 +    static void State_755330(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755330, true); }
-+    static void State_75B630(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75b630, true); }
++    // Native 0x75B630, state handler for 0x13D at idx2 (handler
++    // Proc_759DC0): scene = CurrentScriptNode->GetScene() (0x88C570);
++    // TriggerScript(0x47,0x4C,{0}) (0x86A2B0 at 0x75B647). If the
++    // thread has a saved call stack ([thread+0x3C] at 0x75B650) ->
++    // DecreaseStateMessageCount only. Else send -16 (0xfffffff0)
++    // {4.0f ([0x9B355C])} via 0x869E60 at 0x75B67B to the
++    // MasterControl node itself (ecx = [CacheParams+0x254] at
++    // 0x75B668); saved check again (0x75B680); MasterControl
++    // _86B4B0(0x45) (0x75B69A) and its params[0x128] = 0
++    // (0x75B6A4); TriggerGlobalScript(0x3E1, null) (0x86A340 at
++    // 0x75B6B6) on [CurrentScriptNode+0x40] = node->m_Parent
++    // (Node layout: Entity 0x24 bytes + NodePosition/m_Flags/ids/
++    // QuadTree/NextSibling/Collision/Position puts m_Parent at
++    // +0x40; 0x3E1 is a master_control method id). Tail:
++    // jmp DecreaseStateMessageCount (0x75B6C0). NOTE: this body
++    // contains NO -5 send; the idx2 -5 lives in Proc_759DC0 itself
++    // (0x75A1A5), ported above.
++    static void State_75B630(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (node)
++        {
++            if (Node* const sceneNode = (Node*)node->GetScene())
++            {
++                int zeroWord = 0;
++                sceneNode->TriggerScript(0x47, 0x4c, (const uint8_t*)&zeroWord);
++            }
++        }
++        if (!t || t->HasSavedCallStack())
++        {
++            if (t)
++                t->DecreaseStateMessageCount();
++            return;
++        }
++        Node* const master = CacheParamNode(0x254);
++        float arg4 = 4.0f;
++        if (master)
++        {
++            master->TriggerGlobalScript(-16, &arg4);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] realtime 75B630 (0x13d idx2) -16 master node='%s'\n",
++                             master->m_Name ? master->m_Name : "(null)");
++        }
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (master)
++        {
++            master->_86B4B0(0x45);
++            if (master->m_Parameters)
++                master->m_Parameters[0x128 / 4] = 0;
++        }
++        if (node && node->m_Parent)
++            node->m_Parent->TriggerGlobalScript(0x3e1, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75B630 0x3e1 parent node='%s'\n",
++                         node && node->m_Parent && node->m_Parent->m_Name
++                             ? node->m_Parent->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_7553C0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7553c0, true); }
 +    static void State_75D820(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d820, true); }
 +    static void State_759CA0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759ca0, true); }
 +    static void State_75D880(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d880, true); }
 +    static void State_759BF0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759bf0, true); }
-+    static void State_75DA00(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75da00, true); }
-+    static void State_75DA60(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75da60, true); }
++    // Native 0x75DA00, state handler for 0x3D1 at idx8 (handler
++    // Proc_7563F0): MasterControl _86B4B0(0x25) + params[0xA8]=0
++    // (MarkCache254(0), 0x75DA16-0x75DA26), then
++    // StoreMethodInformation via 0x48CDF0 (a2=-1 variant):
++    //   (Proc_7563F0, -1, Proc_756640, CurrentScriptNode, [0xA3BD84])
++    // (pushes at 0x75DA30-0x75DA3C), jmp DecreaseStateMessageCount.
++    // This installer is what puts a Proc_756640 frame on the thread
++    // where the -5 send at 0x75670F lives.
++    static void State_75DA00(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        MarkCache254(0);
++        t->StoreMethodInformation(&Proc_7563F0, -1, &Proc_756640, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75DA00 (0x3d1 idx8) cache254 a8=0 store 756640 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
++    // Native 0x75DA60, state handler for 0x3E0 at idx9 (handler
++    // Proc_7563F0): identical to State_75DA00 except the Store installs
++    // Proc_756FF0 (push 0x756FF0 at 0x75DA97, call 0x48CDF0 at
++    // 0x75DAA3). Reached in the port tree via master_control's
++    // TriggerGlobalScript(-11) on params[0x30] (negative dispatch
++    // -11 -> idx9, whose handler 7563F0 matches the live frame);
++    // puts a Proc_756FF0 frame on the thread where the -5 send at
++    // 0x7572AE lives.
++    static void State_75DA60(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        MarkCache254(0);
++        t->StoreMethodInformation(&Proc_7563F0, -1, &Proc_756FF0, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75DA60 (0x3e0 idx9) cache254 a8=0 store 756FF0 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
 +    // Native 0x7563D0, state handler for 0x3ED at idx10 (handler
 +    // Proc_7552C0): push 0; push thread; call helper 0x7559B0;
 +    // add esp,8; jmp DecreaseStateMessageCount (0x7563D8-0x7563E3).
@@ -41895,7 +42872,165 @@ index 5763901..efd04db 100644
 +    static void State_7564E0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7564e0, true); }
 +    static void State_759C50(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759c50, true); }
 +    static void State_759D00(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x759d00, true); }
-+    static void State_75B190(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75b190, true); }
++    // Native 0x75B190, state handler for 0x3EF at idx22 (handler
++    // Proc_759DC0). Sequential body (no state machine): after every
++    // step it tests [thread+0x3C] (saved call stack) and exits via
++    // DecreaseStateMessageCount (0x75B615) when set.
++    // PORTED from 0x75B269 on (the testVal==0 entry):
++    //   UberBlackScreen (Cache[0x314]) enabled (IsDisabled==0) ->
++    //     stubbed 0x62E140 (0x75B2B6); send -7 {1} (0x869E60 at
++    //     0x75B2EB) to the Cache[0x264] HUD node; send 0x1EE
++    //     (0x86A340) to ParamNode(HUD,0x24) / ParamNode(HUD,0x48) /
++    //     ParamNode(HUD,0x28) (0x75B31F/0x75B353/0x75B387);
++    //     stubbed 0x62E110 with HUD params[0x08] (0x75B3CA);
++    //     GetScriptEntityPropertyValue(0xB3D) on
++    //     ParamNode(HUD,0x0C) + _869E80(4) + stubbed 0x62E110
++    //     (0x75B3FC-0x75B42B); CacheScriptNode _86B4B0(0xD6)
++    //     (0x75B469, ecx = [0xA3B58C] holder) + stubbed [0xA3B8A8]
++    //     type-65 lookup -> send -16 {0,0} (0x869E60 at 0x75B494)
++    //     to ParamNode(MasterControl,0x3C); send -19 {0x73,1.0f}
++    //     (0x75B4DF) to the same node; stubbed 0x4ADB10 (stack
++    //     slot arg, 0x75B50B); stubbed 0x755290 (GFXEffect
++    //     SetNoiseBlendMode(1) on Cache[0x29C], 0x75B524);
++    //     Cache[0x29C] _86B4B0(0x1F) (0x75B53E), its params[0x94]=0
++    //     (0x75B555); send -9 {1.0,-1.0,0,-1.0} (0x869E60 at
++    //     0x75B594) to Cache[0x29C]; MasterControl _86B4B0(0x26)
++    //     (0x75B5B2), Cache[0x260] params[0xAC]=0 (0x75B5BE);
++    //     _869E80(5, ParamNode(HUD,0x10)) (0x75B5E4); send 0x28D
++    //     (0x86A340 at 0x75B5F3) to the result node; Store
++    //     via 0x48CDF0 (0x75B610): (Proc_759DC0, -1, Proc_7563F0,
++    //     CurrentScriptNode, [0xA3BD84]); Decrease.
++    // NOT PORTED (stubbed inline, execution continues on the
++    //   testVal==0 path): the opening block 0x75B190-0x75B268 --
++    //     testVal = [[thread+0x8]+4 + [0xA3B760]*4 + 0x20] (native
++    //     thread-stack word at CurrentLocalOffset); if non-zero:
++    //     ParamNode(CurrentScriptNode,0x30) _86B4B0(4) x3, a
++    //     [[0xA3B8A8] vtable+0x44] PerformOperation(11,{1,count-1,
++    //     elem}) when count>0, then send -20 {1} (0x869E60 at
++    //     0x75B255) to that child. The [0xA3B760] indexing and the
++    //     list-element derivation could not be resolved
++    //     confidently from the listing; the -20 send under the
++    //     same condition is therefore also not modelled.
++    // NOTE: this body contains NO -5 send (the idx22 send at
++    // 0x75A1A5 is in Proc_759DC0 itself).
++    static void State_75B190(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        auto savedExit = [&]() -> bool {
++            if (t && t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return true;
++            }
++            return false;
++        };
++        Node* target = nullptr;
++
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0xa3bb04, false);
++        {
++            Node* const node314 = CacheParamNode(0x314);
++            if (node314)
++            {
++                int tmpInt = 0;
++                node314->IsDisabled((bool*)&tmpInt);
++                if (tmpInt == 0)
++                    TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e140, false);
++            }
++        }
++        if (savedExit())
++            return;
++        {
++            int oneWord = 1;
++            if ((target = CacheParamNode(0x264)))
++                target->TriggerGlobalScript(-7, &oneWord);
++        }
++        if (savedExit())
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x24)))
++            target->TriggerGlobalScript(0x1ee, nullptr);
++        if (savedExit())
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x48)))
++            target->TriggerGlobalScript(0x1ee, nullptr);
++        if (savedExit())
++            return;
++        if ((target = ParamNode(CacheParamNode(0x264), 0x28)))
++            target->TriggerGlobalScript(0x1ee, nullptr);
++        if (savedExit())
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e110, false);
++        if (savedExit())
++            return;
++        {
++            int tmpNodeVal = 0;
++            if ((target = ParamNode(CacheParamNode(0x264), 0xc)))
++                target->GetScriptEntityPropertyValue(0xb3d, (uint8_t*)&tmpNodeVal);
++            if (tmpNodeVal)
++            {
++                Node* const tmpNode = (Node*)(uintptr_t)tmpNodeVal;
++                int outVal = 0;
++                tmpNode->_869E80(4, &outVal);
++            }
++        }
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x62e110, false);
++        if (savedExit())
++            return;
++        if (CacheScriptNode)
++            CacheScriptNode->_86B4B0(0xd6);
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0xa3b8a8, false);
++        {
++            int pair16[2] = { 0, 0 };
++            if ((target = ParamNode(CacheParamNode(0x254), 0x3c)))
++                target->TriggerGlobalScript(-16, pair16);
++        }
++        if (savedExit())
++            return;
++        {
++            float oneF = 1.0f;
++            int pair19[2] = { 0x73, 0 };
++            std::memcpy(&pair19[1], &oneF, sizeof(float));
++            if ((target = ParamNode(CacheParamNode(0x254), 0x3c)))
++                target->TriggerGlobalScript(-19, pair19);
++        }
++        if (savedExit())
++            return;
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x4adb10, false);
++        TodScriptStub(t, "master_control_realtime_input_ctrl", 0x755290, false);
++        if ((target = CacheParamNode(0x29c)))
++        {
++            target->_86B4B0(0x1f);
++            if (target->m_Parameters)
++                target->m_Parameters[0x94 / 4] = 0;
++        }
++        {
++            float vec9[4] = { 1.0f, -1.0f, 0.0f, -1.0f };
++            if ((target = CacheParamNode(0x29c)))
++                target->TriggerGlobalScript(-9, vec9);
++        }
++        if (savedExit())
++            return;
++        if ((target = CacheParamNode(0x254)))
++            target->_86B4B0(0x26);
++        if ((target = CacheParamNode(0x260)) && target->m_Parameters)
++            target->m_Parameters[0xac / 4] = 0;
++        {
++            int tmpVal = 0;
++            if ((target = ParamNode(CacheParamNode(0x264), 0x10)))
++                target->_869E80(5, &tmpVal);
++            if (tmpVal)
++            {
++                Node* const tmpNode = (Node*)(uintptr_t)tmpVal;
++                tmpNode->TriggerGlobalScript(0x28d, nullptr);
++            }
++        }
++        if (savedExit())
++            return;
++        t->StoreMethodInformation(&Proc_759DC0, -1, &Proc_7563F0, node, nullptr);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75B190 (0x3ef idx22) store 7563F0 node='%s'\n",
++                         node && node->m_Name ? node->m_Name : "(null)");
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_756500(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x756500, true); }
 +    static void State_758780(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758780, true); }
 +    static void State_758D10(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x758d10, true); }
@@ -41903,7 +43038,39 @@ index 5763901..efd04db 100644
 +    static void State_75D940(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d940, true); }
 +    static void State_75D9A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d9a0, true); }
 +    static void State_75D490(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75d490, true); }
-+    static void State_75DAC0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x75dac0, true); }
++    // Native 0x75DAC0, state handler for 0x3F5 at idx32 (handler
++    // Proc_7563F0): send -19 (0xffffffed) {1} via 0x869E60 at
++    // 0x75DAE0 to ParamNode(CurrentScriptNode,0x30); if the result
++    // word (args[0] after the call, tested at 0x75DAE5-0x75DAEF)
++    // is non-zero: MasterControl _86B4B0(0x25) + params[0xA8]=0
++    // (MarkCache254(0)) and StoreMethodInformation via 0x48CDF0:
++    //   (Proc_7563F0, -1, Proc_759DC0, CurrentScriptNode, [0xA3BD84])
++    // (pushes at 0x75DB17-0x75DB24). Either way
++    // DecreaseStateMessageCount (0x75DB33). This installer puts a
++    // Proc_759DC0 frame on the thread where the -5 send at 0x75A1A5
++    // lives; idx32 is reached via the 0x3F5 group (idx31/32) scan
++    // matching the live 7563F0 frame (negative dispatch -33 -> idx31).
++    // Deviation: the port's TriggerGlobalScript does not write the
++    // result word back the way 0x869E60 does (only a receiver body
++    // consuming *args could clear it), so the test models the
++    // native check literally on the same local.
++    static void State_75DAC0(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        Node* const target = ParamNode(node, 0x30);
++        int argWord = 1;
++        if (target)
++            target->TriggerGlobalScript(-19, &argWord);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] realtime 75DAC0 (0x3f5 idx32) -19 result=%d node='%s'\n",
++                         argWord, target && target->m_Name ? target->m_Name : "(null)");
++        if (argWord != 0)
++        {
++            MarkCache254(0);
++            t->StoreMethodInformation(&Proc_7563F0, -1, &Proc_759DC0, node, nullptr);
++        }
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_7565A0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7565a0, true); }
 +    static void State_7565F0(ScriptThread* t, void*) { TodScriptStub(t, "master_control_realtime_input_ctrl", 0x7565f0, true); }
 +
