@@ -5955,6 +5955,25 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 239. Circle-breaker via mouse-input 0x3C3 chain (M6, 2026-12-09)
+
+- No native `[0x41C]=1` store exists (whole-EXE scan); that path is
+  dead. `[0x2C0]=1` writers are only inside `Proc_6CA2D0` itself
+  (12 sites) + `Thread_6D32E0` arm. Wrapper @0x612733 has zero
+  static refs (downstream artifice, not an entry).
+- Real chain (asm): `master_control_mouse_input_ctrl` bodies
+  `0x3FF`/`0x400` (handler 74D140) send `0x3C3` to HUD
+  `params[0x30]` (gated HUD params[0x50]!=0, args = {mouseNode,
+  mouseParams[4]/[8]} → `[0x380]`) → `State_6CD7F0/840` →
+  `FUN_6CC920` case5 sets `[0x388]=1` (case4 sets `[0x38C]`=prop3)
+  → realtime poll7 arg8 → `State_6D3190` [0x180]=8 (no arg8→4 remap
+  while `[0x384]=-1`) → `Proc_6CE3C0` state-8 `[0x38C]==6` fallback
+  (`[0x414]!=1 && [0x2A4]==0`) → `0x4A1` → `State_6D6A90` →
+  `Thread_6D32E0` arm `[0x2C0]=1` → Thread_6CECE0 calls `6CA2D0`.
+- Both ends unported: mouse-input file is a bare stub;
+  `State_6CD7F0/840` + `FUN_6CC920` are Decrease stubs. Next slices
+  in parallel (disjoint files).
+
 ## 238. Arg4 gate blocks fallback; first-entry still open (M6, 2026-12-09)
 
 - Runtime diag: `6CE3C0 arg4block entry 2FC=0 330=0 29C=0 414=0`
