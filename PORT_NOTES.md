@@ -5687,6 +5687,23 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   Queue stays empty until that sender runs (consumer re-checks on
   wake, so late enqueue still drives the chain).
 
+## 223. HUD dispatchers ported; realtime controls unassigned (M6, 2026-12-09)
+
+- `Thread_6CECE0` state 0 (call `Proc_6CA2D0` when `params[0x2C0]`
+  armed, gate 3) and `Proc_6CE3C0` state 3 (timer-guarded call) plus
+  `State_6D3190` (0x3C2 body: `params[0x180]=arg`, arg8→4 remap,
+  calls `Proc_6CE3C0`) ported in `HUD_intermission.h`. Other states
+  park/stub as documented.
+- Runtime: chain still silent — `758D60` sits in poll-9 (state 45),
+  no `0x3C2` sends, queueLen=0. Blocker moved upstream: realtime
+  `params[0x10]` (ControlSetup node) never assigned, so all
+  Down/Pressed polls in `758D60` skip via null guards. HUD thread
+  creation also unresolved (no 0x13A/0x13B group; −3 would create
+  via idx1 group 0x161 if ever sent).
+- Next: realtime thread-init audit (`Proc_7552C0` field_60,
+  `Proc_75D760`, `Proc_7563F0` states) for the `params[0x10]`
+  ControlSetup assignment source.
+
 ## 222. FUN_6CA2D0 ported (dispatchers still stub) (M6, 2026-12-09)
 
 - `HUD_intermission.h` was a bare stub; now full ctor (248 members,

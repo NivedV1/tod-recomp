@@ -25534,10 +25534,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..853c5fe 100644
+index da95044..0b1d8f3 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,759 @@
+@@ -1,16 +1,1005 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25566,11 +25566,15 @@ index da95044..853c5fe 100644
 +//     falling through to @0x6CEE56: if params[0x2C0]!=0, mark 0xA0,
 +//     clear params[0x2C0], call).
 +// Proc_6CE3C0 itself is called from the 0x3C2 method body 0x6D3190
-+// (handler 0x6CECE0) @0x6D31F8. Neither Proc_6CE3C0 nor Proc_6CECE0
-+// (0x5D-state jump table @0x6D29B4) is ported yet, and this header was
-+// a bare stub with no Proc_6CECE0 cluster before this edit, so
-+// Proc_6CA2D0 is not reached in the port until those dispatchers are
-+// wired (same file). Note the guard contradiction at the first two
++// (handler 0x6CECE0) @0x6D31F8. Bounded dispatcher port (this edit):
++// Thread_6CECE0 state 0 segment @0x6CED1D..0x6CEE7F (gates 1/2/3,
++// [0x2C0] mark 0xA0/clear/call), Proc_6CE3C0 state-3 block
++// @0x6CE88C..0x6CE928 (timer guard, marks 0x53/0x54, [0x190]=1,
++// call, Tail51 post-call), and State_6D3190 body ported. Other
++// 6CECE0 states (1..0x5C, Park stub), the [0x2C4]/[0x2C8] helper
++// branches and the @0x6CEF43 continuation, and other 6CE3C0
++// params[0x180] blocks stay unported (documented at each site).
++// Note the guard contradiction at the first two
 +// call sites: reaching the 0x406 segment inside 6CA2D0 requires
 +// params[0x29C]==0 and params[0x330]==0 (see below), so the live
 +// 0x406 path can only come via @0x6CE928 or @0x6CEE7F, or via a
@@ -25592,10 +25596,23 @@ index da95044..853c5fe 100644
 +// repeated mark 0x7F before each kind comparison is collapsed to one
 +// (the _86B4B0 bitmap set is idempotent); 0x62E140 is inlined as in
 +// Triger_Root_Mission (SetFlags gated on Common params[0x84/0x88]).
-+// Handler/bodies other than field_60 (0x6AE490, ported) are stubs:
-+// handlers park (HUD_root ThreadAlt shape) and bodies only Decrease,
-+// because the native jump-table handlers (0x6CECE0, 0x6D5800,
++// Handler/bodies other than field_60 (0x6AE490, ported), 6CECE0
++// state 0 and State_6D3190 (above) are stubs: handlers park
++// (HUD_root ThreadAlt shape) and bodies only Decrease, because the
++// remaining jump-table states (0x6CECE0 1..0x5C, 0x6D5800,
 +// 0x6D4270, 0x6D55B0) and method bodies are not ported yet.
++// Thread creation: _48A1B0 (ScriptDatabase.cpp) creates a thread
++// only after walking the dispatched method's group for an entry
++// whose handler == field_60 (0x6AE490): groups 0x161, 0x464, 0x465,
++// 0x4A5, 0x4A6. This ctor has no 0x13A/0x13B group (the 0x13A push
++// @0x6D85ED belongs to the next ctor ending @0x6D8659), so entry
++// broadcast cannot create the thread; -2 (entry idx0 = group
++// 0x11F, handler 6CECE0) also fails the walk, while -3 (idx1 =
++// group 0x161) would create it if dispatched (inferred from
++// _48A7E0's first=-2-id). Registration below is already faithful
++// (no fix needed); a 6CECE0 frame for _48A7E0 to dispatch the
++// 0x3C2 body arises only via StoreMethodInformation promotions
++// from other (unported) bodies.
 +// Env gate TOD_MISSION_TRACE adds the 6CA2D0 send diagnostics.
  class HUD_intermission : public Scriptbaked
  {
@@ -25884,10 +25901,11 @@ index da95044..853c5fe 100644
 +        t->MarkSleepingNoFrameWait();
 +    }
 +    // Remaining native handlers are jump-table state machines
-+    // (0x6CECE0: 0x5D states, 0x6D5800: 0x1F, 0x6D4270: 0x13,
-+    // 0x6D55B0: 10; 0x6AEeb0 state 0 has Cache/HUD side effects) and
-+    // are not ported. Park stubs follow the HUD_root ThreadAlt shape
-+    // (state 0 -> state 1 + sleep -1; states 1/2 gate 2; else pop).
++    // (0x6CECE0: 0x5D states, but only state 0 is ported below;
++    // 0x6D5800: 0x1F, 0x6D4270: 0x13, 0x6D55B0: 10; 0x6AEeb0 state 0
++    // has Cache/HUD side effects) and are otherwise not ported.
++    // Park stubs follow the HUD_root ThreadAlt shape (state 0 ->
++    // state 1 + sleep -1; states 1/2 gate 2; else pop).
 +    static void ParkThread(ScriptThread* t)
 +    {
 +        const int state = t->CurrentStackState();
@@ -25916,7 +25934,177 @@ index da95044..853c5fe 100644
 +        t->SetCurrentStackState(1);
 +        t->SetSleepTime(-1.0f, false);
 +    }
-+    static void Thread_6CECE0(ScriptThread* t) { ParkThread(t); }
++    // 0x48E8F0 gate inside 6CECE0: -1 -> pop tail @0x6D298C
++    // (slot-14 destructor 0x4778D0 omitted; DropStackSlots(0xF) is
++    // its stack-word -15 + PopFromCallstack), 1 -> plain return,
++    // else fall through. No saved stack -> fall through.
++    static bool Gate6CECE0(ScriptThread* t, int index)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(index);
++        if (result == -1)
++        {
++            t->DropStackSlots(0xf);
++            return true;
++        }
++        return result == 1;
++    }
++    // Deviation: native continuation @0x6CEF43 (and resume states
++    // 1..0x5C) is not ported; park at state 1 so state 0's
++    // AdjustStackSize(0xF) is not re-run on the next tick.
++    static void ParkContinuation6CECE0(ScriptThread* t)
++    {
++        t->SetCurrentStackState(1);
++        t->SetSleepTime(-1.0f, false);
++    }
++    // 6CE3C0 common exit @0x6CECC1: mark 0x51 then jmp [0x12AEA00]
++    // (ecx = node restored by the mark; thunk target unresolved,
++    // modelled as a plain return). Direct exits mark unconditionally;
++    // the post-call tail @0x6CECB7 marks only with no saved stack.
++    static void Tail51_6CE3C0(ScriptThread* t, Node* node, bool checkSaved)
++    {
++        if (checkSaved && t && t->HasSavedCallStack())
++            return;
++        if (node)
++            node->_86B4B0(0x51);
++    }
++    // Native Proc_6CE3C0 plain helper (caller pushes thread, 0;
++    // node read from CurrentScriptNode [0xA3B75C] at entry
++    // @0x6CE3C7). Entry guard params[0x1A0]!=0 -> Tail51 @0x6CECC1.
++    // Dispatch on params[0x180] (@0x6CE3E0): only state 3 block
++    // @0x6CE88C is ported; states 0,1,2,4,6,7,8 (incl. the guarded
++    // 6CA2D0 calls @0x6CE579/@0x6CE7AB) are deviation no-op returns.
++    // State 3 (ebx=3 preset @0x6CE3FB): [0x28C]==0, [0x108]==0 or
++    // [0x130]>=3 (signed) -> Tail51. elapsed = Cache[0x274] node's
++    // params[0x8] timer - params[0x18C]; proceed iff elapsed >
++    // params[0x188] or params[0x184]!=3 (exit iff elapsed <= [0x188]
++    // and [0x184]==3). Proceed: mark 0x53, [0x18C]=timer, mark 0x54,
++    // [0x190]=1, call Proc_6CA2D0 @0x6CE928, post-call Tail51.
++    static void Proc_6CE3C0(ScriptThread* t)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        if ((int)params[0x1a0 / 4] != 0)
++        {
++            Tail51_6CE3C0(t, node, false);
++            return;
++        }
++        if ((int)params[0x180 / 4] != 3)
++            return; // deviation: other 6CE3C0 blocks not ported
++        if (params[0x28c / 4] == 0 || params[0x108 / 4] == 0 ||
++            (int)params[0x130 / 4] >= 3)
++        {
++            Tail51_6CE3C0(t, node, false);
++            return;
++        }
++        Node* const timerHolder = CacheParamNode(0x274);
++        const int current =
++            (timerHolder && timerHolder->m_Parameters)
++                ? (int)timerHolder->m_Parameters[0x8 / 4] : 0;
++        const int elapsed = current - (int)params[0x18c / 4];
++        if (elapsed <= (int)params[0x188 / 4] && (int)params[0x184 / 4] == 3)
++        {
++            Tail51_6CE3C0(t, node, false);
++            return;
++        }
++        node->_86B4B0(0x53); // @0x6CE8F9
++        params[0x18c / 4] = (uint32_t)current; // @0x6CE902
++        node->_86B4B0(0x54); // @0x6CE90C
++        params[0x190 / 4] = 1; // @0x6CE911
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6CE3C0 call 6CA2D0 node='%s'\n",
++                         node->m_Name ? node->m_Name : "(null)");
++        Proc_6CA2D0(t); // @0x6CE928 (CurrentScriptNode presupplied)
++        Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
++    }
++    // Native 0x6CECE0 handler (jump table @0x6D29B4, states
++    // 0..0x5C from [[t+0x40]+8] @0x6CED00; >0x5C -> pop tail
++    // @0x6D298C). Only state 0 entry segment ported: Adjust(0xF)
++    // @0x6CED21, slots 14 ([ebp+0x38] @0x6CED36) and 0 (@0x6CED3D)
++    // zeroed, Cache[0x254] mark 0x40 @0x6CED5D + its params[0x114]=0
++    // @0x6CED69, [0x418]==1 -> mark 0xEC + clear (@0x6CED83),
++    // [0x41C]==1 -> mark 0xED + clear + self Trigger(0x3C2,
++    // {[0x434]}) @0x6CEDCD then gate 1 (@0x6CEDF1), [0x2E0]!=0 ->
++    // self Trigger(0x49D,null) @0x6CEE1B then gate 2 (@0x6CEE3F),
++    // [0x2C0]!=0 (@0x6CEE56) -> mark 0xA0 @0x6CEE67, clear [0x2C0],
++    // preset CurrentScriptNode, call Proc_6CA2D0 @0x6CEE7F, gate 3
++    // (via @0x6CEED0). States 1..0x5C keep the ParkThread stub;
++    // [0x2C4] (6CD890 @0x6CEEBF) / [0x2C8] (6C5CE0 @0x6CEF19) /
++    // post-gate-3 continuation @0x6CEF43 are unported (park).
++    static void Thread_6CECE0(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 0x5c)
++        {
++            t->DropStackSlots(0xf);
++            return;
++        }
++        if (state != 0)
++        {
++            ParkThread(t);
++            return;
++        }
++        Node* node = t->CurrentCallStackNode();
++        if (!node)
++            node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            ParkThread(t);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        t->AdjustStackSize(0xf);
++        t->LocalSlot(0x38 / 4) = 0;
++        t->StackLocalSlot() = 0;
++        if (Node* const master = CacheParamNode(0x254))
++        {
++            master->_86B4B0(0x40);
++            if (master->m_Parameters)
++                master->m_Parameters[0x114 / 4] = 0;
++        }
++        if (params[0x418 / 4] == 1)
++        {
++            node->_86B4B0(0xec);
++            params[0x418 / 4] = 0;
++        }
++        if (params[0x41c / 4] == 1)
++        {
++            node->_86B4B0(0xed);
++            int argPair[1] = { (int)params[0x434 / 4] };
++            params[0x41c / 4] = 0;
++            node->TriggerGlobalScript(0x3c2, argPair);
++            if (Gate6CECE0(t, 1))
++                return;
++        }
++        if (params[0x2e0 / 4] != 0)
++        {
++            node->TriggerGlobalScript(0x49d, nullptr);
++            if (Gate6CECE0(t, 2))
++                return;
++        }
++        if (params[0x2c0 / 4] != 0)
++        {
++            node->_86B4B0(0xa0);
++            params[0x2c0 / 4] = 0;
++            ScriptThread::CurrentScriptNode = node;
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6CECE0 call 6CA2D0 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6CA2D0(t);
++            if (Gate6CECE0(t, 3))
++                return;
++            ParkContinuation6CECE0(t); // @0x6CEF43 not ported
++            return;
++        }
++        ParkContinuation6CECE0(t); // [0x2C4]/[0x2C8]/@0x6CEF43 not ported
++    }
 +    static void Thread_6AEeb0(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D5800(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D4270(ScriptThread* t) { ParkThread(t); }
@@ -25926,11 +26114,12 @@ index da95044..853c5fe 100644
 +    static void Thread_6AE540(ScriptThread* t) { ParkThread(t); }
 +    static void Thread_6D3A30(ScriptThread* t) { ParkThread(t); }
 +
-+    // Method bodies are not ported (Decrease only, as in
-+    // master_control_load_ctrl's unported state handlers; never the
-+    // TodScriptStub unwind, which would empty this node's thread
-+    // callstack). Names are the native body addresses from the ctor
-+    // triples; ids/groups are registered faithfully in the ctor.
++    // Method bodies are not ported except State_6D3190 below
++    // (Decrease only, as in master_control_load_ctrl's unported
++    // state handlers; never the TodScriptStub unwind, which would
++    // empty this node's thread callstack). Names are the native
++    // body addresses from the ctor triples; ids/groups are
++    // registered faithfully in the ctor.
 +    static void State_6D2B30(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x11F
 +    static void State_6C0BA0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x161
 +    static void State_6D3290(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x20E
@@ -25940,7 +26129,64 @@ index da95044..853c5fe 100644
 +    static void State_6D6AC0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x29A
 +    static void State_6B3280(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x34E
 +    static void State_6AF160(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C2 (handler 6D5800)
-+    static void State_6D3190(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C2 (handler 6CECE0; calls Proc_6CE3C0 natively)
++    // Native 0x6D3190, body of 0x3C2 (handler 6CECE0): ebp = thread
++    // arg, node = CurrentScriptNode. params[0x2D4]!=0 -> Decrease
++    // tail @0x6D3256. Else mark 0x50 @0x6D31B2, params[0x180] =
++    // args[0] (@0x6D31BB-C0); arg==8 with [0x384]>=0 (signed) and
++    // [0x388]==0 -> mark 0x50 again, [0x180]=4 (@0x6D31E0-E5). Call
++    // Proc_6CE3C0(t,0) @0x6D31F8 with CurrentScriptNode preset.
++    // Saved stack after the call -> Decrease tail; else if
++    // [0x1A0]!=0 and [0x184]==4: mark 0x59, [0x1A4]=1, mark 0x5A,
++    // [0x1A8]=0.0f, mark 0x57, [0x19C]=[0x198]. Always ends jmp
++    // DecreaseStateMessageCount (48CD50) @0x6D325B. Deviation:
++    // unchecked args deref null-guarded.
++    static void State_6D3190(ScriptThread* t, void* args)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters || !t)
++        {
++            if (t)
++                t->DecreaseStateMessageCount();
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        if (params[0x2d4 / 4] != 0)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        node->_86B4B0(0x50);
++        const int controlArg = args ? *(const int*)args : 0;
++        params[0x180 / 4] = (uint32_t)controlArg;
++        if (controlArg == 8 && (int)params[0x384 / 4] >= 0 &&
++            params[0x388 / 4] == 0)
++        {
++            node->_86B4B0(0x50);
++            params[0x180 / 4] = 4;
++        }
++        ScriptThread::CurrentScriptNode = node;
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6D3190 0x3c2 body arg=%d 180=%u node='%s'\n",
++                         controlArg, params[0x180 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        Proc_6CE3C0(t);
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (params[0x1a0 / 4] != 0 && (int)params[0x184 / 4] == 4)
++        {
++            node->_86B4B0(0x59);
++            params[0x1a4 / 4] = 1;
++            node->_86B4B0(0x5a);
++            params[0x1a8 / 4] = 0;
++            node->_86B4B0(0x57);
++            params[0x19c / 4] = params[0x198 / 4];
++        }
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_6CD840(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C3 (handler 6D5800)
 +    static void State_6CD7F0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3C3 (handler 6CECE0)
 +    static void State_6B3240(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); } // 0x3D8
