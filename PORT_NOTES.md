@@ -5955,6 +5955,26 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 240. Mouse sender is engine hover walk; command-name casing bug (M6, 2026-12-09)
+
+- Sender identified: `Sprite::TriggerMouseCallbacks` (already
+  ported, called from Scene update) dispatches OnMouseEnter/Exit/
+  Over (ids loaded from memory — no immediates in asm, explaining
+  all negative scans). HUD fragment has no trigger records (433
+  creations + 21455 props, 0 other kinds; native fragment apply
+  has no trigger branch).
+- Runtime bug: `GetCommandByName_Impl` lowercases the query but
+  `GetCommand` inserted original-case keys → `OnMouseEnter` etc.
+  resolved to −1 (observed `[dispatch13a] id=-1` on mouse nodes,
+  sender firing but rejected). Insert now lowercases the key
+  (both plain and `name:type` branches), mirroring the property
+  insert path. Expected ids 1023/1024/1025 (733/734/735 + 290
+  preregistered; dump only covers first 580 — unverified there).
+- GUI verification pending: hover a menu item whose
+  `MouseEnterAction==4` → `0x3FF` → `0x3C3` mode 4 → FUN case4
+  sets `[0x388]=1` → realtime arg8 poll → state-8 fallback →
+  `0x4A1` → arm `[0x2C0]` → `6CA2D0` → enqueue → BLOCK LOAD (3).
+
 ## 240. Mouse-input + 0x3C3 receivers ported; sender unlocated (M6, 2026-12-09)
 
 - `master_control_mouse_input_ctrl` reconstructed from native ctor

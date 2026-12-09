@@ -16830,7 +16830,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..085c9a5 100644
+index e2b4fec..46c7ffe 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -17748,7 +17748,27 @@ index e2b4fec..085c9a5 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -272,6 +1092,103 @@ bool FindScript(const char* const scriptname, String& zipname)
+@@ -198,10 +1018,18 @@ int32_t GetCommand(const char* const commandname, bool existing)
+         {
+             char cmdname[256] = {};
+             strncpy(cmdname, commandname, ddotpos - commandname);
++            // Lookup (GetCommandByName_Impl) lowercases the query;
++            // insert must lowercase the key too, or mixed-case
++            // commands (OnMouseEnter/OnMouseExit/OnMouseOver) miss.
++            String::ToLowerCase(cmdname);
+             GlobalCommandsMap[cmdname] = commandind;
+         }
+         else
+-            GlobalCommandsMap[commandname] = commandind;
++        {
++            String lowered = commandname;
++            lowered.ToLowerCase();
++            GlobalCommandsMap[lowered] = commandind;
++        }
+ 
+ #if defined INCLUDE_FIXES && defined VERBOSELOG
+         LogDump::LogA("Command \"%s\" has been registered with id=%d!\n", commandname, commandind);
+@@ -272,6 +1100,103 @@ bool FindScript(const char* const scriptname, String& zipname)
      return false;
  }
  
@@ -17852,7 +17872,7 @@ index e2b4fec..085c9a5 100644
  #pragma message(TODO_IMPLEMENTATION)
  void LoadScripts()
  {
-@@ -740,7 +1657,7 @@ void LoadScripts()
+@@ -740,7 +1665,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -17861,7 +17881,7 @@ index e2b4fec..085c9a5 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1677,7 @@ void LoadScripts()
+@@ -760,7 +1685,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -17870,7 +17890,7 @@ index e2b4fec..085c9a5 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2506,28 @@ void LoadScripts()
+@@ -1589,13 +2514,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -17904,7 +17924,7 @@ index e2b4fec..085c9a5 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2583,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2591,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -17916,7 +17936,7 @@ index e2b4fec..085c9a5 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2598,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2606,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -17930,7 +17950,7 @@ index e2b4fec..085c9a5 100644
      }
  }
  
-@@ -1699,6 +2631,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2639,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -17944,7 +17964,7 @@ index e2b4fec..085c9a5 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2674,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2682,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -17953,7 +17973,7 @@ index e2b4fec..085c9a5 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1809,19 +2746,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2754,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -17983,7 +18003,7 @@ index e2b4fec..085c9a5 100644
      }
  }
  
-@@ -1834,6 +2769,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2777,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -17993,7 +18013,7 @@ index e2b4fec..085c9a5 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2785,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2793,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -18002,7 +18022,7 @@ index e2b4fec..085c9a5 100644
              return false;
      }
  
-@@ -1865,31 +2803,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2811,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -18049,7 +18069,7 @@ index e2b4fec..085c9a5 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -1942,6 +2877,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1942,6 +2885,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          bool handlerNotFound = false;
          do
          {
@@ -18064,7 +18084,7 @@ index e2b4fec..085c9a5 100644
              //v25 = v33;
              auto threadPropertyRef = propertyRef;
  
-@@ -2012,73 +2955,213 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2963,213 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      if (it == m_PropertiesValues.end())
          return false;
  
@@ -18159,7 +18179,7 @@ index e2b4fec..085c9a5 100644
 -        return false;
 +    if (thread && thread->m_ThreadFlags.Suspended)
 +        return trace13aExit(1, "suspended", false, static_cast<size_t>(-1));
- 
++
 +#ifdef PLATFORM_LINUX
 +    // Diagnostic: which script ids the engine dispatches (bounded).
 +    static const bool traceDispatch = std::getenv("TOD_SCRIPT_DISPATCH") != nullptr;
@@ -18179,7 +18199,7 @@ index e2b4fec..085c9a5 100644
 +        }
 +    }
 +#endif
-+
+ 
 +    size_t first = 0;
      if (scriptId < 0)
      {
@@ -18315,7 +18335,7 @@ index e2b4fec..085c9a5 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2107,6 +3190,15 @@ const int Scriptbaked::GetPropertiesListSize() const
+@@ -2107,6 +3198,15 @@ const int Scriptbaked::GetPropertiesListSize() const
  
  void Scriptbaked::GetEntityPropertyValue(Entity* ent, const unsigned int propertyindex, int* outPropValue)
  {
@@ -18331,7 +18351,7 @@ index e2b4fec..085c9a5 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3214,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3222,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -18350,7 +18370,7 @@ index e2b4fec..085c9a5 100644
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3273,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3281,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -18365,7 +18385,7 @@ index e2b4fec..085c9a5 100644
      else
          return -1;
  }
-@@ -2208,9 +3314,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3322,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -18382,7 +18402,7 @@ index e2b4fec..085c9a5 100644
      }
      else
      {
-@@ -2266,7 +3377,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3385,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -18391,7 +18411,7 @@ index e2b4fec..085c9a5 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3453,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3461,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -18486,7 +18506,7 @@ index e2b4fec..085c9a5 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3520,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3528,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -18517,7 +18537,7 @@ index e2b4fec..085c9a5 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3607,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3615,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
