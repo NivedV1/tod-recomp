@@ -26082,10 +26082,10 @@ index 03b8295..a553a4c 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..9689be0 100644
+index 4993749..4bc238d 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,2593 @@
+@@ -1,16 +1,2581 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -26718,9 +26718,7 @@ index 4993749..9689be0 100644
 +            currentNode->_86B4B0(7);
 +            params[0x28 / 4] = 0;
 +        }
-+        // Test aid: force the interactive selector (retail PC preselects).
-+        const char* forceSelect = std::getenv("TOD_FORCE_LANGUAGE_SELECT");
-+        return matched && !(forceSelect && forceSelect[0] == '1');
++        return matched;
 +    }
 +
 +    // FUN_00723E70, 0x723FC8-0x724BD8: one of the six unrolled language
@@ -28379,18 +28377,8 @@ index 4993749..9689be0 100644
 +        int flag = 0;
 +        MenuBuilder(t, &flag);
 +        if (flag != 0)
-+        {
-+            // Test aid: enter the interactive language selector instead of
-+            // the movie chain (no native entry dispatch to Handler_726440
-+            // was found in the PC flow; this mirrors its tail install).
-+            const char* forceSelect = std::getenv("TOD_FORCE_LANGUAGE_SELECT");
-+            if (forceSelect && forceSelect[0] == '1')
-+                t->StoreMethodInformation(&ThreadMain, 0, &Handler_726440, savedNode,
-+                                          Scriptbaked::GetGlobalScriptById(0x9a));
-+            else
-+                t->StoreMethodInformation(&ThreadMain, 0, &Proc_725920, savedNode,
-+                                          Scriptbaked::GetGlobalScriptById(0x9a));
-+        }
++            t->StoreMethodInformation(&ThreadMain, 0, &Proc_725920, savedNode,
++                                      Scriptbaked::GetGlobalScriptById(0x9a));
 +        t->DecreaseStateMessageCount();
 +    }
 +

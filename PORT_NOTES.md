@@ -5507,3 +5507,27 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   Next: compare frame funcptrs at sci dispatch vs the five `0x451`
   group handlers (symbolise offsets) and check the `0x285` install
   chain that should place a `Handler_7235F0` frame on the stack.
+
+## 212. Forced selector removed from final build; preserved as patch (M6, 2026-12-09)
+
+- Per user decision, the interactive-selector test wiring
+  (`TOD_FORCE_LANGUAGE_SELECT=1`: `MenuBuilder_SelectLanguage` reporting
+  not-preselected + `State_727210` installing `Handler_726440` instead
+  of `Proc_725920`) is **removed from the shipped flow**. The game is
+  back to the retail-PC in-game state: language preselected by country
+  code (uk), selector group hidden, movies → StartScreen → game.
+- The removed hunks are preserved in
+  `scaffold/forced-language-selector.patch` (applies cleanly to the
+  reverted tree; re-enable with `git -C ../TOD_tools apply
+  ../tod-recomp-repo/scaffold/forced-language-selector.patch` + env
+  flag). `Handler_726440` remains ported in-tree (dead on PC, as in
+  native). Bug fixes exposed by the forced path stay in-tree:
+  `ControlSetup::SetWaitForControllerText` args validation, TextBox
+  slot-list delete guards/null-outs, `Handler_726440::setTextSlot`
+  receiver type guard.
+- Forced-selector screenshot (user-local capture, not committed):
+  `~/Pictures/language_selector_forced.png` — prompt + vinette flags
+  visible, language-name TBs not rendering headless (branch-2
+  dictionary unresolved at capture timing), flag sprites rotated.
+  Graphical key response (arrows/confirm) was never tested before
+  removal.

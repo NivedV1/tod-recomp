@@ -1,0 +1,43 @@
+Forced interactive language selector (test aid, NOT in final build)
+--------------------------------------------------------------------
+Removed from TOD1/scripts/IntroMain.h before the 748803f follow-up so
+the shipped flow is the retail-PC one (language preselected by country
+code, selector UI hidden, movies -> StartScreen). Handler_726440 itself
+remains ported in-tree (dead on PC, as in native).
+
+To re-enable for testing, apply from the TOD_tools tree:
+    git -C ../TOD_tools apply ../tod-recomp-repo/scaffold/forced-language-selector.patch
+then build and run with TOD_FORCE_LANGUAGE_SELECT=1. The selector then
+installs Handler_726440 instead of the movie chain; confirm goes to
+Handler_725980 (StartScreen). Bugs fixed en route and kept in-tree:
+ControlSetup::SetWaitForControllerText args[1] deref, TextBox
+slot-list double-delete, Handler_726440 setTextSlot receiver guards.
+Screenshot of the forced selector: language_selector_forced.png
+(local test capture, not committed). PORT_NOTES section 211/212.
+
+diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
+--- a/TOD1/scripts/IntroMain.h
++++ b/TOD1/scripts/IntroMain.h
+@@ -631,4 +631,6 @@
+             params[0x28 / 4] = 0;
+         }
+-        return matched;
++        // Test aid: force the interactive selector (retail PC preselects).
++        const char* forceSelect = std::getenv("TOD_FORCE_LANGUAGE_SELECT");
++        return matched && !(forceSelect && forceSelect[0] == '1');
+     }
+@@ -2290,4 +2292,14 @@
+         if (flag != 0)
++        {
++            // Test aid: enter the interactive language selector instead of
++            // the movie chain (no native entry dispatch to Handler_726440
++            // was found in the PC flow; this mirrors its tail install).
++            const char* forceSelect = std::getenv("TOD_FORCE_LANGUAGE_SELECT");
++            if (forceSelect && forceSelect[0] == '1')
++                t->StoreMethodInformation(&ThreadMain, 0, &Handler_726440, savedNode,
++                                          Scriptbaked::GetGlobalScriptById(0x9a));
++            else
+             t->StoreMethodInformation(&ThreadMain, 0, &Proc_725920, savedNode,
+                                       Scriptbaked::GetGlobalScriptById(0x9a));
++        }
+         t->DecreaseStateMessageCount();
