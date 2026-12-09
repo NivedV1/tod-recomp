@@ -36763,10 +36763,10 @@ index c49d221..0d29dab 100644
  		//	TODO: add members and methods to master_control_input_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..dbc96f1 100644
+index a2a5375..c64d8fd 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,1696 @@
+@@ -1,16 +1,1999 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -36781,12 +36781,17 @@ index a2a5375..dbc96f1 100644
 +// (+0x254), MissionCtrl node (+0x25C), property ids (+0x10C/+0x110/
 +// +0x140) and the UberBlackScreen node (+0x314).
 +// Ported: Proc_746410 (field_60), Proc_74BE10 (consumer), Proc_748840
-+// (all 37 states; pushed by Proc_74A8F0 state 0, its -26 send is NOT
-+// here — that site @0x74B5FC lives in Proc_74A8F0's unported tail),
-+// Proc_74A8F0 states 0-9 (list build loops A-D, the state-6/7
++// (all 37 states; pushed by Proc_74A8F0 state 0; it sends neither -26
++// nor 0x273 — the -26 site @0x74B5FC is in Proc_74A8F0's tail),
++// Proc_74A8F0 states 0-0x14 (list build loops A-D, the state-6/7
 +// setloadedblock loop, updateloadedblocks + buildfastfindnodevector
-+// exit; states 10-14 name walk and the 0x745B50 sub-pushes are
-+// documented deviations),
++// exit, then the tail: name-walk loop (states 0xA-0xE) over the
++// filtered list, gate 0xF deletefastfindnodevector, gate 0x10 -9
++// send, gate 0x11 -26 send to MissionCtrl, gate 0x12 push of
++// Proc_7478E0, and the state 0x13/0x14 queue/list clear + epilogue;
++// the 0x745B50 sub-pushes in the build cascade and the tail's
++// 0x745DA0/0x7458C0 descendant broadcasts are documented no-op
++// deviations, and Proc_7478E0 itself remains a stub),
 +// State_746C40 (method 0x273), State_74C2A0 (0x13a: stores the consumer
 +// after field_60, REA ev_760bf51cc9dce94a13437f52911c4103ea7613153405d6175ecee13c47405bd6),
 +// and the small state handlers 0x274/0x354/0x404/0x407. REA pseudocode:
@@ -37764,10 +37769,43 @@ index a2a5375..dbc96f1 100644
 +    // params[0x9C]=elem; block 3 -> no store. Then Scene TriggerScript
 +    // (0x4A,0x4F,{slot,elem}) setloadedblock, tail 6 (block 3) / 7.
 +    // Exit: updateloadedblocks (0x4B,0x50,{node}), gate 8,
-+    // buildfastfindnodevector (0x4C,0x51), gate 9, then the native
-+    // epilogue cleanup + StackSize-=9 pop. States 10-14 (name walk),
-+    // the 0x11/0x12 triggers and the 0x13 push of Proc_7478E0 are NOT
-+    // ported: entry there cleans up and pops.
++    // buildfastfindnodevector (0x4C,0x51), gate 9, then the tail
++    // (0x74B21E onward; jump-table states 0xA-0x14 -> entries
++    // 0x74B3A7/0x74B417/0x74B46B/0x74B4AB/0x74B23F/0x74B50D/0x74B553/
++    // 0x74B5C9/0x74B613/0x74B65C):
++    //   walk init 0x74B21E: slot7=-1, free+alloc slot0 temp; loop test
++    //   0x74B261 increments slot7 ([esi+0x1C]) and exits at >= the
++    //   slot-2 filtered-list length to 0x74B4EE. Per element: clone
++    //   the slot-2 buffer into slot0, dup its name field (buffer+4)
++    //   into slot5 (raw allocator copy, 0 when the name is null or
++    //   MemoryManager::Released; old slot5 released @0x4778D0; the
++    //   tSTRING op-2 check at 0x74B367 with a 0 result routes to the
++    //   0x74B4CD tail), scene FindNode (0x88EB60) name -> slot6
++    //   ([esi+0x18]), gate 0xA. slot6==0 -> 0x74B4CD. Else, when
++    //   CacheParams[0x258]->params[0x24] != 0: that node's
++    //   params[0x48] node gets TriggerGlobalScript(-43,{slot6})
++    //   (0x74B402), gate 0xB, then CommonScriptNode params[0x84]
++    //   node gets TriggerGlobalScript(-9,{0}) (0x74B456), gate 0xC.
++    //   When it is 0: Common params[0x84]->params[0x48] node gets
++    //   TriggerGlobalScript(-20,{slot6}) (0x74B496), gate 0xD.
++    //   0x74B4CD: FUN_745DA0(thread,{slot0 node}) — descendant
++    //   broadcast family, documented no-op here — then gate 0xE
++    //   back to the loop test. Exit 0x74B4EE: FUN_7458C0(thread,
++    //   {scene}) (same family, documented no-op), gate 0xF,
++    //   Scene TriggerScript(0x4D,0x52,nullptr) (deletefastfind-
++    //   nodevector, 0x74B53E), gate 0x10, then -9 send (0x74B5B4):
++    //   TriggerGlobalScript(-9,{Master params[0x2C]->params[0x150],
++    //   0}) on CacheParams[0x260]->params[0x14] node; gate 0x11,
++    //   then -26 send (0x74B5FC): TriggerGlobalScript(-26,nullptr)
++    //   on MissionCtrl (CacheParams[0x25C]; _48A7E0 negative index
++    //   24 = method 0x369, State_78E8B0/Proc_78D3F0); gate 0x12,
++    //   then SetCurrent(0x13) + PushToCallStack(Proc_7478E0) and
++    //   ret (0x74B635-0x74B65B). State 0x13/0x14 resume (0x74B65C):
++    //   gate 0x14, mark 0, clear queue params[0x0C] (op 3), clear
++    //   slot-2 list (op 3), mark 0x10, params[0x4C]=0, then the
++    //   native epilogue 0x74B6CD (cleanupAndPop below). Gates use
++    //   the file's Gate() convention (PopFromStackAndSetCurrent:
++    //   -1 drops+returns, 1 returns).
 +    static void Proc_74A8F0(ScriptThread* t)
 +    {
 +        Node* const node = t->CurrentCallStackNode();
@@ -37840,13 +37878,11 @@ index a2a5375..dbc96f1 100644
 +                return;
 +            if (Node* const scene = (Node*)node->GetScene())
 +                scene->TriggerScript(0x4c, 0x51, nullptr);
-+            cleanupAndPop();
-+            return;
++            goto afterBuildfast;
 +        case 9:
 +            if (Gate(t, 9, 9))
 +                return;
-+            cleanupAndPop();
-+            return;
++            goto walkInit;
 +        case 3:
 +        case 4:
 +        case 5:
@@ -37857,13 +37893,47 @@ index a2a5375..dbc96f1 100644
 +            appendLocal0();
 +            t->LocalSlotAt(localOffset, 1) = -1;
 +            goto s6testInc;
-+        case 10:
-+        case 11:
-+        case 12:
-+        case 13:
-+        case 14:
-+            cleanupAndPop();
-+            return;
++        case 0xa:
++            if (Gate(t, 0xa, 9))
++                return;
++            goto walkResolved;
++        case 0xb:
++            if (Gate(t, 0xb, 9))
++                return;
++            goto walkCommon9;
++        case 0xc:
++            if (Gate(t, 0xc, 9))
++                return;
++            goto walkTail;
++        case 0xd:
++            if (Gate(t, 0xd, 9))
++                return;
++            goto walkTail;
++        case 0xe:
++            if (Gate(t, 0xe, 9))
++                return;
++            goto walkTest;
++        case 0xf:
++            if (Gate(t, 0xf, 9))
++                return;
++            goto exitTs;
++        case 0x10:
++            if (Gate(t, 0x10, 9))
++                return;
++            goto exitMinus9;
++        case 0x11:
++            if (Gate(t, 0x11, 9))
++                return;
++            goto exitMinus26;
++        case 0x12:
++            if (Gate(t, 0x12, 9))
++                return;
++            goto exitPush;
++        case 0x13:
++        case 0x14:
++            if (Gate(t, 0x14, 9))
++                return;
++            goto tailClear;
 +        case 0:
 +            t->AdjustStackSize(9);
 +            {
@@ -38067,11 +38137,221 @@ index a2a5375..dbc96f1 100644
 +            return;
 +        if (Node* const scene = (Node*)node->GetScene())
 +            scene->TriggerScript(0x4c, 0x51, nullptr); // buildfastfindnodevector
++    afterBuildfast:
 +        if (Gate(t, 9, 9))
 +            return;
-+        // States 10-14 (name walk), 0x11/0x12 triggers and the 0x13 push
-+        // of Proc_7478E0 are not ported; see header comment.
++    walkInit:
++        // Tail entry 0x74B21E: slot7=-1, free+alloc the slot0 temp.
++        t->LocalSlotAt(localOffset, 7) = -1;
++        {
++            int tmp = t->LocalSlotAt(localOffset, 0);
++            if (tmp && GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
++            int buf = 0;
++            if (GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE70(&buf);
++            t->LocalSlotAt(localOffset, 0) = buf;
++        }
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 74A8F0 tail entry (post-gate9) walkLen=%d\n",
++                         elementSize > 0
++                             ? ListLength((uint32_t)t->LocalSlotAt(localOffset, 2)) / elementSize : 0);
++    walkTest:
++        // Loop test 0x74B261: slot7++ first, exit when >= length.
++        t->LocalSlotAt(localOffset, 7)++;
++        if (elementSize <= 0
++            || t->LocalSlotAt(localOffset, 7)
++                >= ListLength((uint32_t)t->LocalSlotAt(localOffset, 2)) / elementSize)
++            goto exitWalk;
++        {
++            // Per element 0x74B281: free slot0, clone the slot-2
++            // element buffer into it.
++            int tmp = t->LocalSlotAt(localOffset, 0);
++            if (tmp && GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
++            t->LocalSlotAt(localOffset, 0) = 0;
++            const uint32_t elemWord = ListWordAt(
++                (uint32_t)t->LocalSlotAt(localOffset, 2),
++                t->LocalSlotAt(localOffset, 7), elementSize);
++            int src = (int)elemWord;
++            if (GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->Clone(
++                    (const int*)&src, &t->LocalSlotAt(localOffset, 0));
++            uint32_t* const bufWords = t->LocalSlotAt(localOffset, 0)
++                ? (uint32_t*)(uintptr_t)t->LocalSlotAt(localOffset, 0) : nullptr;
++            const char* const namePtr = bufWords
++                ? (const char*)(uintptr_t)bufWords[1] : nullptr;
++            // slot5 = dup(name) (0 when null/Released), old released;
++            // the tSTRING op-2 zero check routes to walkTail.
++            int nameWord = (namePtr && !MemoryManager::Released)
++                ? (int)(uintptr_t)namePtr : 0;
++            if (tSTRING)
++                tSTRING->Delete((char*)&t->LocalSlotAt(localOffset, 5));
++            if (nameWord && tSTRING)
++                tSTRING->Clone((const int*)&nameWord, (int*)&nameWord);
++            t->LocalSlotAt(localOffset, 5) = nameWord;
++            if (!nameWord)
++                goto walkTail;
++            int findArgs[2] = { 0, nameWord };
++            if (Node* const scene = (Node*)node->GetScene())
++                scene->FindNode_Impl(findArgs);
++            t->LocalSlotAt(localOffset, 6) = findArgs[0];
++            {
++                Node* const elemNode = bufWords
++                    ? (Node*)(uintptr_t)bufWords[0] : nullptr;
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 74A8F0 walk elem='%s' name='%s' resolved=%p\n",
++                                 elemNode && elemNode->m_Name ? elemNode->m_Name : "(null)",
++                                 namePtr ? namePtr : "(null)",
++                                 (void*)(uintptr_t)findArgs[0]);
++            }
++            if (Gate(t, 0xa, 9))
++                return;
++        }
++    walkResolved:
++        {
++            Node* const resolved =
++                (Node*)(uintptr_t)t->LocalSlotAt(localOffset, 6);
++            if (!resolved)
++                goto walkTail;
++            Node* const holderValue = ParamNode(CacheParamNode(0x258), 0x24);
++            if (!holderValue)
++                goto walkAlt;
++            {
++                int pair[2] = { (int)(uintptr_t)resolved, 0 };
++                Node* const target = ParamNode(holderValue, 0x48);
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 74A8F0 walk -43 send target='%s'\n",
++                                 target && target->m_Name ? target->m_Name : "(null)");
++                if (target)
++                    target->TriggerGlobalScript(-43, pair);
++            }
++            if (Gate(t, 0xb, 9))
++                return;
++            goto walkCommon9;
++        }
++    walkAlt:
++        {
++            Node* const resolved =
++                (Node*)(uintptr_t)t->LocalSlotAt(localOffset, 6);
++            int pair[2] = { (int)(uintptr_t)resolved, 0 };
++            Node* const target = ParamNode(ParamNode(CommonScriptNode, 0x84), 0x48);
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 74A8F0 walk -20 send target='%s'\n",
++                             target && target->m_Name ? target->m_Name : "(null)");
++            if (target)
++                target->TriggerGlobalScript(-20, pair);
++        }
++        if (Gate(t, 0xd, 9))
++            return;
++        goto walkTail;
++    walkCommon9:
++        {
++            int pair[2] = { 0, 0 };
++            Node* const target = ParamNode(CommonScriptNode, 0x84);
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 74A8F0 walk -9 send target='%s'\n",
++                             target && target->m_Name ? target->m_Name : "(null)");
++            if (target)
++                target->TriggerGlobalScript(-9, pair);
++        }
++        if (Gate(t, 0xc, 9))
++            return;
++    walkTail:
++        {
++            // 0x74B4CD: FUN_745DA0(thread,{slot0 node}) descendant
++            // broadcast, unported (documented no-op).
++            const int buf = t->LocalSlotAt(localOffset, 0);
++            Node* const elem = buf ? *(Node**)(uintptr_t)buf : nullptr;
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 74A8F0 walk tail 745DA0 stubbed elem='%s'\n",
++                             elem && elem->m_Name ? elem->m_Name : "(null)");
++            TodScriptStub(t, "master_control_load_ctrl", 0x745da0, false);
++        }
++        if (Gate(t, 0xe, 9))
++            return;
++        goto walkTest;
++    exitWalk:
++        // 0x74B4EE: FUN_7458C0(thread,{scene}) descendant broadcast,
++        // unported (documented no-op).
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 74A8F0 tail exitWalk 7458C0 stubbed\n");
++        TodScriptStub(t, "master_control_load_ctrl", 0x7458c0, false);
++        if (Gate(t, 0xf, 9))
++            return;
++    exitTs:
++        if (Node* const scene = (Node*)node->GetScene())
++            scene->TriggerScript(0x4d, 0x52, nullptr); // deletefastfindnodevector
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 74A8F0 tail TS(0x4D,0x52) deletefastfindnodevector sent\n");
++        if (Gate(t, 0x10, 9))
++            return;
++    exitMinus9:
++        {
++            Node* const master = CacheParamNode(0x254);
++            Node* const holder2c = ParamNode(master, 0x2c);
++            const uint32_t value = holder2c && holder2c->m_Parameters
++                ? holder2c->m_Parameters[0x150 / 4] : 0;
++            Node* const target = ParamNode(CacheParamNode(0x260), 0x14);
++            int pair[2] = { (int)value, 0 };
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 74A8F0 tail -9 send value=0x%x target='%s'\n",
++                             value,
++                             target && target->m_Name ? target->m_Name : "(null)");
++            if (target)
++                target->TriggerGlobalScript(-9, pair);
++        }
++        if (Gate(t, 0x11, 9))
++            return;
++    exitMinus26:
++        {
++            Node* const mission = CacheParamNode(0x25c);
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 74A8F0 tail -26 send MissionCtrl='%s' (index24 method 0x369)\n",
++                             mission && mission->m_Name ? mission->m_Name : "(null)");
++            if (mission)
++                mission->TriggerGlobalScript(-26, nullptr);
++        }
++        if (Gate(t, 0x12, 9))
++            return;
++    exitPush:
++        // 0x74B635: SetCurrent(0x13), PushToCallStack(Proc_7478E0),
++        // ret without popping (frame resumes at state 0x13).
++        t->SetCurrentStackState(0x13);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 74A8F0 tail push Proc_7478E0 (stub)\n");
++        t->PushToCallStack(&Proc_7478E0, 0, node, nullptr);
++        return;
++    tailClear:
++        // State 0x13/0x14 fallthrough 0x74B67A: clear queue and the
++        // slot-2 list, then the native epilogue.
++        node->_86B4B0(0);
++        if (params && GlobalScriptsArray[83])
++        {
++            int clearParams[1] = { (int)params[0x0c / 4] };
++            ((DataType*)GlobalScriptsArray[83])->PerformOperation(3, clearParams);
++        }
++        if (GlobalScriptsArray[83])
++        {
++            int clearParams[1] = { t->LocalSlotAt(localOffset, 2) };
++            ((DataType*)GlobalScriptsArray[83])->PerformOperation(3, clearParams);
++        }
++        node->_86B4B0(0x10);
++        if (params)
++            params[0x4c / 4] = 0;
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 74A8F0 tail clear done, epilogue\n");
 +        cleanupAndPop();
++        return;
 +    }
 +
 +    // Native 0x746C40, state handler for method 0x273 (enqueue blockload).
@@ -38220,6 +38500,16 @@ index a2a5375..dbc96f1 100644
 +    static void Proc_74B760(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x74b760, false); }
 +    static void Proc_747090(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x747090, false); }
 +    static void Proc_745E80(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x745e80, false); }
++    // Native 0x7478E0 (pushed by Proc_74A8F0 at gate 0x12, resumes it
++    // at state 0x13): NOT a trivial park — jump table 0x747F58 with
++    // states 0..0x10 (1 local slot). First segment (0x747919 onward,
++    // read only): AdjustStackSize(1), getloadedblock pairs on the
++    // scene, CacheParams[0x12C] property reads, MissionCtrl
++    // params[0xB4] (mark 0x2A, property 0xA9F value) and
++    // params[0xB0] (mark 0x29) stores with gates 1/2. Left as a stub:
++    // TodScriptStub(false) WaitOneFrame-loops in this frame, so the
++    // 74A8F0 state-0x13 queue-clear resume cannot run until this
++    // body is ported. Remaining states unexamined in this slice.
 +    static void Proc_7478E0(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x7478e0, false); }
 +
 +    // Native 0x74C2A0, state handler for 0x13a (REA ev_760bf51cc9dce94a13437f52911c4103ea7613153405d6175ecee13c47405bd6):
@@ -38236,8 +38526,10 @@ index a2a5375..dbc96f1 100644
 +        if (!t->HasSavedCallStack())
 +            t->StoreMethodInformation(&Proc_746410, 0, &Proc_74BE10, node, nullptr);
 +        if (MissionTraceOn())
-+            std::fprintf(stderr, "[mission-trace] 74C2A0 store consumer saved=%d\n",
-+                         t->HasSavedCallStack() ? 1 : 0);
++            std::fprintf(stderr, "[mission-trace] 74C2A0 store consumer saved=%d queueWord=0x%x queueLen=%d\n",
++                         t->HasSavedCallStack() ? 1 : 0,
++                         (node && node->m_Parameters) ? node->m_Parameters[0x0c / 4] : 0,
++                         (node && node->m_Parameters) ? QueueLength(node->m_Parameters, 0x0c) : -1);
 +        t->DecreaseStateMessageCount();
 +    }
 +
@@ -38352,6 +38644,17 @@ index a2a5375..dbc96f1 100644
 +    //   0x405 State_74C100: pending-slot (params[0x30]) clone +
 +    //         StoreMethodInformation(74BE10,0,74B760) (ev_c22d91d6d78de256dbfa8542f3dc1a58df3d6c831fd0a208e0b45729710acd29).
 +    //   0x406 State_7469C0: dual cache-list appends + wake (ev_991f4ce75c3fa4ddb40a527c0cec7e04cc33b258f413c1d160705ace14c36f43).
++    //     Queue-fill detail (asm 0x7469C0-0x746C3A): gates on Master
++    //     params[0x128]==0, *args!=0 and no saved stack; sends -51 on
++    //     Master params[0x3C]; stores this node's params in that
++    //     node's params[0x114]; temp name = dup(argNode GetName
++    //     0x48C3E0); argNode property 3 -> CacheParams[0x460] list
++    //     (type 65) element -> temp node, op-9 append to queue
++    //     params[0x0C] at 0x746B34 when GetBlockId!=0; name reset to
++    //     ""; property 2 -> CacheParams[0x464] element, second op-9
++    //     append at 0x746BFA; params[0xA8]=1 + thread wake. NOT
++    //     ported in this slice (sender/first trigger unlocated in
++    //     the bounded first-fill hunt; see task report).
 +    static void State_7467E0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_7465C0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_7464D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }

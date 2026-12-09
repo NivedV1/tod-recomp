@@ -5667,6 +5667,20 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   0xF `TS(0x4D,0x52)` → gate 0x10 `−9` → gate 0x11 `−26` send →
   gate 0x12 → push `Proc_7478E0`) and find the `params[0x0C]` fill.
 
+## 220. 74A8F0 tail ported; queue seeded empty (M6, 2026-12-09)
+
+- `Proc_74A8F0` tail (states 0xA–0x14) ported in
+  `master_control_load_ctrl.h`: element walk (clone → FindNode →
+  −43/−20 sends), exit `−9`, **`−26` send to MissionCtrl** (@0x74B5FC,
+  index24 = 0x369), push `Proc_7478E0` (still stub), tail-clear.
+  `Proc_748840` state-0 push wired from `74A8F0`.
+- Runtime probe at consumer store: queue list pointer valid but
+  `queueLen=0` — fragment seeding of member 0
+  (`Load_pending_list`, prop `0xCEE`, verified against
+  properties.txt) never lands elements. Consumer therefore never
+  dequeues; tail never runs. Next: decode LoadCtrl fragment record
+  property stream vs port fragment-apply for list members.
+
 ## 218. 0x13A start body ported; mission-entry via load_ctrl cluster next (M6, 2026-12-09)
 
 - `State_8003D0` + `FUN_8001F0` ported (Triger_Root_Mission.h):
