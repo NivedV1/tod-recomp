@@ -25574,10 +25574,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..3307421 100644
+index da95044..fe6f232 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,1899 @@
+@@ -1,16 +1,2136 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -25688,6 +25688,14 @@ index da95044..3307421 100644
 +    static int TaxiListElementSize()
 +    {
 +        DataType* const listType = (DataType*)GlobalScriptsArray[47];
++        return (listType && listType->Size) ? (int)listType->Size : 1;
++    }
++    // list(entity) at [0xA3B8A8] = GlobalScriptsArray[65]
++    // ((0xA3B8A8-0xA3B7A4)/4); element stride is its Size (dwords),
++    // as in TaxiListElementSize above.
++    static int EntityListElementSize()
++    {
++        DataType* const listType = (DataType*)GlobalScriptsArray[65];
 +        return (listType && listType->Size) ? (int)listType->Size : 1;
 +    }
 +    static int ListLength(uint32_t listValue)
@@ -26045,10 +26053,9 @@ index da95044..3307421 100644
 +    // skipped, flow continues); 869E60 modelled as
 +    // TriggerGlobalScript (Proc_6CA2D0 precedent); frame-local
 +    // [esp+0x10] scratch stores (1 @0x6CE7A1 / 0 @0x6CE7B5) not
-+    // modelled (unread onward). NOTE: no port writer of
-+    // InterMission params[0x2FC] exists yet (the native writers
-+    // @0x6C67F0 =1 / @0x6C689F =0 are in the unported Proc_6C5FE0
-+    // body), so the [0x2FC]==1 gate is a runtime risk.
++    // modelled (unread onward). The InterMission params[0x2FC]
++    // writers (@0x6C67F0 =1 / @0x6C689F =0, each paired with
++    // [0x414]) are in Proc_6C5FE0, ported below.
 +    // State 3 (ebx=3 preset @0x6CE3FB): [0x28C]==0, [0x108]==0 or
 +    // [0x130]>=3 (signed) -> Tail51. elapsed = Cache[0x274] node's
 +    // params[0x8] timer - params[0x18C]; proceed iff elapsed >
@@ -26157,6 +26164,225 @@ index da95044..3307421 100644
 +        Proc_6CA2D0(t); // @0x6CE928 (CurrentScriptNode presupplied)
 +        Tail51_6CE3C0(t, node, true); // jmp @0x6CECB7 tail
 +    }
++    // Native Proc_6C5FE0 (thunk @0x6C5FE0 jmp [0x12AED0C], body
++    // @0x6C5FE6-0x6C7596): plain helper; caller pushes (thread, 0)
++    // and presets CurrentScriptNode ([0xA3B75C]) to the
++    // HUD_intermission node (Thread_6CECE0 @0x6D288A/@0x6CF915/
++    // @0x6CF744/@0x6CF688/@0x6CF540, each followed by call
++    // @0x6D2890/@0x6CF91B/@0x6CF74A/@0x6CF68E/@0x6CF546). Entry:
++    // edi = CurrentScriptNode @0x6C5FEA, esi = [edi+0x18] params;
++    // arg2 (0) is never read; the thread arg is restored to ebx
++    // from [esp+0x1B8] @0x6C6751 for the saved-stack ([ebx+0x3C])
++    // checks. Distinct from helper 0x6C5CE0, called @0x6CEF19.
++    // Entry mark 0x1D @0x6C5FF7. Gate: params[0x28C]==0 (@0x6C6006)
++    // or count = [0xB4] list word [list+8] idiv [0xA3B8A8]+0x24
++    // (size 65) <= 0 (@0x6C6021) -> alternate segment @0x6C6E88.
++    // DEVIATION segment @0x6C6E88 not ported (no [0x2FC] store
++    // exists there): B1 when [0x330]!=0 || [0x280]!=0 || [0x284]!=0
++    // (@0x6C6E88-EAD): mark 0xF5/0x4E loop over params[0x248] items
++    // of the [0x178] list (type [0xA3B7C4]; 0x8FCFE0 colour /
++    // 0x88D6C0 SetPos on the [0x70] sprite), tail @0x6C70AC gated
++    // [0x174]==7 && [0x280]==1 && MissionCtrl ([0xA3B58C] Cache
++    // [0x25C]) params[0x88]==0, split on [0x17C]==0 (@0x6C70F1):
++    // TriggerScript 0x86A2B0 (0x48,0xD3)/(0x46,0xD1), SetPos/
++    // SetSpriteSize/0x60FA50(0x8B)/0x62E110 on the [0x78] node, or
++    // @0x6C7261 0x62E140 of it, plain rets @0x6C7260/@0x6C72E6;
++    // and B2 @0x6C7000 (all three zero): [0x294]==0 || [0x2A4]==0 ->
++    // loop C @0x6C72F7 over params[0x244] items ([0x240] list vs
++    // [0x23C] taxi element [elem+0x20], 0x8FCFE0), exit @0x6C756C
++    // calls Proc_6C3A10(t,0) unless [0x174]==6; else @0x6C72E7
++    // [0x29C]!=0 -> plain ret. The B [esp+0x1C] slot stores
++    // (0/1 @0x6C7000/@0x6C72FE/@0x6C72E7) have no read in segment B
++    // and are not modelled (frame scratch).
++    // Else (path A): mark 0xF5 @0x6C602E, params[0x43C]=0
++    // @0x6C603A; [0xC8]==0 -> js @0x6C6040 straight to the flag
++    // segment. Else loop @0x6C6050 over [0xC8] items (marks
++    // 0x1C/0x1D @0x6C6050/@0x6C6077, [0xB4] element property
++    // 0x7C9/4 reads, 0x8FCFE0/0x88D6C0/0x8F3AA0 sprite ops, mark
++    // 0xF5 @0x6C672C, inc [0x43C] @0x6C6733, cmp <= [0xC8]-1
++    // @0x6C6742): DEVIATION body not ported; only the [0x43C]
++    // progression to [0xC8] is modelled (no saved-stack bail
++    // exists in the loop body listing).
++    // Flag segment @0x6C674A: [0x250]!=6 (@0x6C674A jne) -> converge
++    // @0x6C68B2 with no flag change. ==6: mark 0x1D @0x6C6762,
++    // elem = [0xB4] list at index [0xCC] (@0x6C6770-88), prop6 =
++    // elem->_869E80(6,&tmp) @0x6C678D; cmp tmp,0x14 @0x6C6792.
++    // SET (==0x14): prop = params[0x80] node property 0xE74
++    // (@0x6C67A9 0x86A6A0), 0x62E110 @0x6C67C8 (Current=Common
++    // [0xA3B590] preset); saved stack -> plain ret @0x6C758C
++    // (@0x6C67D7). mark 0xAF @0x6C67E4; params[0x2FC]=1 @0x6C67F0
++    // (store interleaved with the mark 0xEB push @0x6C67E9);
++    // mark 0xEB @0x6C67FA; params[0x414]=1 @0x6C67FF; jmp converge.
++    // CLEAR (!=0x14 and params[0x414]==1 @0x6C680E): prop 0xE74
++    // @0x6C682B, 0x62E140 @0x6C684A (Current=Common); saved -> ret
++    // @0x6C6859. Proc_6C5780(t,0) @0x6C6867 (DEVIATION: thunk
++    // jmp [0x12AF230], body unresolved statically, not ported);
++    // saved -> ret @0x6C6874. mark 0xC2 @0x6C6881;
++    // params[0x360]=0 @0x6C688D; mark 0xAF @0x6C6893;
++    // params[0x2FC]=0 @0x6C689F (interleaved mark 0xEB push
++    // @0x6C6898); mark 0xEB @0x6C68A5; params[0x414]=0 @0x6C68AA.
++    // (!=0x14 and [0x414]!=1 -> no flag change.)
++    // Converge @0x6C68B4 (ebp==0 on every entry): mark 0x1D;
++    // countB4 recomputed @0x6C68CD. If countB4 > [0xC8] (@0x6C68E1):
++    // 0x62E110Clear on [0xA8], [0xAC] (saved -> ret @0x6C6903/
++    // @0x6C6930); then [0xD0]>0 (@0x6C6958): 62E110Clear on
++    // [0xA0], [0xA4] (@0x6C695A/@0x6C6987, jmp @0x6C69C0), else
++    // 62E140 on [0xA0], [0xA4] (@0x6C698E/@0x6C69BB); saved recheck
++    // @0x6C69C0-C8; mark 0x1D @0x6C69D2; limit = countB4-[0xC8]-1
++    // @0x6C69EA-F6; [0xD0] <= limit (@0x6C69F9) -> @0x6C6AAA, else
++    // jmp @0x6C6A50. If countB4 <= [0xC8]: 62E140 on [0xA0], [0xA4]
++    // (@0x6C6A10/@0x6C6A3D, saved -> ret @0x6C6A1D/@0x6C6A4A) falling
++    // through to @0x6C6A50: 62E140 on [0xA8], [0xAC] (@0x6C6A6A/
++    // @0x6C6A97, saved -> ret @0x6C6A77/@0x6C6AA4), then @0x6C6AAA:
++    // Proc_6C3A10(t,0) @0x6C6AB2 (DEVIATION not ported, no-op),
++    // saved -> ret @0x6C6ABF; [0xD4]==0 loop @0x6C6AD3 / ==1 loop
++    // @0x6C6CB3 (DEVIATION sprite positioning @0x6C6AF2..0x6C6C9F
++    // not ported; native ret @0x6C6C9F, plain ret @0x6C758C for
++    // other [0xD4]).
++    // Return contract: plain ret on every path (@0x6C758C shared
++    // epilogue, @0x6C6C9F, @0x6C7260/@0x6C72E6); never Decreases -
++    // the Thread_6CECE0 caller owns the post-call gate/clear flow.
++    // DEVIATIONS: unchecked list/elem/node derefs null/bounds-
++    // guarded (missing [0xCC] element skips set/clear, flow
++    // converges); 0x62E110/0x62E140 inlined with Current=Common
++    // as elsewhere in this file.
++    static void Proc_6C5FE0(ScriptThread* t)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters || !t)
++            return;
++        uint32_t* const params = node->m_Parameters;
++        node->_86B4B0(0x1d); // @0x6C5FF7
++        const int elemSize = EntityListElementSize(); // [0xA3B8A8]+0x24
++        const int countB4 = ListLength(params[0xb4 / 4]) / elemSize; // @0x6C6012-1C
++        if (MissionTraceOn())
++        {
++            static bool writerTraced = false;
++            if (!writerTraced)
++            {
++                writerTraced = true;
++                std::fprintf(stderr,
++                             "[mission-trace] 6C5FE0 entry node='%s' 28C=%u countB4=%d 250=%d CC=%d 414=%u B4word=0x%x\n",
++                             node->m_Name ? node->m_Name : "(null)",
++                             params[0x28c / 4], countB4, (int32_t)params[0x250 / 4],
++                             (int32_t)params[0xcc / 4], params[0x414 / 4], params[0xb4 / 4]);
++            }
++        }
++        if (params[0x28c / 4] == 0 || countB4 <= 0) // @0x6C6006/@0x6C6021
++            return; // deviation: @0x6C6E88 segment not ported (see header)
++        node->_86B4B0(0xf5); // @0x6C602E
++        params[0x43c / 4] = 0; // @0x6C603A
++        if ((int)params[0xc8 / 4] > 0) // @0x6C6040 js else (loop @0x6C6050)
++        {
++            // deviation: loop body @0x6C6050..0x6C6744 not ported;
++            // only the [0x43C] progression to [0xC8] @0x6C672C-44.
++            params[0x43c / 4] = params[0xc8 / 4];
++        }
++        if (params[0x250 / 4] == 6) // @0x6C674A (jne @0x6C68B2 else)
++        {
++            node->_86B4B0(0x1d); // @0x6C6762
++            const int elemIndex = (int)params[0xcc / 4]; // @0x6C6770
++            const uint32_t elemWord = (elemIndex >= 0 && elemIndex < countB4)
++                ? ListWordAt(params[0xb4 / 4], elemIndex, elemSize) : 0; // @0x6C6788
++            if (elemWord) // deviation: native unchecked deref guarded
++            {
++                int prop6 = 0;
++                ((Node*)(uintptr_t)elemWord)->_869E80(6, &prop6); // @0x6C678D
++                Node* const node80 = ParamNode(node, 0x80);
++                uint32_t propWord = 0;
++                if (prop6 == 0x14) // @0x6C6792 cmp 0x14 (jne @0x6C680E else)
++                {
++                    if (node80)
++                        node80->GetScriptEntityPropertyValue(0xe74, (uint8_t*)&propWord); // @0x6C67A9
++                    Dispatch62E110Clear((Node*)(uintptr_t)propWord); // @0x6C67C8 (Current=Common)
++                    if (t->HasSavedCallStack())
++                        return; // @0x6C67D7 jne @0x6C758C plain ret
++                    node->_86B4B0(0xaf); // @0x6C67E4
++                    params[0x2fc / 4] = 1; // @0x6C67F0
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] 6C5FE0 set2FC 250=%u cc=%u prop6=%d 414=%u node='%s'\n",
++                                     params[0x250 / 4], params[0xcc / 4], prop6,
++                                     params[0x414 / 4],
++                                     node->m_Name ? node->m_Name : "(null)");
++                    node->_86B4B0(0xeb); // @0x6C67FA
++                    params[0x414 / 4] = 1; // @0x6C67FF
++                }
++                else if (params[0x414 / 4] == 1) // @0x6C680E
++                {
++                    if (node80)
++                        node80->GetScriptEntityPropertyValue(0xe74, (uint8_t*)&propWord); // @0x6C682B
++                    Dispatch62E140(propWord); // @0x6C684A (Current=Common)
++                    if (t->HasSavedCallStack())
++                        return; // @0x6C6859 jne @0x6C758C
++                    // deviation: Proc_6C5780(t,0) @0x6C6867 not ported (no-op)
++                    if (t->HasSavedCallStack())
++                        return; // @0x6C6874 jne @0x6C758C
++                    node->_86B4B0(0xc2); // @0x6C6881
++                    params[0x360 / 4] = 0; // @0x6C688D
++                    node->_86B4B0(0xaf); // @0x6C6893
++                    params[0x2fc / 4] = 0; // @0x6C689F (ebp==0)
++                    node->_86B4B0(0xeb); // @0x6C68A5
++                    params[0x414 / 4] = 0; // @0x6C68AA
++                }
++            }
++        }
++        // Converge @0x6C68B4 (ebp==0 on every entry):
++        node->_86B4B0(0x1d); // @0x6C68B8
++        const int countB4Now = ListLength(params[0xb4 / 4]) / elemSize; // @0x6C68CD (recomputed)
++        if (countB4Now > (int)params[0xc8 / 4]) // @0x6C68E1 jle @0x6C6A01 else
++        {
++            Dispatch62E110Clear((Node*)(uintptr_t)params[0xa8 / 4]); // @0x6C68F6
++            if (t->HasSavedCallStack())
++                return; // @0x6C6903 jne @0x6C758C
++            Dispatch62E110Clear((Node*)(uintptr_t)params[0xac / 4]); // @0x6C6923
++            if (t->HasSavedCallStack())
++                return; // @0x6C6930 jne @0x6C758C
++            if ((int)params[0xd0 / 4] > 0) // @0x6C6958 jle @0x6C698E else
++            {
++                Dispatch62E110Clear((Node*)(uintptr_t)params[0xa0 / 4]); // @0x6C695A
++                if (t->HasSavedCallStack())
++                    return; // @0x6C6967 jne @0x6C758C
++                Dispatch62E110Clear((Node*)(uintptr_t)params[0xa4 / 4]); // @0x6C6987 -> jmp @0x6C69C0
++            }
++            else
++            {
++                Dispatch62E140(params[0xa0 / 4]); // @0x6C698E
++                if (t->HasSavedCallStack())
++                    return; // @0x6C699B jne @0x6C758C
++                Dispatch62E140(params[0xa4 / 4]); // @0x6C69BB
++            }
++            if (t->HasSavedCallStack())
++                return; // @0x6C69C0-C8 recheck
++            node->_86B4B0(0x1d); // @0x6C69D2
++            const int limit = countB4Now - (int)params[0xc8 / 4] - 1; // @0x6C69EA-F6
++            if ((int)params[0xd0 / 4] <= limit) // @0x6C69F9 jle @0x6C6AAA
++                goto afterA8AC;
++            // else jmp @0x6C6A50 below
++        }
++        else
++        {
++            Dispatch62E140(params[0xa0 / 4]); // @0x6C6A10 (@0x6C6A01)
++            if (t->HasSavedCallStack())
++                return; // @0x6C6A1D jne @0x6C758C
++            Dispatch62E140(params[0xa4 / 4]); // @0x6C6A3D -> fallthrough @0x6C6A50
++            if (t->HasSavedCallStack())
++                return; // @0x6C6A4A jne @0x6C758C
++        }
++        Dispatch62E140(params[0xa8 / 4]); // @0x6C6A6A (@0x6C6A50)
++        if (t->HasSavedCallStack())
++            return; // @0x6C6A77 jne @0x6C758C
++        Dispatch62E140(params[0xac / 4]); // @0x6C6A97
++        if (t->HasSavedCallStack())
++            return; // @0x6C6AA4 jne @0x6C758C
++    afterA8AC:
++        // deviation: Proc_6C3A10(t,0) @0x6C6AB2 not ported (no-op)
++        if (t->HasSavedCallStack())
++            return; // @0x6C6ABF jne @0x6C758C
++        // deviation: [0xD4]==0 loop @0x6C6AD3 / ==1 loop @0x6C6CB3
++        // sprite positioning not ported (native ret @0x6C6C9F /
++        // plain ret @0x6C758C for other [0xD4] values).
++    }
 +    // Native 0x6CECE0 handler (jump table @0x6D29B4, 0x5D states
 +    // from [[t+0x40]+8] @0x6CED00; >0x5C -> pop tail @0x6D298C).
 +    // Ported here: state 0 entry segment @0x6CED1D (Adjust(0xF)
@@ -26180,7 +26406,8 @@ index da95044..3307421 100644
 +    // and by every branch's final shared gate (@0x6D28A5) on
 +    // result 0 / no saved stack. Deviations (documented no-ops):
 +    // helpers 0x6CD890, 0x6C5CE0, 0x6B2130, 0x6B1260 and branch
-+    // third calls (0x6C2670/0x6C5FE0/0x6C29A0/0x6C1BD0), branch-2
++    // third calls (0x6C2670/0x6C29A0/0x6C1BD0; the 0x6C5FE0 third
++    // call in branches 1/6/7/8/9 is ported above), branch-2
 +    // helpers 0x6B02A0/0x6C7810/0x6C31C0 and its [0x13C] tail
 +    // sub-path (FindNode slot, -20 send, mark 0xF6/[0x440], sleep
 +    // exit, -58 send: modelled as goto secondary), branch-1
@@ -26469,7 +26696,9 @@ index da95044..3307421 100644
 +    b1_gate53_resume:
 +        if (Gate6CECE0(t, 0x53))
 +            return;
-+        goto b1_gate54_resume; // deviation: Proc_6C5FE0(t,0) @0x6D2890 not ported (no-op)
++        ScriptThread::CurrentScriptNode = node; // @0x6D288A ([0xA3B75C]=esi)
++        Proc_6C5FE0(t); // @0x6D2890 (native post-call: no saved -> clear @0x6CF293, else gate 0x54 @0x6D28A5)
++        goto b1_gate54_resume;
 +    b1_gate54_resume:
 +        if (Gate6CECE0(t, 0x54))
 +            return;
@@ -26593,7 +26822,9 @@ index da95044..3307421 100644
 +    b6_gate3e_resume:
 +        if (Gate6CECE0(t, 0x3e))
 +            return;
-+        goto b6_gate3f_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF91B not ported (no-op)
++        ScriptThread::CurrentScriptNode = node; // @0x6CF915 ([0xA3B75C]=esi)
++        Proc_6C5FE0(t); // @0x6CF91B (post-call gate 0x3F @0x6CF92E)
++        goto b6_gate3f_resume;
 +    b6_gate3f_resume:
 +        if (Gate6CECE0(t, 0x3f))
 +            return;
@@ -26611,7 +26842,9 @@ index da95044..3307421 100644
 +    b7_gate45_resume:
 +        if (Gate6CECE0(t, 0x45))
 +            return;
-+        goto b7_gate46_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF74A not ported (no-op)
++        ScriptThread::CurrentScriptNode = node; // @0x6CF744 ([0xA3B75C]=esi)
++        Proc_6C5FE0(t); // @0x6CF74A (post-call gate 0x46 @0x6CF75D)
++        goto b7_gate46_resume;
 +    b7_gate46_resume:
 +        if (Gate6CECE0(t, 0x46))
 +            return;
@@ -26635,7 +26868,9 @@ index da95044..3307421 100644
 +    b8_gate49_resume:
 +        if (Gate6CECE0(t, 0x49))
 +            return;
-+        goto b8_gate4a_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF68E not ported (no-op)
++        ScriptThread::CurrentScriptNode = node; // @0x6CF688 ([0xA3B75C]=esi)
++        Proc_6C5FE0(t); // @0x6CF68E (post-call gate 0x4A @0x6CF6A1)
++        goto b8_gate4a_resume;
 +    b8_gate4a_resume:
 +        if (Gate6CECE0(t, 0x4a))
 +            return;
@@ -26656,7 +26891,9 @@ index da95044..3307421 100644
 +    b9_gate4d_resume:
 +        if (Gate6CECE0(t, 0x4d))
 +            return;
-+        goto b9_gate4e_resume; // deviation: Proc_6C5FE0(t,0) @0x6CF546 not ported (no-op)
++        ScriptThread::CurrentScriptNode = node; // @0x6CF540 ([0xA3B75C]=esi)
++        Proc_6C5FE0(t); // @0x6CF546 (post-call gate 0x4E @0x6CF559)
++        goto b9_gate4e_resume;
 +    b9_gate4e_resume:
 +        if (Gate6CECE0(t, 0x4e))
 +            return;

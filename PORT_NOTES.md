@@ -5739,6 +5739,20 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   their sender; also `Thread_6CECE0` state clearing `[0x2D4]`
   (@0x6CF2AF) since `State_6D3190` early-exits while set.
 
+## 234. Proc_6C5FE0 ported; runtime takes segment B (M6, 2026-12-09)
+
+- `Proc_6C5FE0` ported in `HUD_intermission.h` (entry gates, path-A
+  loop progression modelled, SET/CLEAR flag segments with exact
+  store order, converge segment; segment B + sprite loops +
+  helpers `0x6C5780`/`0x6C3A10` documented deviations). All 5
+  Thread_6CECE0 branch call sites wired (b1/b6/b7/b8/b9).
+- Verified runtime: writer entry trace shows `28C=0 countB4=0
+  250=0 CC=0` — both entry gates fail, so native takes segment B
+  (@0x6C6E88, no `[0x2FC]` store there). `[0x28C]`/`[0xB4]`-list
+  population source unlocated (candidates: fragment defaults,
+  `Proc_6BC580`/`Proc_6C3A10` helpers stubbed in 6D62D0/6C5FE0
+  ports, Thread_6CECE0 branch predecessors). Next slice.
+
 ## 233. 6CE3C0 arg4 block ported; [0x2FC] writer missing (M6, 2026-12-09)
 
 - `Proc_6CE3C0` `[0x180]==4` block ported: `[0x2FC]==1` gate →
