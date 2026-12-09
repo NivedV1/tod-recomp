@@ -27102,10 +27102,10 @@ index d3c5437..8fddc95 100644
  		//	TODO: add members and methods to HUD_reward_power_up.
  		
 diff --git a/TOD1/scripts/HUD_root.h b/TOD1/scripts/HUD_root.h
-index 9a42fb3..7be99e9 100644
+index 9a42fb3..5666aa2 100644
 --- a/TOD1/scripts/HUD_root.h
 +++ b/TOD1/scripts/HUD_root.h
-@@ -1,16 +1,412 @@
+@@ -1,16 +1,650 @@
 +// HUD_root script class.
 +//
 +// Constructor data read from the shipped EXE at 0x6fb4d0 (local objdump
@@ -27126,8 +27126,9 @@ index 9a42fb3..7be99e9 100644
 +// thread handler matches the class's designated handler.
 +//
 +// The native method bodies are not ported, except the member-10 store in
-+// Method_13A (see below) and the two 0x280 bodies Method_280_A/B (below).
-+// Remaining stubs keep the thread tickable and preserve the exact
++// Method_13A (see below), the 0x161 Alt2 install (Method_161), the two
++// 0x280 bodies Method_280_A/B and the 0x284 ping-pong body (Method_284,
++// below). Remaining stubs keep the thread tickable and preserve the exact
 +// ids/grouping, but do not implement HUD behaviour.
  class HUD_root : public Scriptbaked
  {
@@ -27215,6 +27216,24 @@ index 9a42fb3..7be99e9 100644
 +        if (argNode && argNode != player && CommonScriptNode->m_Parameters[0x88 / 4] == 0)
 +            argNode->SetFlags((int)((*(const uint32_t*)&argNode->m_Flags & 0xffe) | 1u));
 +    }
++    // 0x62E110 inlined (HUD_intermission Dispatch62E110Clear precedent):
++    // thunk 0x62E110 jmp 0x44F946, which jmps back to the body @0x62E115:
++    // Common params[0x88]==0 and arg!=0 -> argNode->SetFlags(flags &
++    // 0xFFE) (clear bit 0; no params[0x84] player compare and no |1,
++    // unlike Dispatch62E140 above). Native callers preset
++    // CurrentScriptNode = [0xA3B590] (Common) before each call and do
++    // not restore it; modelled via the CommonScriptNode global as in
++    // Dispatch62E140, no temporary [0xA3B75C] write.
++    static void Dispatch62E110Clear(uint32_t argWord)
++    {
++        if (!CommonScriptNode || !CommonScriptNode->m_Parameters)
++            return;
++        if (CommonScriptNode->m_Parameters[0x88 / 4] != 0)
++            return;
++        Node* const argNode = (Node*)(uintptr_t)argWord;
++        if (argNode)
++            argNode->SetFlags((int)(*(const uint32_t*)&argNode->m_Flags & 0xffeu));
++    }
 +    // 0x86A6A0 (GetScriptEntityPropertyValue) with property 0xB3D into a
 +    // fresh dword slot; returns the slot word (a Node* in every native
 +    // chain below). Null-guarded (native dereferences unchecked).
@@ -27286,7 +27305,58 @@ index 9a42fb3..7be99e9 100644
 +        t->DecreaseStateMessageCount();
 +        StartBody(t, "[HUD_root] method 0x13a (6faed0)\n");
 +    }
-+    static void Method_161(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x161 (6faef0)\n"); }
++    // Native body @0x6FAEF0 (0x161, handler ThreadMain/0x6FAE20):
++    // ebx = CurrentScriptNode ([0xA3B75C] @0x6FAEF1), esi = its params
++    // [ebx+0x18] @0x6FAEF8, edi = thread (loaded @0x6FAF0B after the
++    // first send). Eight unrolled TriggerGlobalScript(0x11E, null)
++    // sends (0x86A340) on params[0xC,0x10,0x14,0x18,0x1C,0x20,0x2C,0x3C]
++    // @0x6FAF06..0x6FAFB0, each followed by the saved-callstack gate
++    // ([thread+0x3C] != 0 -> shared tail @0x6FAFD4). No FindNode and
++    // no param writes before the store. Store tail @0x6FAFBC-CF:
++    // pushes ([0xA3BDA0], ebx=node, 0x6FA290, 0x6FAE20), call 0x48CE10
++    // (wrapper inserting phase 0 over 0x48CD70) =
++    // StoreMethodInformation(ThreadMain, 0, ThreadAlt2, node,
++    // [0xA3BDA0]); the [0xA3BDA0] Scriptbaked* is passed null
++    // (Method_280_B [0xA3BDA0] precedent). Always ends with
++    // jmp DecreaseStateMessageCount @0x6FAFD9 (0x48CD50).
++    // Promotion: phase 0 with field_0 == ThreadMain matches the top
++    // ThreadMain frame at its state 1/2 gate
++    // PopFromStackAndSetCurrent(2) -> EnqueueScriptMethod pushes the
++    // ThreadAlt2 frame, so a later -5 (0x280 group) dispatch
++    // frame-matches body B. DEVIATIONS: unchecked native
++    // node/params/target derefs null-guarded (no node/params ->
++    // Decrease only, store skipped, as in Method_280_B; a null
++    // target skips its send but the gate is still honoured);
++    // prior StartBody stub dropped (native installs no frames
++    // besides the store above).
++    static void Method_161(ScriptThread* t, void*)
++    {
++        if (!t)
++            return;
++        Node* const node = ScriptThread::CurrentScriptNode; // ebx @0x6FAEF1
++        if (!node || !node->m_Parameters)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        static const int kSendOffsets[] =
++            { 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x2c, 0x3c };
++        for (int off : kSendOffsets)
++        {
++            if (Node* const target = ParamNode(node, off))
++                target->TriggerGlobalScript(0x11e, nullptr); // @0x6FAF06..0x6FAFB0 (86A340)
++            if (t->HasSavedCallStack()) // gates @0x6FAF14..0x6FAFBA jne tail
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++        }
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] HUDroot161 install Alt2 node='%s'\n",
++                         node->m_Name ? node->m_Name : "(null)");
++        t->StoreMethodInformation(&ThreadMain, 0, &ThreadAlt2, node, nullptr); // @0x6FAFCF (48CE10)
++        t->DecreaseStateMessageCount(); // @0x6FAFD9 jmp 0x48CD50
++    }
 +    static void Method_1E7(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x1e7 (6faec0)\n"); }
 +    // Native body A @0x6FA230 (0x280, handler ThreadAlt1/0x6FA1E0;
 +    // registered @0x6FB686): eax = CurrentScriptNode ([0xA3B75C]),
@@ -27448,7 +27518,175 @@ index 9a42fb3..7be99e9 100644
 +        t->StoreMethodInformation(&ThreadAlt2, -1, &ThreadAlt1, node, nullptr); // @0x6FAE00 (48CDF0)
 +        t->DecreaseStateMessageCount(); // @0x6FAE07 (48CD50)
 +    }
-+    static void Method_284(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x284 (6fa670)\n"); }
++    // Native body @0x6FA670 (0x284, handler ThreadAlt1/0x6FA1E0).
++    // Straight-line like Method_280_B (no state switch, no loops):
++    // ebx = CurrentScriptNode, edi = its params, esi = thread.
++    // Segments in native order, each helper call followed by the
++    // saved-callstack gate ([thread+0x3C] != 0 -> shared tail
++    // @0x6FAA7E Decrease, store skipped):
++    //   0. *args != 0 (@0x6FA670-676, je @0x6FA68B skips) ->
++    //      TriggerGlobalScript(0x11F, null) on params[0x30] @0x6FA697
++    //      (86A340), gate @0x6FA6A1.
++    //   1. Dispatch62E110Clear(chain2(GetPropB3D(ParamNode(Cache[0x264],0xC))))
++    //      @0x6FA6CA/6FA6DD/6FA6FC, gate @0x6FA709.
++    //   2. TriggerGlobalScript(0x481, null) on
++    //      ParamNode(Cache[0x268],0x20) @0x6FA733 (86A340), gate @0x6FA73D.
++    //   3. Dispatch62E110Clear(params[0xC]) @0x6FA75C, gate @0x6FA769.
++    //   4. vB = chain2(GetPropB3D(ParamNode(Cache[0x264],0xC))) again
++    //      @0x6FA792/7A5; bit = (([vB+0x28]&0xFFF)>>2)&1 @0x6FA7AE-B9.
++    //      bit!=0 only (je 0x6FA850 @0x6FA7C0): vD = chain2(...) @0x6FA7E9/FC,
++    //      vF = chain2(...) @0x6FA81F/32, then 0x500BE0(this=vD,
++    //      ([vF+0x28]&0xFFF)-4) @0x6FA84B (cf. Method_280_B: bit==0, +4).
++    //   5. Dispatch62E110Clear(params[off]) for off =
++    //      0x10,0x1C,0x34,0x2C,0x20,0x24,0x48,0x44,0x14,0x40 (unrolled
++    //      @0x6FA850..0x6FA9F5), gate after each.
++    //   6. out = ParamNode(Cache[0x264],0x10)->_869E80(4,&out) @0x6FAA28,
++    //      then TriggerGlobalScript(0x399, null) on the out node
++    //      @0x6FAA38 (86A340), gate @0x6FAA42.
++    //   7. TriggerGlobalScript(0x260, {0}) on params[0x44] @0x6FAA59
++    //      (slot preset 0 @0x6FAA51), gate @0x6FAA63.
++    //   8. Store tail @0x6FAA65-79: pushes ([0xA3BDA0], ebx=node,
++    //      0x6FA290, 0x6FA1E0), call 0x48CDF0 (phase -1 wrapper) =
++    //      StoreMethodInformation(ThreadAlt1, -1, ThreadAlt2, node,
++    //      [0xA3BDA0]); [0xA3BDA0] passed null as in Method_280_B.
++    //      Promotion on the Alt1 frame then pushes an Alt2 frame, so
++    //      the next -5 (0x280 group) dispatch frame-matches body B
++    //      (ping-pong counterpart of Method_280_B's Alt1 install).
++    // Always ends Decrease tail @0x6FAA80 (0x48CD50). DEVIATIONS:
++    // unchecked native Cache/node/params/args derefs null-guarded
++    // (no node/params -> Decrease only; *args read guarded to 0 when
++    // args is null; chain/send targets skipped, gates honoured);
++    // 62E110 bodies inlined via Dispatch62E110Clear above (native
++    // callers preset CurrentScriptNode=Common, modelled there);
++    // prior StartBody stub dropped.
++    static void Method_284(ScriptThread* t, void* args)
++    {
++        if (!t)
++            return;
++        Node* const node = ScriptThread::CurrentScriptNode; // ebx @0x6FA67C
++        if (!node || !node->m_Parameters)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        uint32_t* const params = node->m_Parameters; // edi @0x6FA688
++
++        // Segment 0 (entry) @0x6FA670-6FA6A1.
++        const uint32_t argWord = args ? *(const uint32_t*)args : 0; // @0x6FA670-676
++        if (argWord != 0)
++        {
++            if (Node* const target = ParamNode(node, 0x30))
++                target->TriggerGlobalScript(0x11f, nullptr); // @0x6FA697 (86A340)
++            if (t->HasSavedCallStack()) // @0x6FA6A1 jne tail
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++        }
++
++        // Segment 1 @0x6FA6A7-709.
++        {
++            Node* const src = ParamNode(CacheParamNode(0x264), 0xc);
++            const uint32_t v1 = GetPropB3D(src); // @0x6FA6CA (86A6A0)
++            const uint32_t v2 = GetPropB3D((Node*)(uintptr_t)v1); // @0x6FA6DD
++            Dispatch62E110Clear(v2); // @0x6FA6FC (62E110)
++        }
++        if (t->HasSavedCallStack()) // @0x6FA709 jne tail
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++
++        // Segment 2 @0x6FA70F-73D.
++        if (Node* const target = ParamNode(CacheParamNode(0x268), 0x20))
++            target->TriggerGlobalScript(0x481, nullptr); // @0x6FA733 (86A340)
++        if (t->HasSavedCallStack()) // @0x6FA73D jne tail
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++
++        // Segment 3 @0x6FA743-769.
++        Dispatch62E110Clear(params[0xc / 4]); // @0x6FA75C (62E110)
++        if (t->HasSavedCallStack()) // @0x6FA769 jne tail
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++
++        // Segment 4 @0x6FA76F-84B: flags-bit test, SetFlags only if set.
++        {
++            Node* const src = ParamNode(CacheParamNode(0x264), 0xc);
++            const uint32_t vA = GetPropB3D(src); // @0x6FA792
++            const uint32_t vB = GetPropB3D((Node*)(uintptr_t)vA); // @0x6FA7A5
++            Node* const vBNode = (Node*)(uintptr_t)vB;
++            const uint32_t bit = vBNode
++                ? (((*(const uint32_t*)&vBNode->m_Flags & 0xfff) >> 2) & 1) : 0; // @0x6FA7AE-B9
++            if (bit != 0) // je 0x6FA850 @0x6FA7C0
++            {
++                const uint32_t vC = GetPropB3D(src); // @0x6FA7E9
++                const uint32_t vD = GetPropB3D((Node*)(uintptr_t)vC); // @0x6FA7FC
++                const uint32_t vE = GetPropB3D(src); // @0x6FA81F
++                const uint32_t vF = GetPropB3D((Node*)(uintptr_t)vE); // @0x6FA832
++                Node* const vDNode = (Node*)(uintptr_t)vD;
++                Node* const vFNode = (Node*)(uintptr_t)vF;
++                if (vDNode && vFNode)
++                    vDNode->SetFlags((int)((*(const uint32_t*)&vFNode->m_Flags & 0xfff) - 4)); // @0x6FA84B (500BE0)
++            }
++        }
++
++        // Segment 5 @0x6FA850-9F5: ten unrolled 62E110 dispatches.
++        static const int kDispatchOffsets284[] =
++            { 0x10, 0x1c, 0x34, 0x2c, 0x20, 0x24, 0x48, 0x44, 0x14, 0x40 };
++        for (int off : kDispatchOffsets284)
++        {
++            Dispatch62E110Clear(params[off / 4]);
++            if (t->HasSavedCallStack()) // gates @0x6FA876..0x6FAA02
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++        }
++
++        // Segment 6 @0x6FAA04-42.
++        {
++            Node* const src = ParamNode(CacheParamNode(0x264), 0x10); // @0x6FAA1A
++            Node* outNode = nullptr;
++            if (src)
++            {
++                int out = 0;
++                src->_869E80(4, &out); // @0x6FAA28 (869E80 -> 489E50)
++                outNode = (Node*)(uintptr_t)out; // [esp+0xC] @0x6FAA2D
++            }
++            if (outNode)
++                outNode->TriggerGlobalScript(0x399, nullptr); // @0x6FAA38 (86A340)
++        }
++        if (t->HasSavedCallStack()) // @0x6FAA42 jne tail (store skipped)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++
++        // Segment 7 @0x6FAA44-63.
++        {
++            Node* const target = ParamNode(node, 0x44); // [edi+0x44] @0x6FAA44
++            int zeroArg = 0; // slot preset 0 @0x6FAA51
++            if (target)
++                target->TriggerGlobalScript(0x260, &zeroArg); // @0x6FAA59 (86A340)
++        }
++        if (t->HasSavedCallStack()) // @0x6FAA63 jne tail (store skipped)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++
++        // Segment 8 @0x6FAA65-80.
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] HUDroot284 install ThreadAlt2 node='%s'\n",
++                         node->m_Name ? node->m_Name : "(null)");
++        t->StoreMethodInformation(&ThreadAlt1, -1, &ThreadAlt2, node, nullptr); // @0x6FAA79 (48CDF0)
++        t->DecreaseStateMessageCount(); // @0x6FAA80 (48CD50)
++    }
 +    static void Method_440(ScriptThread* t, void*) { StartBody(t, "[HUD_root] method 0x440 (6fafe0)\n"); }
 +    static void Method_480(ScriptThread* t, void*)
 +    {

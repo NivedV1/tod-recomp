@@ -5739,6 +5739,23 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   their sender; also `Thread_6CECE0` state clearing `[0x2D4]`
   (@0x6CF2AF) since `State_6D3190` early-exits while set.
 
+## 230. HUD_root Method_161/284 ported; −5 senders in realtime cluster (M6, 2026-12-09)
+
+- `Method_161` ported: eight `0x11E` sends (params[0xC..0x3C]
+  nodes), `Dispatch62E140` (clear bit0 only, no `|1`), saved gate,
+  `Store(ThreadMain,0,ThreadAlt2)`. `Method_284` judged bounded
+  (straight-line, like 280_B) and ported full: `0x11F` entry send,
+  62E110Clear chains, SetFlags `−4` segment, `0x399`/`0x260` sends,
+  `Store(Alt1,-1,Alt2)` tail.
+- Verified runtime: `HUDroot161 install Alt2` fires; HUD thread
+  frames=2; realtime −5 to InterMission_HUD exits `no-frame-match`
+  (needs 6CECE0 frame — still circular via 748840 hud_m5, which
+  itself needs a dequeue).
+- Remaining first-send candidates (native asm): realtime-cluster
+  functions `0x756640` (@0x75670F, @0x7572AE) and `0x759DC0`
+  (@0x75A1A5) send `−5` to HUD_root. `0x759DC0` is a registered
+  handler (methods 0x13D idx2, 0x3EF idx22). Next slice.
+
 ## 229. HUD_root 0x280 bodies ported; Method_161 install next (M6, 2026-12-09)
 
 - Body A (@0x6FA230): `params[0x50]!=0` → `0x482` send on
