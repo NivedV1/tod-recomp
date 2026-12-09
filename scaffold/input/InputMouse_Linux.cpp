@@ -72,6 +72,29 @@ void Input::Mouse::Process()
 {
     int x = 0, y = 0;
     Uint32 buttons = SDL_GetMouseState(&x, &y);
+#ifdef PLATFORM_LINUX
+    //  Headless diagnostic injection (mirrors the keyboard injector in
+    //  Scene.cpp): TOD_INJECT_MOUSE_X/Y pin the position;
+    //  TOD_INJECT_MOUSE_SWEEP=1 sweeps an 8x6 grid (dwell 120 frames per
+    //  cell) so sprite mouse-enter fires without a display/mouse.
+    {
+        static const char* injX = std::getenv("TOD_INJECT_MOUSE_X");
+        static const char* injY = std::getenv("TOD_INJECT_MOUSE_Y");
+        static const bool sweep = std::getenv("TOD_INJECT_MOUSE_SWEEP") != nullptr;
+        static unsigned long sweepFrame = 0;
+        if (sweep)
+        {
+            const unsigned long idx = (sweepFrame++ / 120) % 48;
+            x = 50 + (int)(idx % 8) * 100;
+            y = 50 + (int)(idx / 8) * 100;
+        }
+        else
+        {
+            if (injX) x = std::atoi(injX);
+            if (injY) y = std::atoi(injY);
+        }
+    }
+#endif
     m_Position_X = x;
     m_Position_Y = y;
     m_WindowedMousePosition = { x, y };
