@@ -5428,3 +5428,48 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   300 s `TOD_SCENE` run now completes with no corruption report.
 - Diagnostics added (env-gated, zero cost unset): `TOD_SPRITE_TRACE`,
   `TOD_SPRITE_SKIP`, `TOD_TEX_TRACE`, `TOD_MISSION_TRACE`.
+
+## 210. Thunk-as-enable; native cache/common reconstructed; LoadCtrl unreachable (M6, 2026-12-09)
+
+- `0x7227F0` correction (asm-verified): call sites enter the VM thunk
+  itself, not the `0x7227F6` island; the earlier "proven no-op" conclusion
+  was based on the wrong entry. No `AND flags+0x28` bit0-clear exists in
+  .text; the five Handler_725980 thunk sites (4 TBs after slot-index set,
+  sprite at state 14) are the only operations on exactly those nodes.
+  Port now implements every `0x7227F0` site as `Disable = 0` on its
+  receiver (Handler_725980 via `startScreenThunk`, Handler_726440 tails,
+  Proc_726E80 LoadingTB), replacing the §209 state-6–9 bridge clears.
+  `settextslot` (0x48/0xD3) does not touch flags. License plate: no native
+  enable site exists — it never displays in PC retail (inferred).
+- Native script sizes corrected (ctor disasm): `cache` has **508**
+  members (not 344; port list was truncated at 0x4fe, header 22 vs native
+  32 words → the +10 shift), allocation 540 words, stores satisfy
+  `word = 32 + localId` (max 528). `common` has **167** members,
+  allocation 205 words (locals 11/13/17 = words 33/35/39 match the
+  hardcoded stores). Both lists reconstructed in `scripts/cache.h` /
+  `scripts/common.h` (common compiled flag fixed `(true,false)`).
+  `params` in `init_cache` stores is confirmed the cache node's
+  `m_Parameters` (native reloads CacheScriptNode global per store).
+  The +1024 slack stays (other scripts' lists still stubs).
+- Mission sender found: positive `0x369` is never triggered natively
+  (whole-.text asm scan). `State_72D870` (master_control 0x1EF, now
+  ported with the `State_72EDE0` frame install) sends **-26** to
+  `params[0x30]`; negative ids index the target's method list, so -26 on
+  a mission node selects index 24 = `0x369` → `Proc_78D3F0`.
+  `State_78FE50` (writes params[0x64] for the b35d/0x354 branch) and the
+  `Proc_72C650` body remain stubs; `params[0x30]` = MissionCtrl is
+  inferred, not proven.
+- Dispatch instrumentation (`TOD_DISPATCH_TRACE=1`): `_48A7E0` exit
+  reasons + per-node `0x13a` outcomes. Engine-flow proof: the `0x13a`
+  DFS completes (736 dispatch lines, no broadcast abort), yet the
+  load-ctrl node is never visited. Direct tree walk at `713440` state 1
+  (env probe): 439 nodes visited, `MasterControl` found with **zero
+  children linked**, node `LoadCtrl` (present in `overdose.main` data)
+  unreachable. Blocker is fragment child-linking/timing for the
+  MasterControl subtree, not dispatch. Next: probe the walk again at
+  state 22+ (linked late vs never) and inspect the fragment post-walk
+  parent pass for Overdose.main composite chunks.
+- SkyBox ctor now initialises `m_ModelMatrixIndex = -1` (native leaves
+  +0x100 uninitialised — objdump @8F2360; assets are placement-over-
+  serialised-bytes by design, nodes are ctor-created, so per-class
+  guards remain the pattern).

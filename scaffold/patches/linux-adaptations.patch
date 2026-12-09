@@ -12312,7 +12312,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..1f81125 100644
+index 5cb12f7..ea63447 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -12459,7 +12459,7 @@ index 5cb12f7..1f81125 100644
 +            Node* const node = ffindNode->m_Node;
 +            if (!node)
 +                continue;
-+
+ 
 +            //  Only nodes below (or equal to) this node are considered.
 +            Node* ancestor = node;
 +            while (ancestor && ancestor != this)
@@ -12493,7 +12493,7 @@ index 5cb12f7..1f81125 100644
 +                    LogDump::LogA("FindNode: duplicate node name '%s' under '%s'\n", nodeName, m_Name ? m_Name : "");
 +            }
 +        }
- 
++
 +        return foundNode;
      }
      else
@@ -13618,20 +13618,68 @@ index 5cb12f7..1f81125 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2262,7 +2684,10 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2260,9 +2682,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+ #pragma message(TODO_IMPLEMENTATION)
+ void Node::TriggerGlobalScript(int scriptId, void* args)
  {
-     if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
-     {
+-    if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
+-    {
 -        EntityType::ScriptInfo* scriptinfo = m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent->ScriptsList[scriptId] : m_ScriptEntity->ScriptsList[scriptId];
++    // TOD_DISPATCH_TRACE=1: 0x13a-only dispatch diagnostic for the mission
++    // consumer (master_control_load_ctrl State_74C2A0 never fires in engine
++    // flow). Records pre-dispatch thread state, the _48A7E0 result and
++    // whether the ScriptsList fallback found an entry. No behaviour change:
++    // _48A7E0 is still skipped when Script is null, and the fallback still
++    // runs exactly when _48A7E0 did not dispatch.
++    static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
++    const bool trace13a = trace13aOn && scriptId == 0x13a;
++    ScriptThread* const preThread = (trace13a && m_ScriptData) ? m_ScriptData->m_ScriptThread : nullptr;
++    const bool preSuspended = preThread && preThread->m_ThreadFlags.Suspended;
++    const size_t preFrames = preThread ? preThread->m_CallStack.size() : 0;
++
++    const bool scriptNull = !m_ScriptEntity->Script;
++    bool dispatched = false;
++    if (!scriptNull)
++        dispatched = m_ScriptEntity->Script->_48A7E0(this, scriptId, args);
++
++    bool scriptinfoFound = false;
++    if (!dispatched)
++    {
 +        const std::map<unsigned short, EntityType::ScriptInfo*>& scripts =
 +            m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent->ScriptsList : m_ScriptEntity->ScriptsList;
 +        const auto scriptIt = scripts.find((unsigned short)scriptId);
 +        EntityType::ScriptInfo* scriptinfo = scriptIt != scripts.end() ? scriptIt->second : nullptr;
++        scriptinfoFound = scriptinfo != nullptr;
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2277,9 +2702,41 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2719,66 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+                 scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
+ #endif
      }
++
++    if (trace13a)
++    {
++        // One-shot per (node, outcome): a node first reached at scene start
++        // (no thread yet) and again by the Proc_713440 broadcast (thread
++        // present) must not have its second, decisive attempt suppressed.
++        static std::map<std::pair<const void*, unsigned>, char> seen13a;
++        static int lines13a = 0;
++        const unsigned outcome = (dispatched ? 1u : 0u) | (scriptNull ? 2u : 0u) |
++            (preThread ? 4u : 0u) | (scriptinfoFound ? 8u : 0u) | (preSuspended ? 16u : 0u);
++        const auto key = std::make_pair((const void*)this, outcome);
++        if (!seen13a.count(key) && lines13a < 20000)
++        {
++            seen13a[key] = 1;
++            ++lines13a;
++            std::fprintf(stderr,
++                "[dispatch13a] node='%s' type='%s' scriptNull=%d preThread=%p preSuspended=%d preFrames=%zu dispatched=%d fallback=%d scriptinfoFound=%d\n",
++                m_Name ? m_Name : "",
++                m_ScriptEntity && m_ScriptEntity->TypeName.m_Str ? m_ScriptEntity->TypeName.m_Str : "(none)",
++                scriptNull ? 1 : 0, (void*)preThread, preSuspended ? 1 : 0, preFrames,
++                dispatched ? 1 : 0, dispatched ? 0 : 1, scriptinfoFound ? 1 : 0);
++        }
++    }
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
@@ -13673,7 +13721,7 @@ index 5cb12f7..1f81125 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +2789,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2831,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -13681,7 +13729,7 @@ index 5cb12f7..1f81125 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2803,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2845,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -13690,7 +13738,7 @@ index 5cb12f7..1f81125 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +2979,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3021,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -16492,7 +16540,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..e5da33b 100644
+index e2b4fec..5f770ea 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -17726,7 +17774,7 @@ index e2b4fec..e5da33b 100644
              //v25 = v33;
              auto threadPropertyRef = propertyRef;
  
-@@ -2012,73 +2955,165 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2955,212 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      if (it == m_PropertiesValues.end())
          return false;
  
@@ -17770,12 +17818,57 @@ index e2b4fec..e5da33b 100644
 +        thread = node->m_ScriptData->m_ScriptThread;
  
 -    if (!node->m_ScriptData->m_ScriptThread)
-+    if (thread && thread->m_ThreadFlags.Suspended)
-         return false;
+-        return false;
++    // TOD_DISPATCH_TRACE=1: 0x13a-only exit-reason diagnostic for the mission
++    // consumer dispatch (master_control_load_ctrl State_74C2A0 never fires in
++    // engine flow). Logs which _48A7E0 exit was taken, once per (node, exit).
++    // No behaviour change: every exit returns the original result.
++    auto trace13aExit = [&](int code, const char* why, bool result, size_t firstIdx) -> bool
++    {
++        static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
++        if (trace13aOn && scriptId == 0x13a && node)
++        {
++            static std::map<std::pair<const void*, int>, char> seen13a;
++            static int lines13a = 0;
++            const auto key = std::make_pair((const void*)node, code);
++            if (!seen13a.count(key) && lines13a < 20000)
++            {
++                seen13a[key] = 1;
++                ++lines13a;
++                ScriptThread* th = thread;
++                if (!th && node->m_ScriptData)
++                    th = node->m_ScriptData->m_ScriptThread;
++                const bool suspended = th && th->m_ThreadFlags.Suspended;
++                const size_t frames = th ? th->m_CallStack.size() : 0;
++                const bool haveGroup = firstIdx != static_cast<size_t>(-1) &&
++                    firstIdx < m_MethodsList.size();
++                const short grouplen = haveGroup ? m_MethodsList[firstIdx].m_PropertyBlockId : -1;
++                void* groupHandler = nullptr;
++                void* frameFuncs[4] = { nullptr, nullptr, nullptr, nullptr };
++                if (haveGroup)
++                    groupHandler = (void*)m_MethodsList[firstIdx].m_ThreadHandler;
++                if (th)
++                    for (size_t fi = 0; fi < frames && fi < 4; ++fi)
++                        frameFuncs[fi] = (void*)th->m_CallStack[fi].m_FuncPtr;
++                std::fprintf(stderr,
++                    "[dispatch13a-48A7E0] node='%s' type='%s' why=%s result=%d thread=%p suspended=%d frames=%zu first=%d grouplen=%d groupHandler=%p frameFuncs=%p,%p,%p,%p\n",
++                    node->m_Name ? node->m_Name : "",
++                    node->m_ScriptEntity && node->m_ScriptEntity->TypeName.m_Str ? node->m_ScriptEntity->TypeName.m_Str : "(none)",
++                    why, result ? 1 : 0, (void*)th, suspended ? 1 : 0, frames,
++                    firstIdx == static_cast<size_t>(-1) ? -1 : static_cast<int>(firstIdx),
++                    static_cast<int>(grouplen), groupHandler,
++                    frameFuncs[0], frameFuncs[1], frameFuncs[2], frameFuncs[3]);
++            }
++        }
++        return result;
++    };
  
 -    ScriptThread* scriptThread = node->m_ScriptData->m_ScriptThread;
 -    if (scriptThread->m_ThreadFlags.Suspended)
 -        return false;
++    if (thread && thread->m_ThreadFlags.Suspended)
++        return trace13aExit(1, "suspended", false, static_cast<size_t>(-1));
+ 
 +#ifdef PLATFORM_LINUX
 +    // Diagnostic: which script ids the engine dispatches (bounded).
 +    static const bool traceDispatch = std::getenv("TOD_SCRIPT_DISPATCH") != nullptr;
@@ -17795,7 +17888,7 @@ index e2b4fec..e5da33b 100644
 +        }
 +    }
 +#endif
- 
++
 +    size_t first = 0;
      if (scriptId < 0)
      {
@@ -17832,36 +17925,38 @@ index e2b4fec..e5da33b 100644
          }
  
 -        scriptId = i;
--
--        if (i == m_MethodsList.size())
 +        if (!found)
 +        {
 +            if (thread)
 +                thread->DumpDispatchFailure(scriptId);
-             return false;
++            return trace13aExit(2, "not-found", false, first);
 +        }
-     }
++    }
  
--    if (!scriptThread)
--        return _48A1B0(node, scriptId, (uint8_t*)args);
+-        if (i == m_MethodsList.size())
+-            return false;
 +    if (first >= m_MethodsList.size())
-+        return false;
++        return trace13aExit(3, "index-oob", false, first);
 +
 +    // FUN_0048a7e0 calls FUN_0048a1b0 when the node has no live thread; that
 +    // creates the thread, pushes field_60 and dispatches the method body.
 +    if (!thread)
-+        return _48A1B0(node, static_cast<int32_t>(first), static_cast<uint8_t*>(args));
++    {
++        const bool created = _48A1B0(node, static_cast<int32_t>(first), static_cast<uint8_t*>(args));
++        return trace13aExit(4, "no-thread->48A1B0", created, first);
+     }
+ 
+-    if (!scriptThread)
+-        return _48A1B0(node, scriptId, (uint8_t*)args);
++    if (thread->m_CallStack.empty())
++        return trace13aExit(5, "empty-stack", false, first);
  
 -    if (!scriptThread->m_CallStack.size())
-+    if (thread->m_CallStack.empty())
-         return false;
- 
--    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
--    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
+-        return false;
 +    const short length = m_MethodsList[first].m_PropertyBlockId;
 +    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
 +        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
-+        return false;
++        return trace13aExit(6, "bad-group", false, first);
 +
 +    const auto groupBegin = m_MethodsList.begin() + first;
 +    const auto groupEnd = groupBegin + length;
@@ -17869,7 +17964,9 @@ index e2b4fec..e5da33b 100644
 +    const int previousLocalOffset = ScriptThread::CurrentLocalOffset;
 +    Node* const previousScriptNode = ScriptThread::CurrentScriptNode;
 +    bool handled = false;
-+
+ 
+-    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
+-    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
 +    for (size_t i = 0; i < thread->m_CallStack.size(); ++i)
      {
 -        if (methodInfo.m_PropertyBlockId)
@@ -17923,11 +18020,11 @@ index e2b4fec..e5da33b 100644
 +    ScriptThread::CurrentParameterOffset = previousParameterOffset;
 +    ScriptThread::CurrentLocalOffset = previousLocalOffset;
 +    ScriptThread::CurrentScriptNode = previousScriptNode;
-+    return handled;
++    return trace13aExit(7, handled ? "handled" : "no-frame-match", handled, first);
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2107,6 +3142,15 @@ const int Scriptbaked::GetPropertiesListSize() const
+@@ -2107,6 +3189,15 @@ const int Scriptbaked::GetPropertiesListSize() const
  
  void Scriptbaked::GetEntityPropertyValue(Entity* ent, const unsigned int propertyindex, int* outPropValue)
  {
@@ -17943,7 +18040,7 @@ index e2b4fec..e5da33b 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3166,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3213,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -17962,7 +18059,7 @@ index e2b4fec..e5da33b 100644
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3225,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3272,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -17977,7 +18074,7 @@ index e2b4fec..e5da33b 100644
      else
          return -1;
  }
-@@ -2208,9 +3266,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3313,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -17994,7 +18091,7 @@ index e2b4fec..e5da33b 100644
      }
      else
      {
-@@ -2266,7 +3329,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3376,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -18003,7 +18100,7 @@ index e2b4fec..e5da33b 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3405,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3452,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -18098,7 +18195,7 @@ index e2b4fec..e5da33b 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3472,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3519,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -18129,7 +18226,7 @@ index e2b4fec..e5da33b 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3559,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3606,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -19661,7 +19758,7 @@ index 61c8254..63ad513 100644
  
  void SignPost::Register()
 diff --git a/TOD1/SkyBox.cpp b/TOD1/SkyBox.cpp
-index b4984ba..c97cb22 100644
+index b4984ba..a6c0ec3 100644
 --- a/TOD1/SkyBox.cpp
 +++ b/TOD1/SkyBox.cpp
 @@ -1,4 +1,8 @@
@@ -19673,8 +19770,13 @@ index b4984ba..c97cb22 100644
  
  EntityType* tSkyBox;
  int* SkyBox::StaticMesh[5];
-@@ -46,7 +50,7 @@ SkyBox::SkyBox() : Model()
+@@ -44,9 +48,12 @@ SkyBox::SkyBox() : Model()
+ {
+     MESSAGE_CLASS_CREATED(SkyBox);
  
++    // Native ctor leaves +0x100 uninitialised (objdump @8F2360); the port
++    // reads it in Render's refresh branch, so initialise to invalid.
++    m_ModelMatrixIndex = -1;
      m_QuadTree->m_UserType = m_QuadTree->m_UserType & 0xFFFFFF | m_QuadTree->m_UserType & 0xFF000000 | 0x80000000;
  
 -    if (!StaticMesh)
@@ -19682,7 +19784,7 @@ index b4984ba..c97cb22 100644
          CreateStaticMesh();
  }
  
-@@ -58,9 +62,155 @@ SkyBox::~SkyBox()
+@@ -58,9 +65,155 @@ SkyBox::~SkyBox()
          delete m_FrameBuffer[i];
  }
  
@@ -19839,7 +19941,7 @@ index b4984ba..c97cb22 100644
  }
  
  void SkyBox::Register()
-@@ -72,9 +222,50 @@ void SkyBox::Register()
+@@ -72,9 +225,50 @@ void SkyBox::Register()
      tSkyBox->PropagateProperties();
  }
  
@@ -25837,10 +25939,10 @@ index 03b8295..a553a4c 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..ab3bc29 100644
+index 4993749..abc6e29 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,2531 @@
+@@ -1,16 +1,2544 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -26930,7 +27032,15 @@ index 4993749..ab3bc29 100644
 +                scene->FindNode_Impl(findArgs);
 +            return (Node*)(uintptr_t)findArgs[0];
 +        };
-+        auto startScreenThunk = [&](Node* receiver) { (void)receiver; };
++        // Native 0x7227F0 VM thunk (13 sites, all IntroMain, all after
++        // SetTextSlotIndex): the only code operating on exactly the
++        // start-screen TBs + artwork sprite, and the only candidate site
++        // that clears Disable (no AND of flags+0x28 exists in .text).
++        // Implemented as the enable itself; exact VM semantics unknown.
++        auto startScreenThunk = [&](Node* receiver) {
++            if (receiver)
++                receiver->m_Flags.Disable = 0;
++        };
 +
 +        const int state = t->CurrentStackState();
 +        if (state < 0 || state > 20)
@@ -27020,10 +27130,6 @@ index 4993749..ab3bc29 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
-+            // Port bridge: native activation clears Disable on the
-+            // start-screen textboxes here (mechanism not yet identified;
-+            // end state matches retail visibility).
-+            receiver->m_Flags.Disable = 0;
 +        }
 +    state7:
 +        if (gate(7)) return;
@@ -27031,7 +27137,6 @@ index 4993749..ab3bc29 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
-+            receiver->m_Flags.Disable = 0; // see state6 port bridge
 +        }
 +    state8:
 +        if (gate(8)) return;
@@ -27039,7 +27144,6 @@ index 4993749..ab3bc29 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
-+            receiver->m_Flags.Disable = 0; // see state6 port bridge
 +        }
 +    state9:
 +        if (gate(9)) return;
@@ -27047,7 +27151,6 @@ index 4993749..ab3bc29 100644
 +        {
 +            int arg = (int)params[0x9c / 4];
 +            receiver->TriggerScript(0x48, 0xd3, (const uint8_t*)&arg);
-+            receiver->m_Flags.Disable = 0; // see state6 port bridge
 +        }
 +    state10:
 +        if (gate(10)) return;
@@ -27096,10 +27199,6 @@ index 4993749..ab3bc29 100644
 +                receiver->CallPropertySetter(0x28, &one);
 +            currentNode->_86B4B0(0x26);
 +            params[0xa4 / 4] = 0;
-+            // Port bridge: enable the StartScreen artwork sprite (see
-+            // state6 note); License_UK and other plates stay disabled.
-+            if (Node* const sprite = (Node*)(uintptr_t)params[0x6c / 4])
-+                sprite->m_Flags.Disable = 0;
 +            startScreenThunk((Node*)(uintptr_t)params[0x6c / 4]);
 +        }
 +    state15:
@@ -27425,7 +27524,9 @@ index 4993749..ab3bc29 100644
 +                element->_869E80(0xa, &value);
 +            if (Node* const receiver = (Node*)(uintptr_t)params[0x80 / 4])
 +                ((TextBox*)receiver)->SetTextSlotIndex(value);
-+            // 0x7227F0 VM thunk on params[0x20]: unresolved, no-op.
++            // 0x7227F0 VM thunk on params[0x20]: enable (see Handler_725980).
++            if (Node* const thunkNode = (Node*)(uintptr_t)params[0x80 / 4])
++                thunkNode->m_Flags.Disable = 0;
 +        }
 +    tail6:
 +        if (gate(6)) return;
@@ -27675,13 +27776,19 @@ index 4993749..ab3bc29 100644
 +        setTextSlot(0x80 / 4, 3);
 +        setTextSlot(0x84 / 4, 4);
 +        setTextSlot(0x88 / 4, 5);
-+        // 0x7227F0 VM thunk on params[0x20]: unresolved, no-op.
++        // 0x7227F0 VM thunk on params[0x20]: enable (see Handler_725980).
++        if (Node* const thunkNode = (Node*)(uintptr_t)params[0x80 / 4])
++            thunkNode->m_Flags.Disable = 0;
 +    tail11:
 +        if (gate(0xb)) return;
-+        // 0x7227F0 VM thunk on params[0x21]: unresolved, no-op.
++        // 0x7227F0 VM thunk on params[0x21]: enable (see Handler_725980).
++        if (Node* const thunkNode = (Node*)(uintptr_t)params[0x84 / 4])
++            thunkNode->m_Flags.Disable = 0;
 +    tail12:
 +        if (gate(0xc)) return;
-+        // 0x7227F0 VM thunk on params[0x22]: unresolved, no-op.
++        // 0x7227F0 VM thunk on params[0x22]: enable (see Handler_725980).
++        if (Node* const thunkNode = (Node*)(uintptr_t)params[0x88 / 4])
++            thunkNode->m_Flags.Disable = 0;
 +    tail13:
 +        if (gate(0xd)) return;
 +    retry106a:
@@ -27708,13 +27815,19 @@ index 4993749..ab3bc29 100644
 +        setTextSlot(0x80 / 4, 0);
 +        setTextSlot(0x84 / 4, 1);
 +        setTextSlot(0x88 / 4, 2);
-+        // 0x7227F0 VM thunk on params[0x20]: unresolved, no-op.
++        // 0x7227F0 VM thunk on params[0x20]: enable (see Handler_725980).
++        if (Node* const thunkNode = (Node*)(uintptr_t)params[0x80 / 4])
++            thunkNode->m_Flags.Disable = 0;
 +    tail17:
 +        if (gate(0x11)) return;
-+        // 0x7227F0 VM thunk on params[0x21]: unresolved, no-op.
++        // 0x7227F0 VM thunk on params[0x21]: enable (see Handler_725980).
++        if (Node* const thunkNode = (Node*)(uintptr_t)params[0x84 / 4])
++            thunkNode->m_Flags.Disable = 0;
 +    tail18:
 +        if (gate(0x12)) return;
-+        // 0x7227F0 VM thunk on params[0x22]: unresolved, no-op.
++        // 0x7227F0 VM thunk on params[0x22]: enable (see Handler_725980).
++        if (Node* const thunkNode = (Node*)(uintptr_t)params[0x88 / 4])
++            thunkNode->m_Flags.Disable = 0;
 +    tail19:
 +        if (gate(0x13)) return;
 +    retry106b:
@@ -27986,7 +28099,9 @@ index 4993749..ab3bc29 100644
 +                element->_869E80(0xf, &value);
 +            if (Node* const receiver = (Node*)(uintptr_t)t->LocalSlotAt(localOffset, 0))
 +                ((TextBox*)receiver)->SetTextSlotIndex(value);
-+            // 0x7227F0 VM thunk on LoadingTB: unresolved, no-op (as in Handler_725980).
++            // 0x7227F0 VM thunk on LoadingTB: enable (see Handler_725980).
++            if (Node* const thunkNode = (Node*)(uintptr_t)t->LocalSlotAt(localOffset, 0))
++                thunkNode->m_Flags.Disable = 0;
 +        }
 +    state4:
 +        if (gate(4)) return;
@@ -30038,16 +30153,21 @@ index f9345ee..e2b3bb7 100644
  		//	TODO: add members and methods to bird_root.
  		
 diff --git a/TOD1/scripts/cache.h b/TOD1/scripts/cache.h
-index 2b21a4d..1f6e634 100644
+index 2b21a4d..e151495 100644
 --- a/TOD1/scripts/cache.h
 +++ b/TOD1/scripts/cache.h
-@@ -1,16 +1,369 @@
+@@ -1,16 +1,538 @@
 +// cache script class.
 +//
 +// Constructor 0x4ABA20 (unpacked reference EXE, disassembly
 +// 0x4ABA20-0x4ADB0E): Scriptbaked("cache", "Node", 1, 0), then
-+// 344 AddMember calls (ids 0x2d7-0x4fe), then
-+// CalculateSize() at 0x4ADB06.
++// 508 AddMember calls (ids 0x3a8-0x456, inserted 0x2d7, then
++// 0x457-0x5a2), then CalculateSize() at 0x4ADB06. Re-counted
++// 2026-12-09 (Task C): the earlier 344-member list stopped at
++// 0x4fe, giving a 22-word presence header instead of the native
++// 32 words ((2*508+31)/32) and a 366-word allocation instead of
++// 540 (32 header + 508 one-word members); compiled cache stores
++// use word offset 32+localId (max word 528).
 +//
 +// Default values are the literal strings pushed by the constructor;
 +// entries left null either push 0 or a value in a register/global that
@@ -30413,6 +30533,170 @@ index 2b21a4d..1f6e634 100644
 +        inst->AddMember(0x4fc, (char*)"1", 0);
 +        inst->AddMember(0x4fd, (char*)"true", 0);
 +        inst->AddMember(0x4fe, (char*)"false", 0);
++        inst->AddMember(0x4ff, (char*)"false", 0);
++        inst->AddMember(0x500, (char*)"true", 0);
++        inst->AddMember(0x501, (char*)"false", 0);
++        inst->AddMember(0x502, (char*)"1.000000", 0);
++        inst->AddMember(0x503, (char*)"1.000000", 0);
++        inst->AddMember(0x504, (char*)"1.000000", 0);
++        inst->AddMember(0x505, (char*)"1.000000", 0);
++        inst->AddMember(0x506, (char*)"1", 0);
++        inst->AddMember(0x507, (char*)"1.000000", 0);
++        inst->AddMember(0x508, (char*)"5.000000", 0);
++        inst->AddMember(0x509, (char*)"120", 0);
++        inst->AddMember(0x50a, (char*)"120", 0);
++        inst->AddMember(0x50b, (char*)"120", 0);
++        inst->AddMember(0x50c, (char*)"120", 0);
++        inst->AddMember(0x50d, (char*)"120", 0);
++        inst->AddMember(0x50e, (char*)"120", 0);
++        inst->AddMember(0x50f, (char*)"120", 0);
++        inst->AddMember(0x510, (char*)"120", 0);
++        inst->AddMember(0x511, (char*)"120", 0);
++        inst->AddMember(0x512, (char*)"120", 0);
++        inst->AddMember(0x513, (char*)"120", 0);
++        inst->AddMember(0x514, (char*)"120", 0);
++        inst->AddMember(0x515, (char*)"120", 0);
++        inst->AddMember(0x516, (char*)"120", 0);
++        inst->AddMember(0x517, (char*)"120", 0);
++        inst->AddMember(0x518, (char*)"120", 0);
++        inst->AddMember(0x519, (char*)"120", 0);
++        inst->AddMember(0x51a, (char*)"120", 0);
++        inst->AddMember(0x51b, (char*)"120", 0);
++        inst->AddMember(0x51c, (char*)"120", 0);
++        inst->AddMember(0x51d, (char*)"120", 0);
++        inst->AddMember(0x51e, (char*)"120", 0);
++        inst->AddMember(0x51f, (char*)"120", 0);
++        inst->AddMember(0x520, (char*)"120", 0);
++        inst->AddMember(0x521, (char*)"120", 0);
++        inst->AddMember(0x522, (char*)"120", 0);
++        inst->AddMember(0x523, (char*)"120", 0);
++        inst->AddMember(0x524, (char*)"120", 0);
++        inst->AddMember(0x525, (char*)"120", 0);
++        inst->AddMember(0x526, (char*)"120", 0);
++        inst->AddMember(0x527, (char*)"120", 0);
++        inst->AddMember(0x528, (char*)"120", 0);
++        inst->AddMember(0x529, (char*)"120", 0);
++        inst->AddMember(0x52a, (char*)"120", 0);
++        inst->AddMember(0x52b, (char*)"120", 0);
++        inst->AddMember(0x52c, (char*)"120", 0);
++        inst->AddMember(0x52d, (char*)"120", 0);
++        inst->AddMember(0x52e, (char*)"120", 0);
++        inst->AddMember(0x52f, (char*)"120", 0);
++        inst->AddMember(0x530, (char*)"120", 0);
++        inst->AddMember(0x531, (char*)"120", 0);
++        inst->AddMember(0x532, (char*)"120", 0);
++        inst->AddMember(0x533, (char*)"120", 0);
++        inst->AddMember(0x534, (char*)"120", 0);
++        inst->AddMember(0x535, (char*)"120", 0);
++        inst->AddMember(0x536, (char*)"120", 0);
++        inst->AddMember(0x537, (char*)"120", 0);
++        inst->AddMember(0x538, (char*)"120", 0);
++        inst->AddMember(0x539, (char*)"120", 0);
++        inst->AddMember(0x53a, (char*)"120", 0);
++        inst->AddMember(0x53b, (char*)"120", 0);
++        inst->AddMember(0x53c, 0, 0);
++        inst->AddMember(0x53d, 0, 0);
++        inst->AddMember(0x53e, 0, 0);
++        inst->AddMember(0x53f, 0, 0);
++        inst->AddMember(0x540, 0, 0);
++        inst->AddMember(0x541, 0, 0);
++        inst->AddMember(0x542, 0, 0);
++        inst->AddMember(0x543, 0, 0);
++        inst->AddMember(0x544, 0, 0);
++        inst->AddMember(0x545, 0, 0);
++        inst->AddMember(0x546, 0, 0);
++        inst->AddMember(0x547, 0, 0);
++        inst->AddMember(0x548, 0, 0);
++        inst->AddMember(0x549, 0, 0);
++        inst->AddMember(0x54a, 0, 0);
++        inst->AddMember(0x54b, 0, 0);
++        inst->AddMember(0x54c, 0, 0);
++        inst->AddMember(0x54d, 0, 0);
++        inst->AddMember(0x54e, 0, 0);
++        inst->AddMember(0x54f, 0, 0);
++        inst->AddMember(0x550, 0, 0);
++        inst->AddMember(0x551, 0, 0);
++        inst->AddMember(0x552, 0, 0);
++        inst->AddMember(0x553, 0, 0);
++        inst->AddMember(0x554, 0, 0);
++        inst->AddMember(0x555, 0, 0);
++        inst->AddMember(0x556, 0, 0);
++        inst->AddMember(0x557, 0, 0);
++        inst->AddMember(0x558, 0, 0);
++        inst->AddMember(0x559, 0, 0);
++        inst->AddMember(0x55a, 0, 0);
++        inst->AddMember(0x55b, 0, 0);
++        inst->AddMember(0x55c, 0, 0);
++        inst->AddMember(0x55d, 0, 0);
++        inst->AddMember(0x55e, 0, 0);
++        inst->AddMember(0x55f, 0, 0);
++        inst->AddMember(0x560, 0, 0);
++        inst->AddMember(0x561, 0, 0);
++        inst->AddMember(0x562, 0, 0);
++        inst->AddMember(0x563, 0, 0);
++        inst->AddMember(0x564, 0, 0);
++        inst->AddMember(0x565, 0, 0);
++        inst->AddMember(0x566, 0, 0);
++        inst->AddMember(0x567, 0, 0);
++        inst->AddMember(0x568, 0, 0);
++        inst->AddMember(0x569, 0, 0);
++        inst->AddMember(0x56a, 0, 0);
++        inst->AddMember(0x56b, 0, 0);
++        inst->AddMember(0x56c, 0, 0);
++        inst->AddMember(0x56d, 0, 0);
++        inst->AddMember(0x56e, 0, 0);
++        inst->AddMember(0x56f, 0, 0);
++        inst->AddMember(0x570, 0, 0);
++        inst->AddMember(0x571, 0, 0);
++        inst->AddMember(0x572, 0, 0);
++        inst->AddMember(0x573, 0, 0);
++        inst->AddMember(0x574, 0, 0);
++        inst->AddMember(0x575, 0, 0);
++        inst->AddMember(0x576, 0, 0);
++        inst->AddMember(0x577, 0, 0);
++        inst->AddMember(0x578, 0, 0);
++        inst->AddMember(0x579, 0, 0);
++        inst->AddMember(0x57a, 0, 0);
++        inst->AddMember(0x57b, 0, 0);
++        inst->AddMember(0x57c, 0, 0);
++        inst->AddMember(0x57d, 0, 0);
++        inst->AddMember(0x57e, 0, 0);
++        inst->AddMember(0x57f, 0, 0);
++        inst->AddMember(0x580, 0, 0);
++        inst->AddMember(0x581, 0, 0);
++        inst->AddMember(0x582, 0, 0);
++        inst->AddMember(0x583, 0, 0);
++        inst->AddMember(0x584, 0, 0);
++        inst->AddMember(0x585, 0, 0);
++        inst->AddMember(0x586, 0, 0);
++        inst->AddMember(0x587, 0, 0);
++        inst->AddMember(0x588, 0, 0);
++        inst->AddMember(0x589, 0, 0);
++        inst->AddMember(0x58a, 0, 0);
++        inst->AddMember(0x58b, 0, 0);
++        inst->AddMember(0x58c, 0, 0);
++        inst->AddMember(0x58d, 0, 0);
++        inst->AddMember(0x58e, 0, 0);
++        inst->AddMember(0x58f, 0, 0);
++        inst->AddMember(0x590, 0, 0);
++        inst->AddMember(0x591, 0, 0);
++        inst->AddMember(0x592, 0, 0);
++        inst->AddMember(0x593, 0, 0);
++        inst->AddMember(0x594, 0, 0);
++        inst->AddMember(0x595, 0, 0);
++        inst->AddMember(0x596, 0, 0);
++        inst->AddMember(0x597, 0, 0);
++        inst->AddMember(0x598, 0, 0);
++        inst->AddMember(0x599, (char*)"false", 0);
++        inst->AddMember(0x59a, (char*)"false", 0);
++        inst->AddMember(0x59b, (char*)"1.000000", 0);
++        inst->AddMember(0x59c, 0, 0);
++        inst->AddMember(0x59d, 0, 0);
++        inst->AddMember(0x59e, 0, 0);
++        inst->AddMember(0x59f, 0, 0);
++        inst->AddMember(0x5a0, (char*)"false", 0);
++        inst->AddMember(0x5a1, 0, 0);
++        inst->AddMember(0x5a2, (char*)"false", 0);
 +
 +        inst->CalculateSize();
 +
@@ -30918,18 +31202,213 @@ index aaf1330..f526769 100644
  		//	TODO: add members and methods to civilian_enemies_parent.
  		
 diff --git a/TOD1/scripts/common.h b/TOD1/scripts/common.h
-index 1cdb067..6ad26f4 100644
+index 1cdb067..bb18005 100644
 --- a/TOD1/scripts/common.h
 +++ b/TOD1/scripts/common.h
-@@ -3,7 +3,7 @@ class common : public Scriptbaked
+@@ -1,16 +1,196 @@
++// common script class.
++//
++// Constructor 0x62E2F0 (unpacked reference EXE, disassembly
++// 0x62E2F0-0x62EF81; objdump misdecodes the guard at
++// 0x62E2EF): Scriptbaked("common", "Node", 1, 0) (call
++// 0x48A530 at 0x62E322), then 167 AddMember calls
++// (0x48AF10; ids 0x2c7-0x2d0, inserted 0x2c2, then
++// 0x2d1-0x36c), then CalculateSize() (0x48AA60) at
++// 0x62EF79. No AddMethod/AddLocal calls. Recovered
++// 2026-12-09 (Task C); the previous stub had no members
++// and flags (0,0) instead of (1,0). Header blocks =
++// (2*167+31)/32 = 11 words; with vector=3/quaternion=4
++// member sizes the allocation is 205 words (anchors:
++// local 11/13/17 at words 33/35/39).
+ class common : public Scriptbaked
+ {
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("common", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("common", "Node", false, false);
- 		
- 		//	TODO: add members and methods to common.
- 		
+-		
+-		//	TODO: add members and methods to common.
+-		
++		Scriptbaked* inst = new Scriptbaked("common", "Node", true, false);
++
++		inst->AddMember(0x2c7, (char*)"1.000000 0.000000 0.000000 0.000000", 0);
++		inst->AddMember(0x2c8, (char*)"0.000000 -10.000000 0.000000", 0);
++		inst->AddMember(0x2c9, (char*)"0.040000", 0);
++		inst->AddMember(0x2ca, (char*)"57.295780", 0);
++		inst->AddMember(0x2cb, 0, 0);
++		inst->AddMember(0x2cc, (char*)"false", 0);
++		inst->AddMember(0x2cd, (char*)"0.707107 0.707107 0.000000 0.000000", 0);
++		inst->AddMember(0x2ce, (char*)"0.707107 -0.707107 0.000000 0.000000", 0);
++		inst->AddMember(0x2cf, 0, 0);
++		inst->AddMember(0x2d0, 0, 0);
++		inst->AddMember(0x2c2, 0, 0);
++		inst->AddMember(0x2d1, 0, 0);
++		inst->AddMember(0x2d2, 0, 0);
++		inst->AddMember(0x2d3, 0, 0);
++		inst->AddMember(0x2d4, 0, 0);
++		inst->AddMember(0x2d5, (char*)"-1.388272", 0);
++		inst->AddMember(0x2d6, (char*)"", 0);
++		inst->AddMember(0x2d7, 0, 0);
++		inst->AddMember(0x2d8, (char*)"1", 0);
++		inst->AddMember(0x2d9, (char*)"2", 0);
++		inst->AddMember(0x2da, (char*)"4", 0);
++		inst->AddMember(0x2db, (char*)"64", 0);
++		inst->AddMember(0x2dc, (char*)"256", 0);
++		inst->AddMember(0x2dd, (char*)"512", 0);
++		inst->AddMember(0x2de, (char*)"0", 0);
++		inst->AddMember(0x2df, (char*)"1", 0);
++		inst->AddMember(0x2e0, (char*)"2", 0);
++		inst->AddMember(0x2e1, (char*)"4", 0);
++		inst->AddMember(0x2e2, (char*)"8", 0);
++		inst->AddMember(0x2e3, (char*)"16", 0);
++		inst->AddMember(0x2e4, (char*)"32", 0);
++		inst->AddMember(0x2e5, (char*)"64", 0);
++		inst->AddMember(0x2e6, (char*)"128", 0);
++		inst->AddMember(0x2e7, (char*)"1024", 0);
++		inst->AddMember(0x2e8, (char*)"1", 0);
++		inst->AddMember(0x2e9, (char*)"2", 0);
++		inst->AddMember(0x2ea, (char*)"4", 0);
++		inst->AddMember(0x2eb, (char*)"8", 0);
++		inst->AddMember(0x2ec, (char*)"16", 0);
++		inst->AddMember(0x2ed, (char*)"32", 0);
++		inst->AddMember(0x2ee, (char*)"64", 0);
++		inst->AddMember(0x2ef, (char*)"128", 0);
++		inst->AddMember(0x2f0, (char*)"256", 0);
++		inst->AddMember(0x2f1, (char*)"512", 0);
++		inst->AddMember(0x2f2, (char*)"1024", 0);
++		inst->AddMember(0x2f3, (char*)"2048", 0);
++		inst->AddMember(0x2f4, (char*)"4096", 0);
++		inst->AddMember(0x2f5, (char*)"2000.000000", 0);
++		inst->AddMember(0x2f6, (char*)"29", 0);
++		inst->AddMember(0x2f7, (char*)"0", 0);
++		inst->AddMember(0x2f8, (char*)"1", 0);
++		inst->AddMember(0x2f9, (char*)"2", 0);
++		inst->AddMember(0x2fa, (char*)"4", 0);
++		inst->AddMember(0x2fb, (char*)"8", 0);
++		inst->AddMember(0x2fc, (char*)"16", 0);
++		inst->AddMember(0x2fd, (char*)"24", 0);
++		inst->AddMember(0x2fe, (char*)"23", 0);
++		inst->AddMember(0x2ff, (char*)"1", 0);
++		inst->AddMember(0x300, (char*)"1", 0);
++		inst->AddMember(0x301, (char*)"3", 0);
++		inst->AddMember(0x302, (char*)"100", 0);
++		inst->AddMember(0x303, (char*)"9", 0);
++		inst->AddMember(0x304, (char*)"4", 0);
++		inst->AddMember(0x305, (char*)"11", 0);
++		inst->AddMember(0x306, (char*)"3", 0);
++		inst->AddMember(0x307, (char*)"5", 0);
++		inst->AddMember(0x308, (char*)"6", 0);
++		inst->AddMember(0x309, (char*)"6", 0);
++		inst->AddMember(0x30a, (char*)"9", 0);
++		inst->AddMember(0x30b, (char*)"20", 0);
++		inst->AddMember(0x30c, (char*)"5", 0);
++		inst->AddMember(0x30d, (char*)"2", 0);
++		inst->AddMember(0x30e, (char*)"8", 0);
++		inst->AddMember(0x30f, (char*)"12", 0);
++		inst->AddMember(0x310, (char*)"2", 0);
++		inst->AddMember(0x311, (char*)"0", 0);
++		inst->AddMember(0x312, (char*)"6", 0);
++		inst->AddMember(0x313, (char*)"4", 0);
++		inst->AddMember(0x314, (char*)"4", 0);
++		inst->AddMember(0x315, (char*)"4", 0);
++		inst->AddMember(0x316, (char*)"4", 0);
++		inst->AddMember(0x317, (char*)"2", 0);
++		inst->AddMember(0x318, (char*)"24", 0);
++		inst->AddMember(0x319, (char*)"12", 0);
++		inst->AddMember(0x31a, (char*)"4", 0);
++		inst->AddMember(0x31b, (char*)"31", 0);
++		inst->AddMember(0x31c, (char*)"34", 0);
++		inst->AddMember(0x31d, (char*)"7", 0);
++		inst->AddMember(0x31e, (char*)"10", 0);
++		inst->AddMember(0x31f, (char*)"10", 0);
++		inst->AddMember(0x320, (char*)"24", 0);
++		inst->AddMember(0x321, (char*)"3", 0);
++		inst->AddMember(0x322, (char*)"1.000000 1.000000 0.690000", 0);
++		inst->AddMember(0x323, (char*)"0.800000 0.000000 0.000000", 0);
++		inst->AddMember(0x324, (char*)"0.000000 1.000000 0.250000", 0);
++		inst->AddMember(0x325, (char*)"0.840000 0.620000 0.120000", 0);
++		inst->AddMember(0x326, (char*)"0.800000 0.800000 0.000000", 0);
++		inst->AddMember(0x327, (char*)"0.600000 0.000000 0.900000", 0);
++		inst->AddMember(0x328, (char*)"7", 0);
++		inst->AddMember(0x329, (char*)"34", 0);
++		inst->AddMember(0x32a, (char*)"228", 0);
++		inst->AddMember(0x32b, (char*)"23", 0);
++		inst->AddMember(0x32c, (char*)"146", 0);
++		inst->AddMember(0x32d, (char*)"17", 0);
++		inst->AddMember(0x32e, (char*)"26", 0);
++		inst->AddMember(0x32f, (char*)"10", 0);
++		inst->AddMember(0x330, (char*)"16", 0);
++		inst->AddMember(0x331, (char*)"3", 0);
++		inst->AddMember(0x332, (char*)"5", 0);
++		inst->AddMember(0x333, (char*)"21", 0);
++		inst->AddMember(0x334, (char*)"9", 0);
++		inst->AddMember(0x335, (char*)"16", 0);
++		inst->AddMember(0x336, (char*)"3", 0);
++		inst->AddMember(0x337, (char*)"4", 0);
++		inst->AddMember(0x338, (char*)"3", 0);
++		inst->AddMember(0x339, (char*)"1023", 0);
++		inst->AddMember(0x33a, (char*)"19", 0);
++		inst->AddMember(0x33b, (char*)"38", 0);
++		inst->AddMember(0x33c, (char*)"1023", 0);
++		inst->AddMember(0x33d, (char*)"10", 0);
++		inst->AddMember(0x33e, (char*)"7", 0);
++		inst->AddMember(0x33f, (char*)"5", 0);
++		inst->AddMember(0x340, (char*)"10", 0);
++		inst->AddMember(0x341, (char*)"10", 0);
++		inst->AddMember(0x342, (char*)"10", 0);
++		inst->AddMember(0x343, (char*)"4", 0);
++		inst->AddMember(0x344, (char*)"10", 0);
++		inst->AddMember(0x345, (char*)"2", 0);
++		inst->AddMember(0x346, (char*)"5", 0);
++		inst->AddMember(0x347, (char*)"24", 0);
++		inst->AddMember(0x348, (char*)"6", 0);
++		inst->AddMember(0x349, (char*)"11", 0);
++		inst->AddMember(0x34a, (char*)"10", 0);
++		inst->AddMember(0x34b, (char*)"9", 0);
++		inst->AddMember(0x34c, (char*)"4", 0);
++		inst->AddMember(0x34d, (char*)"7", 0);
++		inst->AddMember(0x34e, (char*)"9", 0);
++		inst->AddMember(0x34f, (char*)"4", 0);
++		inst->AddMember(0x350, (char*)"15", 0);
++		inst->AddMember(0x351, (char*)"20", 0);
++		inst->AddMember(0x352, (char*)"5", 0);
++		inst->AddMember(0x353, (char*)"11", 0);
++		inst->AddMember(0x354, (char*)"29", 0);
++		inst->AddMember(0x355, (char*)"81", 0);
++		inst->AddMember(0x356, (char*)"62", 0);
++		inst->AddMember(0x357, (char*)"53", 0);
++		inst->AddMember(0x358, (char*)"129", 0);
++		inst->AddMember(0x359, (char*)"32", 0);
++		inst->AddMember(0x35a, (char*)"27", 0);
++		inst->AddMember(0x35b, (char*)"6", 0);
++		inst->AddMember(0x35c, (char*)"9", 0);
++		inst->AddMember(0x35d, (char*)"21", 0);
++		inst->AddMember(0x35e, (char*)"14", 0);
++		inst->AddMember(0x35f, (char*)"22", 0);
++		inst->AddMember(0x360, (char*)"8", 0);
++		inst->AddMember(0x361, (char*)"88", 0);
++		inst->AddMember(0x362, (char*)"15", 0);
++		inst->AddMember(0x363, (char*)"22", 0);
++		inst->AddMember(0x364, (char*)"16", 0);
++		inst->AddMember(0x365, (char*)"7", 0);
++		inst->AddMember(0x366, (char*)"5", 0);
++		inst->AddMember(0x367, (char*)"5", 0);
++		inst->AddMember(0x368, (char*)"5", 0);
++		inst->AddMember(0x369, (char*)"4", 0);
++		inst->AddMember(0x36a, (char*)"0.700000 0.750000 1.000000", 0);
++		inst->AddMember(0x36b, (char*)"1.000000 1.000000 1.000000", 0);
++		inst->AddMember(0x36c, (char*)"2.000000", 0);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-common::Create();
+\ No newline at end of file
++common::Create();
 diff --git a/TOD1/scripts/common_animslot.h b/TOD1/scripts/common_animslot.h
 index dd4e50e..468fc0d 100644
 --- a/TOD1/scripts/common_animslot.h
@@ -32597,10 +33076,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..3293e15 100644
+index c9ef5cc..a21cc04 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,1530 @@
+@@ -1,16 +1,1589 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -33790,10 +34269,24 @@ index c9ef5cc..3293e15 100644
 +                ScriptThread::CurrentScriptNode = savedScriptNode;
 +                child->TriggerGlobalScript(scriptId, nullptr);
 +                if (t->HasSavedCallStack())
++                {
++                    // Diagnostic: name the child whose handling left a
++                    // saved frame on this thread, aborting the DFS.
++                    if (scriptId == 0x13a && std::getenv("TOD_DISPATCH_TRACE"))
++                        std::fprintf(stderr, "[broadcast-abort] after child='%s' root='%s'\n",
++                                     child->m_Name ? child->m_Name : "(null)",
++                                     root->m_Name ? root->m_Name : "(null)");
 +                    return;
++                }
 +                self(self, child, scriptId);
 +                if (t->HasSavedCallStack())
++                {
++                    if (scriptId == 0x13a && std::getenv("TOD_DISPATCH_TRACE"))
++                        std::fprintf(stderr, "[broadcast-abort] after recursion into child='%s' root='%s'\n",
++                                     child->m_Name ? child->m_Name : "(null)",
++                                     root->m_Name ? root->m_Name : "(null)");
 +                    return;
++                }
 +            }
 +        };
 +        auto finish = [&]() { t->DropStackSlots(3); };
@@ -33856,6 +34349,51 @@ index c9ef5cc..3293e15 100644
 +    state1:
 +        if (gate(1)) return;
 +        // 0x7134C8: FUN_0070EF30(scene) — broadcast 0x13A.
++        {
++            // Diagnostic: locate LoadCtrl and list MasterControl children.
++            static bool probed = false;
++            if (!probed && std::getenv("TOD_DISPATCH_TRACE"))
++            {
++                probed = true;
++                Node* const scene = sceneNode();
++                // Direct DFS walk (FastFind is not ready at state1).
++                Node* loadCtrl = nullptr;
++                Node* master = nullptr;
++                int visited = 0;
++                struct Walker {
++                    static void Run(Node* node, Node** loadCtrl, Node** master, int& visited) {
++                        for (; node; node = node->m_NextSibling)
++                        {
++                            if (++visited > 200000)
++                                return;
++                            if (node->m_Name && std::strcmp(node->m_Name, "LoadCtrl") == 0)
++                                *loadCtrl = node;
++                            if (node->m_Name && std::strcmp(node->m_Name, "MasterControl") == 0)
++                                *master = node;
++                            Run(node->m_FirstChild, loadCtrl, master, visited);
++                        }
++                    }
++                };
++                if (scene)
++                    Walker::Run(scene->m_FirstChild, &loadCtrl, &master, visited);
++                std::fprintf(stderr, "[probe713440] visited=%d LoadCtrl=%p type='%s'\n",
++                             visited, (void*)loadCtrl,
++                             (loadCtrl && loadCtrl->m_ScriptEntity)
++                                 ? loadCtrl->m_ScriptEntity->TypeName.m_Str : "(null)");
++                if (loadCtrl)
++                {
++                    std::fprintf(stderr, "[probe713440] LoadCtrl parent chain:");
++                    for (Node* p = loadCtrl->m_Parent; p; p = p->m_Parent)
++                        std::fprintf(stderr, " %s", p->m_Name ? p->m_Name : "(null)");
++                    std::fprintf(stderr, "\n");
++                }
++                std::fprintf(stderr, "[probe713440] MasterControl=%p children:", (void*)master);
++                int shown = 0;
++                for (Node* c = master ? master->m_FirstChild : nullptr; c && shown < 40; c = c->m_NextSibling, ++shown)
++                    std::fprintf(stderr, " %s", c->m_Name ? c->m_Name : "(null)");
++                std::fprintf(stderr, "\n");
++            }
++        }
 +        ScriptThread::CurrentScriptNode = currentNode;
 +        broadcast(broadcast, sceneNode(), 0x13a);
 +    state2:
@@ -34170,10 +34708,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..beb7b04 100644
+index a3bc365..250ac47 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,369 @@
+@@ -1,16 +1,456 @@
 +// master_control script class.
 +//
 +// Constructor 0x72EE70 (Scriptbaked call 0x72EEA2) in the unpacked
@@ -34269,9 +34807,96 @@ index a3bc365..beb7b04 100644
 +    static void State_72D560(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d560, true); }
 +    static void State_72DFE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72dfe0, true); }
 +    static void State_72C160(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72c160, true); }
-+    static void State_72EDE0(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72ede0, true); }
++    // Native 0x72EDE0 (objdump 0x72EDE0-0x72EE06), state handler for 0x1da:
++    //   push [0xA3BD38]; push CurrentScriptNode ([0xA3B75C]);
++    //   push 0x72C650; push 0x72BCE0; ecx = thread; call 0x48CE10
++    //   (StoreMethodInformation(Proc_72BCE0, 0, Proc_72C650, node, global));
++    //   jmp DecreaseStateMessageCount (0x48CD50).
++    // Installing Proc_72C650 as the saved function is what puts a
++    // Proc_72C650 frame on the MasterControl thread, which the
++    // Proc_72C650-group state handlers (e.g. State_72D870 below) need for
++    // _48A7E0 dispatch to find them. The [0xA3BD38] global is passed null,
++    // as in the other 0x48CE10 ports (State_78CDA0 in
++    // master_mission_ctrl.h).
++    static void State_72EDE0(ScriptThread* t, void*)
++    {
++        t->StoreMethodInformation(&Proc_72BCE0, 0, &Proc_72C650,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_72BD60(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72bd60, true); }
-+    static void State_72D870(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d870, true); }
++    // Native 0x72D870 (objdump 0x72D870-0x72D908), state handler for 0x1ef:
++    //   esi = CurrentScriptNode params ([node+0x18]);
++    //   TriggerScript(0x53, 0xAB, {1}) (0x86A2B0) on the params[0x30] node's
++    //     params[0x10] node;
++    //   if ([thread+0x3C] saved MethodStruct) done (tail below);
++    //   flag block on the params[0x2C] node's thread: ScriptData present
++    //     but thread null exits to the tail; otherwise 0x48CC50
++    //     (IsThreadExists scan) selects bit 27 (0x8000000) if the thread is
++    //     in the active Threads list else bit 26 (0x4000000) at [thread+0x34];
++    //   TriggerGlobalScript(-2, null) (0x869E60) on params[0x30] node;
++    //   saved gate again; TriggerGlobalScript(-26, null) on params[0x30];
++    //   tail: DecreaseStateMessageCount() (0x48CD50).
++    // Negative ids select MethodsList[-2 - id] on the target node
++    // (_48A7E0, ScriptDatabase.cpp): -26 -> index 24, which on a
++    // master_mission_ctrl node is method 0x369 (State_78E8B0 ->
++    // Proc_78D3F0). Null guards are port-side (native dereferences
++    // params[0x30]/[0x2C] unchecked).
++    static void State_72D870(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        const auto paramNode = [](Node* holder, int byteOffset) -> Node* {
++            if (!holder || !holder->m_Parameters)
++                return nullptr;
++            return (Node*)(uintptr_t)holder->m_Parameters[byteOffset / 4];
++        };
++
++        if (Node* const target30 = paramNode(node, 0x30))
++        {
++            if (Node* const receiver = paramNode(target30, 0x10))
++            {
++                int one = 1;
++                receiver->TriggerScript(0x53, 0xab, (const uint8_t*)&one);
++            }
++        }
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++
++        if (Node* const holder2c = paramNode(node, 0x2c))
++        {
++            if (holder2c->m_ScriptData)
++            {
++                ScriptThread* const other = holder2c->m_ScriptData->m_ScriptThread;
++                if (!other)
++                {
++                    t->DecreaseStateMessageCount();
++                    return;
++                }
++                uint32_t* const flags =
++                    (uint32_t*)((char*)other + 0x34);
++                *flags |= ScriptThread::IsThreadExists(other) ? 0x8000000u : 0x4000000u;
++            }
++        }
++
++        if (Node* const target30 = paramNode(node, 0x30))
++            target30->TriggerGlobalScript(-2, nullptr);
++        if (t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        if (Node* const target30 = paramNode(node, 0x30))
++            target30->TriggerGlobalScript(-26, nullptr);
++        t->DecreaseStateMessageCount();
++    }
 +    static void State_72D580(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72d580, true); }
 +    static void State_72DD20(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72dd20, true); }
 +    static void State_72E020(ScriptThread* t, void*) { TodScriptStub(t, "master_control", 0x72e020, true); }
