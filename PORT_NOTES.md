@@ -5991,6 +5991,21 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   arg4 from enqueueing (406), [0x174]=1 not 2 for [0x330] — see
   next slice. No heap errors in the 900 s run; selftests 14/42/16.
 
+## 245. Proc_6C3A10 continuation ported (M6, 2026-12-09)
+
+- Ported the slotB-switch continuation @0x6C3B5B–0x6C43D8 from
+  objdump (REA provider down): eax test (2/7 → traced
+  `Proc_6B1320` stub), saved-stack gate, cases 0/6 (`Dispatch62E140`
+  on params[0x58]/[0x78]), 4/7/8 (sprite/text triggers + 62E110
+  clear) ported; cases 2/5/9 bounded traced stubs. Per-branch
+  pre-jump eax modelled (branch D runtime: eax=0 → case 0).
+- Bounded scan: continuation writes no HUD params (no 2FC/330/174)
+  and never calls `Proc_6CA2D0` — so set2FC/406 must come from
+  downstream of segment B return, not this slice.
+- Verified: case0 trace fires in engine run; arg4/arg3 blocks still
+  gated (2FC=0, 28C=0, 108=0). Next link is `Proc_6CA2D0` first
+  entry via mouse-hover chain ([0x388]) or `Thread_6D32E0` arm.
+
 ## 243. QuadTree insert chain + State_72C100 ported (M6, 2026-12-09)
 
 - Ported upstream `0f8a501` QuadTree insert chain verbatim

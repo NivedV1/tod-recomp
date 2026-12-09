@@ -26400,10 +26400,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..54aaecb 100644
+index da95044..e51e92f 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,3956 @@
+@@ -1,16 +1,4169 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -28067,20 +28067,71 @@ index da95044..54aaecb 100644
 +    //   the _86B4B0 bitmap set is idempotent): ebx = elem word0
 +    //   @0x6C3AF6; slotB = elem+0x14 @0x6C3B22; slotA =
 +    //   elem+0x18 @0x6C3B51.
-+    // Continuation (NOT ported; bounded stub returns at the
-+    // jmp): the stub resumes at 0x6C3B5B with edi = thread arg
-+    // ([esp+0x44]); the eax test there (==2||==7 -> a local set
-+    // 1 @0x6C3B70 + Proc_6B1320(t,0) @0x6C3B7E, saved-stack
-+    // [edi+0x3C]!=0 -> 0x6C43D1; else local 0 @0x6C3BFA) falls
-+    // into a slotB switch @0x6C3B91: 0/6 -> 0x6C4388, 2 ->
-+    // 0x6C3F7C, 3 -> 0x6C43D1, 4 -> 0x6C3E67, 5 -> 0x6C3E4E,
-+    // 7 -> 0x6C3D5E, 8 -> 0x6C3C04, 9 -> Proc_6BA120(t,0)+ret
-+    // @0x6C3BE4, else -> 0x6C43D1. Limitation: which value the
-+    // stub leaves in eax for the 0x6C3B5B test is not
-+    // determinable from the listing (runtime-resolved stub);
-+    // ebx/slotA/slotB above are the observed pre-jump values.
-+    // No params store in the pre-jump segment (bounded scan
-+    // @0x6C3A10-0x6C3B55); never Decreases.
++    // Continuation @0x6C3B5B (ported this edit; edi = thread
++    // arg ([esp+0x44]) restored there): eax test ==2||==7 ->
++    // contLocal ([esp+0x10]) = 1 @0x6C3B70 + Proc_6B1320(t,0)
++    // @0x6C3B7E (stub below; CurrentScriptNode=ebp @0x6C3B78),
++    // saved-stack [edi+0x3C]!=0 -> plain-ret tail @0x6C43D1;
++    // else contLocal = 0 @0x6C3BFA, jmp switch @0x6C3B91.
++    // Per-branch eax at the jmp (last eax-defining insn, this
++    // session objdump @0x6C3A10-0x6C3B55; observed): A: eax =
++    // return of 0x86A6A0 @0x6C3A7C (unknown; pre-call eax =
++    // [edx+4] list-data ptr @0x6C3A71) -> modelled unknown.
++    // C/[0x284]=0: eax still = params[0x28C] @0x6C3A1F.
++    // C/[0x284]!=0: eax = params[0x130] @0x6C3A92 (so the
++    // 2/7 test can fire only when [0x130]==2 -> slotB 5, or
++    // [0x130]==7 -> slotB 9; not deterministic in general).
++    // D/[0x294]!=0: eax = params[0x28C] == 0 (je @0x6C3A2E
++    // taken; deterministic). D else: eax = elem+0x18 = slotA
++    // @0x6C3B4E (runtime segment-B trace: slotA=0 -> eax 0).
++    // Limitation preserved: the runtime-resolved stub [0x12AEBFC]
++    // may clobber eax; the port tests the modelled pre-jump
++    // eax (branch A unknown -> taken as not 2/7, traced).
++    // Switch @0x6C3B91 (full cmp chain @0x6C3B91-BDB): 0/6 ->
++    // 0x6C4388, 2 -> 0x6C3F7C, 3 -> 0x6C43D1, 4 -> 0x6C3E67,
++    // 5 -> 0x6C3E4E, 7 -> 0x6C3D5E, 8 -> 0x6C3C04, 9 ->
++    // Proc_6BA120(t,0)+ret @0x6C3BE4 (stub), else -> 0x6C43D1.
++    // Ported: 0/6 (62E140 [0x58], saved gate, 62E140 [0x78],
++    // @0x6C4388-43D1), 3/else (plain ret @0x6C43D1), 4
++    // (@0x6C3E67-3F7B: Cache[0x2E4] Trigger (0x48,0xD3) on
++    // [0x78], SetPos {336,184}, SetSpriteSize {670,380,1,0}
++    // ([0x9C3464]=670), Trigger (0x46,0xD1,{0,""}),
++    // SetTextSlotIndex(0x11E), 62E110Clear [0x78]), 7
++    // (@0x6C3D5E-3E49->3D2C: Cache[0x2EC] trigger, same
++    // 336/184 + {400,380} sprite + {0,""} text, ebx prop2 ->
++    // SetTextSlotIndex, 62E110Clear), 8 (@0x6C3C04-3D5D:
++    // mark 0x7F, [0x23C] elem+0x10==3 ? Cache[0x2E4] :
++    // Cache[0x2D4] trigger, same sprite/text, slotA ->
++    // SetTextSlotIndex, 62E110Clear). Bounded stubs: case 2
++    // (@0x6C3F7C-0x6C4387 incl. shared tail @0x6C414E: ebx
++    // prop8/5/6/0x16/0xB43 fetches, 0x485E20 format +
++    // 0x4014B0, jmp [0x12AE8B0] @0x6C4135) and case 5
++    // (Proc_6BAC70(t,0) @0x6C3E57 + ret @0x6C3E66) are traced
++    // no-op returns; case 9 calls the Proc_6BA120 stub.
++    // No params store anywhere in the continuation (bounded
++    // scan @0x6C3B5B-0x6C43D8: all [esi+..] accesses are
++    // reads; in particular no [0x2FC]/[0x330]/[0x174]/[0x28C]
++    // writes), and no call to Proc_6CA2D0 (calls there are
++    // 6B1320/6BA120/6BAC70/6B6230-unreachable-after-indirect-
++    // jmp, 62E110/62E140, 86A2B0/869E80/86A6A0/86B4B0,
++    // 88D6C0/8F3AA0/8FCFE0/60FA50). Never Decreases.
++    // STUBS (bodies not ported; traced no-ops): native callers
++    // push (thread, 0) and preset CurrentScriptNode. Deviations:
++    // no native effect is reproduced.
++    static void Proc_6B1320(ScriptThread* t)
++    {
++        (void)t; // @0x6C3B7E call site (arg2 = 0 there)
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6C3A10 stub 6B1320 (no-op)\n");
++    }
++    static void Proc_6BA120(ScriptThread* t)
++    {
++        (void)t; // @0x6C3BEA call site (arg2 = 0 there)
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6C3A10 stub 6BA120 (no-op)\n");
++    }
 +    static void Proc_6C3A10(ScriptThread* t)
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
@@ -28090,6 +28141,9 @@ index da95044..54aaecb 100644
 +        uint32_t slotA = 0; // [esp+0x38] @0x6C3A2A
 +        int slotB = 0; // [esp+0x34]
 +        uint32_t ebx = 0;
++        uint32_t eaxPre = params[0x28c / 4]; // @0x6C3A1F (live at the jmp on C0/D paths)
++        bool eaxKnown = true; // false only on branch A (post-call eax)
++        uint32_t contLocal = 0; // [esp+0x10] continuation local
 +        char branch = '?';
 +        if (params[0x28c / 4] != 0) // @0x6C3A27 je branch D
 +        {
@@ -28108,13 +28162,17 @@ index da95044..54aaecb 100644
 +                    ((Node*)(uintptr_t)elemWord)
 +                        ->GetScriptEntityPropertyValue(0x81c, (uint8_t*)&prop); // @0x6C3A7C
 +                ebx = prop; // [esp+0x14] @0x6C3A81
++                eaxKnown = false; // eax = 86A6A0 return @0x6C3A7C (unknown)
 +            }
 +            else
 +            {
 +                branch = 'C';
 +                if (params[0x284 / 4] != 0) // @0x6C3A8A je @0x6C3AB0
++                {
 +                    slotB = ((int)params[0x130 / 4] > 2) ? 9 : 5; // @0x6C3A92-A7
-+                // else slotB = 0 @0x6C3AB0
++                    eaxPre = params[0x130 / 4]; // @0x6C3A92 (eax-defining load)
++                }
++                // else slotB = 0 @0x6C3AB0; eaxPre stays params[0x28C]
 +            }
 +        }
 +        else
@@ -28138,6 +28196,7 @@ index da95044..54aaecb 100644
 +                    ebx = elem[0]; // @0x6C3AF6
 +                    slotB = (int)elem[0x14 / 4]; // @0x6C3B22
 +                    slotA = elem[0x18 / 4]; // @0x6C3B51
++                    eaxPre = slotA; // [edx+0x18] @0x6C3B4E (last eax-defining)
 +                }
 +            }
 +        }
@@ -28146,9 +28205,163 @@ index da95044..54aaecb 100644
 +                         "[mission-trace] 6C3A10 branch=%c slotB=%d slotA=%u ebx=0x%x 28C=%u node='%s'\n",
 +                         branch, slotB, slotA, ebx, params[0x28c / 4],
 +                         node->m_Name ? node->m_Name : "(null)");
-+        // deviation: jmp [0x12AEBFC] @0x6C3B55 (.securom stub)
-+        // and its slotB-switch continuation @0x6C3B5B not ported;
-+        // bounded stub returns here (see header).
++        // Continuation @0x6C3B5B (edi = t from [esp+0x44] there).
++        // deviation: jmp [0x12AEBFC] @0x6C3B55 (.securom stub) is
++        // modelled as a plain fall-through testing the pre-jump
++        // eax (eaxPre/eaxKnown above; stub may clobber eax).
++        if (eaxKnown && (eaxPre == 2 || eaxPre == 7)) // @0x6C3B5B-B67
++        {
++            contLocal = 1; // [esp+0x10] @0x6C3B70
++            ScriptThread::CurrentScriptNode = node; // @0x6C3B78 ([0xA3B75C]=ebp)
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C3A10 eax2or7=%u call 6B1320 branch=%c slotB=%d node='%s'\n",
++                             eaxPre, branch, slotB,
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6B1320(t); // @0x6C3B7E (t,0); stub no-op
++            if (t->HasSavedCallStack())
++                return; // @0x6C3B89 jne @0x6C43D1 plain ret
++        }
++        else
++        {
++            contLocal = 0; // [esp+0x10] @0x6C3BFA
++            if (!eaxKnown && MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C3A10 eax unknown (branch A post-call) taken as not 2/7 slotB=%d node='%s'\n",
++                             slotB, node->m_Name ? node->m_Name : "(null)");
++        }
++        (void)contLocal; // native local is overwritten before any later read in ported cases
++        switch (slotB) // @0x6C3B91 cmp chain
++        {
++        case 0: // @0x6C4388
++        case 6:
++        {
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C3A10 case%d 6C4388 eax=%u known=%d node='%s'\n",
++                             slotB, eaxPre, (int)eaxKnown,
++                             node->m_Name ? node->m_Name : "(null)");
++            Dispatch62E140(params[0x58 / 4]); // 62E140 @0x6C43A1 (Current=Common)
++            if (t->HasSavedCallStack())
++                return; // jne @0x6C43D1
++            Dispatch62E140(params[0x78 / 4]); // 62E140 @0x6C43C9
++            return; // fallthrough @0x6C43D1
++        }
++        case 3: // je @0x6C43D1
++            return; // plain ret @0x6C43D8
++        case 9: // @0x6C3BE1
++        {
++            ScriptThread::CurrentScriptNode = node; // @0x6C3BE4 ([0xA3B75C]=ebp)
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C3A10 case9 call 6BA120 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            Proc_6BA120(t); // @0x6C3BEA (t,0); stub no-op
++            return; // ret @0x6C3BF9
++        }
++        case 5: // @0x6C3E4E: Proc_6BAC70(t,0) @0x6C3E57 + ret @0x6C3E66
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C3A10 case5 stub 6BAC70 (no-op) node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            return; // deviation: Proc_6BAC70 not ported (no-op)
++        case 2: // @0x6C3F7C-0x6C4387 (bounded stub; see header)
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 6C3A10 case2 bounded stub 6C3F7C ebx=0x%x node='%s'\n",
++                             ebx, node->m_Name ? node->m_Name : "(null)");
++            return; // deviation: case-2 body not ported
++        case 4: // @0x6C3E67-0x6C3F7B
++        {
++            Node* const node78 = ParamNode(node, 0x78); // [esi+0x78]
++            int trigArg = (CacheScriptNode && CacheScriptNode->m_Parameters)
++                ? (int)CacheScriptNode->m_Parameters[0x2e4 / 4] : 0; // [Cache+0x2E4] @0x6C3E70
++            if (node78)
++                node78->TriggerScript(0x48, 0xd3, (const uint8_t*)&trigArg); // 86A2B0 @0x6C3E89
++            if (t->HasSavedCallStack())
++                return; // jne @0x6C43D1
++            if (node78)
++                node78->SetPos(Vector4f(336.0f, 184.0f, 0.0f, 0.0f)); // 88D6C0 @0x6C3ECC; [0x9C348C]/[0x9C3370]
++            if (node78)
++                ((Sprite*)node78)->SetSpriteSize(Vector4f(670.0f, 380.0f, 1.0f, 0.0f)); // 8F3AA0 @0x6C3F0C; [0x9C3464]=670/[0x9C3460]/[0x9B33EC]
++            {
++                const char* emptyStr = "";
++                int textArgs[2] = { 0, (int)(uintptr_t)emptyStr }; // word1 = .rdata "" @0x9B3356 (deviation: port's own "")
++                if (node78)
++                    node78->TriggerScript(0x46, 0xd1, (const uint8_t*)textArgs); // 86A2B0 @0x6C3F30
++            }
++            if (t->HasSavedCallStack())
++                return; // jne @0x6C43D1
++            if (node78)
++                ((TextBox*)node78)->SetTextSlotIndex(0x11e); // 60FA50 @0x6C3F50 (push 0x11E @0x6C3F4B)
++            Dispatch62E110Clear(node78); // 62E110 @0x6C3F6C (Current=Common)
++            return; // ret @0x6C3F7B
++        }
++        case 7: // @0x6C3D5E-0x6C3E49 -> shared tail @0x6C3D2C
++        {
++            Node* const node78 = ParamNode(node, 0x78); // [esi+0x78]
++            int trigArg = (CacheScriptNode && CacheScriptNode->m_Parameters)
++                ? (int)CacheScriptNode->m_Parameters[0x2ec / 4] : 0; // [Cache+0x2EC] @0x6C3D67
++            if (node78)
++                node78->TriggerScript(0x48, 0xd3, (const uint8_t*)&trigArg); // 86A2B0 @0x6C3D80
++            if (t->HasSavedCallStack())
++                return; // jne @0x6C43D1
++            if (node78)
++                node78->SetPos(Vector4f(336.0f, 184.0f, 0.0f, 0.0f)); // 88D6C0 @0x6C3DC3; [0x9C348C]/[0x9C3370]
++            if (node78)
++                ((Sprite*)node78)->SetSpriteSize(Vector4f(400.0f, 380.0f, 1.0f, 0.0f)); // 8F3AA0 @0x6C3E03; [0x9BFBE8]/[0x9C3460]/[0x9B33EC]
++            {
++                const char* emptyStr = "";
++                int textArgs[2] = { 0, (int)(uintptr_t)emptyStr }; // @0x9B3356 (deviation: port's own "")
++                if (node78)
++                    node78->TriggerScript(0x46, 0xd1, (const uint8_t*)textArgs); // 86A2B0 @0x6C3E27
++            }
++            if (t->HasSavedCallStack())
++                return; // jne @0x6C43D1
++            int prop2 = (int)contLocal; // [esp+0x10] out-slot @0x6C3E37 (deviation-guarded fetch below)
++            if (ebx) // deviation: native unchecked deref guarded (ecx=ebx @0x6C3E3E)
++                ((Node*)(uintptr_t)ebx)->_869E80(2, &prop2); // @0x6C3E40
++            if (node78)
++                ((TextBox*)node78)->SetTextSlotIndex((int)prop2); // 60FA50 @0x6C3D30 via jmp @0x6C3E49 (eax=[esp+0x10] @0x6C3E45)
++            Dispatch62E110Clear(node78); // 62E110 @0x6C3D4E (Current=Common)
++            return; // ret @0x6C3D5D
++        }
++        case 8: // @0x6C3C04-0x6C3D5D
++        {
++            node->_86B4B0(0x7f); // @0x6C3C08
++            Node* const node78 = ParamNode(node, 0x78); // [esi+0x78]
++            const int idx24c = (int)params[0x24c / 4]; // @0x6C3C13
++            const uint32_t elemWord = (idx24c >= 0)
++                ? ListWordAt(params[0x23c / 4], idx24c, TaxiListElementSize()) : 0; // @0x6C3C29
++            const int elem10 = elemWord
++                ? *(const int*)((const char*)(uintptr_t)elemWord + 0x10) : 0; // cmp [ecx+0x10],3 @0x6C3C2C (deviation guard)
++            int trigArg = 0;
++            if (CacheScriptNode && CacheScriptNode->m_Parameters)
++                trigArg = (int)CacheScriptNode->m_Parameters[(elem10 == 3 ? 0x2e4 : 0x2d4) / 4]; // @0x6C3C3B/@0x6C3C54
++            if (node78)
++                node78->TriggerScript(0x48, 0xd3, (const uint8_t*)&trigArg); // 86A2B0 @0x6C3C6D
++            if (t->HasSavedCallStack())
++                return; // jne @0x6C43D1
++            if (node78)
++                node78->SetPos(Vector4f(336.0f, 184.0f, 0.0f, 0.0f)); // 88D6C0 @0x6C3CB0; [0x9C348C]/[0x9C3370]
++            if (node78)
++                ((Sprite*)node78)->SetSpriteSize(Vector4f(400.0f, 380.0f, 1.0f, 0.0f)); // 8F3AA0 @0x6C3CF0; [0x9BFBE8]/[0x9C3460]/[0x9B33EC]
++            {
++                const char* emptyStr = "";
++                int textArgs[2] = { 0, (int)(uintptr_t)emptyStr }; // @0x9B3356 (deviation: port's own "")
++                if (node78)
++                    node78->TriggerScript(0x46, 0xd1, (const uint8_t*)textArgs); // 86A2B0 @0x6C3D14
++            }
++            if (t->HasSavedCallStack())
++                return; // jne @0x6C43D1
++            if (node78)
++                ((TextBox*)node78)->SetTextSlotIndex((int)slotA); // 60FA50 @0x6C3D30 (eax=slotA @0x6C3D24)
++            Dispatch62E110Clear(node78); // 62E110 @0x6C3D4E (Current=Common)
++            return; // ret @0x6C3D5D
++        }
++        default: // jne @0x6C43D1 (@0x6C3BDB)
++            return; // plain ret @0x6C43D8
++        }
 +    }
 +    // Native Proc_6C5FE0 (thunk @0x6C5FE0 jmp [0x12AED0C], body
 +    // @0x6C5FE6-0x6C7596): plain helper; caller pushes (thread, 0)
