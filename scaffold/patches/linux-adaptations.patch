@@ -8655,7 +8655,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..40ba507 100644
+index dd6b912..ac233fe 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9247,46 +9247,36 @@ index dd6b912..40ba507 100644
  }
  
  void KapowEngineClass::ReloadScripts()
-@@ -862,7 +1373,131 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1373,120 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
 +#ifdef PLATFORM_LINUX
-+    // Phase 4.2: While Introcutscene_ctrl/IntroInputCtrl scripts remain empty,
-+    // handle cutscene end-of-stream or Escape/Enter/Space skip and transition
-+    // into Overdose.scene (unless TOD_SCENE or TOD_NO_TRANSITION is set).
++    // Linux port-side movie skipping. Two distinct behaviours:
++    //  - Spacebar skips only the current video: playback stops and the next
++    //    MoviePlayer::Update() delivers the armed stop event, so the
++    //    cutscene script advances natively (next vignette, or the
++    //    press-enter screen after the intro movie). It must not jump scenes.
++    //  - TOD_SKIP_INTRO / --skip-intro is the explicit test-mode full skip:
++    //    stop the movie and transition straight to Overdose.scene.
++    // Enter/Escape are intentionally not intercepted here: the press-enter
++    // advance is owned by the IntroInputCtrl script (ControlSetup
++    // cutscene_fast_fwd / menu_select), and intercepting them here used to
++    // bypass the whole intro flow. Natural end-of-stream is likewise owned
++    // by the script's stop-event delivery, not by a port-side transition.
 +    if (MoviePlayer::Instance && g_KapowEngine && g_KapowEngine->m_ShouldStartGame)
 +    {
-+        // TOD_SKIP_INTRO (or --skip-intro, which sets it) is the reliable
-+        // test-mode skip: it does not depend on the intro script thread
-+        // reaching its input-wait state, on physical key state, or on frame
-+        // timing. The latch keeps it idempotent if the cutscene script
-+        // allocates a fresh MoviePlayer: stop it again silently instead of
-+        // letting the movie restart, and only log the first skip.
 +        static const bool skipIntroEnv = std::getenv("TOD_SKIP_INTRO") != nullptr;
 +        static bool introSkipped = false;
 +
-+        const bool skipPressed = skipIntroEnv ||
-+            (g_InputKeyboard &&
-+             ((g_InputKeyboard->m_ButtonStates_1[0x01] & 0x80) != 0 ||  // DIK_ESCAPE
-+              (g_InputKeyboard->m_ButtonStates_1[0x1C] & 0x80) != 0 ||  // DIK_RETURN
-+              (g_InputKeyboard->m_ButtonStates_1[0x39] & 0x80) != 0));  // DIK_SPACE
-+        const bool movieFinished = MoviePlayer::Instance->IsPlaybackFinished();
-+
-+        if ((skipPressed || movieFinished) && !std::getenv("TOD_NO_MOVIE_FALLBACK"))
++        if (skipIntroEnv && !std::getenv("TOD_NO_MOVIE_FALLBACK"))
 +        {
-+            if (skipIntroEnv)
++            // Latched: log once, and keep stopping a restarted movie
++            // silently instead of letting the cutscene script replay it.
++            if (!introSkipped)
 +            {
-+                if (!introSkipped)
-+                {
-+                    std::fprintf(stderr, "[MoviePlayer] intro skipped (TOD_SKIP_INTRO); transitioning to Overdose.scene\n");
-+                    introSkipped = true;
-+                }
-+            }
-+            else
-+            {
-+                std::fprintf(stderr, "[MoviePlayer] %s; transitioning to Overdose.scene\n",
-+                             skipPressed ? "skipped by user" : "cutscene finished");
++                std::fprintf(stderr, "[MoviePlayer] intro skipped (TOD_SKIP_INTRO); transitioning to Overdose.scene\n");
++                introSkipped = true;
 +            }
 +            MoviePlayer::Instance->StopAndClear();
 +
@@ -9296,11 +9286,10 @@ index dd6b912..40ba507 100644
 +                g_KapowEngine->m_SceneName = "/data/Overdose_THE_GAME/Overdose.scene";
 +            }
 +        }
-+        else if (skipIntroEnv && introSkipped)
++        else if (g_InputKeyboard && (g_InputKeyboard->m_ButtonStates_1[0x39] & 0x80) != 0) // DIK_SPACE
 +        {
-+            // Latch is set but the block above did not fire this frame (e.g.
-+            // TOD_NO_MOVIE_FALLBACK): make sure a restarted movie is stopped.
-+            MoviePlayer::Instance->StopAndClear();
++            if (MoviePlayer::Instance->SkipCurrentMovie())
++                std::fprintf(stderr, "[MoviePlayer] video skipped (spacebar)\n");
 +        }
 +    }
 +#endif
@@ -9379,7 +9368,7 @@ index dd6b912..40ba507 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1505,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1494,10 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9390,7 +9379,7 @@ index dd6b912..40ba507 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1526,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1515,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9406,7 +9395,7 @@ index dd6b912..40ba507 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1551,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1540,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9414,7 +9403,7 @@ index dd6b912..40ba507 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1559,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1548,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9423,7 +9412,7 @@ index dd6b912..40ba507 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2060,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2049,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -12012,7 +12001,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..010d615 100644
+index c731e5b..415e6da 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -12057,7 +12046,7 @@ index c731e5b..010d615 100644
  String* MoviePlayer::GetResourceName(String* resname)
  {
      *resname = GetMovie();
-@@ -34,19 +57,155 @@ const char* MoviePlayer::GetMovie() const
+@@ -34,19 +57,168 @@ const char* MoviePlayer::GetMovie() const
  
  void MoviePlayer::SetMovie(const char* const moviename)
  {
@@ -12142,6 +12131,19 @@ index c731e5b..010d615 100644
 +    m_FrameInfo.PlayAllocated();
 +}
 +
++bool MoviePlayer::SkipCurrentMovie()
++{
++    if (!m_FrameInfo.m_PlayingMovie)
++        return false;
++
++    // Same core as the script Stop() path: stop playback (and the Bink
++    // handle / intro music). Deliberately do not clear Instance, MovieClosed
++    // or the armed m_StopEventScriptId: Update() will deliver the stop
++    // event on its not-playing branch, mirroring natural end-of-stream.
++    m_FrameInfo.Stop();
++    return true;
++}
++
 +void MoviePlayer::StopAndClear()
 +{
 +    m_FrameInfo.Stop();
@@ -12215,7 +12217,7 @@ index c731e5b..010d615 100644
  void MoviePlayer::SetRenderSubtitleNode(int* args)
  {
      m_SubtitleNode = (Node*)args[0];
-@@ -74,24 +233,91 @@ void MoviePlayer::AllocateStream(int* args)
+@@ -74,24 +246,91 @@ void MoviePlayer::AllocateStream(int* args)
      }
  }
  
@@ -12310,7 +12312,7 @@ index c731e5b..010d615 100644
      if (Scene::SceneInstance->m_PlayMode == Scene::MODE_STOP)
          TriggerGlobalScript(StopPressedCommand, nullptr);
  
-@@ -177,6 +403,8 @@ void MoviePlayer::Play(int args)
+@@ -177,6 +416,8 @@ void MoviePlayer::Play(int args)
  
  MoviePlayer::~MoviePlayer()
  {
@@ -12319,7 +12321,7 @@ index c731e5b..010d615 100644
      MESSAGE_CLASS_DESTROYED(MoviePlayer);
  
      if (Instance == this)
-@@ -187,7 +415,38 @@ MoviePlayer::~MoviePlayer()
+@@ -187,7 +428,38 @@ MoviePlayer::~MoviePlayer()
  
  void MoviePlayer::Update()
  {
@@ -12359,7 +12361,7 @@ index c731e5b..010d615 100644
      {
          Scene::SceneInstance->FreeRewindBuffer();
          Scene::SceneInstance->ReleaseQuadTreeAndRenderlist();
-@@ -195,10 +454,32 @@ void MoviePlayer::Update()
+@@ -195,10 +467,32 @@ void MoviePlayer::Update()
          MovieOpen = true;
          m_FrameInfo.OpenMovie();
          m_Flags.MovieClosed = false;
@@ -12392,7 +12394,7 @@ index c731e5b..010d615 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -215,12 +496,24 @@ void MoviePlayer::Update()
+@@ -215,12 +509,24 @@ void MoviePlayer::Update()
          int stopeventid = m_StopEventScriptId;
          if (stopeventid >= 0)
          {
@@ -12418,7 +12420,7 @@ index c731e5b..010d615 100644
      {
          const int streamscriptid = m_StreamScriptId;
          if (streamscriptid >= 0)
-@@ -291,7 +584,9 @@ void MoviePlayer::Register()
+@@ -291,7 +597,9 @@ void MoviePlayer::Register()
      tMoviePlayer->PropagateProperties();
  
      StopPressedCommand = GetCommand("stop_pressed", true);
@@ -12429,7 +12431,7 @@ index c731e5b..010d615 100644
  }
  
  MoviePlayer::FrameInfo::FrameInfo()
-@@ -330,8 +625,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +638,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -12454,7 +12456,7 @@ index c731e5b..010d615 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +651,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +664,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -12528,7 +12530,7 @@ index c731e5b..010d615 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +754,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +767,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -12562,7 +12564,7 @@ index c731e5b..010d615 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +796,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +809,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -12570,7 +12572,7 @@ index c731e5b..010d615 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +814,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +827,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }
@@ -12578,10 +12580,10 @@ index c731e5b..010d615 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/MoviePlayer.h b/TOD1/MoviePlayer.h
-index b7ef47a..46dee4a 100644
+index b7ef47a..c0bb2de 100644
 --- a/TOD1/MoviePlayer.h
 +++ b/TOD1/MoviePlayer.h
-@@ -84,6 +84,16 @@ public:
+@@ -84,6 +84,22 @@ public:
  
      const char*             GetMovie() const;   //  @88B020
      void                    SetMovie(const char* const moviename);  //  @88B150
@@ -12594,6 +12596,12 @@ index b7ef47a..46dee4a 100644
 +    static bool             StartFirstMovieInScene(Node* root);
 +    bool                    IsPlaybackFinished() const { return !m_Flags.MovieClosed && !m_FrameInfo.m_PlayingMovie; }
 +    void                    StopAndClear();
++    // End the current video only: stops playback but leaves Instance, the
++    // armed stop event and the finished-latch untouched, so the next
++    // Update() delivers the stop event exactly as at natural end-of-stream
++    // and the cutscene script advances to its next state (e.g. the
++    // press-enter screen). Returns true if a playing movie was stopped.
++    bool                    SkipCurrentMovie();
 +#endif
      void                    SetRenderSubtitleNode(int* args);   //  @88ABC0
      void                    DeallocateStream(int* args);    //  @88B830

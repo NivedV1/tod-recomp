@@ -6256,3 +6256,22 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   6 -> 16 per run and TOD_TEXTSLOT_DUMP shows score textboxes resolving
   strings (BronzeScoreTB_number='3000' etc.).
 - Build links, --script-selftest passes.
+
+## 244. Spacebar skips the current video only (2026-12-09)
+
+- The port-side movie fallback conflated Space/Enter/Escape and natural
+  end-of-stream with a full intro skip (StopAndClear + jump to
+  Overdose.scene), so pressing Space during a vignette skipped the whole
+  intro including the press-enter screen straight into gameplay.
+- Fix: Space now calls the new MoviePlayer::SkipCurrentMovie(), which stops
+  playback only (FrameInfo::Stop) and leaves Instance, MovieClosed and the
+  armed stop event untouched, so the next MoviePlayer::Update delivers the
+  stop event exactly as at natural EOS and the cutscene script advances to
+  its next state. Enter/Escape are no longer intercepted by the fallback
+  (IntroInputCtrl owns them), and end-of-stream no longer triggers a
+  port-side scene transition either. TOD_SKIP_INTRO/--skip-intro retains
+  the explicit full test-mode jump to Overdose.scene.
+- Verified live: Space skipped SCIIntro, then DeadlineIntro, then GameIntro
+  in sequence (log: "[MoviePlayer] video skipped (spacebar)" +
+  "[movie] deliver stopEvent=1109" per video), landing on the press-enter
+  screen instead of gameplay. --script-selftest passes.
