@@ -5667,6 +5667,26 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   0xF `TS(0x4D,0x52)` → gate 0x10 `−9` → gate 0x11 `−26` send →
   gate 0x12 → push `Proc_7478E0`) and find the `params[0x0C]` fill.
 
+## 221. Queue seeding is script-side (State_7469C0); sender in FUN_6CA2D0 (M6, 2026-12-09)
+
+- Decoded `MasterControl.fragment` (asset 825): LoadCtrl record has
+  **no** `Load_pending_list` (0xCEE) property and no list payload —
+  fragment seeding verdict (d) script-side. Stream = 34 creations +
+  1169 property records, global ids confirmed by sibling props.
+- Receiver `State_7469C0` (0x406) now ported: gates (Master
+  params[0x128]==0, arg!=0, no saved stack), `-51` to Master
+  params[0x3C] node, temp s_blockload named from arg node, op-9
+  appends to CacheParams[0x460] (local prop 3) and [0x464] (prop 2)
+  lists when GetBlockId!=0, wake + Decrease. Trace
+  `[mission-trace] 7469C0 enqueue`.
+- Sender located: `FUN_006CA2D0 @0x6CC1C7` pushes `0x406`,
+  `TriggerGlobalScript(0x86A340)` on MasterControl `params[0x4C]`
+  node, arg = element of its `params[0x23C]` list at index
+  `params[0x24C]`. Owning file `HUD_intermission.h`; the segment
+  (`0x6CC141–0x6CC1D0`) and its dispatch entry are the next slice.
+  Queue stays empty until that sender runs (consumer re-checks on
+  wake, so late enqueue still drives the chain).
+
 ## 220. 74A8F0 tail ported; queue seeded empty (M6, 2026-12-09)
 
 - `Proc_74A8F0` tail (states 0xA–0x14) ported in

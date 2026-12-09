@@ -36763,10 +36763,10 @@ index c49d221..0d29dab 100644
  		//	TODO: add members and methods to master_control_input_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..c64d8fd 100644
+index a2a5375..7993ce5 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,1999 @@
+@@ -1,16 +1,2112 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -36794,7 +36794,8 @@ index a2a5375..c64d8fd 100644
 +// deviations, and Proc_7478E0 itself remains a stub),
 +// State_746C40 (method 0x273), State_74C2A0 (0x13a: stores the consumer
 +// after field_60, REA ev_760bf51cc9dce94a13437f52911c4103ea7613153405d6175ecee13c47405bd6),
-+// and the small state handlers 0x274/0x354/0x404/0x407. REA pseudocode:
++// 0x406 (State_7469C0, dual cache-list enqueue) and the small state
++// handlers 0x274/0x354/0x404/0x407. REA pseudocode:
 +// 0x74A8F0 parent ev_2247a7bf58222f4670f28b4d85f5603d67fc8fe9eb4cced70cf4fcd7beb8b2d5,
 +// 0x74BE10 parent ev_3283984c2ebdc9b4231a536d1d4ced13cf46c797839f9a4b3593b075118dd17f,
 +// 0x746C40 parent ev_b5e6c83e18507242ce1a306e66db924d22329685d9d60fb651be7f7b3adfc14f.
@@ -38631,6 +38632,131 @@ index a2a5375..c64d8fd 100644
 +        t->DecreaseStateMessageCount();
 +    }
 +
++    // Native 0x7469C0, state handler for 0x406 (dual cache-list enqueue;
++    // objdump 0x7469C0-0x746C3A, prior REA
++    // ev_991f4ce75c3fa4ddb40a527c0cec7e04cc33b258f413c1d160705ace14c36f43):
++    //   gates: MasterControl (CacheParams[0x254]) params[0x128]==0,
++    //   *args (argNode) != 0 (@0x746A01) and no saved call stack
++    //   ([thread+0x3C] @0x746A2F), else DecreaseStateMessageCount only.
++    //   Sends TriggerGlobalScript(-51, 0) (0x869E60 @0x746A1D) to the
++    //   MasterControl params[0x3C] node, marks it 0x40 (_86B4B0) and
++    //   stores this node's params into its params[0x114] (@0x746A67).
++    //   Temp s_blockload: native thread-local slot ([0xA3B760] indexed
++    //   by [thread+8]+4 @0x746A31); the port allocates a fresh buffer
++    //   via _87AE70 as in State_746C40. name = argNode->GetName()
++    //   (0x48C3E0) cloned through tSTRING (0x5145F0 @0x746A9A).
++    //   Segment 1: idx = argNode property 3 (_869E80 @0x746AA8); if
++    //   idx != -1: CacheScriptNode mark 0xF8, re-read idx, temp.node =
++    //   CacheParams[0x460] list (type 65, [0xA3B8A8]) element idx
++    //   (@0x746AF1); if temp.node && GetBlockId (0x87E630) != 0:
++    //   mark 0 on this node, op 9 push {temp, queue} (@0x746B34).
++    //   Name reset to "" (free + literal 0x9B3356 clone @0x746B48).
++    //   Segment 2: same with property 2 / CacheParams[0x464] / mark
++    //   0xF9, op 9 @0x746BFA (temp.node persists across segments, as
++    //   in native). Tail: mark 0x25, params[0xA8]=1, thread wake
++    //   ([thread+0x30]=-1, Sleeping bit 24 clear @0x746C14), Decrease.
++    //   Sender (whole-.text objdump scan for push $0x406): FUN_006CA2D0
++    //   @0x6CC1C7 pushes 0x406 and calls 0x86A340 on the MasterControl
++    //   params[0x4C] node with arg {list element}; that body is not
++    //   ported in this tree (no 0x406 trigger in TOD1).
++    static void State_7469C0(ScriptThread* t, void* args)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        uint32_t* const params = (node && node->m_Parameters) ? node->m_Parameters : nullptr;
++        Node* const argNode = args ? (Node*)(uintptr_t)*(const int*)args : nullptr;
++        Node* const master = CacheParamNode(0x254);
++        if ((master && master->m_Parameters && master->m_Parameters[0x128 / 4] != 0) ||
++            !argNode || t->HasSavedCallStack())
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++
++        Node* const target3c = ParamNode(master, 0x3c);
++        if (target3c)
++            target3c->TriggerGlobalScript(-51, nullptr);
++        if (target3c)
++        {
++            target3c->_86B4B0(0x40);
++            if (target3c->m_Parameters && params)
++                target3c->m_Parameters[0x114 / 4] = (uint32_t)(uintptr_t)params;
++        }
++
++        int bufferInt = 0;
++        if (GlobalScriptsArray[95])
++            ((StructType*)GlobalScriptsArray[95])->_87AE70(&bufferInt);
++        uint32_t* const elem = bufferInt ? (uint32_t*)(uintptr_t)bufferInt : nullptr;
++        if (elem)
++        {
++            elem[0] = 0;
++            const char* const argName = argNode->GetName();
++            elem[1] = (uint32_t)(uintptr_t)argName;
++            if (tSTRING && argName)
++                tSTRING->Clone((const int*)&elem[1], (int*)&elem[1]);
++        }
++
++        const int elemSize65 = (GlobalScriptsArray[65] &&
++                                ((DataType*)GlobalScriptsArray[65])->Size)
++            ? (int)((DataType*)GlobalScriptsArray[65])->Size : 1;
++        auto appendTemp = [&]() {
++            if (!elem || !params || !GlobalScriptsArray[83])
++                return;
++            Node* const tempNode = (Node*)(uintptr_t)elem[0];
++            if (!tempNode)
++                return;
++            if (reinterpret_cast<Folder_*>(tempNode)->GetBlockId() == 0)
++                return;
++            if (node)
++                node->_86B4B0(0);
++            int pair[2] = { bufferInt, (int)params[0x0c / 4] };
++            ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
++        };
++        auto segment = [&](const int localProp, const int cacheOffset, const uint32_t mark) {
++            int idx = -1;
++            argNode->_869E80((unsigned int)localProp, &idx);
++            if (idx == -1)
++                return;
++            if (CacheScriptNode)
++                CacheScriptNode->_86B4B0(mark);
++            idx = -1;
++            argNode->_869E80((unsigned int)localProp, &idx);
++            if (idx == -1 || !elem)
++                return;
++            elem[0] = (uint32_t)(uintptr_t)ListElementNode(
++                CacheParam(cacheOffset), idx, elemSize65);
++        };
++
++        segment(3, 0x460, 0xf8);
++        appendTemp();
++        if (elem)
++        {
++            if (tSTRING)
++                tSTRING->Delete((char*)&elem[1]);
++            elem[1] = (uint32_t)(uintptr_t)"";
++            if (tSTRING)
++                tSTRING->Clone((const int*)&elem[1], (int*)&elem[1]);
++        }
++        segment(2, 0x464, 0xf9);
++        appendTemp();
++
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 7469C0 enqueue arg='%s' queueLen=%d\n",
++                         argNode->GetName() ? argNode->GetName() : "(null)",
++                         params ? QueueLength(params, 0x0c) : -1);
++        if (bufferInt && GlobalScriptsArray[95])
++            ((StructType*)GlobalScriptsArray[95])->_87AE10(&bufferInt);
++
++        if (node)
++            node->_86B4B0(0x25);
++        if (params)
++            params[0xa8 / 4] = 1;
++        *(int*)((char*)t + 0x30) = -1;
++        uint32_t* const flags = (uint32_t*)((char*)t + 0x34);
++        *flags &= 0xfeffffffu;
++        t->DecreaseStateMessageCount();
++    }
++
 +    // State handlers whose native bodies are not ported. Each ends in
 +    // DecreaseStateMessageCount only (never the TodScriptStub unwind,
 +    // which would empty this node's thread callstack, consumer frame
@@ -38643,25 +38769,12 @@ index a2a5375..c64d8fd 100644
 +    //   0x3b0 State_74C0D0: StoreMethodInformation(74BE10,0,745E80) (ev_40eda983b3b641dc0bd53e2edf10b79f972a2bb10b6c5a0568300ffd1c467a5c).
 +    //   0x405 State_74C100: pending-slot (params[0x30]) clone +
 +    //         StoreMethodInformation(74BE10,0,74B760) (ev_c22d91d6d78de256dbfa8542f3dc1a58df3d6c831fd0a208e0b45729710acd29).
-+    //   0x406 State_7469C0: dual cache-list appends + wake (ev_991f4ce75c3fa4ddb40a527c0cec7e04cc33b258f413c1d160705ace14c36f43).
-+    //     Queue-fill detail (asm 0x7469C0-0x746C3A): gates on Master
-+    //     params[0x128]==0, *args!=0 and no saved stack; sends -51 on
-+    //     Master params[0x3C]; stores this node's params in that
-+    //     node's params[0x114]; temp name = dup(argNode GetName
-+    //     0x48C3E0); argNode property 3 -> CacheParams[0x460] list
-+    //     (type 65) element -> temp node, op-9 append to queue
-+    //     params[0x0C] at 0x746B34 when GetBlockId!=0; name reset to
-+    //     ""; property 2 -> CacheParams[0x464] element, second op-9
-+    //     append at 0x746BFA; params[0xA8]=1 + thread wake. NOT
-+    //     ported in this slice (sender/first trigger unlocated in
-+    //     the bounded first-fill hunt; see task report).
 +    static void State_7467E0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_7465C0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_7464D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_74C0D0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_74C0A0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +    static void State_74C100(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
-+    static void State_7469C0(ScriptThread* t, void*) { t->DecreaseStateMessageCount(); }
 +
  public:
 -	static Scriptbaked* Create()
