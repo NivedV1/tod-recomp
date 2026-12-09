@@ -5739,6 +5739,22 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   their sender; also `Thread_6CECE0` state clearing `[0x2D4]`
   (@0x6CF2AF) since `State_6D3190` early-exits while set.
 
+## 229. HUD_root 0x280 bodies ported; Method_161 install next (M6, 2026-12-09)
+
+- Body A (@0x6FA230): `params[0x50]!=0` → `0x482` send on
+  `params[0x30]`, Decrease tail. Body B (@0x6FAA90): 62E140 chains,
+  `0x484` send, SetFlags segment, nine 62E140 param clears, `0x482`
+  send if `params[0x50]!=0`, then installs Alt1 frame
+  (`Store(Alt2,-1,Alt1)`). Both ported in `HUD_root.h`.
+- Sender is negative: `−5` → HUD_root index 3 (0x280/A). No native
+  positive-0x280 sender exists (whole-.text scan). Ported −5 sender
+  already exists in `Proc_748840` (hud_m5) — but that runs only
+  after a dequeue… and in `758D60` B-waits (gate 11, target differs).
+- Frame installs remaining: `Method_161` tail
+  `Store(ThreadMain,0,ThreadAlt2)` (@0x6FAFCF) and `Method_284`
+  tail `Store(Alt1,-1,Alt2)` (@0x6FAA79) — both still stubs.
+  Without 0x161, −5 dispatch no-frame-matches. Next slice.
+
 ## 226. HUD params[0x30] stored; 0x3C2 thread creation fails (M6, 2026-12-09)
 
 - `HUD_root` member 10 = `InterMissionHUD` (0x7D4). Store site is in
