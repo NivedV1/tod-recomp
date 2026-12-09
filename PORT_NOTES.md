@@ -5651,6 +5651,22 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   far (bounded grep of verify logs); node may live in the mission
   block fragment itself. Next: port `State_8003D0`/`FUN_8001F0`.
 
+## 219. Proc_748840 ported; −26 send is in Proc_74A8F0 tail (M6, 2026-12-09)
+
+- Correction: the native `-26` → MissionCtrl send (@0x74B5FC) is in
+  **Proc_74A8F0** (tail, gates 0x11/0x12), not Proc_748840.
+  `Proc_748840` (37 states, fade/alloc prep + queue scan) is now
+  ported and wired as the state-0 push from `Proc_74A8F0` (only
+  native pusher besides stub `Proc_74B760`). It never enqueues.
+- First-enqueue circle: the only `0x273` sender in port+native grep
+  is `Proc_78D3F0` (needs −26 first); consumer queue `params[0x0C]`
+  initial fill is unlocated — likely authored/script-seeded before
+  `Proc_713440` state20. Runtime: no `748840` entry traces (consumer
+  never dequeues), no crash.
+- Next: port `Proc_74A8F0` states 0xA–0x13 tail (name walk → gate
+  0xF `TS(0x4D,0x52)` → gate 0x10 `−9` → gate 0x11 `−26` send →
+  gate 0x12 → push `Proc_7478E0`) and find the `params[0x0C]` fill.
+
 ## 218. 0x13A start body ported; mission-entry via load_ctrl cluster next (M6, 2026-12-09)
 
 - `State_8003D0` + `FUN_8001F0` ported (Triger_Root_Mission.h):

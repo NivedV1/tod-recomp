@@ -36763,10 +36763,10 @@ index c49d221..0d29dab 100644
  		//	TODO: add members and methods to master_control_input_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..6ce474b 100644
+index a2a5375..dbc96f1 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,931 @@
+@@ -1,16 +1,1696 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -36780,10 +36780,13 @@ index a2a5375..6ce474b 100644
 +// params[0x0C]). CacheScriptNode params hold the MasterControl node
 +// (+0x254), MissionCtrl node (+0x25C), property ids (+0x10C/+0x110/
 +// +0x140) and the UberBlackScreen node (+0x314).
-+// Ported: Proc_746410 (field_60), Proc_74BE10 (consumer), Proc_74A8F0
-+// states 0-9 (list build loops A-D, the state-6/7 setloadedblock loop,
-+// updateloadedblocks + buildfastfindnodevector exit; states 10-14 name
-+// walk and the 0x745B50/0x748840 sub-pushes are documented deviations),
++// Ported: Proc_746410 (field_60), Proc_74BE10 (consumer), Proc_748840
++// (all 37 states; pushed by Proc_74A8F0 state 0, its -26 send is NOT
++// here — that site @0x74B5FC lives in Proc_74A8F0's unported tail),
++// Proc_74A8F0 states 0-9 (list build loops A-D, the state-6/7
++// setloadedblock loop, updateloadedblocks + buildfastfindnodevector
++// exit; states 10-14 name walk and the 0x745B50 sub-pushes are
++// documented deviations),
 +// State_746C40 (method 0x273), State_74C2A0 (0x13a: stores the consumer
 +// after field_60, REA ev_760bf51cc9dce94a13437f52911c4103ea7613153405d6175ecee13c47405bd6),
 +// and the small state handlers 0x274/0x354/0x404/0x407. REA pseudocode:
@@ -36981,6 +36984,765 @@ index a2a5375..6ce474b 100644
 +        t->SetSleepTime(-1.0f, false);
 +    }
 +
++    // Native 0x748840 (jump table 0x74A85C, states 0..0x24), load-screen
++    // prep frame pushed by Proc_74A8F0 state 0 (0x74A97E) and by
++    // Proc_74B760 state 0 (0x74B7C5, not wired: that body is still a
++    // stub). It has NO AddMethod registration (ctor AddLocal x6 only)
++    // and sends neither -26 nor 0x273: its sends are scene
++    // TriggerScript(0x45,0x4A)/(0x46,0x4B) {1} (0x7488C0/0x748911),
++    // TriggerGlobalScript(-4,{UberBlackScreen,0.25f}) 0x869E60 on
++    // MasterControl params[0x60] (0x748A6F, float const [0x9B6AE0]=0.25f
++    // read from the EXE .rdata), HUD params[0x20]/[0x24]
++    // TriggerGlobalScript(0x1EE) 0x86A340 (0x748B90/0x748BE2), HUD -5
++    // (0x748C2C), MasterControl params[0x64] -3 (0x748C7C) and
++    // params[0x3C] -0x2F {1} (0x748CD7), then per matched block element
++    // TriggerScript(0x46,0x120,{params[0x5C]})/(0x47,0x121,
++    // {params[0x78]}) and TriggerGlobalScript(0x11E) on the element.
++    // Flow: state0 AdjustStackSize(6), slot1 s_blockload temp
++    // (_87AE70), mark 0x12, params[0x54]=1, scene pair above, gate1/
++    // gate2 -> state3 frame-wait tail (inline WaitOneFrame 0x748948).
++    // States 3-6: UberBlackScreen (CacheParams[0x314]) absent or
++    // IsDisabled (0x88C8D0)==0 -> HUD tail at 0x748B6E (slot0=-1);
++    // else Uber property 0x28 = 1.0f, -4 fade above, gate6 ->
++    // state7 SetSleepTime(0.3f,true) (0x48F2E0), gate8 -> state9 wait,
++    // gate10 -> state11 wait, gate12 -> HUD tail. HUD tail gates
++    // 13..17 resume mid-sequence (entries share the same bodies).
++    // Gate17 (0x748CEC): scan this node's queue (params[0x0C]) into
++    // slot1 clones (_87AE10/_87AE70/_87AD80 per element): an element
++    // with CacheParams[0x140] and GetBlockId==2 and HasProperty
++    // ("Specific_Id" @0x9C6B5C, 0x86A0E0) sets params[0x58] from its
++    // property 0xA9F; GetBlockId==3 with CacheParams[0x15C] sets
++    // slot0 from property 0xB43. Empty queue -> fallback 0x749AE2:
++    // slot2 = *(params[0x30] list first word), same block2/3 reads
++    // (CacheParams[0x12C] for block 2). slot0 != -1: params[0x44] =
++    // params[0x34] list (type 65, [0xA3B8A8]) element slot0, then the
++    // positioning block (properties 0x22/0x21/0x24/0x23 read via
++    // _869E80 into params[0x60]/[0x64] nodes: CallPropertySetter
++    // 0x10E and SetPos 0x88D6C0, plus the opaque 0x8FCFE0/0x8FD270/
++    // 0x8FD200 setters documented below) or, when slot0 >
++    // CommonScriptNode params[0x2C0], the constant-position variant
++    // (float consts in .rdata: {58,93}/{60,95}/{64,445}/{120,483}).
++    // Common stores: properties 0x1E/0x1E/0x1F/0x20 -> params
++    // [0x60]/[0x64]/[0x68]/[0x6C] via 0x60FA50, 80 -> params
++    // [0x70]/[0x74], then FUN_0062E110(thread,{params[0x5C]}) stubbed
++    // (sibling precedent; [0xA3B75C] write not modelled). slot0 == -1
++    // with params[0x58] != -1 does the same stores with 0/80 on
++    // params[0x38] element params[0x58] instead. Gate quads
++    // 18-21 (queue path), 22-25 (params[0x58] path), 26-29
++    // (fallback path), 30-33 (fallback params[0x58] path) resume into
++    // their TriggerScript pairs. Tail 0x74A6B6: params[0x44] already
++    // set -> 0x74A801; else params[0x40] list (type 65) nonempty ->
++    // slot4 = tBuiltin Rand_integer({0,len}) (0x484F80), params[0x44]
++    // = element (or params[0x34][0] when the draw is null, slot4
++    // zeroed), gates 34/35 around its TriggerScript(0x46,0x120)/
++    // TriggerGlobalScript(0x11E). Final 0x74A801: params[0x84]==0 ->
++    // epilogue; else 0x745BB0(thread,0) descendant broadcast (same
++    // unported family as 0x745B50, documented no-op) then gate36 ->
++    // epilogue 0x74A836 (free slot1 temp, StackSize-=6, pop frame).
++    static void Proc_748840(ScriptThread* t)
++    {
++        Node* const node = t->CurrentCallStackNode();
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 0x24)
++        {
++            t->DropStackSlots(6);
++            return;
++        }
++        if (!node || !node->m_Parameters)
++        {
++            t->DropStackSlots(6);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        const unsigned int localOffset = (unsigned int)t->CurrentFrameLocalOffset();
++        auto slot = [&](const unsigned int index) -> int& {
++            return t->LocalSlotAt(localOffset, index);
++        };
++        auto cleanupAndPop = [&]() {
++            int tmp = slot(1);
++            if (tmp && GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
++            t->DropStackSlots(6);
++        };
++        auto elemSize65 = [&]() -> int {
++            DataType* const lt = (DataType*)GlobalScriptsArray[65];
++            return (lt && lt->Size) ? (int)lt->Size : 1;
++        };
++        auto elem65 = [&](const int listOffset, const int index) -> Node* {
++            const uint32_t listValue = params[listOffset / 4];
++            return ListElementNode(listValue, index, elemSize65());
++        };
++        int pendingBase = 0; // gate quad base for inline fallthroughs
++        auto stores60 = [&](Node* elem) {
++            // 0x7495E6/0x74A18F common stores; 0x60FA50 is modelled as
++            // a documented no-op (see header comment).
++            (void)elem;
++            if (elem)
++            {
++                int v = 0;
++                elem->_869E80(0x1e, &v);
++                elem->_869E80(0x1e, &v);
++                elem->_869E80(0x1f, &v);
++                elem->_869E80(0x20, &v);
++            }
++        };
++        auto stub62E110 = [&]() {
++            TodScriptStub(t, "master_control_load_ctrl", 0x62e110, false);
++        };
++        auto posMain = [&](Node* elem, const float scaleX) {
++            if (!elem)
++                return;
++            Node* const n60 = ParamNode(node, 0x60);
++            Node* const n64 = ParamNode(node, 0x64);
++            int v22 = 0;
++            elem->_869E80(0x22, &v22);
++            if (n60)
++                n60->CallPropertySetter(0x10e, &v22);
++            Vector4f v21;
++            elem->_869E80(0x21, (int*)&v21);
++            if (n60)
++                n60->SetPos(v21);
++            int v22b = 0;
++            elem->_869E80(0x22, &v22b);
++            if (n64)
++                n64->CallPropertySetter(0x10e, &v22b);
++            Vector4f v24;
++            elem->_869E80(0x24, (int*)&v24);
++            if (n64)
++                n64->SetPos(v24);
++            // 0x8FCFE0 (v23 on params[0x60]), 0x8FD270 (-0.5f on
++            // params[0x60]/[0x64]) and 0x8FD200 ({scaleX,0.6,1,0} on
++            // params[0x60]/[0x64]) are documented no-ops.
++            (void)scaleX;
++        };
++        auto posAlt = [&]() {
++            Node* const n60 = ParamNode(node, 0x60);
++            Node* const n64 = ParamNode(node, 0x64);
++            float zero = 0.0f;
++            if (n60)
++            {
++                n60->CallPropertySetter(0x10e, &zero);
++                n60->SetPos(Vector4f(58.0f, 93.0f, 0.0f, 0.0f));
++            }
++            if (n64)
++            {
++                n64->CallPropertySetter(0x10e, &zero);
++                n64->SetPos(Vector4f(60.0f, 95.0f, 0.0f, 0.0f));
++            }
++            if (Node* const n68 = ParamNode(node, 0x68))
++                n68->SetPos(Vector4f(64.0f, 445.0f, 0.0f, 0.0f));
++            if (Node* const n6c = ParamNode(node, 0x6c))
++                n6c->SetPos(Vector4f(120.0f, 483.0f, 0.0f, 0.0f));
++            // 0x8FCFE0/0x8FD200 constant setters: documented no-ops.
++        };
++        auto triggerPair = [&](Node* elem, const int gateBase, const int markId) -> bool {
++            node->_86B4B0((uint32_t)markId);
++            if (elem)
++            {
++                int arg5c = (int)(uintptr_t)ParamNode(node, 0x5c);
++                elem->TriggerScript(0x46, 0x120, (const uint8_t*)&arg5c);
++            }
++            if (Gate(t, gateBase + 1, 6))
++                return true;
++            node->_86B4B0((uint32_t)markId);
++            if (elem)
++            {
++                int arg78 = (int)(uintptr_t)ParamNode(node, 0x78);
++                elem->TriggerScript(0x47, 0x121, (const uint8_t*)&arg78);
++            }
++            if (Gate(t, gateBase + 2, 6))
++                return true;
++            node->_86B4B0((uint32_t)markId);
++            if (elem)
++                elem->TriggerGlobalScript(0x11e, nullptr);
++            return Gate(t, gateBase + 3, 6);
++        };
++
++        switch (state)
++        {
++        case 0:
++            t->AdjustStackSize(6);
++            {
++                int buf = 0;
++                if (GlobalScriptsArray[95])
++                    ((StructType*)GlobalScriptsArray[95])->_87AE70(&buf);
++                slot(1) = buf;
++            }
++            node->_86B4B0(0x12);
++            params[0x54 / 4] = 1;
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 748840 entry node='%s' queueLen=%d\n",
++                             node->m_Name ? node->m_Name : "(null)",
++                             QueueLength(params, 0x0c));
++            if (Node* const scene = (Node*)node->GetScene())
++            {
++                int one = 1;
++                scene->TriggerScript(0x45, 0x4a, (const uint8_t*)&one);
++            }
++            if (Gate(t, 1, 6))
++                return;
++            goto pair46;
++        case 1:
++            if (Gate(t, 1, 6))
++                return;
++            goto pair46;
++        pair46:
++            if (Node* const scene = (Node*)node->GetScene())
++            {
++                int one = 1;
++                scene->TriggerScript(0x46, 0x4b, (const uint8_t*)&one);
++            }
++            if (Gate(t, 2, 6))
++                return;
++            t->SetCurrentStackState(3);
++            t->WaitOneFrame();
++            return;
++        case 2:
++            if (Gate(t, 2, 6))
++                return;
++            t->SetCurrentStackState(3);
++            t->WaitOneFrame();
++            return;
++        case 3:
++        case 4:
++            if (Gate(t, 4, 6))
++                return;
++            goto uberCheck;
++        case 5:
++            if (Gate(t, 5, 6))
++                return;
++            goto uberBody;
++        uberCheck:
++            if (!CacheParamNode(0x314))
++                goto hudTail;
++            if (Gate(t, 5, 6))
++                return;
++        uberBody:
++            {
++                Node* const uber = CacheParamNode(0x314);
++                int disabled = 0;
++                if (uber)
++                    uber->IsDisabled((bool*)&disabled);
++                if (!uber || disabled == 0)
++                    goto hudTail;
++                float oneF = 1.0f;
++                uber->CallPropertySetter(0x28, &oneF);
++                if (Node* const target = ParamNode(CacheParamNode(0x254), 0x60))
++                {
++                    float fade = 0.25f;
++                    int pair[2] = { (int)(uintptr_t)uber, *(int*)&fade };
++                    target->TriggerGlobalScript(-4, pair);
++                }
++                if (MissionTraceOn())
++                    std::fprintf(stderr, "[mission-trace] 748840 uber fade -4 sent\n");
++            }
++            if (Gate(t, 6, 6))
++                return;
++            goto sleepSeg;
++        case 6:
++            if (Gate(t, 6, 6))
++                return;
++        sleepSeg:
++            t->SetCurrentStackState(7);
++            t->SetSleepTime(0.3f, true);
++            return;
++        case 7:
++        case 8:
++            if (Gate(t, 8, 6))
++                return;
++            t->SetCurrentStackState(9);
++            t->WaitOneFrame();
++            return;
++        case 9:
++        case 10:
++            if (Gate(t, 10, 6))
++                return;
++            t->SetCurrentStackState(11);
++            t->WaitOneFrame();
++            return;
++        case 11:
++        case 12:
++            if (Gate(t, 12, 6))
++                return;
++            goto hudTail;
++        case 13:
++            if (Gate(t, 13, 6))
++                return;
++            goto hud_p24;
++        case 14:
++            if (Gate(t, 14, 6))
++                return;
++            goto hud_m5;
++        case 15:
++            if (Gate(t, 15, 6))
++                return;
++            goto master_m3;
++        case 16:
++            if (Gate(t, 16, 6))
++                return;
++            goto master_m2f;
++        case 17:
++            if (Gate(t, 17, 6))
++                return;
++            goto queueEntry;
++        hudTail:
++            slot(0) = -1;
++            if (Node* const hud20 = ParamNode(CacheParamNode(0x264), 0x20))
++                hud20->TriggerGlobalScript(0x1ee, nullptr);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 748840 hudTail TGS1EE sent\n");
++            if (Gate(t, 13, 6))
++                return;
++        hud_p24:
++            if (Node* const hud24 = ParamNode(CacheParamNode(0x264), 0x24))
++                hud24->TriggerGlobalScript(0x1ee, nullptr);
++            if (Gate(t, 14, 6))
++                return;
++        hud_m5:
++            if (Node* const hud = CacheParamNode(0x264))
++                hud->TriggerGlobalScript(-5, nullptr);
++            if (Gate(t, 15, 6))
++                return;
++        master_m3:
++            if (Node* const m64 = ParamNode(CacheParamNode(0x254), 0x64))
++                m64->TriggerGlobalScript(-3, nullptr);
++            if (Gate(t, 16, 6))
++                return;
++        master_m2f:
++            if (Node* const m3c = ParamNode(CacheParamNode(0x254), 0x3c))
++            {
++                int one = 1;
++                m3c->TriggerGlobalScript(-0x2f, &one);
++            }
++            if (Gate(t, 17, 6))
++                return;
++        queueEntry:
++            {
++                node->_86B4B0(0);
++                const int queueLen = QueueLength(params, 0x0c);
++                if (queueLen <= 0)
++                    goto fallback;
++                const int es = BlockLoadElementSize();
++                slot(3) = -1;
++                {
++                    int tmp = slot(1);
++                    if (tmp && GlobalScriptsArray[95])
++                        ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
++                    int buf = 0;
++                    if (GlobalScriptsArray[95])
++                        ((StructType*)GlobalScriptsArray[95])->_87AE70(&buf);
++                    slot(1) = buf;
++                }
++                node->_86B4B0(0);
++                slot(3)++;
++                for (; slot(3) < queueLen;)
++                {
++                    const int idx = slot(3);
++                    {
++                        int tmp = slot(1);
++                        if (tmp && GlobalScriptsArray[95])
++                            ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
++                        slot(1) = 0;
++                        uint32_t elemWord = ListWordAt(params[0x0c / 4], idx, es);
++                        int src = (int)elemWord;
++                        if (GlobalScriptsArray[95])
++                            ((StructType*)GlobalScriptsArray[95])->Clone(
++                                (const int*)&src, &slot(1));
++                    }
++                    Node* elem = nullptr;
++                    if (slot(1))
++                        elem = *(Node**)(uintptr_t)slot(1);
++                    slot(2) = (int)(uintptr_t)elem;
++                    if (elem)
++                    {
++                        int hasArgs[2] = { 0, (int)CacheParam(0x140) };
++                        elem->HasPropertyId(hasArgs);
++                        if (hasArgs[0] != 0)
++                        {
++                            const int blockId =
++                                reinterpret_cast<Folder_*>(elem)->GetBlockId();
++                            if (blockId == 2)
++                            {
++                                int hasName[2] = { 0, (int)(uintptr_t)"Specific_Id" };
++                                elem->HasProperty(hasName);
++                                if (hasName[0] != 0)
++                                {
++                                    int v = 0;
++                                    elem->GetScriptEntityPropertyValue(
++                                        0xa9f, (uint8_t*)&v);
++                                    node->_86B4B0(0x13);
++                                    params[0x58 / 4] = (uint32_t)v;
++                                }
++                            }
++                            else if (blockId == 3)
++                            {
++                                int has3[2] = { 0, (int)CacheParam(0x15c) };
++                                elem->HasPropertyId(has3);
++                                if (has3[0] != 0)
++                                {
++                                    int v = 0;
++                                    elem->GetScriptEntityPropertyValue(
++                                        0xb43, (uint8_t*)&v);
++                                    slot(0) = v;
++                                }
++                            }
++                        }
++                    }
++                    node->_86B4B0(0);
++                    slot(3)++;
++                }
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 748840 queue scan slot0=%d p58=%d\n",
++                                 slot(0), (int)params[0x58 / 4]);
++                if (slot(0) == -1)
++                {
++                    pendingBase = 22;
++                    goto p58Path;
++                }
++                pendingBase = 18;
++                goto posCheck;
++            }
++        fallback:
++            {
++                node->_86B4B0(9);
++                const uint32_t lv = params[0x30 / 4];
++                Node* cand = lv ? *(Node**)(uintptr_t)lv : nullptr;
++                slot(2) = (int)(uintptr_t)cand;
++                if (cand)
++                {
++                    const int blockId = reinterpret_cast<Folder_*>(cand)->GetBlockId();
++                    if (blockId == 2)
++                    {
++                        int hasArgs[2] = { 0, (int)CacheParam(0x12c) };
++                        cand->HasPropertyId(hasArgs);
++                        if (hasArgs[0] != 0)
++                        {
++                            int v = 0;
++                            cand->GetScriptEntityPropertyValue(0xa9f, (uint8_t*)&v);
++                            node->_86B4B0(0x13);
++                            params[0x58 / 4] = (uint32_t)v;
++                        }
++                    }
++                    else if (blockId == 3)
++                    {
++                        int hasArgs[2] = { 0, (int)CacheParam(0x15c) };
++                        cand->HasPropertyId(hasArgs);
++                        if (hasArgs[0] != 0)
++                        {
++                            int v = 0;
++                            cand->GetScriptEntityPropertyValue(0xb43, (uint8_t*)&v);
++                            slot(0) = v;
++                        }
++                    }
++                }
++                if (slot(0) == -1)
++                {
++                    pendingBase = 30;
++                    goto p58Path;
++                }
++                pendingBase = 26;
++                goto posCheck;
++            }
++        posCheck:
++            {
++                node->_86B4B0(0xa);
++                Node* elem = elem65(0x34, slot(0));
++                if (!elem)
++                    goto tail74A6B6;
++                node->_86B4B0(0xa);
++                node->_86B4B0(0xe);
++                params[0x44 / 4] = (uint32_t)(uintptr_t)elem;
++                const int sceneLimit = (CommonScriptNode && CommonScriptNode->m_Parameters)
++                    ? (int)CommonScriptNode->m_Parameters[0x2c0 / 4] : 0;
++                if (slot(0) > sceneLimit)
++                {
++                    if (MissionTraceOn())
++                        std::fprintf(stderr, "[mission-trace] 748840 pos alt slot0=%d\n", slot(0));
++                    posAlt();
++                }
++                else
++                {
++                    if (MissionTraceOn())
++                        std::fprintf(stderr, "[mission-trace] 748840 pos main slot0=%d\n", slot(0));
++                    posMain(elem, 1.0f);
++                }
++                stores60(elem);
++                stub62E110();
++                if (Gate(t, pendingBase, 6))
++                    return;
++                node->_86B4B0(0xa);
++                if (triggerPair(elem, pendingBase, 0xa))
++                    return;
++                goto tail74A6B6;
++            }
++        p58Path:
++            {
++                const int gateBase = pendingBase;
++                if ((int)params[0x58 / 4] == -1)
++                    goto tail74A6B6;
++                node->_86B4B0(0xb);
++                Node* elem = elem65(0x38, (int)params[0x58 / 4]);
++                if (!elem)
++                    goto tail74A6B6;
++                node->_86B4B0(0xb);
++                node->_86B4B0(0xe);
++                params[0x44 / 4] = (uint32_t)(uintptr_t)elem;
++                // 0x60FA50 stores 0/0/0/0/80/80 on params[0x60]..[0x74]:
++                // documented no-ops.
++                stub62E110();
++                if (Gate(t, gateBase, 6))
++                    return;
++                if (triggerPair(elem, gateBase, 0xb))
++                    return;
++                goto tail74A6B6;
++            }
++        case 18:
++            if (Gate(t, 18, 6))
++                return;
++            goto seqA;
++        case 19:
++            if (Gate(t, 19, 6))
++                return;
++            goto seqA_mid1;
++        case 20:
++            if (Gate(t, 20, 6))
++                return;
++            goto seqA_mid2;
++        case 21:
++            if (Gate(t, 21, 6))
++                return;
++            goto tail74A6B6;
++        case 22:
++            if (Gate(t, 22, 6))
++                return;
++            goto seqB;
++        case 23:
++            if (Gate(t, 23, 6))
++                return;
++            goto seqB_mid1;
++        case 24:
++            if (Gate(t, 24, 6))
++                return;
++            goto seqB_mid2;
++        case 25:
++            if (Gate(t, 25, 6))
++                return;
++            goto tail74A6B6;
++        case 26:
++            if (Gate(t, 26, 6))
++                return;
++            goto seqC;
++        case 27:
++            if (Gate(t, 27, 6))
++                return;
++            goto seqC_mid1;
++        case 28:
++            if (Gate(t, 28, 6))
++                return;
++            goto seqC_mid2;
++        case 29:
++            if (Gate(t, 29, 6))
++                return;
++            goto tail74A6B6;
++        case 30:
++            if (Gate(t, 30, 6))
++                return;
++            goto seqB;
++        case 31:
++            if (Gate(t, 31, 6))
++                return;
++            goto seqB_mid1;
++        case 32:
++            if (Gate(t, 32, 6))
++                return;
++            goto seqB_mid2;
++        case 33:
++            if (Gate(t, 33, 6))
++                return;
++            goto tail74A6B6;
++        case 34:
++            if (Gate(t, 34, 6))
++                return;
++            goto tailTgs;
++        case 35:
++            if (Gate(t, 35, 6))
++                return;
++            goto finalSeg;
++        case 36:
++            if (Gate(t, 36, 6))
++                return;
++            cleanupAndPop();
++            return;
++        seqA:
++            {
++                Node* elem = elem65(0x34, slot(0));
++                node->_86B4B0(0xa);
++                if (triggerPair(elem, 18, 0xa))
++                    return;
++                goto tail74A6B6;
++            }
++        seqA_mid1:
++            {
++                Node* elem = elem65(0x34, slot(0));
++                node->_86B4B0(0xa);
++                if (elem)
++                {
++                    int arg78 = (int)(uintptr_t)ParamNode(node, 0x78);
++                    elem->TriggerScript(0x47, 0x121, (const uint8_t*)&arg78);
++                }
++                if (Gate(t, 20, 6))
++                    return;
++                goto seqA_mid2;
++            }
++        seqA_mid2:
++            {
++                Node* elem = elem65(0x34, slot(0));
++                node->_86B4B0(0xa);
++                if (elem)
++                    elem->TriggerGlobalScript(0x11e, nullptr);
++                if (Gate(t, 21, 6))
++                    return;
++                goto tail74A6B6;
++            }
++        seqB:
++            {
++                const int p58idx = (int)params[0x58 / 4];
++                Node* elem = elem65(0x38, p58idx);
++                node->_86B4B0(0xb);
++                if (triggerPair(elem, (state >= 30) ? 30 : 22, 0xb))
++                    return;
++                goto tail74A6B6;
++            }
++        seqB_mid1:
++            {
++                const int p58idx = (int)params[0x58 / 4];
++                Node* elem = (state >= 30) ? elem65(0x38, p58idx) : elem65(0x38, p58idx);
++                node->_86B4B0(0xb);
++                if (elem)
++                {
++                    int arg78 = (int)(uintptr_t)ParamNode(node, 0x78);
++                    elem->TriggerScript(0x47, 0x121, (const uint8_t*)&arg78);
++                }
++                if (Gate(t, (state >= 30) ? 32 : 24, 6))
++                    return;
++                goto seqB_mid2;
++            }
++        seqB_mid2:
++            {
++                const int p58idx = (int)params[0x58 / 4];
++                Node* elem = elem65(0x38, p58idx);
++                node->_86B4B0(0xb);
++                if (elem)
++                    elem->TriggerGlobalScript(0x11e, nullptr);
++                if (Gate(t, (state >= 30) ? 33 : 25, 6))
++                    return;
++                goto tail74A6B6;
++            }
++        seqC:
++            {
++                Node* elem = elem65(0x34, slot(0));
++                node->_86B4B0(0xa);
++                if (triggerPair(elem, 26, 0xa))
++                    return;
++                goto tail74A6B6;
++            }
++        seqC_mid1:
++            {
++                Node* elem = elem65(0x34, slot(0));
++                node->_86B4B0(0xa);
++                if (elem)
++                {
++                    int arg78 = (int)(uintptr_t)ParamNode(node, 0x78);
++                    elem->TriggerScript(0x47, 0x121, (const uint8_t*)&arg78);
++                }
++                if (Gate(t, 28, 6))
++                    return;
++                goto seqC_mid2;
++            }
++        seqC_mid2:
++            {
++                Node* elem = elem65(0x34, slot(0));
++                node->_86B4B0(0xa);
++                if (elem)
++                    elem->TriggerGlobalScript(0x11e, nullptr);
++                if (Gate(t, 29, 6))
++                    return;
++                goto tail74A6B6;
++            }
++        tail74A6B6:
++            if (params[0x44 / 4] != 0)
++                goto finalSeg;
++            {
++                node->_86B4B0(0xd);
++                const int len40 = elemSize65() > 0
++                    ? ListLength(params[0x40 / 4]) / elemSize65() : 0;
++                if (len40 <= 0)
++                    goto finalSeg;
++                node->_86B4B0(0xd);
++                int randIdx = 0;
++                if (tBuiltin)
++                {
++                    int randArgs[2] = { 0, len40 };
++                    tBuiltin->Rand_integer(randArgs);
++                    randIdx = randArgs[0];
++                }
++                slot(4) = randIdx;
++                node->_86B4B0(0xd);
++                node->_86B4B0(0xe);
++                Node* elem = elem65(0x40, slot(4));
++                params[0x44 / 4] = (uint32_t)(uintptr_t)elem;
++                if (elem)
++                {
++                    slot(5) = 0;
++                }
++                else
++                {
++                    node->_86B4B0(0xa);
++                    slot(4) = 0;
++                    node->_86B4B0(0xe);
++                    Node* first = elem65(0x34, 0);
++                    params[0x44 / 4] = (uint32_t)(uintptr_t)first;
++                    elem = first;
++                }
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 748840 tail rand=%d p44='%s'\n",
++                                 slot(4),
++                                 elem && elem->m_Name ? elem->m_Name : "(null)");
++                if (!elem)
++                    goto finalSeg;
++                int arg5c = (int)(uintptr_t)ParamNode(node, 0x5c);
++                elem->TriggerScript(0x46, 0x120, (const uint8_t*)&arg5c);
++            }
++            if (Gate(t, 34, 6))
++                return;
++        tailTgs:
++            if (Node* p44 = ParamNode(node, 0x44))
++                p44->TriggerGlobalScript(0x11e, nullptr);
++            if (Gate(t, 35, 6))
++                return;
++        finalSeg:
++            if (params[0x84 / 4] == 0)
++            {
++                cleanupAndPop();
++                return;
++            }
++            // Native 0x745BB0(thread,0) with [0xA3B75C]=node: descendant
++            // broadcast, unported (documented no-op).
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 748840 final 745BB0 stubbed\n");
++            if (Gate(t, 36, 6))
++                return;
++            cleanupAndPop();
++            return;
++        default:
++            t->DropStackSlots(6);
++            return;
++        }
++    }
++
 +    // Native 0x74A8F0 (jump table 0x74B70C, states 0..0x14), final link.
 +    // REA pseudocode parent ev_2247a7bf58222f4670f28b4d85f5603d67fc8fe9eb4cced70cf4fcd7beb8b2d5
 +    // (derived; corroborated by the local objdump listing). States 0-5
@@ -36990,11 +37752,11 @@ index a2a5375..6ce474b 100644
 +    // block ids, deduped by an op-7 find — op 7 is unimplemented in the
 +    // port's ListType, so the scan is manual here), then loop D drains
 +    // MissionCtrl params[0xA8] into slot 2 and clears it (op 3).
-+    // Documented deviations in the cascade: the state-0 push of
-+    // Proc_748840 and the 0x745B50 broadcasts after nonzero
-+    // getloadedblock(0x49/0x4E) results are not ported (getloadedblock
-+    // itself is called read-only), and the gates therefore never take
-+    // the saved-method resume path. States 6/7 are the loop over slot 2:
++    // Documented deviations in the cascade: the 0x745B50 broadcasts
++    // after nonzero getloadedblock(0x49/0x4E) results are not ported
++    // (getloadedblock itself is called read-only), and the gates
++    // therefore never take the saved-method resume path. States 6/7
++    // are the loop over slot 2:
 +    // entry increments [esi+4] then tests idx > length-1 -> exit
 +    // 0x74B187. Per element (0x74B020): if HasPropertyId(CacheParams
 +    // [0x140]): slot[0x10] = GetBlockId(elem)-1; block 1 -> MissionCtrl
@@ -37118,7 +37880,11 @@ index a2a5375..6ce474b 100644
 +            }
 +            t->LocalSlotAt(localOffset, 5) = 0;
 +            t->SetCurrentStackState(1);
-+            goto buildStart;
++            // Native 0x74A985: PushToCallStack(Proc_748840, 0, node,
++            // [0xA3BDEC]) then ret; the build below resumes at state 1
++            // (gate 2) once the 748840 frame pops.
++            t->PushToCallStack(&Proc_748840, 0, node, nullptr);
++            return;
 +        case 1:
 +        case 2:
 +        buildStart:
@@ -37454,7 +38220,6 @@ index a2a5375..6ce474b 100644
 +    static void Proc_74B760(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x74b760, false); }
 +    static void Proc_747090(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x747090, false); }
 +    static void Proc_745E80(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x745e80, false); }
-+    static void Proc_748840(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x748840, false); }
 +    static void Proc_7478E0(ScriptThread* t) { TodScriptStub(t, "master_control_load_ctrl", 0x7478e0, false); }
 +
 +    // Native 0x74C2A0, state handler for 0x13a (REA ev_760bf51cc9dce94a13437f52911c4103ea7613153405d6175ecee13c47405bd6):
