@@ -5473,3 +5473,37 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   +0x100 uninitialised — objdump @8F2360; assets are placement-over-
   serialised-bytes by design, nodes are ctor-created, so per-class
   guards remain the pattern).
+
+## 211. Backdrop orientation, TOD_NO_MOVIE, banner + selector test (M6, 2026-12-09)
+
+- StartScreen artwork was rotated 180° (world matrix −1/−1 with UVs fixed
+  to named corners). `Sprite::Render` now swaps opposite-corner UVs for
+  axis-aligned 180° rotation. Verified: frame matches rot180(previous)
+  at 94.1%. Window-resize viewport mismatch remains (run at 800×600).
+- `TOD_NO_MOVIE=1` was honoured nowhere (only `TOD_NO_MOVIE_FALLBACK`
+  existed); headless runs only appeared to skip via fast dummy decode.
+  `MoviePlayer::Update` now skips Bink open under `TOD_NO_MOVIE=1`,
+  delivers allocateFinished, and finishes as EOS (verified: 0 opens).
+- Banner `PLEASE SELECT LANGUAGE` is `LanguageTB` (branch-1 `m_Text`),
+  not StartScreenTB (slot indices 85/97 from the language element are
+  correct). MenuBuilder now hides the selector group (LanguageTB,
+  FlagSelectionSprite, Vinette1/2, LangArt children) when
+  `SelectLanguage` matched a row — the retail-PC preselected path.
+  Verified: LanguageTB no longer renders in preselected flow.
+- Interactive selector testable via `TOD_FORCE_LANGUAGE_SELECT=1`:
+  `SelectLanguage` reports not-preselected and `State_727210` installs
+  `Handler_726440` instead of the movie chain (no native PC entry
+  dispatch to 726440 was found). Bugs fixed en route:
+  `ControlSetup::SetWaitForControllerText` dereferenced `args[1]` (the
+  integer index) as a Node; `TextBox` slot-list deletes double-freed
+  (no null-out/plausibility) and `Handler_726440::setTextSlot` called
+  through stale/wrong-type params slots. Headless forced run now sits
+  in the selector polling input without crashing; graphical key
+  response untested.
+- Space-skip regression localised: sci-stage `0x451` dispatch to
+  MainCtrl fails `no-frame-match` (group first=6 grouplen=5; top frame
+  differs by stage) while the intro stage dispatches `handled` and
+  fast-forwards. `FastForwardMovieState` movie pointer is non-nil.
+  Next: compare frame funcptrs at sci dispatch vs the five `0x451`
+  group handlers (symbolise offsets) and check the `0x285` install
+  chain that should place a `Handler_7235F0` frame on the stack.

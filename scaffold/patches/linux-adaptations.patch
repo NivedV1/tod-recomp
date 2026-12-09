@@ -3154,7 +3154,7 @@ index 3964d7c..6fa960d 100644
              m_Key = i;
              m_ControlType = DPAD;
 diff --git a/TOD1/ControlSetup.cpp b/TOD1/ControlSetup.cpp
-index b1cf726..c211ef4 100644
+index b1cf726..cc9ced2 100644
 --- a/TOD1/ControlSetup.cpp
 +++ b/TOD1/ControlSetup.cpp
 @@ -26,7 +26,8 @@ const int ControlSetup::GetControlId_Impl(const char* const controlname) const
@@ -3177,7 +3177,20 @@ index b1cf726..c211ef4 100644
          return;
  
      if (m_ControlsList.begin() + (size_t)controlid == m_ControlsList.end())
-@@ -254,6 +256,20 @@ void ControlSetup::Start(const int* args)
+@@ -220,7 +222,11 @@ void ControlSetup::GetKeyPressedString(char** args) const
+ 
+ void ControlSetup::SetWaitForControllerText(int* args) const
+ {
+-    if (!args[0] || !((Node*)args[1])->m_ScriptEntity)
++    // The decompiled original checks ((Node*)args[1])->m_ScriptEntity,
++    // dereferencing the integer text index as a node (crash when the
++    // index is small). The entity argument is args[0]; validate that.
++    if (!args[0] || args[0] < 0x1000000 ||
++        !((Node*)args[0])->m_ScriptEntity)
+     {
+         SetWaitForControllerText_Impl(nullptr, args[1]);
+         return;
+@@ -254,6 +260,20 @@ void ControlSetup::Start(const int* args)
  {
      m_ControlsList.clear();
      Start_Impl(this);
@@ -3198,7 +3211,7 @@ index b1cf726..c211ef4 100644
  }
  
  void ControlSetup::Start_Impl(Node* node)
-@@ -283,6 +299,10 @@ void ControlSetup::Start_Impl(Node* node)
+@@ -283,6 +303,10 @@ void ControlSetup::Start_Impl(Node* node)
  
          if (controlNode)
          {
@@ -3209,6 +3222,19 @@ index b1cf726..c211ef4 100644
              int controlId = GetControlId_Impl(controlNode->m_Name);
              if (controlId < 0)
              {
+@@ -361,6 +385,12 @@ void ControlSetup::SetWaitForControllerText_Impl(TextSlot* textslot, const int t
+     if (!WaitForControllerText)
+         TextAsset::CopyCharArrayToGameString(WaitForControllerText, "Please insert controller and press START");
+ 
++    if (!textslot)
++    {
++        WaitForControllerText[0] = NULL;
++        return;
++    }
++
+     unsigned int textIndexActual = textindex < 0 ? 0 : textindex;
+     auto& texIndiciesList = ((TextAsset*)textslot->m_TextAsset.m_AssetPtr)->m_TextIndicies;
+     if (textslot->m_TextAsset)
 diff --git a/TOD1/ControlSetup.h b/TOD1/ControlSetup.h
 index 4a3beb7..f347862 100644
 --- a/TOD1/ControlSetup.h
@@ -11437,7 +11463,7 @@ index f061eab..1774c7f 100644
      static void             CreateInstance(); // @85BC70
      static MovieAsset*      Create(); // @85BC40
 diff --git a/TOD1/MoviePlayer.cpp b/TOD1/MoviePlayer.cpp
-index c731e5b..9444a7f 100644
+index c731e5b..55503c4 100644
 --- a/TOD1/MoviePlayer.cpp
 +++ b/TOD1/MoviePlayer.cpp
 @@ -1,4 +1,7 @@
@@ -11744,11 +11770,37 @@ index c731e5b..9444a7f 100644
      MESSAGE_CLASS_DESTROYED(MoviePlayer);
  
      if (Instance == this)
-@@ -187,7 +415,12 @@ MoviePlayer::~MoviePlayer()
+@@ -187,7 +415,38 @@ MoviePlayer::~MoviePlayer()
  
  void MoviePlayer::Update()
  {
 -    if (m_Flags.MovieClosed)
++#ifdef PLATFORM_LINUX
++    // TOD_NO_MOVIE=1 (test aid): skip the Bink open/decode entirely.
++    // Deliver allocateFinished as at open, then finish as EOS so the
++    // stop-event delivery below advances the cutscene machine at once.
++    // (Previously this env var was honoured nowhere; headless runs only
++    // appeared to skip because dummy drivers decode faster than realtime.)
++    static const bool noMovie = [] {
++        const char* v = std::getenv("TOD_NO_MOVIE");
++        return v && v[0] == '1';
++    }();
++    if (noMovie && m_Flags.MovieClosed && m_FrameInfo.m_PlayingMovie)
++    {
++        static const int allocateFinishedId = GetCommandByName("video_allocate_finished");
++        if (m_StopEventScriptId == allocateFinishedId)
++        {
++            m_StopEventScriptId = -1;
++            if (std::getenv("TOD_SCRIPT_TRACE"))
++                std::fprintf(stderr, "[movie] deliver allocateFinished=%d on '%s' (TOD_NO_MOVIE skip)\n",
++                             allocateFinishedId, GetName() ? GetName() : "");
++            TriggerGlobalScript(allocateFinishedId, nullptr);
++        }
++        m_Flags.MovieClosed = false;
++        m_FrameInfo.Stop();
++    }
++#endif
++
 +    // The Bink handle is a single shared object, so opening every MoviePlayer
 +    // in the scene at init would leave all instances pointing at the last
 +    // opened stream. Open lazily once this node has actually been asked to
@@ -11758,7 +11810,7 @@ index c731e5b..9444a7f 100644
      {
          Scene::SceneInstance->FreeRewindBuffer();
          Scene::SceneInstance->ReleaseQuadTreeAndRenderlist();
-@@ -195,10 +428,32 @@ void MoviePlayer::Update()
+@@ -195,10 +454,32 @@ void MoviePlayer::Update()
          MovieOpen = true;
          m_FrameInfo.OpenMovie();
          m_Flags.MovieClosed = false;
@@ -11791,7 +11843,7 @@ index c731e5b..9444a7f 100644
  
      m_Flags.HasFrameBuffer = false;
  
-@@ -215,7 +470,16 @@ void MoviePlayer::Update()
+@@ -215,7 +496,16 @@ void MoviePlayer::Update()
          int stopeventid = m_StopEventScriptId;
          if (stopeventid >= 0)
          {
@@ -11808,7 +11860,7 @@ index c731e5b..9444a7f 100644
              TriggerGlobalScript(stopeventid, nullptr);
          }
      }
-@@ -291,7 +555,9 @@ void MoviePlayer::Register()
+@@ -291,7 +581,9 @@ void MoviePlayer::Register()
      tMoviePlayer->PropagateProperties();
  
      StopPressedCommand = GetCommand("stop_pressed", true);
@@ -11819,7 +11871,7 @@ index c731e5b..9444a7f 100644
  }
  
  MoviePlayer::FrameInfo::FrameInfo()
-@@ -330,8 +596,24 @@ void MoviePlayer::FrameInfo::Stop()
+@@ -330,8 +622,24 @@ void MoviePlayer::FrameInfo::Stop()
          m_PlayingMovie = false;
      }
  
@@ -11844,7 +11896,7 @@ index c731e5b..9444a7f 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -340,6 +622,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -340,6 +648,73 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      if (m_MovieStopped || !m_PlayingMovie)
          return;
  
@@ -11918,7 +11970,7 @@ index c731e5b..9444a7f 100644
      BinkWrapper::BinkDoFrame(BinkHandle);
      LPDIRECT3DTEXTURE9 frameTexture = m_FrameTexture->GetDirect3DTexture();
      D3DLOCKED_RECT lockedRect;
-@@ -376,11 +725,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
+@@ -376,11 +751,33 @@ void MoviePlayer::FrameInfo::ProcessFrame(FrameBuffer* fb)
      //const Vector2f bottomRight((float)BinkHandle->Width, );
  
      //fb->SubmitRenderQuad2D_Command(topLeft, bottomLeft, topRight, bottomRight, BuiltinType::ColorBlack);
@@ -11952,7 +12004,7 @@ index c731e5b..9444a7f 100644
      HANDLE filehnd = m_MovieFile->GetFileHandle();
  
      if (filehnd)
-@@ -396,6 +767,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
+@@ -396,6 +793,7 @@ void MoviePlayer::FrameInfo::OpenMovie()
          debug("OpenMovie: MovieFile handle is NULL!");
          return;
      }
@@ -11960,7 +12012,7 @@ index c731e5b..9444a7f 100644
  #endif
  
      m_FrameTexture = new Texture({ *(unsigned int*)BinkHandle, *(unsigned int*)((int)BinkHandle + 4) }, 1, 4);
-@@ -413,4 +785,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
+@@ -413,4 +811,4 @@ void MoviePlayer::FrameInfo::PlayAllocated()
          m_PlayingMovie = true;
          m_MovieStopped = 0;
      }
@@ -12312,7 +12364,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..ea63447 100644
+index 5cb12f7..507c694 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,7 @@
@@ -13632,7 +13684,7 @@ index 5cb12f7..ea63447 100644
 +    // _48A7E0 is still skipped when Script is null, and the fallback still
 +    // runs exactly when _48A7E0 did not dispatch.
 +    static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
-+    const bool trace13a = trace13aOn && scriptId == 0x13a;
++    const bool trace13a = trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452);
 +    ScriptThread* const preThread = (trace13a && m_ScriptData) ? m_ScriptData->m_ScriptThread : nullptr;
 +    const bool preSuspended = preThread && preThread->m_ThreadFlags.Suspended;
 +    const size_t preFrames = preThread ? preThread->m_CallStack.size() : 0;
@@ -13653,7 +13705,7 @@ index 5cb12f7..ea63447 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2719,66 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2719,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -13666,15 +13718,16 @@ index 5cb12f7..ea63447 100644
 +        static std::map<std::pair<const void*, unsigned>, char> seen13a;
 +        static int lines13a = 0;
 +        const unsigned outcome = (dispatched ? 1u : 0u) | (scriptNull ? 2u : 0u) |
-+            (preThread ? 4u : 0u) | (scriptinfoFound ? 8u : 0u) | (preSuspended ? 16u : 0u);
++            (preThread ? 4u : 0u) | (scriptinfoFound ? 8u : 0u) | (preSuspended ? 16u : 0u) |
++            ((unsigned)(scriptId & 0xFFFF) << 16);
 +        const auto key = std::make_pair((const void*)this, outcome);
 +        if (!seen13a.count(key) && lines13a < 20000)
 +        {
 +            seen13a[key] = 1;
 +            ++lines13a;
 +            std::fprintf(stderr,
-+                "[dispatch13a] node='%s' type='%s' scriptNull=%d preThread=%p preSuspended=%d preFrames=%zu dispatched=%d fallback=%d scriptinfoFound=%d\n",
-+                m_Name ? m_Name : "",
++                "[dispatch13a] id=%d node='%s' type='%s' scriptNull=%d preThread=%p preSuspended=%d preFrames=%zu dispatched=%d fallback=%d scriptinfoFound=%d\n",
++                scriptId, m_Name ? m_Name : "",
 +                m_ScriptEntity && m_ScriptEntity->TypeName.m_Str ? m_ScriptEntity->TypeName.m_Str : "(none)",
 +                scriptNull ? 1 : 0, (void*)preThread, preSuspended ? 1 : 0, preFrames,
 +                dispatched ? 1 : 0, dispatched ? 0 : 1, scriptinfoFound ? 1 : 0);
@@ -13721,7 +13774,7 @@ index 5cb12f7..ea63447 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +2831,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2832,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -13729,7 +13782,7 @@ index 5cb12f7..ea63447 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +2845,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +2846,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -13738,7 +13791,7 @@ index 5cb12f7..ea63447 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3021,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3022,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -16540,7 +16593,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..5f770ea 100644
+index e2b4fec..d93a639 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -17774,7 +17827,7 @@ index e2b4fec..5f770ea 100644
              //v25 = v33;
              auto threadPropertyRef = propertyRef;
  
-@@ -2012,73 +2955,212 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2955,213 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      if (it == m_PropertiesValues.end())
          return false;
  
@@ -17826,11 +17879,12 @@ index e2b4fec..5f770ea 100644
 +    auto trace13aExit = [&](int code, const char* why, bool result, size_t firstIdx) -> bool
 +    {
 +        static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
-+        if (trace13aOn && scriptId == 0x13a && node)
++        if (trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452) && node)
 +        {
 +            static std::map<std::pair<const void*, int>, char> seen13a;
 +            static int lines13a = 0;
-+            const auto key = std::make_pair((const void*)node, code);
++            const auto key = std::make_pair((const void*)node,
++                                            code + ((scriptId & 0xFFFF) << 8) + (result ? 0x1000000 : 0));
 +            if (!seen13a.count(key) && lines13a < 20000)
 +            {
 +                seen13a[key] = 1;
@@ -17851,8 +17905,8 @@ index e2b4fec..5f770ea 100644
 +                    for (size_t fi = 0; fi < frames && fi < 4; ++fi)
 +                        frameFuncs[fi] = (void*)th->m_CallStack[fi].m_FuncPtr;
 +                std::fprintf(stderr,
-+                    "[dispatch13a-48A7E0] node='%s' type='%s' why=%s result=%d thread=%p suspended=%d frames=%zu first=%d grouplen=%d groupHandler=%p frameFuncs=%p,%p,%p,%p\n",
-+                    node->m_Name ? node->m_Name : "",
++                    "[dispatch13a-48A7E0] id=%d node='%s' type='%s' why=%s result=%d thread=%p suspended=%d frames=%zu first=%d grouplen=%d groupHandler=%p frameFuncs=%p,%p,%p,%p\n",
++                    scriptId, node->m_Name ? node->m_Name : "",
 +                    node->m_ScriptEntity && node->m_ScriptEntity->TypeName.m_Str ? node->m_ScriptEntity->TypeName.m_Str : "(none)",
 +                    why, result ? 1 : 0, (void*)th, suspended ? 1 : 0, frames,
 +                    firstIdx == static_cast<size_t>(-1) ? -1 : static_cast<int>(firstIdx),
@@ -18024,7 +18078,7 @@ index e2b4fec..5f770ea 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2107,6 +3189,15 @@ const int Scriptbaked::GetPropertiesListSize() const
+@@ -2107,6 +3190,15 @@ const int Scriptbaked::GetPropertiesListSize() const
  
  void Scriptbaked::GetEntityPropertyValue(Entity* ent, const unsigned int propertyindex, int* outPropValue)
  {
@@ -18040,7 +18094,7 @@ index e2b4fec..5f770ea 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3213,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3214,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -18059,7 +18113,7 @@ index e2b4fec..5f770ea 100644
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3272,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3273,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -18074,7 +18128,7 @@ index e2b4fec..5f770ea 100644
      else
          return -1;
  }
-@@ -2208,9 +3313,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3314,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -18091,7 +18145,7 @@ index e2b4fec..5f770ea 100644
      }
      else
      {
-@@ -2266,7 +3376,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3377,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -18100,7 +18154,7 @@ index e2b4fec..5f770ea 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3452,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3453,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -18195,7 +18249,7 @@ index e2b4fec..5f770ea 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3519,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3520,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -18226,7 +18280,7 @@ index e2b4fec..5f770ea 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3606,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3607,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -20943,7 +20997,7 @@ index 0df6dfb..47d3af7 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..576ea74 100644
+index 17d947a..9939b80 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
 @@ -1,4 +1,6 @@
@@ -21029,7 +21083,7 @@ index 17d947a..576ea74 100644
      ScreenResolution screenres;
      g_GfxInternal->GetScreenResolution(screenres);
      screenres =
-@@ -690,4 +725,200 @@ void Sprite::TriggerMouseCallbacks()
+@@ -690,4 +725,209 @@ void Sprite::TriggerMouseCallbacks()
              }
          }
      }
@@ -21201,10 +21255,19 @@ index 17d947a..576ea74 100644
 +            static_cast<float>(m_ColorRGB_1.Alpha) / 255.0f
 +        };
 +
++        // Counter-rotate UVs for a 180-degree world rotation (e.g. the
++        // StartScreen backdrop): corners rotate with the basis, but the
++        // texture must stay upright, so swap opposite-corner UVs.
++        Vector2f uvTL(m_v1u, m_v1v), uvBL(m_v2u, m_v2v), uvTR(m_v4u, m_v4v), uvBR(m_v3u, m_v3v);
++        if (ax < 0.0f && by < 0.0f)
++        {
++            std::swap(uvTL, uvBR);
++            std::swap(uvBL, uvTR);
++        }
++
 +        m_FrameBuffer->SubmitRenderTexturedQuad2D_3Command(
 +            tex, tl, bl, tr, br,
-+            Vector2f(m_v1u, m_v1v), Vector2f(m_v2u, m_v2v),
-+            Vector2f(m_v4u, m_v4v), Vector2f(m_v3u, m_v3v),
++            uvTL, uvBL, uvTR, uvBR,
 +            clr);
 +
 +        if (traceNew)
@@ -22883,10 +22946,10 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..72784c1 100644
+index 9a2c0fd..8733e6e 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
-@@ -9,6 +9,11 @@
+@@ -9,6 +9,14 @@
  #include "VectorType.h"
  #include "StringType.h"
  #include "BuiltinType.h"
@@ -22894,11 +22957,14 @@ index 9a2c0fd..72784c1 100644
 +#include "FrameBuffer.h"
 +#include "GfxInternal.h"
 +#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <unordered_set>
 +#endif
  
  EntityType* tTextBox;
  
-@@ -64,7 +69,10 @@ void TextBox::SetTextresMode(const int mode)
+@@ -64,7 +72,10 @@ void TextBox::SetTextresMode(const int mode)
      m_Flags.TextResMode = mode;
  
      if (m_Flags.TextResMode)
@@ -22909,7 +22975,7 @@ index 9a2c0fd..72784c1 100644
      else
          if (!m_Text)
              m_Text = new String;
-@@ -242,7 +250,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+@@ -242,7 +253,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
                  return;
              }
  
@@ -22918,7 +22984,7 @@ index 9a2c0fd..72784c1 100644
              *linescale = scaleActual;
  
              if (scaleActual > 4.f)
-@@ -316,7 +324,10 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+@@ -316,7 +327,10 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
      LogDump::LogA("Could not parse textslot key \"%s\" (char %d)\n", key, charIndex);
  }
  
@@ -22930,7 +22996,7 @@ index 9a2c0fd..72784c1 100644
  void TextBox::ParseFormattedText(const unsigned short* text, unsigned short* outText, const size_t maxLength) const
  {
  }
-@@ -331,6 +342,9 @@ void TextBox::SetText(const char* const text)
+@@ -331,6 +345,9 @@ void TextBox::SetText(const char* const text)
      if (!m_Text)
          return;
  
@@ -22940,7 +23006,50 @@ index 9a2c0fd..72784c1 100644
      m_Id._3 = 1;
      *m_Text = text;
  
-@@ -772,4 +786,97 @@ void TextBox::Register()
+@@ -350,7 +367,9 @@ const bool TextBox::UseSlotIndex() const
+ 
+ void TextBox::SetUseSlotIndex(const bool use)
+ {
+-    delete m_TextSlotIndexList;
++    if (reinterpret_cast<uintptr_t>(m_TextSlotIndexList) >= 0x1000000)
++        delete m_TextSlotIndexList;
++    m_TextSlotIndexList = nullptr;
+ 
+     m_Flags.UseSlotIndex = use;
+     if (use && m_Flags.TextSlotIndex == 2048)
+@@ -374,7 +393,11 @@ const int TextBox::GetTextSlotIndex() const
+ 
+ void TextBox::SetTextSlotIndex(const int index)
+ {
+-    delete m_TextSlotIndexList;
++    // Plausibility guard: member can hold stale scratch if this TB was
++    // reached via a bogus params slot (see Handler_726440 setTextSlot).
++    if (reinterpret_cast<uintptr_t>(m_TextSlotIndexList) >= 0x1000000)
++        delete m_TextSlotIndexList;
++    m_TextSlotIndexList = nullptr;
+     m_Flags.TextSlotIndex = index;
+ 
+     if (m_TextSlot && m_TextSlot->m_TextAsset)
+@@ -382,6 +405,7 @@ void TextBox::SetTextSlotIndex(const int index)
+         TextAsset* txtAsset = (TextAsset*)(m_TextSlot->m_TextAsset.m_AssetPtr);
+         if ((size_t)index >= txtAsset->m_TextIndicies.size())
+             m_Flags.TextSlotIndex = txtAsset->m_TextIndicies.size() - 1;
++
+     }
+ 
+     m_Id._3 = 1;
+@@ -657,7 +681,9 @@ void TextBox::SetTextSlot(int* args)
+ #pragma message(TODO_IMPLEMENTATION)
+ void TextBox::SetTextSlotIndexList(int* args)
+ {
+-    delete m_TextSlotIndexList;
++    if (reinterpret_cast<uintptr_t>(m_TextSlotIndexList) >= 0x1000000)
++        delete m_TextSlotIndexList;
++    m_TextSlotIndexList = nullptr;
+ 
+     if (!args[0])
+         return;
+@@ -772,4 +798,131 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -22972,6 +23081,15 @@ index 9a2c0fd..72784c1 100644
 +        for (const char* p = m_Text->m_Str; *p && utf16.size() < 4096; ++p)
 +            utf16.push_back(static_cast<uint8_t>(*p));
 +        utf16.push_back(0);
++
++        if (std::getenv("TOD_TEXTSLOT_DUMP"))
++        {
++            static std::unordered_set<const TextBox*> dumped1;
++            if (dumped1.insert(this).second)
++                std::fprintf(stderr, "[textslot1] node='%s' idx=%d resMode=%d mText='%s'\n",
++                             m_Name ? m_Name : "(null)", (int)m_Flags.TextSlotIndex,
++                             m_Flags.TextResMode ? 1 : 0, m_Text->m_Str);
++        }
 +    }
 +    else if (m_TextSlot && m_TextSlot->m_TextAsset && m_TextSlot->m_TextAsset.m_AssetPtr)
 +    {
@@ -22986,6 +23104,31 @@ index 9a2c0fd..72784c1 100644
 +            for (const unsigned short* src = gamestring; *src; ++src)
 +                utf16.push_back(*src);
 +            utf16.push_back(0);
++
++            // Diagnostic: dump what Render actually displays (once,
++            // and only once the dictionary has resolved non-empty).
++            if (gamestring[0] && std::getenv("TOD_TEXTSLOT_DUMP"))
++            {
++                static std::unordered_set<const TextBox*> dumped;
++                if (dumped.insert(this).second)
++                {
++                    auto narrowOf = [](const auto* s) {
++                        char buf[256] = {};
++                        if (s)
++                            for (int k = 0; k < 255 && s[k]; ++k)
++                                buf[k] = (s[k] < 128) ? (char)s[k] : '?';
++                        return std::string(buf);
++                    };
++                    std::fprintf(stderr,
++                                 "[textslot] node='%s' idx=%zu resMode=%d mText='%s' gs85='%s' contents0='%s' contents1='%s'\n",
++                                 m_Name ? m_Name : "(null)", idx,
++                                 m_Flags.TextResMode ? 1 : 0,
++                                 (m_Text && m_Text->m_Str) ? m_Text->m_Str : "(null)",
++                                 narrowOf(gamestring).c_str(),
++                                 m_TextSlotsContents ? narrowOf(m_TextSlotsContents[0]).c_str() : "(null)",
++                                 m_TextSlotsContents ? narrowOf(m_TextSlotsContents[1]).c_str() : "(null)");
++                }
++            }
 +        }
 +    }
 +
@@ -25939,10 +26082,10 @@ index 03b8295..a553a4c 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..abc6e29 100644
+index 4993749..9689be0 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,2544 @@
+@@ -1,16 +1,2593 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -26541,7 +26684,7 @@ index 4993749..abc6e29 100644
 +
 +    // FUN_00723E70, 0x724BD8-0x724C97: pick the language row whose id matches
 +    // the system language (params[0x12]); params[0x0a] = index, 0 if none.
-+    static void MenuBuilder_SelectLanguage()
++    static bool MenuBuilder_SelectLanguage()
 +    {
 +        Node* const currentNode = ScriptThread::CurrentScriptNode;
 +        uint32_t* const params = currentNode->m_Parameters;
@@ -26550,6 +26693,7 @@ index 4993749..abc6e29 100644
 +        params[0xAC / 4] = 0;
 +        currentNode->_86B4B0(0x11);
 +
++        bool matched = false;
 +        const int stride = MenuBuilder_LanguageStride();
 +        while ((int)params[0xAC / 4] <
 +               MenuBuilder_LanguageList(params)->m_Length / stride)
@@ -26561,6 +26705,7 @@ index 4993749..abc6e29 100644
 +            {
 +                currentNode->_86B4B0(7);
 +                params[0x28 / 4] = params[0xAC / 4];
++                matched = true;
 +                break;
 +            }
 +            currentNode->_86B4B0(0x28);
@@ -26573,6 +26718,9 @@ index 4993749..abc6e29 100644
 +            currentNode->_86B4B0(7);
 +            params[0x28 / 4] = 0;
 +        }
++        // Test aid: force the interactive selector (retail PC preselects).
++        const char* forceSelect = std::getenv("TOD_FORCE_LANGUAGE_SELECT");
++        return matched && !(forceSelect && forceSelect[0] == '1');
 +    }
 +
 +    // FUN_00723E70, 0x723FC8-0x724BD8: one of the six unrolled language
@@ -27171,6 +27319,9 @@ index 4993749..abc6e29 100644
 +                int value = 0;
 +                if (element)
 +                    element->_869E80((unsigned int)propertyId, &value);
++                if (std::getenv("TOD_SCRIPT_TRACE"))
++                    std::fprintf(stderr, "[starttb] slot=%d prop=0x%x element=%p value=%d\n",
++                                 slot, propertyId, (void*)element, value);
 +                if (Node* const receiver = (Node*)(uintptr_t)localSlot((unsigned int)slot))
 +                    ((TextBox*)receiver)->SetTextSlotIndex(value);
 +            };
@@ -27635,7 +27786,15 @@ index 4993749..abc6e29 100644
 +            if (Node* const element = listElement())
 +                element->_869E80(propertyId, &value);
 +            if (Node* const receiver = (Node*)(uintptr_t)params[paramIndex])
-+                ((TextBox*)receiver)->SetTextSlotIndex(value);
++            {
++                // Port guards: params slots can hold stale scratch integers
++                // when a menu-builder slice gated out before its store, or
++                // a wrong-type node from a FastFind name mismatch.
++                if ((uintptr_t)receiver >= 0x1000000 && receiver->m_ScriptEntity &&
++                    receiver->m_ScriptEntity->TypeName.m_Str &&
++                    std::strstr(receiver->m_ScriptEntity->TypeName.m_Str, "TextBox"))
++                    ((TextBox*)receiver)->SetTextSlotIndex(value);
++            }
 +        };
 +
 +        const int state = t->CurrentStackState();
@@ -28153,13 +28312,14 @@ index 4993749..abc6e29 100644
 +        // order, so the counter is 1-based (PORT_NOTES §166).
 +        int textboxCounter = 1;
 +        char* temporaryTextboxName = nullptr;
++        bool languagePreselected = false;
 +
 +        MenuBuilder_Init(t, &languageBuffer);
 +        MenuBuilder_InputCtrlChildren(t);
 +        if (MenuBuilder_LanguageEntries(t, (MenuLanguageRow*)languageBuffer,
 +                                        textboxCounter, temporaryTextboxName))
 +            goto exit;
-+        MenuBuilder_SelectLanguage();
++        languagePreselected = MenuBuilder_SelectLanguage();
 +        if (t->HasSavedCallStack())   // gate at 0x724CC8
 +            goto exit;
 +        MenuBuilder_LanguageTextboxLoop();
@@ -28170,6 +28330,24 @@ index 4993749..abc6e29 100644
 +        MenuBuilder_VinetteSprites();
 +        MenuBuilder_PositionLanguageTB();
 +        MenuBuilder_ApplyLangArtChildren();
++        if (languagePreselected)
++        {
++            // Retail PC flow: the country language matched a row, so the
++            // language-selection prompt/art is never shown (no selector
++            // presented). Hide the menu group the builder just placed:
++            // LanguageTB, FlagSelectionSprite, Vinette1/2, LangArt kids.
++            // (Native mechanism is presumably the same visibility gate in
++            // the unported menu-handler slices; end state is retail's.)
++            uint32_t* const params = ScriptThread::CurrentScriptNode->m_Parameters;
++            auto hideNode = [](Node* n) { if (n) n->m_Flags.Disable = 1; };
++            hideNode((Node*)(uintptr_t)params[0x34 / 4]);
++            hideNode((Node*)(uintptr_t)params[0x2c / 4]);
++            hideNode((Node*)(uintptr_t)params[0x38 / 4]);
++            hideNode((Node*)(uintptr_t)params[0x3c / 4]);
++            if (Node* const langArt = (Node*)(uintptr_t)params[0x30 / 4])
++                for (Node* c = langArt->m_FirstChild; c; c = c->m_NextSibling)
++                    hideNode(c);
++        }
 +        if (MenuBuilder_FindControllerNodes(t))
 +            goto exit;
 +        if (MenuBuilder_LoadScreenLoop(t))
@@ -28201,8 +28379,18 @@ index 4993749..abc6e29 100644
 +        int flag = 0;
 +        MenuBuilder(t, &flag);
 +        if (flag != 0)
-+            t->StoreMethodInformation(&ThreadMain, 0, &Proc_725920, savedNode,
-+                                      Scriptbaked::GetGlobalScriptById(0x9a));
++        {
++            // Test aid: enter the interactive language selector instead of
++            // the movie chain (no native entry dispatch to Handler_726440
++            // was found in the PC flow; this mirrors its tail install).
++            const char* forceSelect = std::getenv("TOD_FORCE_LANGUAGE_SELECT");
++            if (forceSelect && forceSelect[0] == '1')
++                t->StoreMethodInformation(&ThreadMain, 0, &Handler_726440, savedNode,
++                                          Scriptbaked::GetGlobalScriptById(0x9a));
++            else
++                t->StoreMethodInformation(&ThreadMain, 0, &Proc_725920, savedNode,
++                                          Scriptbaked::GetGlobalScriptById(0x9a));
++        }
 +        t->DecreaseStateMessageCount();
 +    }
 +
@@ -28274,7 +28462,11 @@ index 4993749..abc6e29 100644
 +        Node* const node = ScriptThread::CurrentScriptNode;
 +        if (node && node->m_Parameters)
 +        {
-+            if (Node* const movie = (Node*)(uintptr_t)node->m_Parameters[0x60 / 4])
++            Node* const movie = (Node*)(uintptr_t)node->m_Parameters[0x60 / 4];
++            if (std::getenv("TOD_SCRIPT_TRACE"))
++                std::fprintf(stderr, "[fastforward] node='%s' movie60=%p\n",
++                             node->m_Name ? node->m_Name : "(null)", (void*)movie);
++            if (movie)
 +                movie->TriggerGlobalScript(0x3d9, nullptr);
 +        }
 +        t->DecreaseStateMessageCount();
