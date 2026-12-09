@@ -5955,6 +5955,27 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 243. QuadTree insert chain + State_72C100 ported (M6, 2026-12-09)
+
+- Ported upstream `0f8a501` QuadTree insert chain verbatim
+  (`GetCellCenter` @8A6500, `InsertDescend` @8A67F0, `InsertEntry`
+  @8A6A30, `InsertEntryChecked` @8A6B20, `UnlinkEntry`) + `_8A3320`
+  gated wiring. Local adaptations: no `SeedBox`/`CollectNodes`
+  locally (insert block placed after `GetNextNode`), `field_20..`
+  are `int` locally (cast kept, -m32), local `_894810` correction
+  and `_89A3E0` free-list kept. Upstream step8 tests not ported.
+  Runtime risk: `InsertDescend` holds `Scene::QuadTreeNode& cell`
+  across `_89A3E0()` allocations (native static array; port vector
+  — watch for invalidation on first heavy insert load).
+- `State_72C100` (0x447) ported in master_control.h: SecuROM
+  preamble stubbed, bare saved-stack gates, sends −3/−9/−12 to
+  params[0x28]/[0x2C]/[0x30] (CheatCtrl/InputCtrl/RealtimeInputCtrl
+  members 5/6/7). Sender of 0x447 itself still unlocated (bounded
+  asm/port search negative; likely script bytecode).
+- Diagnostics added: `6CE3C0` arg3/arg4 gate-value traces,
+  `6C5FE0` entry trace, `ControlSetup` populate trace, PC subtree
+  dump in realtime assign trace.
+
 ## 242. Ported heap-fix set from NivedV1/TOD_tools linux-port (M6, 2026-12-09)
 
 - Reviewed user's `NivedV1/TOD_tools` `linux-port` branch (15 commits
