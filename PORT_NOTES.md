@@ -5955,6 +5955,30 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   load_ctrl cluster function `0x748840` sends `-26` directly to
   MissionCtrl (@0x74B5FC) — port stub `Proc_748840`. Next slice.
 
+## 241. Command-id shift regression fixed via name resolution (M6, 2026-12-09)
+
+- Regression from the casing dedupe (7897ce1): port command ids
+  shifted (video_allocate_finished 1112→1108,
+  playwithstopevent_allocated 242→241 in ScriptsList), so numeric
+  TriggerScript resolution called `AllocateStream` for authored
+  242 — movies stopped opening. Lookup-side fix retained
+  (exact→lowercase→scan in `GetCommandByName_Impl`, insert back to
+  original case); `TriggerScript` now resolves authored ids by
+  native-index→signature-name→port-id (`authored>=241` uses
+  index−1, subsuming the 222→223 legacy path). Verified: allocated
+  PMF executes, movies complete, StartScreen loads.
+- Also fixed en route: premature `0xE5` stream-delivery dispatch
+  (SoundSlot stream-finished id collided with Introcutscene method
+  0xE5 after shifts; Body() popped the machine frame) — guarded
+  MoviePlayer stream delivery on an opened BinkHandle and made
+  `Method_E4/E5` wake-only in sleeping states. Bridge registration
+  moved before Method_454/455 (id collision after shift).
+- Ports since 240: `Proc_7478E0`, `Thread_6CECE0` gate states +
+  `Proc_6C3A10` pre-jump, realtime `0x3ED` sender
+  (`State_72C100`, in master_control — still stub), pressure
+  wrapper. Full chain verification pending a long uncontended run
+  (machine load made short runs time out during Overdose load).
+
 ## 240. Mouse sender is engine hover walk; command-name casing bug (M6, 2026-12-09)
 
 - Sender identified: `Sprite::TriggerMouseCallbacks` (already
