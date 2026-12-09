@@ -5739,6 +5739,18 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   their sender; also `Thread_6CECE0` state clearing `[0x2D4]`
   (@0x6CF2AF) since `State_6D3190` early-exits while set.
 
+## 233. 6CE3C0 arg4 block ported; [0x2FC] writer missing (M6, 2026-12-09)
+
+- `Proc_6CE3C0` `[0x180]==4` block ported: `[0x2FC]==1` gate →
+  `−19 {0x5A,1.0f}` to Master params[0x3C] → saved gate →
+  `[0x330]==1 || [0x29C]==1` → `Proc_6CA2D0` call; fallback
+  `0x4A0/0x4A1` self-sends. Verified runtime: block entry trace
+  shows `2FC=0 330=0 29C=0` — gate fails every time (47112 body
+  calls / 250 s), Tail51 exit.
+- `[0x2FC]=1` writer is `Proc_6C5FE0` (@0x6C67F0, with `[0x414]=1`;
+  clearing store @0x6C689F) — unported, currently deviation no-op
+  at Thread_6CECE0 branch sites. Next slice: port it + call sites.
+
 ## 232. Thread_6CECE0 [0x2D4] clear ported; 6D3190 passes gate (M6, 2026-12-09)
 
 - `Thread_6CECE0` rewritten as goto-resume machine: state-0 segment
