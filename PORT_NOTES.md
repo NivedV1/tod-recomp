@@ -6681,3 +6681,59 @@ Verification after all four: build 0 errors; `--script-selftest` 14 PASS,
   not through gameplay. The forced-load probe was removed before commit and
   the regenerated `scaffold/patches/linux-adaptations.patch` is byte-identical
   to the committed one, so no probe code survives in the tree.
+
+## Finding 253 — after Enter the load-control chain is never entered (measured)
+
+Question: with the block loader working (finding 252), why does a post-Enter
+run still request no mission block?
+
+Observed in the unpacked reference EXE (`objdump -d --no-show-raw-insn`,
+`/tmp/tod.dis`):
+- `Scene::UpdateLoadedBlocks_Impl` @`0x8986E0` opens with
+  `and $0xfffffff8,%esp` then `jmp *0x12ae7bc` — a SecuROM VM dispatch, and the
+  following bytes jump back into the `0x12ae7bc` region. The body is therefore
+  not statically recoverable, which is why this port carries a Linux block
+  heuristic instead of a reconstruction. This is the retail consumer that
+  turns a block request into `Scene::LoadMap`, so it cannot be ported by
+  disassembly in this environment.
+- The save path cannot drive it either: `SavePoint.h` stubs every virtual file
+  operation (`Read`, `Seek`, `GetPosition`, `RewindFileToBeginning`,
+  `IsFileOpen`, `WriteBufferWithSize` all return `NULL`/`false`), and
+  `SceneSaveLoad.cpp:132`/`:138` still return `false` for
+  `LoadSavePointData` / `ResetGame`. No save could be read even if one existed.
+
+Observed at runtime (`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+TOD_NO_MOVIE=1 TOD_LOAD_BLOCKS=1 TOD_INJECT_KEY=28 TOD_MISSION_TRACE=1
+timeout 220 ./build-linux/tod_native --engine`, exit by timeout, no fault, no
+assert — `grep -ci "segmentation|assert|FATAL|Unhandled"` = 0):
+- Exactly two block requests, both `BLOCK LOAD: (1) StartMap`; no mission
+  folder is ever selected. The `StartMap` fragment then instantiates
+  (skybox, meshes), i.e. the world after Enter is real.
+- `MasterControl` exists as a node:
+  `[mission-trace] 713440 state22 target60=(nil) known=0 master254=0x5ae01410`.
+- The loader consumer's queue is empty:
+  `[mission-trace] 74C2A0 store consumer saved=1 queueWord=0x5ae731f0 queueLen=0`.
+- `Proc_74BE10` — the gate in `master_control_load_ctrl.h:211` that pushes
+  `Proc_74A8F0`, the producer of that queue — never appears in the trace.
+- `InterMission_HUD` runs exactly one pass and then stays silent:
+  `6AEeb0 state=0` -> `6D62D0 install 6CECE0` -> `6C5FE0 entry 28C=0` ->
+  `6C5FE0 segmentB loopC exit 174=1` -> `6C3A10 branch=D 28C=0` ->
+  `case0 6C4388 eax=0` -> `6CECE0 clear2D4 state=0 174=1`. The
+  `params[0x2FC]==1` gate never opens, consistent with findings 246 and 251.
+
+Derived: the missing link is the *entry* into the load-control chain
+(`Proc_74BE10` is never ticked), not the block loader (finding 252 proved it
+loads) and not the save path (stubbed, and unreachable without `SavePoint`
+file I/O). The next target is whatever in retail calls `0x74BE10` or sets
+`params+0x60` on the `MasterControl` node — `init_cache` reaches state 22 with
+that slot still `nil` (`init_cache.h:1162` guard).
+
+Correction to an inference drawn earlier in this same session: the absence of
+"MasterControl" in the node-creation log does **not** mean the node was
+missing. Node creation lines carry no names; the `713440` probe now proves the
+node pointer is non-null.
+
+Not claimed: that making `Proc_74BE10` run is sufficient to start the mission,
+or that the queue consumer path is otherwise correct. Nothing in `TOD_tools/`
+was changed to produce this entry, so `scaffold/patches/linux-adaptations.patch`
+and the generated dashboard are unchanged.
