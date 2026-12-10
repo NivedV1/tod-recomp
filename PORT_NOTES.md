@@ -7029,3 +7029,26 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   `[0x384]/[0x388]/[0x38C]/[0x390]/[0x394]/[0x398]`) to settle
   authored-vs-written for `[0x398]`/`[0x394]`; AB7 mode traces ride
   the same run. Build + selftests (14/42/16) pass.
+
+## 260. [0x398]=0 is record-authentic; [0x384]=-1 authored (M6, 2026-12-11)
+
+- Authored-value probe (Enter flow + mouse sweep/button pulse):
+  first `State_6D3190` dump reads `384=-1 388=0 38C=0 390=0 394=0
+  398=0` — `[0x384]=-1` is authored, so a `0x3C2` arg=8 keeps
+  `[0x180]=8` (no rewrite to 4) in retail and port alike. No
+  mode-2/3 traces fire because the `[0x398]` entry gate returns
+  first, exactly as in native.
+- Application trace (`TOD_TRACE_AUTHOR`, `Node::CallPropertySetter`):
+  `InterMission_HUD` receives only 7 script-property applications
+  (propIds 16,17,18,19,27,28,29; mapped 8,9,11,12,20,21,22; all zero
+  data) — params values arrive by record copy, not setter calls.
+  No application touches member ~208 (word `0xE6`), so `[0x398]=0`
+  is the record word, not a dropped application. Static `.main`
+  parse to confirm word `0xE6`==0 and `0xE5`==0 remains as a
+  belt-and-braces check.
+- Consequence: `FUN_6CC920` is dead in retail too (consistent with
+  finding 254: no `0x3C3` sender). The live chain to state-8 must
+  come via `[0x394]` (writer still unlocated; `Proc_758D60` poll8+
+  mouse tracking is the next candidate) or via keyboard arg=4 →
+  state-4 → `[0x2FC]` (written by `Proc_6C5FE0` segment A when
+  `[0x28C]!=0`).
