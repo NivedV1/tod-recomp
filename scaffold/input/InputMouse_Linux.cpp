@@ -93,8 +93,16 @@ void Input::Mouse::Process()
             if (injX) x = std::atoi(injX);
             if (injY) y = std::atoi(injY);
         }
-        if (std::getenv("TOD_INJECT_MOUSE_BUTTON"))
-            buttons |= SDL_BUTTON(SDL_BUTTON_LEFT);
+        //  Button pulse: env value = start frame (Process calls ≈ frames);
+        //  pressed for 3000 frames so press edges land after polls start.
+        static unsigned long btnFrame = 0;
+        btnFrame++;
+        if (const char* btnStart = std::getenv("TOD_INJECT_MOUSE_BUTTON"))
+        {
+            const unsigned long start = (unsigned long)std::atoi(btnStart);
+            if (btnFrame >= start && btnFrame < start + 3000)
+                buttons |= SDL_BUTTON(SDL_BUTTON_LEFT);
+        }
     }
 #endif
     m_Position_X = x;

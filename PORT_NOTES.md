@@ -6275,3 +6275,40 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   in sequence (log: "[MoviePlayer] video skipped (spacebar)" +
   "[movie] deliver stopEvent=1109" per video), landing on the press-enter
   screen instead of gameplay. --script-selftest passes.
+
+## 245. Start screen shows the English prompt: child list order fixed (2026-12-10)
+
+- Symptom: on the press-enter screen the ©2005 line appeared (slot 97,
+  language-neutral) but the prompt box resolved `StringDB_SP` (slot 85,
+  Spanish), so no English "Press ENTER to Start" text was ever drawn.
+- The start screen (IntroMain state 10) reads its language rows from a
+  different list than the language menu builder fills: `params[0x54]`, whose
+  elements are the scene children of `StringDB` in child order.
+  `MenuBuilder_StringDBLoop` clears that list and appends each child walking
+  `m_FirstChild` -> `m_NextSibling` (`PerformOperation(3)` then `(9)`).
+- Measured order in the port was `StringDB_SP, _DE, _IT, _FR, _UK`, the exact
+  reverse of the authored `UK, _FR, _IT, _DE, _SP`. Cause: the `PLATFORM_LINUX`
+  block in `Node::SetParent` (@88E9A0) prepended each child
+  (`m_NextSibling = parent->m_FirstChild; parent->m_FirstChild = this;`),
+  because the retail attach path is not reproduced in the port.
+- Index 0 must be English: objdump on the unpacked EXE (base 0x400000) shows
+  each language entry storing its name then its index —
+  0x723fe7 name 0x9c6100 / 0x724007 `$0x0`; 0x7241e9 / 0x724209 `$0x1`;
+  0x7243eb "Italien" 0x9c60cc / 0x72440b `$0x2`; 0x7245eb / `$0x3`;
+  0x7247ef / `$0x4`; 0x7249f1 / `$0x5`. So the languageIndex arguments were
+  already correct and the child order was the defect.
+- Fix: the Linux `SetParent` block appends at the tail (walk to the last
+  sibling) instead of prepending. No change to languageIndex values,
+  `Script::LanguageStringsOffset`, text assets or slot numbers.
+- Verified: traced run now reports `StringDB_UK, _FR, _IT, _DE, _SP` and
+  `[starttb] slot=0 prop=0x8 value=81` (slot 81 = English prompt), and a
+  captured 800x600 frame (`TOD_SCREENSHOT`) shows both "PRESS ENTER TO START"
+  and "©2005 SCi Games Ltd. All Rights Reserved." rendered.
+- Still open (visual, not language): the backdrop art occupies only the left
+  ~500 px of the 800 px window, so the prompt's authored position (522,430)
+  lands on black, and the copyright line runs to the right screen edge and
+  clips its final period. Both are sprite-quad/font-metric issues, not data.
+- Boundary note: 0x88E8A0/0x88E9A0 are SecuROM-obfuscated (the attach is
+  reached via `call 0x88e8a0` at 0x88EA25 and jumps into 0x48EED6), so the
+  retail attach semantics were not read directly; append is derived from the
+  index-0-must-be-English evidence above, not observed in the binary.

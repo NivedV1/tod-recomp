@@ -13033,7 +13033,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..a3d8884 100644
+index 5cb12f7..c85eb3c 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -14300,7 +14300,7 @@ index 5cb12f7..a3d8884 100644
      if (m_Parent == parent)
          return;
  
-@@ -2070,8 +2513,70 @@ void Node::SetParent(const Node* parent)
+@@ -2070,8 +2513,73 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -14335,8 +14335,11 @@ index 5cb12f7..a3d8884 100644
 +    {
 +        Node* mutableParent = const_cast<Node*>(parent);
 +        m_Parent = mutableParent;
-+        m_NextSibling = mutableParent->m_FirstChild;
-+        mutableParent->m_FirstChild = this;
++
++        Node** tailLink = &mutableParent->m_FirstChild;
++        while (*tailLink)
++            tailLink = &(*tailLink)->m_NextSibling;
++        *tailLink = this;
 +    }
 +#endif
 +
@@ -14373,7 +14376,7 @@ index 5cb12f7..a3d8884 100644
  }
  
  void Node::DestroyAddon()
-@@ -2087,7 +2592,6 @@ void Node::DestroyAddon()
+@@ -2087,7 +2595,6 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -14381,7 +14384,7 @@ index 5cb12f7..a3d8884 100644
  void Node::SetPos(const Vector4f& newpos)
  {
      if (!m_Position)
-@@ -2096,9 +2600,9 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2096,9 +2603,9 @@ void Node::SetPos(const Vector4f& newpos)
      if (m_Position->m_Owner != this)
          return;
  
@@ -14394,7 +14397,7 @@ index 5cb12f7..a3d8884 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2663,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2666,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -14402,7 +14405,7 @@ index 5cb12f7..a3d8884 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2191,7 +2696,22 @@ const char* Node::GetFragment() const
+@@ -2191,7 +2699,22 @@ const char* Node::GetFragment() const
          return m_Fragment->m_Name;
  
      if (m_Fragment->m_FragmentRes)
@@ -14426,7 +14429,7 @@ index 5cb12f7..a3d8884 100644
  
      return nullptr;
  }
-@@ -2205,9 +2725,65 @@ void Node::CalculateLod(unsigned int a1)
+@@ -2205,9 +2728,65 @@ void Node::CalculateLod(unsigned int a1)
              chld->CalculateLod(a1);
  }
  
@@ -14493,7 +14496,7 @@ index 5cb12f7..a3d8884 100644
  }
  
  AuxQuadTree* Node::GetEntityQuadTreeOrParentQuadTree() const
-@@ -2246,12 +2822,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2246,12 +2825,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -14508,7 +14511,7 @@ index 5cb12f7..a3d8884 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2836,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2839,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
@@ -14543,7 +14546,7 @@ index 5cb12f7..a3d8884 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2873,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2876,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -14612,7 +14615,7 @@ index 5cb12f7..a3d8884 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +2986,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2989,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -14620,7 +14623,7 @@ index 5cb12f7..a3d8884 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +3000,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +3003,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -14629,7 +14632,7 @@ index 5cb12f7..a3d8884 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3176,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3179,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -24267,10 +24270,10 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..e290a07 100644
+index 9a2c0fd..e5f8da0 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
-@@ -9,6 +9,14 @@
+@@ -9,9 +9,18 @@
  #include "VectorType.h"
  #include "StringType.h"
  #include "BuiltinType.h"
@@ -24285,7 +24288,11 @@ index 9a2c0fd..e290a07 100644
  
  EntityType* tTextBox;
  
-@@ -64,7 +72,10 @@ void TextBox::SetTextresMode(const int mode)
++
+ TextBox::~TextBox()
+ {
+     MESSAGE_CLASS_DESTROYED(TextBox);
+@@ -64,7 +73,10 @@ void TextBox::SetTextresMode(const int mode)
      m_Flags.TextResMode = mode;
  
      if (m_Flags.TextResMode)
@@ -24296,7 +24303,7 @@ index 9a2c0fd..e290a07 100644
      else
          if (!m_Text)
              m_Text = new String;
-@@ -242,7 +253,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+@@ -242,7 +254,7 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
                  return;
              }
  
@@ -24305,7 +24312,7 @@ index 9a2c0fd..e290a07 100644
              *linescale = scaleActual;
  
              if (scaleActual > 4.f)
-@@ -316,7 +327,10 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
+@@ -316,7 +328,10 @@ void TextBox::ParseFormatting(char* key, float* linescale, int* colorindex, eHor
      LogDump::LogA("Could not parse textslot key \"%s\" (char %d)\n", key, charIndex);
  }
  
@@ -24317,17 +24324,7 @@ index 9a2c0fd..e290a07 100644
  void TextBox::ParseFormattedText(const unsigned short* text, unsigned short* outText, const size_t maxLength) const
  {
  }
-@@ -331,6 +345,9 @@ void TextBox::SetText(const char* const text)
-     if (!m_Text)
-         return;
- 
-+    if (std::getenv("TOD_TEXT_TRACE"))
-+        std::fprintf(stderr, "[text] %s = '%s'\n", m_Name ? m_Name : "?", text ? text : "(null)");
-+
-     m_Id._3 = 1;
-     *m_Text = text;
- 
-@@ -350,7 +367,9 @@ const bool TextBox::UseSlotIndex() const
+@@ -350,7 +365,9 @@ const bool TextBox::UseSlotIndex() const
  
  void TextBox::SetUseSlotIndex(const bool use)
  {
@@ -24338,7 +24335,7 @@ index 9a2c0fd..e290a07 100644
  
      m_Flags.UseSlotIndex = use;
      if (use && m_Flags.TextSlotIndex == 2048)
-@@ -374,7 +393,11 @@ const int TextBox::GetTextSlotIndex() const
+@@ -374,7 +391,11 @@ const int TextBox::GetTextSlotIndex() const
  
  void TextBox::SetTextSlotIndex(const int index)
  {
@@ -24351,7 +24348,7 @@ index 9a2c0fd..e290a07 100644
      m_Flags.TextSlotIndex = index;
  
      if (m_TextSlot && m_TextSlot->m_TextAsset)
-@@ -382,6 +405,7 @@ void TextBox::SetTextSlotIndex(const int index)
+@@ -382,6 +403,7 @@ void TextBox::SetTextSlotIndex(const int index)
          TextAsset* txtAsset = (TextAsset*)(m_TextSlot->m_TextAsset.m_AssetPtr);
          if ((size_t)index >= txtAsset->m_TextIndicies.size())
              m_Flags.TextSlotIndex = txtAsset->m_TextIndicies.size() - 1;
@@ -24359,7 +24356,7 @@ index 9a2c0fd..e290a07 100644
      }
  
      m_Id._3 = 1;
-@@ -657,7 +681,9 @@ void TextBox::SetTextSlot(int* args)
+@@ -657,7 +679,9 @@ void TextBox::SetTextSlot(int* args)
  #pragma message(TODO_IMPLEMENTATION)
  void TextBox::SetTextSlotIndexList(int* args)
  {
@@ -24370,7 +24367,7 @@ index 9a2c0fd..e290a07 100644
  
      if (!args[0])
          return;
-@@ -772,4 +798,107 @@ void TextBox::Register()
+@@ -772,4 +796,107 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -33107,10 +33104,10 @@ index 03b8295..a553a4c 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..0170668 100644
+index 4993749..a0185c6 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,2601 @@
+@@ -1,16 +1,2591 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -33686,13 +33683,6 @@ index 4993749..0170668 100644
 +                MenuBitsToFloat(params[0x40 / 4]) * 0.2f + rowY,
 +                0.0f, 0.0f);
 +            row->m_TextB->SetPos(textPosition);
-+
-+            if (std::getenv("TOD_TEXT_TRACE"))
-+                std::fprintf(stderr,
-+                    "[menu-pos] row=%d flag=(%.1f,%.1f) text=(%.1f,%.1f) size=(%.1f,%.1f)\n",
-+                    (int)params[0xAC / 4], spritePosition.x, spritePosition.y,
-+                    textPosition.x, textPosition.y,
-+                    size.x, size.y);
 +
 +            currentNode->_86B4B0(0x11);
 +            currentNode->_86B4B0(0x11);
@@ -34342,9 +34332,6 @@ index 4993749..0170668 100644
 +                int value = 0;
 +                if (element)
 +                    element->_869E80((unsigned int)propertyId, &value);
-+                if (std::getenv("TOD_SCRIPT_TRACE"))
-+                    std::fprintf(stderr, "[starttb] slot=%d prop=0x%x element=%p value=%d\n",
-+                                 slot, propertyId, (void*)element, value);
 +                if (Node* const receiver = (Node*)(uintptr_t)localSlot((unsigned int)slot))
 +                    ((TextBox*)receiver)->SetTextSlotIndex(value);
 +            };
@@ -42459,10 +42446,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..497f4a8 100644
+index a3bc365..7df4078 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,1181 @@
+@@ -1,16 +1,1173 @@
 +// master_control script class.
 +//
 +// Constructor 0x72EE70 (Scriptbaked call 0x72EEA2) in the unpacked
@@ -43403,9 +43390,6 @@ index a3bc365..497f4a8 100644
 +            const int sizeBytes = CacheScriptNode && CacheScriptNode->m_ScriptEntity && CacheScriptNode->m_ScriptEntity->Script
 +                ? CacheScriptNode->m_ScriptEntity->Script->GetScriptSize() * 4 : 0;
 +            useNative = CacheScriptNode && CacheScriptNode->m_Parameters && sizeBytes >= 0xA4;
-+            if (std::getenv("TOD_TEXT_TRACE"))
-+                std::fprintf(stderr, "[text] MasterControl cache params=%d bytes native=%d\n",
-+                             sizeBytes, useNative ? 1 : 0);
 +        }
 +        if (useNative)
 +            return *reinterpret_cast<float*>(reinterpret_cast<char*>(CacheScriptNode->m_Parameters) + byteOffset);
@@ -43474,11 +43458,6 @@ index a3bc365..497f4a8 100644
 +            mark(8);
 +            CacheFloat(0xa0) = screenSize.y;
 +        }
-+
-+        static int logged = 0;
-+        if (logged++ < 3 && std::getenv("TOD_TEXT_TRACE"))
-+            std::fprintf(stderr, "[text] MasterControl cache setup wide=%d w=%.1f h=%.1f\n",
-+                         wide, CacheFloat(0x80), CacheFloat(0x84));
 +    }
 +    // Native 0x72C630 (stdcall-shaped, objdump): esi = thread arg; push 0;
 +    // push esi; call 0x72AFC0 (cdecl, two stack args - thread plus an unused
