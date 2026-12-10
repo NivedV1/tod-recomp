@@ -6387,3 +6387,49 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   reached via `call 0x88e8a0` at 0x88EA25 and jumps into 0x48EED6), so the
   retail attach semantics were not read directly; append is derived from the
   index-0-must-be-English evidence above, not observed in the binary.
+
+## 246. Why no stage transition happens: the sender of 0x35e is script bytecode (2026-12-10)
+
+- Question: after the intro videos and the press-enter screen, nothing loads
+  `mm092_escapejungle` and no mission block is ever requested.
+- Byte-scan method (no REA needed, REA's analysis provider is unavailable in
+  this environment): scan `unpacked_no_dvd/TOD.exe` for `68 5e 03 00 00`
+  (`push 0x35e`) and for the bare dword `5e 03 00 00`, mapping file offsets to
+  VAs through the PE section table (`.text` VA 0x401000 raw 0x1000, so
+  VA = off + 0x400000 for `.text`).
+- Result: only **three** `push 0x35e` sites exist — `0x62EE61` inside
+  `FUN_0062E2F0` (class `common` registration), `0x790EB6` inside
+  `FUN_00790A70` (`master_mission_ctrl` registration), and `0x78B34D`, which is
+  `Proc_78A7C0`'s state-22 body (already ported). Every other dword match is a
+  `0f 8x rel32` jump displacement or a `.securom` `xor`/`mov` constant. No
+  `.rdata`/`.data` table holds `0x35e`, so there is no table-driven native
+  sender either. `common.h:174` maps member `0x35e` to script name `"14"`, so
+  the real sender is script bytecode invoking method `"14"`, not x86 code.
+- Runtime chain measured with `TOD_MISSION_TRACE=1`, `TOD_NO_MOVIE=1`,
+  `TOD_SKIP_INTRO=1`, `TOD_INJECT_KEY=28 TOD_INJECT_KEY_FRAME=2000`
+  (`/tmp/run_enter3.log`): after Enter, `6CE3C0 arg4block entry 2FC=0 330=0
+  29C=0 414=0` fires once and returns; `Proc_6CA2D0` — 0 calls;
+  `Proc_6C8D06` — 0 calls; `6C5FE0 entry ... countB4=0 250=0`; `0x35e`/`0x208`/
+  `0x36a` — 0 sends; still only `OverdoseIntro` + `Overdose` block reads.
+- Causal chain: `6CE3C0` state 4 requires `params[0x2FC]==1`
+  (`HUD_intermission.h:1250`). `0x2FC=1` is written only at
+  `HUD_intermission.h:2354`, inside `Proc_6C5FE0`, gated on `params[0x250]==6`
+  and an element word `prop6==0x14`. `0x250=6` is written only by
+  `Proc_6CA2D0` case 7. `Proc_6CA2D0` is entered only after its kind switch
+  reads `[elem+0xC]` from the list at `[0x17C]`/`[0x178]`, and the only callers
+  of `Proc_6C8D06` (which fills `[0xB4]`/`[0x28C]`) are `Proc_6CA2D0` cases
+  5/6/7/8/C/D/E/F. So `[0xB4]` stays empty and the gate never opens.
+- Root cause: nothing ever dispatches the mission-side ids. `ScriptDatabase.cpp`
+  still stubs script bodies (`[script-stub]`, line 36: "bodies are not ported
+  yet"), so the scene script that calls method `"14"` (`0x35e`) on
+  `master_mission_ctrl` never executes. The `0x35e` circle is therefore not a
+  missing native function — `Proc_78A7C0`, `State_78E930` and `State_78EBD0`
+  are all ported (commit 63db66b); the missing link is the script-body
+  compiler/executor, i.e. the M6 item, not another `master_mission_ctrl` proc.
+- Diagnostic note: `TOD_INJECT_KEY` is parsed with `std::atoi` at
+  `TOD1/Scene.cpp` (~line 390), so a hex literal such as `0x1C` yields DIK 0.
+  Pass decimal (`28` = DIK_RETURN); earlier "Enter does nothing" runs were this
+  parse, not the game.
+- Not claimed: that retail rejects a transition. No mission ever ran in these
+  traces, so this is "the code path does not exist yet", established from the
+  stub plus the measured absence of sends.
