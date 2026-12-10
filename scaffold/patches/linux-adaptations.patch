@@ -3331,7 +3331,7 @@ index 3964d7c..6fa960d 100644
              m_Key = i;
              m_ControlType = DPAD;
 diff --git a/TOD1/ControlSetup.cpp b/TOD1/ControlSetup.cpp
-index b1cf726..cc9ced2 100644
+index b1cf726..d15c79a 100644
 --- a/TOD1/ControlSetup.cpp
 +++ b/TOD1/ControlSetup.cpp
 @@ -26,7 +26,8 @@ const int ControlSetup::GetControlId_Impl(const char* const controlname) const
@@ -3354,7 +3354,15 @@ index b1cf726..cc9ced2 100644
          return;
  
      if (m_ControlsList.begin() + (size_t)controlid == m_ControlsList.end())
-@@ -220,7 +222,11 @@ void ControlSetup::GetKeyPressedString(char** args) const
+@@ -76,6 +78,7 @@ void ControlSetup::GetControlPressForce_Impl(const float controlid, float* press
+         *pressed |= controlPressed;
+         *released |= controlReleased;
+     }
++
+ }
+ 
+ void ControlSetup::IsControlPressed(int* args) const
+@@ -220,7 +223,11 @@ void ControlSetup::GetKeyPressedString(char** args) const
  
  void ControlSetup::SetWaitForControllerText(int* args) const
  {
@@ -3367,7 +3375,7 @@ index b1cf726..cc9ced2 100644
      {
          SetWaitForControllerText_Impl(nullptr, args[1]);
          return;
-@@ -254,6 +260,20 @@ void ControlSetup::Start(const int* args)
+@@ -254,6 +261,20 @@ void ControlSetup::Start(const int* args)
  {
      m_ControlsList.clear();
      Start_Impl(this);
@@ -3388,7 +3396,7 @@ index b1cf726..cc9ced2 100644
  }
  
  void ControlSetup::Start_Impl(Node* node)
-@@ -283,6 +303,10 @@ void ControlSetup::Start_Impl(Node* node)
+@@ -283,6 +304,10 @@ void ControlSetup::Start_Impl(Node* node)
  
          if (controlNode)
          {
@@ -3399,7 +3407,7 @@ index b1cf726..cc9ced2 100644
              int controlId = GetControlId_Impl(controlNode->m_Name);
              if (controlId < 0)
              {
-@@ -361,6 +385,12 @@ void ControlSetup::SetWaitForControllerText_Impl(TextSlot* textslot, const int t
+@@ -361,6 +386,12 @@ void ControlSetup::SetWaitForControllerText_Impl(TextSlot* textslot, const int t
      if (!WaitForControllerText)
          TextAsset::CopyCharArrayToGameString(WaitForControllerText, "Please insert controller and press START");
  
@@ -26682,10 +26690,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..b7f178b 100644
+index da95044..f0d457b 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,5247 @@
+@@ -1,16 +1,5264 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -27995,6 +28003,23 @@ index da95044..b7f178b 100644
 +        if (!node || !node->m_Parameters)
 +            return;
 +        uint32_t* const params = node->m_Parameters;
++        if (MissionTraceOn())
++        {
++            static int entryTraceCount = 0;
++            if (entryTraceCount < 24)
++            {
++                ++entryTraceCount;
++                std::fprintf(stderr,
++                             "[mission-trace] 6CE3C0 entry 1A0=%d 180=%d 388=%u 394=%u 38C=%d 414=%u 2A4=%u 330=%u 29C=%u 2FC=%u saved=%d node='%s'\n",
++                             (int)params[0x1a0 / 4], (int)params[0x180 / 4],
++                             params[0x388 / 4], params[0x394 / 4],
++                             (int)params[0x38c / 4], params[0x414 / 4],
++                             params[0x2a4 / 4], params[0x330 / 4],
++                             params[0x29c / 4], params[0x2fc / 4],
++                             t && t->HasSavedCallStack() ? 1 : 0,
++                             node->m_Name ? node->m_Name : "(null)");
++            }
++        }
 +        if ((int)params[0x1a0 / 4] != 0)
 +        {
 +            Tail51_6CE3C0(t, node, false);

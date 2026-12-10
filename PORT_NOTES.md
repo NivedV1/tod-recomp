@@ -6737,3 +6737,88 @@ Not claimed: that making `Proc_74BE10` run is sufficient to start the mission,
 or that the queue consumer path is otherwise correct. Nothing in `TOD_tools/`
 was changed to produce this entry, so `scaffold/patches/linux-adaptations.patch`
 and the generated dashboard are unchanged.
+
+## 254. The intermission gate is never opened because its 0x3C3 sender does not exist (M6, 2026-12-10)
+
+Method: byte scan of `unpacked_no_dvd/TOD.exe` (VA = file offset + 0x400000).
+`call rel32` targets are computed as `i + 5 + 0x400000 + rel`, not by matching
+raw rel32 bytes against a VA. Static observation only; no execution claim.
+
+**Observed — the gate itself (`State_6D3190`, VA 0x6D3190).**
+`mov [esi+0x180], eax` at 0x6D31BD stores arg0 unconditionally. For `arg0 == 8`
+the value is moved on to 4 only when both `cmp dword [esi+0x384], 0` /
+`jl 0x6D31C8` (signed, so `>= 0` required) and `cmp dword [esi+0x388], 0` /
+`jne` (0x6D31D2, so `== 0` required) hold. Port parity already present at
+`TOD_tools/TOD1/scripts/HUD_intermission.h:4436-4440`.
+
+**Observed — who can set `[0x388]`.** Exactly one store of 1 in the image:
+`mov dword [esi+0x388], 1` at 0x6CD173, inside `FUN_6CC920` (0x6CC920–0x6CD523).
+`FUN_6CC920` has exactly two call sites, 0x6CD82A and 0x6CD87A, in the
+functions starting at 0x6CD7F0 and 0x6CD840; each does
+`mov [edi+0x380], args[1]` then `call 0x6CC920`. Both are implemented in the
+port, with the 0x6CD173 store at `HUD_intermission.h:4584` (`// @0x6CD173`) and
+`FUN_6CC920` at `:4541`.
+
+**Observed — `[0x384]`.** Defaults to −1 (`movl $-1,0x384` at 0x6CC9A2,
+0x6CCD65, 0x6CD191). A computed write `mov [esi+0x384], ebx` sits at 0x6CD4F6
+and is re-read at 0x6CD4FC; when the value is `>= 0` the function pushes field
+id 0xCC and stores `[0x388] = 0` at 0x6CD512. So `[0x384] >= 0` and
+`[0x388] == 0` are set together inside `FUN_6CC920`; `[0x388] = 1` is the
+state that arms the 8→4 transition.
+
+**Observed — the message the gate waits for.** `Proc_6CE3C0` has exactly one
+caller, 0x6D31F8, inside `State_6D3190`. `0x6CA2D0` has exactly four callers,
+0x6CE579, 0x6CE7AB, 0x6CE928 and 0x6CEE7F, all inside `Proc_6CE3C0`. Sender
+call-site totals over the whole code region below file offset 0x300000:
+0x86A340 = 2021, 0x869E60 = 1742.
+
+`push imm32` message-id counts, each site then checked for a send within 60
+bytes: 0x3FF = 1 site, no send; 0x400 = 15, no send; 0x401 = 1, no send;
+0x3FE = 2 (0x4ABFC1, 0x6D7E1C), no send; 0x4A1 = 3, real send
+`push $0x4a1` at 0x6CE7FA → `call 0x86A340` at 0x6CE801; 0x4A0 = 4, real sends
+at 0x6CE599 and 0x6CE7D9; 0x3C3 = 3, no send. The non-sending sites are
+registration: 0x4ABC11, 0x4ABFC1, 0x4ABFD1, 0x4ABFF1 all `call 0x48AF10`
+(`AddMember`); 0x6D7DDA, 0x6D7DF0, 0x6D7E1C all `call 0x48A690` (`AddMethod`).
+
+**Derived.** After Enter, `State_6D3190` cannot move `[0x180]` from 8 to 4
+because `[0x388] != 0`. Setting `[0x388] = 1` needs a 0x3C3 message, whose only
+plausible senders (`State_74D1B0` / `74D230` / `74D2F0`) deal in ids 0x3FF,
+0x400 and 0x401, and none of those three ids has a sending site anywhere in
+the retail image. So `Proc_6CE3C0` runs in state 8, takes its bare tail-return,
+and state 4 — the only reader of `params[0x2FC]` in that function — is never
+dispatched. This is one step *earlier* than findings 251 and 253 framed it
+("waiting for a mission request"): the branch that waits for the request is
+never reached. Every function on the path is already ported, so this is not a
+missing port. Faking it by poking `[0x388]` or `[0x2FC]` from C++ would produce
+a screen that cannot be trusted and was deliberately not done.
+
+**Observed — runtime counts, same build, 220 s engine run.**
+`TOD_NO_MOVIE=1 TOD_LOAD_BLOCKS=1 TOD_INJECT_KEY=28 TOD_INJECT_MOUSE_SWEEP=1
+TOD_INJECT_MOUSE_BUTTON=700 TOD_INJECT_MOUSE_PULSE=30 TOD_MISSION_TRACE=1
+TOD_CTRL_TRACE=1`: 4266 `0x3c2 body arg=8` hits, 0 `0x3c3` hits, 24 entries
+into `6CE3C0`, over 537 348 log lines (the process ends by the 220 s timeout,
+exit 124). The 0x3C2 traffic is the menu builder's own path; the missing 0x3C3
+is the same absence the byte scan shows statically.
+
+**Withdrawn.** Earlier numbers from this session are wrong and must not be
+reused: sender counts 3194 / 2668 (they came from comparing raw rel32 bytes to
+VAs — real values 2021 / 1742); `push imm32` counts 2 / 110 / 2 for
+0x3FF / 0x400 / 0x401 (real 1 / 15 / 1); and the claimed pairing
+`push $0x3fe` at 0x34D2C8 → send at 0x34D2D5, which does not exist. Also
+withdrawn: 0x439A50 is not `GamepadButtonToString`; it is speaker-configuration
+code, and the PS2-style button strings at 0x9B3FF8–0x9B4060 have zero dword
+references in the file, so the button-name index order stays unestablished.
+
+**Housekeeping.** `scaffold/input/InputMouse_Linux.cpp` was stale against
+`TOD_tools/input/`; the fixed file was copied over it (CI builds the scaffold
+copy, so the mouse fixes would not otherwise have reached CI). The two TEMP
+probe blocks (`[ctrlprobe]` in `ControlSetup.cpp`, `[mouseprobe]` in
+`InputMouse_Linux.cpp`) were removed. The `MissionTraceOn`-gated entry print in
+`HUD_intermission.h` was kept: that file already has 68 other `MissionTraceOn`
+sites, so it is convention rather than temporary debug code.
+
+Not claimed: ids passed in registers or loaded from tables were not scanned, so
+`[0x384] >= 0` cannot be shown impossible by other routes; the two stores of 1
+into `params[0x2FC]` (0x5F74A1, 0x6C67F2) were not inspected beyond their
+addresses; and finding 253's missing load-control entry remains the live
+blocker behind this one.
