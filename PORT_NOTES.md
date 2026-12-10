@@ -6882,3 +6882,60 @@ whether `mm092_escapejungle.mission` parses under `AssetManager::LoadResourceBlo
 and whether its script bodies would create `master_mission_ctrl` is untested. The
 `0x2FC` gate above and this load both remain open; the executor question from
 finding 250 is untouched by this entry.
+
+## 256. A mission block mounts and parses, but `.mission` is not a loadable asset type (M6, 2026-12-10)
+
+**Observed — the block machinery works on a mission.** A probe
+(`TOD_MOUNT_MISSION=<name>`, `TOD_tools/TOD1/Scene.cpp`, off by default) creates a
+`Folder_` with `m_BlockId = 3` and mounts it into the mission block slot, so the
+existing block loop runs `LoadAssetBlock()` / `_878030()` / `LoadFragment()` for it.
+With `TOD_MOUNT_MISSION=mm092_escapejungle TOD_LOAD_BLOCKS=1` the log shows:
+
+```
+BLOCK LOAD: (3) mm092_escapejungle
+Read asset block file: /data_pc/overdose_the_game/overdose/shared/mm092_escapejungle.mission
+Done. Loading 11 resource took 0.00 secs.
+Read asset block file: /data_pc/overdose_the_game/overdose/uk/mm092_escapejungle_uk.mission
+Done. Loading 81 resource took 0.00 secs.
+```
+
+Both archive members are read and parsed by the ported loader. Every one of the 81
+localised records dumps as a `Sounds/Mission/MM092_EscapeJungle/*.stream` path; the
+shared block contributes 11 more. No node, mesh or fragment record appears in
+`AssetManager::m_AssetsList` for either file.
+
+**Observed — the fragment step cannot resolve.** `Folder_::LoadFragment` then
+reports `No asset instance for resource:
+/overdose_the_game/overdose/mm092_escapejungle.mission`. `AssetInstance` registration
+only maps the extensions the asset classes declare (`FragmentAsset` handles
+`scene`/`fragment`), and no class claims `mission`; block files bypass that table
+entirely and are read by `AssetManager::LoadResourceBlock`. So a `.mission` block
+supplies data, not an asset, and `LoadFragment` has nothing to attach.
+
+**Derived.** A mission block is mission-local *audio*; the world it belongs to is
+carried by the map/submap blocks (ids 1/2), which use the same folder route and the
+same `LoadResourceBlock`. Loading the first jungle mission therefore does not need a
+`.mission` fragment at all — it needs the map/submap folder names, which are authored
+data set by `master_control_load_ctrl` (`Proc_7478E0`), and the script tick that calls
+it. The executor blocker from finding 250 is untouched by this entry.
+
+**Two port-side crash guards added** (both reachable only through data the shipped
+game never produces, but both abort a diagnostic run before its result can be read):
+
+- `AssetManager::LoadNativeResource` (`TOD_tools/TOD1/AssetManager.cpp`) dereferenced
+  the `AssetInstance` returned by `GetAssetInstanceByName` without a null check. An
+  authored path naming an unregistered extension (`.../mm092_escapejungle.mission`)
+  reaches it through `Fragment::LoadResourceFile` → `AssetLoader::LoadAssetByName`
+  → `LoadNativeResource`, and that run died at the null dereference (gdb backtrace,
+  `build-debug`). The faulting instruction itself was not identified. It now logs
+  and returns null, which is what `Fragment::LoadResourceFile` already handles.
+- `Node::TriggerGlobalScript` (`TOD_tools/TOD1/Node.cpp`) read
+  `m_ScriptEntity->Script` unconditionally. A folder the port creates itself has no
+  script entity, and `init_IntroCommon::TriggerOnDescendants` (script 0x13A) walks
+  every descendant, so the mount crashed there. It now returns for a node without a
+  script entity.
+
+**Bounded.** This proves the block reader and the folder path derivation generalise to
+block type 3; it does not prove any mission logic runs. No `0x35E` is sent, no
+`Proc_78A7C0` state changes and `Proc_6CA2D0` is still never entered, because nothing
+ticks the script bodies that own those transitions.

@@ -636,7 +636,7 @@ index e819da4..015c3ac 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(AnimationAsset, 104);
 diff --git a/TOD1/AssetManager.cpp b/TOD1/AssetManager.cpp
-index 047aed2..b6ac848 100644
+index 047aed2..e954fa0 100644
 --- a/TOD1/AssetManager.cpp
 +++ b/TOD1/AssetManager.cpp
 @@ -1,4 +1,5 @@
@@ -894,7 +894,24 @@ index 047aed2..b6ac848 100644
      } while (--round > 0);
  
      _f20 = uVar6;
-@@ -621,6 +761,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -506,6 +646,16 @@ Asset* AssetManager::LoadNativeResource(const char* const respath)
+         return nullptr;
+ 
+     AssetInstance* assinst = AssetInstance::GetAssetInstanceByName(respath);
++    // A resource path from authored data can name a block type no asset class
++    // handles (block files are loaded by the block loader, not this route).
++    // The native body only ever sees registered extensions, so it has no guard;
++    // returning null lets the caller's missing-asset path run instead of
++    // dereferencing a null instance.
++    if (!assinst)
++    {
++        LogDump::LogA("No asset instance for resource: %s\n", respath);
++        return nullptr;
++    }
+     if (_A3D7C0 && assinst == TextureAsset::Instance)
+     {
+         TextureAsset* texass = (TextureAsset*)TextureAsset::Instance->m_Creator();
+@@ -621,6 +771,14 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
  
      file->SetPosAligned(0);
      file->Read(resourcesInfoBuffer, resourcesInfoSize);
@@ -909,7 +926,7 @@ index 047aed2..b6ac848 100644
  
      std::vector<Asset*> ResList;
  
-@@ -655,9 +803,37 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
+@@ -655,9 +813,37 @@ void* AssetManager::LoadResourceBlock(FileBuffer* file, int* resbufferptr, unsig
              *it = currasset;
  
              CompiledAssetInfo readyasset(CompiledAssetInfo::tAssetType::ZERO, nullptr, nullptr, 0, 2, -1);
@@ -949,7 +966,7 @@ index 047aed2..b6ac848 100644
  
              currasset->m_ResourceTimestamp = fileTimestamp;
              currasset->m_Flags.ReferenceCount = -1;
-@@ -693,7 +869,12 @@ Entity* AssetManager::FindFirstEntity()
+@@ -693,7 +879,12 @@ Entity* AssetManager::FindFirstEntity()
  
  Entity* AssetManager::FindNextEntity(Entity* node)
  {
@@ -963,7 +980,7 @@ index 047aed2..b6ac848 100644
      if (nodeid)
          return (m_NodesList[(nodeid >> 20) & 7][nodeid & 0xFF8FFFFF]);
      else
-@@ -759,12 +940,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
+@@ -759,12 +950,11 @@ Asset* AssetManager::GetNextLoadedAsset(const Asset* a) const
      if (i >= m_ResourcesInstancesList.size())
          return m_ResourcesInstancesList[0];
  
@@ -980,7 +997,7 @@ index 047aed2..b6ac848 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -866,28 +1046,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
+@@ -866,28 +1056,19 @@ Asset* AssetManager::FindLoadedAsset(const char* const assetname)
          const unsigned int assnamechecksum = Utils::CalcCRC32(assnamelowered, strlen(assnamelowered));
  
          std::vector<AssetInfo>::iterator assresult = std::find(m_DefragmentatorList.begin(), m_DefragmentatorList.end(), AssetInfo{ assnamechecksum, nullptr });
@@ -1016,7 +1033,7 @@ index 047aed2..b6ac848 100644
  }
  
  void AssetManager::InstantiateAssetsAndClearAssetsList()
-@@ -918,13 +1089,17 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -918,13 +1099,17 @@ Node* AssetManager::FindEntityById(const int id)
      unsigned int foundEntIndex = 0;
      if (m_EntityIdsMap)
      {
@@ -1039,7 +1056,7 @@ index 047aed2..b6ac848 100644
  
              if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
                  return 0;
-@@ -935,6 +1110,12 @@ Node* AssetManager::FindEntityById(const int id)
+@@ -935,6 +1120,12 @@ Node* AssetManager::FindEntityById(const int id)
  
      foundEntIndex = id & 0xFF8FFFFF;
      foundBlockId = ((id >> 20) & 7) - 1;
@@ -1052,7 +1069,7 @@ index 047aed2..b6ac848 100644
      auto& entList = m_NodesList[foundBlockId];
  
      if (foundEntIndex <= 0 || foundEntIndex >= entList.size())
-@@ -1010,17 +1191,22 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1010,17 +1201,22 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
      if (m_ResourcesInstancesList.size() <= 1)
          return;
  
@@ -1080,7 +1097,7 @@ index 047aed2..b6ac848 100644
  
          do
          {
-@@ -1035,49 +1221,46 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
+@@ -1035,49 +1231,46 @@ void AssetManager::DestroyDanglingAssets(const char* const resourceBufferDataBeg
                  danglingAssetFound = true;
              }
  
@@ -1157,7 +1174,7 @@ index 047aed2..b6ac848 100644
      return NULL;
  }
  
-@@ -1198,9 +1381,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
+@@ -1198,9 +1391,14 @@ unsigned int AssetManager::AddEntity(Entity* ent)
      listcap = listcap & 0xFF8FFFFF;
  
      if (listcap >= m_NodesList[listind].size())
@@ -1173,7 +1190,7 @@ index 047aed2..b6ac848 100644
      m_NodesInNodeList[listind]++;
  
      return listcap | ((listind + 1) << 20);
-@@ -1391,6 +1579,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
+@@ -1391,6 +1589,31 @@ void CompiledAssetInfo::OffsetToPtr(const uint8_t** dataptr, tOffsetType flags)
  #pragma message(TODO_IMPLEMENTATION)
  void CompiledAssetInfo::_85E160(uint8_t** dataptr, uint8_t** a2, uint32_t flags, uint32_t a4)
  {
@@ -1205,7 +1222,7 @@ index 047aed2..b6ac848 100644
  }
  
  const size_t CompiledAssetInfo::GetDataSize() const
-@@ -1431,4 +1644,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
+@@ -1431,4 +1654,4 @@ void CompiledAssetInfo::IncreaseBufferPtr(const size_t amount, const int8_t flag
          else
              AssetInstanceDataPtr += ALIGN_4BYTESUP(amount);
      }
@@ -13050,7 +13067,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..ef772dc 100644
+index 5cb12f7..39703b1 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -13686,11 +13703,11 @@ index 5cb12f7..ef772dc 100644
 +    // HasFragment test was wrong: the constructor sets HasFragment
 +    // unconditionally, which made this function a no-op.
 +    if (m_Flags._29 || m_Flags.Volatile)
-         return;
- 
-+    if (!m_ScriptEntity || !m_ScriptEntity->Script || !m_Parameters)
 +        return;
 +
++    if (!m_ScriptEntity || !m_ScriptEntity->Script || !m_Parameters)
+         return;
+ 
 +    // Out-of-range selectors are a safe no-op in the port; the native caller
 +    // is expected to pass a valid property index.
 +    if (propertyId >= m_ScriptEntity->Script->m_PropertiesList.size())
@@ -14554,13 +14571,18 @@ index 5cb12f7..ef772dc 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2846,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2846,36 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
 -    if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
 -    {
 -        EntityType::ScriptInfo* scriptinfo = m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent->ScriptsList[scriptId] : m_ScriptEntity->ScriptsList[scriptId];
++    // The port can create nodes itself (e.g. block folders mounted without
++    // authored data); such a node has no script entity, and every dispatch
++    // below needs one. Shipped nodes always carry one.
++    if (!m_ScriptEntity)
++        return;
 +    // TOD_DISPATCH_TRACE=1: 0x13a-only dispatch diagnostic for the mission
 +    // consumer (master_control_load_ctrl State_74C2A0 never fires in engine
 +    // flow). Records pre-dispatch thread state, the _48A7E0 result and
@@ -14589,7 +14611,7 @@ index 5cb12f7..ef772dc 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2883,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2888,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -14658,7 +14680,7 @@ index 5cb12f7..ef772dc 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +2996,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +3001,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -14666,7 +14688,7 @@ index 5cb12f7..ef772dc 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +3010,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +3015,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -14675,7 +14697,7 @@ index 5cb12f7..ef772dc 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3186,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3191,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -16204,7 +16226,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..815f163 100644
+index 97ad82f..e291906 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -16608,7 +16630,9 @@ index 97ad82f..815f163 100644
 +            m_ActiveCamera->m_Fov, 1.f,
 +            m_ActiveCamera->m_NearClip, m_ActiveCamera->m_FarClip, 2);
 +#endif
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +#ifdef PLATFORM_LINUX
 +        if (std::getenv("TOD_CAM_DEBUG"))
 +        {
@@ -16670,9 +16694,7 @@ index 97ad82f..815f163 100644
 +                }
 +            }
 +        };
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +        int renderVisits = 0;
 +        NodeRenderPass::Run(m_FirstChild, renderVisits);
 +    }
@@ -16902,7 +16924,7 @@ index 97ad82f..815f163 100644
  }
  
  const int Scene::GetPlaymode() const
-@@ -819,10 +1319,104 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +1319,125 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -16974,6 +16996,27 @@ index 97ad82f..815f163 100644
 +        select(submapFolder, 1, 2);
 +    }
 +
++    // Probe: no script tick exists to call LoadMap, so mount a caller-named
++    // block directly into the mission slot. Off unless TOD_MOUNT_MISSION is set.
++    static bool probeMounted = false;
++    static Folder_* probe = nullptr;
++    const char* probeName = std::getenv("TOD_MOUNT_MISSION");
++    if (!probeMounted && probeName && *probeName)
++    {
++        probeMounted = true;
++        probe = Folder_::Create();
++        probe->SetName(probeName);
++        probe->SetParent(this);
++        probe->SetBlockId(3);
++        probe->m_Fragment = new Fragment(probe);
++        String probePath("/Overdose_THE_GAME/Overdose/");
++        probePath.Append(probeName);
++        probePath.Append(".mission");
++        probe->m_Fragment->SetFragmentName(probePath.m_Str);
++        m_LoadedBlocks[2] = probe;
++        field_1D0[2] = 1;
++    }
++
 +    // hasBlockData is not reliably set by LoadFragment, so also remember
 +    // which folder pointer was loaded per slot and never load it twice.
 +    static Folder_* loadedBlockFolders[8] = {};
@@ -17008,7 +17051,7 @@ index 97ad82f..815f163 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1429,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1450,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -17021,7 +17064,7 @@ index 97ad82f..815f163 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1469,11 @@ void Scene::Reset()
+@@ -873,7 +1490,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -17034,7 +17077,7 @@ index 97ad82f..815f163 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1701,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1722,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -17045,7 +17088,7 @@ index 97ad82f..815f163 100644
              }
          }
      }
-@@ -1172,20 +1774,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1795,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -17074,7 +17117,7 @@ index 97ad82f..815f163 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1820,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1841,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -17127,7 +17170,7 @@ index 97ad82f..815f163 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1873,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1894,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -17315,7 +17358,7 @@ index 97ad82f..815f163 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2118,4 @@ void Scene::Register()
+@@ -1311,4 +2139,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
