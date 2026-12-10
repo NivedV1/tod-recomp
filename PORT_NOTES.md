@@ -6500,3 +6500,72 @@ All four are small, targeted ports from `NivedV1/tod_tools` (now at
 Verification after all four: build 0 errors; `--script-selftest` 14 PASS,
 0 FAIL, 399 scripts, 0 mismatches; `--engine` still reports
 `[props] builtin count=711 checksum=0xE99606BA` and completes scene load.
+
+
+## 249. The reference's load_ctrl dispatcher batch is already present here (M6, 2026-12-10)
+
+- Question: the reference clone (`/tmp/todref`, `d76f782`) gained
+  `429407d load_ctrl: port Proc_7478E0 final blockload dispatcher` (+370 lines)
+  after the survey point of finding 246, and the load controller is the link
+  that must request a mission block. Is that the missing piece?
+- Answer: no. `TOD1/scripts/master_control_load_ctrl.h` here (2512 lines)
+  already defines every function the reference's five load_ctrl commits
+  (`418c335`, `f50c8dc`, `bf75c01`, `0966fab`, `429407d`) add: `State_74C100`,
+  `State_746880`, `State_7469C0`, `State_7465C0`, `State_7464D0`,
+  `Proc_74A8F0`, `State_74C2A0`, `Proc_7478E0` — one definition each, same
+  names, an independent second port of the same ground. Nothing was re-ported.
+- Measured reachability: full 200 s `TOD_MISSION_TRACE=1 TOD_NO_MOVIE=1` run
+  (`/tmp/mission_trace2.log`, 6921 lines) still shows **0** `mission-trace`
+  lines and only two block reads (`OverdoseIntro` shared + `uk`). So these
+  ported procs remain dead code; the block enqueue is never reached.
+
+## 250. The reference's database_* / *_ctrl state wave is not applicable yet (M6, 2026-12-10)
+
+- Surveyed 16 commits, all per-class script-database ports (a park handler in
+  `field_60`, a paired `0x13A` state, `AddMethod`/`AddMember` registrations):
+  `fc94a82`, `fd8afc4`, `405137b`, `a5bd342`, `47871f6`, `6b474bf`,
+  `ccfd47e`, `beb63aa`, `6bd2463`, `352c519`, `cb918b7`, `48d3033`,
+  `c21582a`, `86e076b`, `0d251eb`, `2071623`.
+- None applies as a patch: `git apply --check` fails on all 16 because this
+  tree carries the Linux adaptations. They are mechanically portable though —
+  the API mapping needed is: reference `SetField60(&H)` → assign our plain
+  public `Scriptbaked::field_60`; `GetCurrentStackElement()->m_Current` →
+  `CurrentStackState()` / `SetCurrentStackState(int)`; `HasCallStackRef()` →
+  `HasSavedCallStack()`; `SetSleepFlags(true,false)` + `SetSleepUntil(-1)` →
+  `MarkSleepingNoFrameWait()`. `PopFromStackAndSetCurrent`,
+  `PopFromCallstack`, `DecreaseStateMessageCount`, `GetSceneTime`,
+  `Node::_86B4B0` (Node.h) and `BuiltinType::GetRegion` all already exist.
+- Not added because, measured, it cannot run. Baseline
+  `TOD_DISPATCH_TRACE=1 TOD_NO_MOVIE=1` 200 s run (`/tmp/dispatch_base.log`,
+  6921 lines): the only script id dispatched to scene nodes is 314 (`0x13A`),
+  as 18 distinct `(node, exit)` entries, of which exactly **1** succeeded
+  (`InputCtrl`, `no-thread->48A1B0`). The 17 failures are
+  `Introcutscene_ctrl` ×4, `IntroStringDB` ×5, `IntroMain`, `IntroCommon`,
+  `init_IntroCommon`, `Demo_Node`, `common`, `common_trigger`, `cache`,
+  `common_animslot`. **No** wave target class appears in any `0x13A` dispatch;
+  grepping the log for each class name gives 0 hits except `MemoryCards`
+  (6 hits), whose dispatch line reads
+  `scriptNull=1 ... dispatched=0 fallback=1 scriptinfoFound=0` — the node
+  carries no script data, so a registered handler could not fire either.
+- Correction to the earlier `0x13A` figure recorded during the finding-246
+  investigation: that run counted 14 742 dispatch attempts with 5 successes.
+  This trace de-duplicates per `(node, exit)`, so the distinct picture is
+  18 entries / 1 success. The two are not contradictory (attempts vs distinct
+  outcomes) but the smaller number is the one that shows *which* classes miss.
+- The 17 `not-found` results are correct game behaviour, not a port defect:
+  neither tree registers `0x13A` on `IntroMain`, `IntroStringDB`,
+  `Introcutscene_ctrl`, `IntroCommon`, `Demo_Node`, `common` or
+  `common_trigger` (`AddMethod(0x13a` count = 0 in both), and the reference's
+  `common_animslot.h` has none either. The only micro-delta found is that the
+  reference's `common_animslot.h` adds `AddMember(0x5c0, nullptr, 0)`
+  (ours is a bare stub) — a property-table entry that cannot change behaviour
+  without a tick, so it is not ported on its own.
+- Structural reason the wave stays dead here: `GlobalCommandsList` is only
+  read for names, checksums and `_48A7E0` lookups (`ScriptDatabase.cpp:30`,
+  `:121`, `:151`, `:1000`, `:1018`, `:1065`, `:3051`); nothing walks it per
+  frame, so no registered handler is ever ticked. Same blocker as finding 246,
+  now with a second independent measurement.
+- Held, not rejected: when the command tick exists these become the queue for
+  script-state coverage. Runtime-relevance order for that day: `cb918b7`
+  (`MemoryCard`, method `0x3B9`), `48d3033` (`cutscene_camera`), `6bd2463`
+  (`Controller_input` `0x521`), then the property-only ones.
