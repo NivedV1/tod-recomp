@@ -399,8 +399,10 @@ the first frame.
   opt-in main-scene probe. With `TOD_LOAD_BLOCKS=1`, the loader advances past
   the baked lighting asset, processes 242/6 map records and 1/0 submap
   records, and reaches the SDL event loop. See section 36 of `PORT_NOTES.md`.
-- [ ] Verify that the loaded map fragment creates Model entities and submits
-  visible geometry. Script-driven selection and transitions remain open.
+- [x] Verify that the loaded map fragment creates Model entities and submits
+  visible geometry (PORT_NOTES §48 Phase 2.4: 62.79% non-black terrain
+  capture with resolved textures). Script-driven selection and transitions
+  remain open.
 - [x] Port all four mission-controller `0x208` selection handlers. A focused
   fixture checks follow-up selection and the saved continuation. Dispatch
   during ordinary mission startup is still open (finding 257).
@@ -429,10 +431,37 @@ upload corrected (section 38 of `PORT_NOTES.md`), the `Locomotive_map10_
 dynamic_ground` box rasterizes in a captured frame and now resolves its
 material in `Render` (fixture override or authored texture asset, section 46
 of `PORT_NOTES.md`). `Model` nodes submit parsed geometry without authored
-materials and lighting is flat white. Next, apply fragment-authored
-`pos`/`orient` so the editor camera is placed by scene data, then resolve
-model materials and port the light rig. See Step 8 for the latest transition
-test. Section 47 records a separate open
+materials and lighting is flat white. Fragment-authored `pos`/`orient`,
+model materials and the solo-pivot/alignment fixes since landed (§48
+Phase 2.4: textured geometry renders). Effects, the fixed-function light
+rig and shaders remain unported. See Step 8 for the latest transition
+test.
+
+### Next steps (2026-12-11, ordered)
+
+1. **AB6 (in progress)** — port the remaining `Thread_6D4270` /
+   `Thread_6D3860` / `Thread_6AE540` ParkThread stubs in
+   `HUD_intermission.h` (objdump) and hunt writers of InterMission_HUD
+   params `[0x398]` (gates `FUN_6CC920`), `[0x394]`
+   (`MouseCurrentOverEntity`, gates `Proc_6CE3C0` state-8) and
+   `[0x180]`, in any addressing form. Parent builds/probes after.
+2. **REA retry** — raise `ghidra.startup_timeout_ms` (330 s startup
+   deadline timed out under load), then query: xrefs/callers supplying
+   the first `0x208` SelectMission index in ordinary gameplay
+   (finding 257 open item); writers of `+0x394`/`+0x398`; what ticks
+   `Proc_7478E0` (map/submap folder names) during gameplay.
+3. **Authored-value check** — read InterMission_HUD words `0xE5`/`0xE6`
+   (`[0x394]`/`[0x398]`) from the `Overdose.main` fragment data (port
+   trace or naztools): authored vs script-written decides whether the
+   `0x3C3`/`FUN_6CC920` path is live in retail at all (finding 254
+   says its sender does not exist).
+4. **Mission request** — connect `SelectMission` continuation
+   (finding 257) to the block-3 folder mount (finding 256): who sends
+   the first `0x208`, and what fills/uses mission slot index 0
+   (`mm092_escapejungle`).
+5. **Graphical verification** (user present) — hover/click mission
+   select in the InterMission HUD; headless equivalents exist
+   (`TOD_INJECT_MOUSE_SWEEP`, `TOD_INJECT_MOUSE_BUTTON=<frame>`). Section 47 records a separate open
 issue: the loaded block path now reaches init and submits mesh draws but
 the captured frame is black, consistent with authored transforms moving the
 geometry outside the test cameras.
