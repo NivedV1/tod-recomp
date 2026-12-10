@@ -5628,7 +5628,7 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   `Trigger_Root_Mission` `FUN_7FFD60` sends `-5 {missionIndex,1}` to
   MissionCtrl when `CommonParams[0x84]==params[0x04] &&
   params[0x1C]==1 && params[0x08]==2` — port header is a stub.
-  `State_78EBD0` (0x208) with args[1]!=0 installs `Proc_788590`,
+  `State_78EBD0` (0x208) with args[1]!=0 and a nonzero mission word at byte offset +0x08 installs `Proc_788590`,
   whose state 0 sends `-13` mode 5 to MasterControl (→ `0x1EF` →
   realtime chain already verified). Next: port `FUN_7FFD60` and its
   dispatch entry (`Scene::Start` broadcast scope).
@@ -6939,3 +6939,35 @@ game never produces, but both abort a diagnostic run before its result can be re
 block type 3; it does not prove any mission logic runs. No `0x35E` is sent, no
 `Proc_78A7C0` state changes and `Proc_6CA2D0` is still never entered, because nothing
 ticks the script bodies that own those transitions.
+
+## 257. Method 0x208 selects the mission index and continuation (M6, 2026-12-11)
+
+Static disassembly of the unpacked x86 executable identifies four writers of
+mission-controller parameter `+0x5C`. Each starts with argument 0 and stores
+argument 1 at `+0x70`. An invalid mission with a follow-up index other than
+`-1` causes a further write to `+0x5C`. The four registrations differ as follows.
+
+| Handler | Saved caller | Marks skipped entries complete | Continuation |
+| --- | --- | --- | --- |
+| `0x790010` | `0x789E20` | No | `0x78D0E0` |
+| `0x78FED0` | `0x78ED80` | No | `0x78D0E0` |
+| `0x7908E0` | `0x790180` | Yes | `0x78D0E0` |
+| `0x78EBD0` | `0x788520` | Yes | `0x788590` if argument 1 and the selected entry's word at byte offset `+0x08` are both nonzero, otherwise `0x78D0E0` |
+
+The submap handler journals `+0x70` first. The other three journal the index
+first. Each saves the script from global slot 194 and decreases the state
+message count. The Linux implementation bounds the walk by the mission count
+so a cyclic follow-up chain returns control to the engine.
+
+A local fixture exercised the four handlers across seven cases, checking the
+selected index, writes to skipped entries, caller, continuation and message
+count. It also checked journal order for a one-hop chain. The fixture used
+synthetic entries and a recording script thread. Which caller supplies the
+first mission index during ordinary gameplay remains open.
+
+REA static disassembly records (GNU GDB, executable loaded as a file)
+
+- `0x790010` — `ev_26d3d8475e8c5cc44b1fdb98117b4ee76c2d5dc40f2eac86311a30232954eb28`
+- `0x78FED0` — `ev_792e10f5c90f8ffe5685da35fb0af7a5b65b2aeef3e244a445e598e6782e4bfd`
+- `0x7908E0` — `ev_79bd7d39d8d37a75679405e5942e735bc50b0e2b998bf8435f4a83123503487f`
+- `0x78EBD0` — `ev_00545b7dc7f0b4c64f83729edf7cacb9d90c1979d4368489f47fdf2d1138ee34`

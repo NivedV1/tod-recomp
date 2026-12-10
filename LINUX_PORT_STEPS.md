@@ -401,6 +401,9 @@ the first frame.
   records, and reaches the SDL event loop. See section 36 of `PORT_NOTES.md`.
 - [ ] Verify that the loaded map fragment creates Model entities and submits
   visible geometry. Script-driven selection and transitions remain open.
+- [x] Port all four mission-controller `0x208` selection handlers. A focused
+  fixture checks follow-up selection and the saved continuation. Dispatch
+  during ordinary mission startup is still open (finding 257).
 - [x] Load a `.mission` block: the scene carries 384 mission folders (block id
   3, equal to the archive's 384 `mission` entries), and forcing
   `MM092_EscapeJungle` through the block loader reads both halves from

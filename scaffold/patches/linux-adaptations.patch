@@ -49511,10 +49511,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..857158a 100644
+index 075ea3c..0c80aec 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,2059 @@
+@@ -1,16 +1,2087 @@
 +// master_mission_ctrl script class.
 +//
 +// Constructor call 0x790AA2 in the unpacked reference EXE:
@@ -49524,7 +49524,7 @@ index 075ea3c..857158a 100644
 +// 0x285/0x363/0x364 method bodies and the small StoreMethodInformation +
 +// DecreaseStateMessageCount state handlers are ported below (decoded from
 +// the unpacked EXE's objdump listing). Proc_78D3F0 (34-state jump table
-+// 0x78E824, states 0..0x21), State_78EBD0 (method 0x208) and the 0x35e
++// 0x78E824, states 0..0x21), all four method 0x208 handlers and the 0x35e
 +// pair Proc_78A7C0 (24-state jump table 0x78B3A8, method 0x35e) /
 +// State_78E930 are ported below. The remaining large mission-table machines
 +// (0x789E20/0x78ED80/0x790180/0x78D0E0/0x78A540, the
@@ -51027,74 +51027,102 @@ index 075ea3c..857158a 100644
 +    // 0x78BC50, triggers 0x200 twice and calls 0x62E110/0x62E140.
 +    static void State_78CE00(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78ce00, true); }
 +
-+    // Native 0x790010 / 0x78FED0 / 0x7908E0, state handlers for the
-+    // other three 0x208 registrations: not ported (same shape as
-+    // State_78EBD0 below, installing their own method machines).
-+    static void State_790010(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x790010, true); }
-+    static void State_78FED0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78fed0, true); }
++    enum class MissionSelection { Follow, MarkComplete, SelectSubmap };
 +
-+    // Native 0x78EBD0, state handler for 0x208 (Proc_788520):
-+    //   node->_86B4B0(0x19); params[0x70] = args[1];
-+    //   node->_86B4B0(0x14); params[0x5C] = args[0];
-+    //   node->_86B4B0(0x04);
-+    //   walk while entry [params[0x5C]] field +0x00 == 0:
-+    //     mark 0x04; entry[0x14] = 1; mark 0x04;
-+    //     if entry[0x38] == -1 break;
-+    //     marks 0x04/0x14; params[0x5C] = entry[0x38]; mark 0x04;
-+    //     continue while new entry field +0x00 == 0.
-+    //   saved = Proc_78D0E0; if args[1] != 0: mark 0x04, entry
-+    //   [params[0x5C]] field +0x08 != 0 -> saved = Proc_788590.
-+    //   StoreMethodInformation(Proc_788520, -1, saved, node,
-+    //   [0xA3BAAC]) via thunk 0x48CDF0; DecreaseStateMessageCount().
-+    static void State_78EBD0(ScriptThread* t, void* args)
++    // Select the mission requested by 0x208 and install its continuation.
++    // Each _86B4B0 journals the corresponding parameter before access.
++    static void SelectMission(ScriptThread* t, void* args, MissionSelection mode,
++                              void (*caller)(ScriptThread*))
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!t)
++            return;
 +        if (!node || !node->m_Parameters)
 +        {
 +            t->DecreaseStateMessageCount();
 +            return;
 +        }
 +        uint32_t* const params = node->m_Parameters;
-+        const int* const a = args ? (const int*)args : nullptr;
-+        node->_86B4B0(0x19);
-+        params[0x70 / 4] = a ? (uint32_t)a[1] : 0;
-+        node->_86B4B0(0x14);
-+        params[0x5c / 4] = a ? (uint32_t)a[0] : 0;
-+        node->_86B4B0(4);
-+        uint32_t* entry = MissionElementAt(params, (int)params[0x5c / 4]);
-+        if (entry && entry[0x00 / 4] == 0)
++        const auto* words = static_cast<const uint32_t*>(args);
++        const auto storeIndex = [&] {
++            node->_86B4B0(0x14);
++            params[0x5c / 4] = words ? words[0] : 0;
++        };
++        const auto storeOption = [&] {
++            node->_86B4B0(0x19);
++            params[0x70 / 4] = words ? words[1] : 0;
++        };
++        if (mode == MissionSelection::SelectSubmap)
 +        {
-+            for (;;)
-+            {
-+                node->_86B4B0(4);
-+                entry = MissionElementAt(params, (int)params[0x5c / 4]);
-+                if (entry)
-+                    entry[0x14 / 4] = 1;
-+                node->_86B4B0(4);
-+                entry = MissionElementAt(params, (int)params[0x5c / 4]);
-+                if (!entry || (int)entry[0x38 / 4] == -1)
-+                    break;
-+                node->_86B4B0(4);
-+                node->_86B4B0(0x14);
-+                params[0x5c / 4] = entry[0x38 / 4];
-+                node->_86B4B0(4);
-+                entry = MissionElementAt(params, (int)params[0x5c / 4]);
-+                if (!entry || entry[0x00 / 4] != 0)
-+                    break;
-+            }
++            storeOption();
++            storeIndex();
 +        }
-+        void (*saved)(ScriptThread*) = &Proc_78D0E0;
-+        if (a && a[1] != 0)
++        else
 +        {
++            storeIndex();
++            storeOption();
++        }
++
++        const auto currentEntry = [&] {
 +            node->_86B4B0(4);
++            return MissionElementAt(params, (int)params[0x5c / 4]);
++        };
++        uint32_t* entry = currentEntry();
++        // A valid chain can visit each list entry at most once.
++        int remaining = ListBound(params[0x1c / 4], MissionElementSize()) + 1;
++        while (entry && entry[0] == 0 && remaining-- > 0)
++        {
++            if (mode != MissionSelection::Follow)
++            {
++                entry = currentEntry();
++                if (!entry)
++                    break;
++                entry[0x14 / 4] = 1;
++            }
++            entry = currentEntry();
++            if (!entry || (int32_t)entry[0x38 / 4] == -1)
++                break;
++            node->_86B4B0(4);
++            node->_86B4B0(0x14);
 +            entry = MissionElementAt(params, (int)params[0x5c / 4]);
-+            if (entry && entry[0x08 / 4] != 0)
++            if (!entry)
++                break;
++            params[0x5c / 4] = entry[0x38 / 4];
++            entry = currentEntry();
++        }
++        auto saved = &Proc_78D0E0;
++        if (mode == MissionSelection::SelectSubmap && words && words[1])
++        {
++            entry = currentEntry();
++            if (entry && entry[0x08 / 4])
 +                saved = &Proc_788590;
 +        }
-+        t->StoreMethodInformation(&Proc_788520, -1, saved, node, nullptr);
++        t->StoreMethodInformation(caller, -1, saved, node,
++                                  (Scriptbaked*)GlobalScriptsArray[194]);
 +        t->DecreaseStateMessageCount();
 +    }
-+    static void State_7908E0(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x7908e0, true); }
++
++    // Follow invalid missions for each of the two plain selection callers.
++    static void State_790010(ScriptThread* t, void* args)
++    {
++        SelectMission(t, args, MissionSelection::Follow, &Proc_789E20);
++    }
++    static void State_78FED0(ScriptThread* t, void* args)
++    {
++        SelectMission(t, args, MissionSelection::Follow, &Proc_78ED80);
++    }
++
++    // Mark skipped missions complete and allow the submap continuation.
++    static void State_78EBD0(ScriptThread* t, void* args)
++    {
++        SelectMission(t, args, MissionSelection::SelectSubmap, &Proc_788520);
++    }
++
++    // Mark skipped missions complete and resume the standard continuation.
++    static void State_7908E0(ScriptThread* t, void* args)
++    {
++        SelectMission(t, args, MissionSelection::MarkComplete, &Proc_790180);
++    }
 +
 +    // Native 0x789B20, state handler for 0x223: not ported. With a
 +    // nonzero first argument it marks property 0x1E and dispatches
