@@ -305,11 +305,15 @@ no Windows audio/input DLLs.
       property ids reach `FragmentAsset::ApplyFragmentResource`, and the run
       logs `Scene load and apply` followed by `Scene instantiate all
       completed`.
-- [ ] Reconcile the property/command checksums. The engine's built-in checksum
-      is `0xB26FA6E3` against the constant `0xE99606BA`; ids are independently
-      validated by ten anchors (`id`=0 … `imagefile`=710) and the full fragment
-      parse, so the residual difference is in an entry the intro fragment does
-      not use. The fingerprint path remains untested.
+- [x] Reconcile the property/command checksums. Two changes made the built-in
+      checksum exact (`PORT_NOTES.md` 247): `crossblendframes` registered as
+      `tINTEGER`/`:integer` instead of `tNUMBER`/`:number`, and the checksum
+      functions rewritten to accumulate into a single buffer with the
+      10 000-byte truncation cap removed (the cap, not the table, was the
+      residual cause). Built-in `0xE99606BA` == `0xE99606BA` and loaded
+      `0x65C37710` == `0x65C37710`; the full fragment parse still logs
+      `Scene load and apply` and `Scene instantiate all completed`.
+- [ ] Test the fingerprint path.
 - [ ] Handle localized `uk/de/es/fr/it_sounds.naz` selection by language
       setting from Step 3.
 
@@ -366,7 +370,7 @@ section 59 of `PORT_NOTES.md`.
 | M2 | SDL2 window, POSIX filesystem, config | **In progress** with `InitialiseGame` linked and callable through `--engine` | 2–4 weeks |
 | M3 | Renderer draws basic geometry | **In progress** — the engine bridge dispatches FrameBuffer commands, draws the intro quad, renders authored `Model`/`MockupBox` scene geometry with resolved textures (62.79 % non-black scene capture), draws 2D fullscreen loading-screen textures (99.91 %), legible text glyphs (`TOD_TEXT`), applies a fixed-function directional light (`TOD_LIGHT`) and executes shadow, environment-map and noise effect commands (`TOD_SHADOW`/`TOD_ENVMAP`/`TOD_NOISE`); shader effects remain pending | months |
 | M4 | Audio/input/video working | **In progress** — engine `MoviePlayer` renders the intro cutscene through the native Bink adapter; the authored intro music slot and game-facing streamed/effect/PCM emitters play through SDL with positional pan, attenuation, Doppler pitch shift, and low-pass occlusion filtering (world-geometry probe awaits `CollisionProbe::IsLineColliding_Impl` in M6) | months |
-| M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711), scene load/apply completes and engine video playback works. Checksum reconciliation remains | months |
+| M5 | Assets loaded natively | **In progress** — intro `.main` records and the full intro fragment parse and apply; built-in ids match (711) and both property checksums are exact (builtin `0xE99606BA`, loaded `0x65C37710`); scene load/apply completes and engine video playback works. Fingerprint path untested | months |
 | M6 | Full game loop playable | **In progress** — script-thread creation and dispatch framework works (fixture); the 402 compiled game scripts are still empty stubs and their native method bodies exist only in the shipped EXE | years, team-scale |
 
 REA accelerates Steps 1 and 8 (function discovery, xrefs, pseudocode,
@@ -456,7 +460,8 @@ now resolves the authored id at `rank-1`; the full runner shows the real
 now ported, as is `IntroMain` state handler `0x7258A0`; the stop event 1112 is
 delivered to `SCIIntro` but has no registered method, so the cutscene thread
 does not advance (section 202 of `PORT_NOTES.md`). Remaining: the exact EXE
-built-in table (command/property checksums still differ), `Call_trigger`,
+built-in table (property checksums are now exact — `PORT_NOTES.md` 247),
+`Call_trigger`,
 script compiler/`ScriptThread` scheduler integration and the other ~400 script
 classes (sections 67–70 of `PORT_NOTES.md`). `Node::FindNode` is now ported, so
 the real `SCIIntro_Sound` node is found and the cutscene's state 2 reaches

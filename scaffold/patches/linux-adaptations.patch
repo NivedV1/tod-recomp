@@ -383,7 +383,7 @@ index 954beeb..1cf67ad 100644
      void                        GetGamePivotEndPos_Impl(Vector4f& pivotPos) const;    //  @9053D0
      void                        Play_Impl(AnimSlot* animSlot, const uint32_t event);    //  @903A80
 diff --git a/TOD1/AnimSlot.cpp b/TOD1/AnimSlot.cpp
-index 0542b87..95a6d90 100644
+index 0542b87..610f615 100644
 --- a/TOD1/AnimSlot.cpp
 +++ b/TOD1/AnimSlot.cpp
 @@ -217,7 +217,7 @@ void AnimSlot::GetGamePivotPos(int* args) const
@@ -395,6 +395,15 @@ index 0542b87..95a6d90 100644
  {
      orient = BuiltinType::Orient;
      Orientation pivotOrient;
+@@ -236,7 +236,7 @@ void AnimSlot::Register()
+     tAnimSlot->RegisterProperty(tINTEGER, "loopmode1", (EntityGetterFunction)&GetLoopmode1, NULL, NULL, NULL, (EntitySetterFunction)&SetLoopmode1, NULL, NULL, NULL, "control=dropdown|LOOP=0|ONESHOT=1|RANDOM=2", NULL, NULL, -1);
+     tAnimSlot->RegisterProperty(tNUMBER, "speed", (EntityGetterFunction)&GetSpeed, NULL, NULL, NULL, (EntitySetterFunction)&SetSpeed, NULL, NULL, NULL, "control=slider|min=0|max=10", NULL, NULL, -1);
+     tAnimSlot->RegisterProperty(tNUMBER, "crossblendspeed", (EntityGetterFunction)&GetCrossBlendSpeed, NULL, NULL, NULL, (EntitySetterFunction)&SetCrossBlendSpeed, NULL, NULL, NULL, "control=slider|min=0|max=10", NULL, NULL, -1);
+-    tAnimSlot->RegisterProperty(tNUMBER, "crossblendframes", (EntityGetterFunction)&GetCrossBlendFrames, NULL, NULL, NULL, (EntitySetterFunction)&SetCrossBlendFrames, NULL, NULL, NULL, "control=string", NULL, NULL, -1);
++    tAnimSlot->RegisterProperty(tINTEGER, "crossblendframes", (EntityGetterFunction)&GetCrossBlendFrames, NULL, NULL, NULL, (EntitySetterFunction)&SetCrossBlendFrames, NULL, NULL, NULL, "control=string", NULL, NULL, -1);
+     tAnimSlot->RegisterProperty(tTRUTH, "stallfirstframe", (EntityGetterFunction)&GetShouldStallFirstFrame, NULL, NULL, NULL, (EntitySetterFunction)&SetShouldStallFirstFrame, NULL, NULL, NULL, "control=truth", NULL, NULL, -1);
+ 
+     tAnimSlot->RegisterProperty(tNUMBER, "override_average_x", (EntityGetterFunction)&GetOverrideAverageX, NULL, NULL, NULL, (EntitySetterFunction)&SetOverrideAverageX, NULL, NULL, NULL, "control=slider|min=-10|max=10", NULL, NULL, -1);
 diff --git a/TOD1/AnimSlot.h b/TOD1/AnimSlot.h
 index 65a81fe..34aa345 100644
 --- a/TOD1/AnimSlot.h
@@ -17717,7 +17726,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..689bce8 100644
+index e2b4fec..8b60a17 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -17784,7 +17793,7 @@ index e2b4fec..689bce8 100644
  unsigned int GlobalPropertyListChecksum;
  bool   GlobalPropertyListChecksumObtained;
  unsigned int GlobalCommandListChecksum;
-@@ -34,21 +79,37 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +79,31 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -17796,7 +17805,12 @@ index e2b4fec..689bce8 100644
 +    // (assembly). The native loop appends a 4-byte little-endian property index
 +    // before each name/type string, copies exactly strlen bytes (no terminator),
 +    // and has no 10,000-character cap. Utils::CalcCRC32 adds HashSalt[0..3].
-+    std::vector<char> checksum_bytes;
++    // The whole input is accumulated in one std::string instead of growing a
++    // vector of temporary String copies: the earlier capped loop allocated
++    // ~5,000 temporary Strings during LoadScripts and starved the scene's
++    // allocator (verified: the scene rendered dark).
++    std::string checksum_buffer;
++    checksum_buffer.reserve(GlobalPropertiesList.size() * 24);
 +    uint32_t index = 0;
 +    for (std::vector<GlobalProperty>::const_iterator it = GlobalPropertiesList.cbegin(); it != GlobalPropertiesList.cend(); ++it)
      {
@@ -17804,37 +17818,25 @@ index e2b4fec..689bce8 100644
 -        {
 -            String tempstr;
 -            it->GetNameAndType(tempstr);
--
++        String tempstr;
++        it->GetNameAndType(tempstr);
+ 
 -            if (checksum_str.m_Length >= 10000)
 -                break;
 -            checksum_str.Append(tempstr.m_Str);
 -        }
-+        String tempstr;
-+        it->GetNameAndType(tempstr);
-+
 +        const uint32_t le_index = index++;
-+        const char idx[4] = {
-+            static_cast<char>(le_index & 0xFF),
-+            static_cast<char>((le_index >> 8) & 0xFF),
-+            static_cast<char>((le_index >> 16) & 0xFF),
-+            static_cast<char>((le_index >> 24) & 0xFF)
-+        };
-+        checksum_bytes.insert(checksum_bytes.end(), idx, idx + 4);
++        checksum_buffer.append((const char*)&le_index, sizeof(le_index));
 +        if (tempstr.m_Length > 0)
-+            checksum_bytes.insert(checksum_bytes.end(), tempstr.m_Str, tempstr.m_Str + tempstr.m_Length);
-+        // The uncapped loop allocates ~5,000 temporary Strings during
-+        // LoadScripts and starves the scene's allocator (verified: the scene
-+        // renders dark). Keep the native input format but retain the cap.
-+        if (checksum_bytes.size() >= 10000)
-+            break;
++            checksum_buffer.append(tempstr.m_Str, tempstr.m_Length);
      }
  
 -    GlobalPropertyListChecksum = Utils::CalcCRC32(checksum_str.m_Str, checksum_str.m_Length);
-+    GlobalPropertyListChecksum = Utils::CalcCRC32(checksum_bytes.data(), checksum_bytes.size());
++    GlobalPropertyListChecksum = Utils::CalcCRC32(checksum_buffer.data(), checksum_buffer.size());
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +119,37 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +113,30 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -17844,7 +17846,8 @@ index e2b4fec..689bce8 100644
 +    // (thunk @871DD0 -> @871DD5) and ev_b825170116791644f00e18106125abc8417eb9715bbc099c895cebe49ce701b1
 +    // (pseudocode). Same construction as the property checksum: a 4-byte
 +    // little-endian command index precedes each return-type string.
-+    std::vector<char> checksum_bytes;
++    std::string checksum_buffer;
++    checksum_buffer.reserve(GlobalCommandsList.size() * 16);
 +    uint32_t index = 0;
 +    for (std::vector<GlobalCommand>::iterator it = GlobalCommandsList.begin(); it != GlobalCommandsList.end(); ++it)
      {
@@ -17859,30 +17862,22 @@ index e2b4fec..689bce8 100644
 +        it->GetReturnTypeString(tempstr);
 +
 +        const uint32_t le_index = index++;
-+        const char idx[4] = {
-+            static_cast<char>(le_index & 0xFF),
-+            static_cast<char>((le_index >> 8) & 0xFF),
-+            static_cast<char>((le_index >> 16) & 0xFF),
-+            static_cast<char>((le_index >> 24) & 0xFF)
-+        };
-+        checksum_bytes.insert(checksum_bytes.end(), idx, idx + 4);
++        checksum_buffer.append((const char*)&le_index, sizeof(le_index));
 +        if (tempstr.m_Length > 0)
-+            checksum_bytes.insert(checksum_bytes.end(), tempstr.m_Str, tempstr.m_Str + tempstr.m_Length);
++            checksum_buffer.append(tempstr.m_Str, tempstr.m_Length);
 +#ifdef PLATFORM_LINUX
 +        // Diagnostic: registration-order command strings used by the checksum.
 +        if (std::getenv("TOD_DUMP_CMDCRC"))
 +            std::fprintf(stderr, "[cmdcrc] %u %s\n", index - 1, tempstr.m_Str ? tempstr.m_Str : "");
 +#endif
-+        if (checksum_bytes.size() >= 10000)
-+            break;
      }
  
 -    GlobalCommandListChecksum = Utils::CalcCRC32(checksum_str.m_Str, checksum_str.m_Length);
-+    GlobalCommandListChecksum = Utils::CalcCRC32(checksum_bytes.data(), checksum_bytes.size());
++    GlobalCommandListChecksum = Utils::CalcCRC32(checksum_buffer.data(), checksum_buffer.size());
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +164,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +151,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -18023,7 +18018,7 @@ index e2b4fec..689bce8 100644
 +    "loopmode1:integer", // 119 AnimSlot
 +    "speed:number", // 120 AnimSlot
 +    "crossblendspeed:number", // 121 AnimSlot
-+    "crossblendframes:number", // 122 AnimSlot
++    "crossblendframes:integer", // 122 AnimSlot
 +    "stallfirstframe:truth", // 123 AnimSlot
 +    "override_average_x:number", // 124 AnimSlot
 +    "override_average_y:number", // 125 AnimSlot
@@ -18635,7 +18630,7 @@ index e2b4fec..689bce8 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -99,14 +919,31 @@ int GetPropertyIdByName(const char* const propertyname)
+@@ -99,14 +906,31 @@ int GetPropertyIdByName(const char* const propertyname)
  
  int GetCommandByName_Impl(const char* const commandname)
  {
@@ -18675,7 +18670,7 @@ index e2b4fec..689bce8 100644
  }
  
  int GetCommandByName(const char* const commandname)
-@@ -272,6 +1109,103 @@ bool FindScript(const char* const scriptname, String& zipname)
+@@ -272,6 +1096,103 @@ bool FindScript(const char* const scriptname, String& zipname)
      return false;
  }
  
@@ -18779,7 +18774,7 @@ index e2b4fec..689bce8 100644
  #pragma message(TODO_IMPLEMENTATION)
  void LoadScripts()
  {
-@@ -740,7 +1674,7 @@ void LoadScripts()
+@@ -740,7 +1661,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -18788,7 +18783,7 @@ index e2b4fec..689bce8 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1694,7 @@ void LoadScripts()
+@@ -760,7 +1681,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -18797,7 +18792,7 @@ index e2b4fec..689bce8 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2523,28 @@ void LoadScripts()
+@@ -1589,13 +2510,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -18831,7 +18826,7 @@ index e2b4fec..689bce8 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2600,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2587,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -18843,7 +18838,7 @@ index e2b4fec..689bce8 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2615,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2602,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -18857,7 +18852,7 @@ index e2b4fec..689bce8 100644
      }
  }
  
-@@ -1699,6 +2648,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2635,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -18871,7 +18866,7 @@ index e2b4fec..689bce8 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2691,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2678,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -18880,7 +18875,7 @@ index e2b4fec..689bce8 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1809,19 +2763,17 @@ void Scriptbaked::CalculateSize()
+@@ -1809,19 +2750,17 @@ void Scriptbaked::CalculateSize()
  
      AssignScriptToEntity(m_BaseEntity);
  
@@ -18910,7 +18905,7 @@ index e2b4fec..689bce8 100644
      }
  }
  
-@@ -1834,6 +2786,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2773,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -18920,7 +18915,7 @@ index e2b4fec..689bce8 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2802,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2789,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -18929,7 +18924,7 @@ index e2b4fec..689bce8 100644
              return false;
      }
  
-@@ -1865,31 +2820,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2807,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -18976,7 +18971,7 @@ index e2b4fec..689bce8 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -1942,6 +2894,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1942,6 +2881,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          bool handlerNotFound = false;
          do
          {
@@ -18991,7 +18986,7 @@ index e2b4fec..689bce8 100644
              //v25 = v33;
              auto threadPropertyRef = propertyRef;
  
-@@ -2012,73 +2972,213 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2959,213 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      if (it == m_PropertiesValues.end())
          return false;
  
@@ -19242,7 +19237,7 @@ index e2b4fec..689bce8 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2088,7 +3188,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
+@@ -2088,7 +3175,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
          for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
              m_PropertiesList[i].m_Info->m_PropertyType->Delete((char*)&ent->m_Parameters[m_PropertiesList[i].m_Offset]);
  
@@ -19255,7 +19250,7 @@ index e2b4fec..689bce8 100644
      }
  }
  
-@@ -2107,6 +3211,15 @@ const int Scriptbaked::GetPropertiesListSize() const
+@@ -2107,6 +3198,15 @@ const int Scriptbaked::GetPropertiesListSize() const
  
  void Scriptbaked::GetEntityPropertyValue(Entity* ent, const unsigned int propertyindex, int* outPropValue)
  {
@@ -19271,7 +19266,7 @@ index e2b4fec..689bce8 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3235,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3222,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -19290,7 +19285,7 @@ index e2b4fec..689bce8 100644
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3294,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3281,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -19305,7 +19300,7 @@ index e2b4fec..689bce8 100644
      else
          return -1;
  }
-@@ -2208,9 +3335,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2208,9 +3322,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
@@ -19322,7 +19317,7 @@ index e2b4fec..689bce8 100644
      }
      else
      {
-@@ -2266,7 +3398,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3385,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -19331,7 +19326,7 @@ index e2b4fec..689bce8 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3474,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3461,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -19426,7 +19421,7 @@ index e2b4fec..689bce8 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3541,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3528,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -19457,7 +19452,7 @@ index e2b4fec..689bce8 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3628,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3615,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;

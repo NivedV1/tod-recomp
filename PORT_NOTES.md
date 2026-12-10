@@ -6433,3 +6433,37 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
 - Not claimed: that retail rejects a transition. No mission ever ran in these
   traces, so this is "the code path does not exist yet", established from the
   stub plus the measured absence of sends.
+
+
+## 247. Property/command checksums reconciled: both CRCs now exact (M5, 2026-12-10)
+
+Reference: `NivedV1/tod_tools` commit `8d71068` (crossblendframes
+`number` -> `integer`), ported as a two-line change; the remaining
+difference was ours, not the table's.
+
+- Change 1 — `TOD1/AnimSlot.cpp` `RegisterProperty(tNUMBER, "crossblendframes",
+  ...)` -> `tINTEGER`, and the matching `"crossblendframes:integer"` entry in
+  `TOD1/ScriptDatabase.cpp`. Aligns our 711-entry built-in table with the
+  canonical one (tables verified byte-identical afterwards by
+  `grep -o '"[A-Za-z_0-9]*:[A-Za-z_<>()0-9]*"'` over both trees' property
+  registrations).
+- Change 2 — `TOD1/ScriptDatabase.cpp`: `GetGlobalPropertyListChecksum()` and
+  `GetGlobalCommandListChecksum()` rewritten to accumulate names into one
+  `std::string` (with `reserve`) instead of `std::vector<char>` plus a
+  temporary `String` insert per entry, and the `>= 10000`-byte truncation cap
+  removed. The cap existed because per-entry temporaries starved the String
+  allocator; single-buffer accumulation removes the need for it, so the
+  checksum is now computed over the full table.
+- Measured: the type fix alone moved the builtin checksum only from
+  `0xFCF3D02A` to `0x644E0758` — the cap was the actual blocker. After the
+  rewrite: builtin `0xE99606BA` == `SCRIPT_PROPERTIES_BUILTIN_CRC`
+  (`ScriptDatabase.h:11`), exact. Loaded list measured `0x65C37710` ==
+  `SCRIPT_PROPERTIES_LOADED_CRC` (`ScriptDatabase.h:28`) via a temporary
+  probe added at the `ScriptDatabase.cpp:1689` gate and removed afterwards
+  (the gate itself is silent); the reference repo still reports `03943ED4`
+  against the same expected value, so this tree is ahead there.
+- Verification this session: clean build 0 errors; `tod_native
+  --script-selftest` PASS (399 scripts, 0 mismatches); `[props] builtin
+  count=711 checksum=0xE99606BA` re-printed from a fresh `--engine` run with
+  `TOD_DUMP_PROPERTIES=1`; `tod_smoke` opens and exits on the harness timeout
+  as designed.
