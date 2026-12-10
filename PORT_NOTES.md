@@ -6822,3 +6822,63 @@ Not claimed: ids passed in registers or loaded from tables were not scanned, so
 into `params[0x2FC]` (0x5F74A1, 0x6C67F2) were not inspected beyond their
 addresses; and finding 253's missing load-control entry remains the live
 blocker behind this one.
+
+## 255. The mission block is reachable but never requested: input works, no `.mission` load exists (M6, 2026-12-10)
+
+**Observed — input reaches the menu-select handler (traced engine run).**
+`TOD_NO_MOVIE=1 TOD_LOAD_BLOCKS=1 TOD_SCRIPT_TRACE=1 TOD_MISSION_TRACE=1
+TOD_INJECT_KEY=28 TOD_INJECT_KEY_FRAME=1200 TOD_INJECT_KEY_FRAMES=40 timeout 110
+./build-linux/tod_native --engine`, 176 288 log lines, ends by timeout (exit 124).
+`ControlSetup::Start_Impl` binds **259** nodes (`[controls] found …`) including
+`menu_select`; the id table that finding 254 could not observe did print this run:
+`controls ids menu_up=42 menu_select=47 pause=35 r3=-1`. The late Enter produced
+`poll6 menu_select pressed=1 raw=0x2f` — so control-id resolution, SDL key state
+and the `paramF(0x94)` poll all work; the earlier "no key can ever act" hypothesis
+is refuted for this path. Traffic that followed: `0x3c2 hud30 arg=4` ×33,
+`6D3190 0x3c2 body arg=4 180=4` ×33, `6CE3C0 entry saved=0` ×24.
+
+**Observed — the menu_select path stops at one value.**
+`State_6D3190` (`TOD_tools/TOD1/scripts/HUD_intermission.h:4418`) stores the control
+id into `params[0x180]` and tails into `Proc_6CE3C0`. Its arg-4 block prints
+`6CE3C0 arg4block entry 2FC=0 330=0 29C=0 414=0 2A4=0 1A0=0 saved=0` once and falls
+into `Tail51`: the block requires `params[0x2FC]==1`. That store is at
+`HUD_intermission.h:2366`, inside `Proc_6C5FE0`, gated on `params[0x250]==6` and on
+`_869E80(6,&prop6) == 0x14` for list element `params[0xCC]` of list `params[0xB4]`.
+So the gate is a HUD-list selector, not a mission-start signal; nothing in the
+measured run drives `0x250` to 6.
+
+**Observed — no mission resource is ever loaded.**
+The only asset blocks named in the whole run are `OverdoseIntro.scene` and
+`Overdose.scene` (`UNFREED ASSET` lines). `blocks.naz` holds 759 entries and the
+first mission is six of them (`0`–`758`), e.g.
+`data_pc/overdose_the_game/overdose/shared/mm092_escapejungle.mission` at index 494,
+1 087 060 bytes, plus the `uk`/`de`/`es`/`fr`/`it` variants at 19 916 bytes each.
+No `.mission` entry is ever requested. `Scene::Load`
+(`TOD_tools/TOD1/Scene.cpp:1600`) hardcodes block type
+`Asset::BlockTypeNumber::NONE`, which resolves to `.main`, so a scene load can
+never ask for a `.mission` file.
+
+**Derived — the block machinery already supports missions.**
+`Asset::BlockTypeNumber::MISSION == 3` and `Asset::BlockTypeExtension[3] ==
+"mission"` (`TOD_tools/TOD1/BaseAsset.h:131`, `BaseAsset.cpp:50`) both exist, and
+`Folder_::LoadAssetBlock` (`Folder.cpp:266`) builds its path from `m_BlockId` on
+Linux: `/data_pc/overdose_the_game/overdose/shared/<lowercased m_Name>.<ext>` plus
+the `_uk` localised pair. A `Folder_` with `m_BlockId = 3` and
+`m_Name = "mm092_escapejungle"` therefore addresses exactly archive index 494 with
+code that is already ported. Nothing creates such a folder: there is no level or
+mission loader anywhere in `TOD_tools/TOD1/`, and no caller of
+`LoadAssetBlock`/`LoadFragment` outside the editor-style block path.
+
+**Observed — the scene-name route cannot substitute.** Running
+`TOD_SCENE=/data/Overdose_THE_GAME/Overdose/mm092_escapejungle.mission` fails
+explicitly: `Asset shared block not found:
+"/data_pc/Overdose_THE_GAME/Overdose/mm092_escapejungle/shared/mm092_escapejungle.main"`
+— `ExtractFilePath` folds the dotted last component into the directory and the
+extension is forced to `.main`. So the mission cannot be loaded by renaming the
+scene; it needs a folder node of block type 3.
+
+**Bounded.** This says nothing about what a loaded mission fragment would do —
+whether `mm092_escapejungle.mission` parses under `AssetManager::LoadResourceBlock`
+and whether its script bodies would create `master_mission_ctrl` is untested. The
+`0x2FC` gate above and this load both remain open; the executor question from
+finding 250 is untouched by this entry.
