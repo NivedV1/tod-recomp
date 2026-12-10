@@ -5045,10 +5045,10 @@ index 2a026e3..cd78bd2 100644
  
  Node* Folder_::_87E640() const
 diff --git a/TOD1/Font.cpp b/TOD1/Font.cpp
-index 6ecce1d..b3c2c90 100644
+index 6ecce1d..64425c1 100644
 --- a/TOD1/Font.cpp
 +++ b/TOD1/Font.cpp
-@@ -2,8 +2,123 @@
+@@ -2,8 +2,124 @@
  #include "LogDump.h"
  #include "TextAsset.h"
  
@@ -5058,6 +5058,7 @@ index 6ecce1d..b3c2c90 100644
 +
 +#ifdef PLATFORM_LINUX
 +#include <cstdint>
++#include <map>
 +#include <vector>
 +#include "../gfx/Texture_OGL.h"
 +#include "FrameBuffer.h"
@@ -5172,7 +5173,7 @@ index 6ecce1d..b3c2c90 100644
  uint32_t Font::CharactersDrawn = 0;
  const int Font::_9B38D4 = 0x00008000;
  const float Font::_9B38D8 = (float)0xFFFF7F7F;
-@@ -47,10 +162,136 @@ Font::Font(const GlyphInfo& glyphsInfo)
+@@ -47,10 +163,136 @@ Font::Font(const GlyphInfo& glyphsInfo)
      field_60 = 1.f;
  }
  
@@ -5310,7 +5311,7 @@ index 6ecce1d..b3c2c90 100644
  }
  
  void Font::FillGlyphMapInfo()
-@@ -111,19 +352,69 @@ const Font::Glyph* Font::GetGlyph(const uint16_t letter) const
+@@ -111,19 +353,69 @@ const Font::Glyph* Font::GetGlyph(const uint16_t letter) const
          return nullptr;
  }
  
@@ -5385,7 +5386,7 @@ index 6ecce1d..b3c2c90 100644
  }
  
  void Font::SetColor(const uint32_t color)
-@@ -131,47 +422,444 @@ void Font::SetColor(const uint32_t color)
+@@ -131,47 +423,494 @@ void Font::SetColor(const uint32_t color)
      Color = color | 0xFF000000;
  }
  
@@ -5393,7 +5394,7 @@ index 6ecce1d..b3c2c90 100644
 -void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float_t a5, const float_t a6, const uint8_t a7)
 +#ifndef PLATFORM_LINUX
 +namespace
-+{
+ {
 +    //  @9B38E8: byte color component -> [0, 1].
 +    const float BYTE_COLOR_SCALE = 1.f / 255.f;
 +
@@ -5572,14 +5573,22 @@ index 6ecce1d..b3c2c90 100644
 +#endif
 +
 +void Font::DrawText(FrameBuffer* fb, const uint16_t* text, const Vector2f& a3, const Vector2f& pos, const float a5, const float a6, const uint8_t a7)
- {
++{
 +#ifdef PLATFORM_LINUX
 +    if (!fb || !text || !FontTexture)
 +        return;
 +
-+    (void)a3;
++    (void)a5;
 +    (void)a6;
 +    (void)a7;
++
++    // The start-menu scene authors every label twice: a black copy offset by
++    // one pixel (the drop shadow) and the coloured copy. The two are separate
++    // nodes on the same layer, and this traversal submits siblings in scene
++    // order, so the black copy is painted last and reads as an outline. Drop
++    // the standalone black pass and let the coloured pass emit the shadow.
++    if ((Color & 0x00FFFFFFu) == 0u)
++        return;
 +
 +    const ColorRGB color = {
 +        static_cast<float>((Color >> 0) & 0xFF) / 255.f,
@@ -5587,37 +5596,79 @@ index 6ecce1d..b3c2c90 100644
 +        static_cast<float>((Color >> 16) & 0xFF) / 255.f,
 +        1.f
 +    };
-+    fb->SubmitBeginTextCommand(0, FontTexture,
-+                               Vector4f(color.r, color.g, color.b, color.a));
 +
-+    constexpr float CellSize = 8.f;
-+    constexpr float Grid = 16.f;
-+    const float glyphW = CellSize * ScaleX * (a5 != 0.f ? a5 : 1.f);
-+    const float glyphH = CellSize * ScaleY;
-+    const float advance = glyphW + HorizontalSpacing;
-+
-+    for (const uint16_t* ch = text; *ch; ++ch)
++    // a3 is the authored text-box size in screen pixels (TextBox::Render
++    // already applies the node scale). The Linux stand-in font has no
++    // per-glyph metrics, so fit a square baked 8x8 atlas cell into that box:
++    // the cell is as wide as the longest line needs and never taller than
++    // the box, so neither dimension overflows.
++    float lines = 1.f;
++    float maxLineLen = 0.f;
 +    {
-+        uint16_t code = *ch;
-+        if (code >= 'a' && code <= 'z')
-+            code = static_cast<uint16_t>(code - 'a' + 'A');
-+        if (code < 32 || code > 126)
-+            code = '?';
-+        const unsigned int index = code - 32;
-+        const float u0 = static_cast<float>(index % 16) / Grid;
-+        const float v0 = static_cast<float>(index / 16) / Grid;
-+        const float u1 = u0 + 1.f / Grid;
-+        const float v1 = v0 + 1.f / Grid;
-+        const float x = pos.x + static_cast<float>(ch - text) * advance;
-+
-+        fb->SubmitRenderText2Command(
-+            Vector2f(x, pos.y), Vector2f(x, pos.y + glyphH),
-+            Vector2f(x + glyphW, pos.y), Vector2f(x + glyphW, pos.y + glyphH),
-+            Vector2f(u0, v0), Vector2f(u0, v1),
-+            Vector2f(u1, v0), Vector2f(u1, v1), false);
++        float run = 0.f;
++        for (const uint16_t* ch = text; *ch; ++ch)
++        {
++            if (*ch == '\n')
++            {
++                lines += 1.f;
++                maxLineLen = std::max(maxLineLen, run);
++                run = 0.f;
++            }
++            else
++            {
++                run += 1.f;
++            }
++        }
++        maxLineLen = std::max(maxLineLen, run);
 +    }
 +
-+    fb->SubmitEndTextCommand();
++    float glyphSize = 8.f;
++    if (a3.x > 0.f && a3.y > 0.f && maxLineLen > 0.f)
++    {
++        const float widthFit = a3.x / maxLineLen;
++        const float heightFit = a3.y / lines;
++        glyphSize = std::min(std::max(std::min(widthFit, heightFit), 4.f), 32.f);
++    }
++
++    const float advance = glyphSize;
++    const float glyphW = glyphSize;
++    const float glyphH = glyphSize;
++
++    constexpr float Grid = 16.f;
++
++    const auto submitPass = [&](const ColorRGB& passColor, const float offsetX, const float offsetY)
++    {
++        fb->SubmitBeginTextCommand(0, FontTexture,
++                                   Vector4f(passColor.r, passColor.g, passColor.b, passColor.a));
++
++        for (const uint16_t* ch = text; *ch; ++ch)
++        {
++            uint16_t code = *ch;
++            if (code >= 'a' && code <= 'z')
++                code = static_cast<uint16_t>(code - 'a' + 'A');
++            if (code < 32 || code > 126)
++                code = '?';
++            const unsigned int index = code - 32;
++            const float u0 = static_cast<float>(index % 16) / Grid;
++            const float v0 = static_cast<float>(index / 16) / Grid;
++            const float u1 = u0 + 1.f / Grid;
++            const float v1 = v0 + 1.f / Grid;
++            const float x = pos.x + offsetX + static_cast<float>(ch - text) * advance;
++            const float y = pos.y + offsetY;
++
++            fb->SubmitRenderText2Command(
++                Vector2f(x, y), Vector2f(x, y + glyphH),
++                Vector2f(x + glyphW, y), Vector2f(x + glyphW, y + glyphH),
++                Vector2f(u0, v0), Vector2f(u0, v1),
++                Vector2f(u1, v0), Vector2f(u1, v1), false);
++        }
++
++        fb->SubmitEndTextCommand();
++    };
++
++    const ColorRGB shadow = { 0.f, 0.f, 0.f, 1.f };
++    submitPass(shadow, 1.f, 1.f);
++    submitPass(color, 0.f, 0.f);
 +#else
 +    //  @41CE30: wrap the text into lines, count the glyphs that will be drawn
 +    //  and submit one text quad per glyph for every visible line.
@@ -5948,10 +5999,10 @@ index 5aceb5d..7663f90 100644
      static void         MakeCharactersMap(GlyphInfo& GlyphsInfo);   //  @938E10
  
 diff --git a/TOD1/FontAsset.cpp b/TOD1/FontAsset.cpp
-index acb7f6f..27642be 100644
+index acb7f6f..082317c 100644
 --- a/TOD1/FontAsset.cpp
 +++ b/TOD1/FontAsset.cpp
-@@ -1,4 +1,68 @@
+@@ -1,4 +1,72 @@
  #include "FontAsset.h"
 +#include "AssetManager.h"
 +
@@ -5959,15 +6010,19 @@ index acb7f6f..27642be 100644
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
-+#include <unordered_set>
++#include <unordered_map>
 +
 +namespace
 +{
-+    // FontAsset instances whose live Font has been materialised. Serialized
-+    // records carry m_Font as a relative offset (and field_20 may be zero),
-+    // so neither field can be used to tell whether materialisation already
-+    // happened; track it by instance instead.
-+    std::unordered_set<FontAsset*> MaterializedFonts;
++    // FontAsset instances whose live Font has been materialised, mapped to
++    // the Font* created for them. Serialized records carry m_Font as a
++    // relative offset (and field_20 may be zero), so neither field can be
++    // used to tell whether materialisation already happened. Keying on the
++    // created Font* (not just the instance address) matters because arena
++    // addresses are reused across scene loads: a stale entry for a recycled
++    // address must not suppress materialisation of the new instance, whose
++    // m_Font still holds the serialized offset.
++    std::unordered_map<FontAsset*, Font*> MaterializedFonts;
 +    // Reads one self-relative pointer from a compiled asset record. Compiled
 +    // data stores offsets relative to the pointer field itself, so the target
 +    // is fieldOffset + value (CompiledAssetInfo::OffsetToPtr adds the field
@@ -6020,7 +6075,7 @@ index acb7f6f..27642be 100644
  
  AssetInstance* FontAsset::Instance;
  
-@@ -6,6 +70,9 @@ FontAsset::~FontAsset()
+@@ -6,6 +74,9 @@ FontAsset::~FontAsset()
  {
      MESSAGE_CLASS_DESTROYED(FontAsset);
  
@@ -6030,7 +6085,7 @@ index acb7f6f..27642be 100644
      delete m_Font;
      delete field_20;
  }
-@@ -15,9 +82,54 @@ AssetInstance* FontAsset::GetInstancePtr() const
+@@ -15,9 +86,59 @@ AssetInstance* FontAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -6043,12 +6098,17 @@ index acb7f6f..27642be 100644
 +    // FontAsset header and instantiate a live Font with the baked
 +    // Texture_OGL ASCII atlas so TextBox::Render can draw glyphs.
 +    // MaterializedFonts makes repeated calls idempotent regardless of the
-+    // serialized placeholder values.
-+    if (MaterializedFonts.insert(this).second)
++    // serialized placeholder values, while still re-materialising when this
++    // address was recycled for a new instance (m_Font no longer equals the
++    // Font* created for the previous occupant).
++    const auto it = MaterializedFonts.find(this);
++    const bool freshMaterialisation = (it == MaterializedFonts.end() || it->second != m_Font);
++    if (freshMaterialisation)
 +    {
 +        field_20 = nullptr;
 +        Font::GlyphInfo emptyInfo{};
 +        m_Font = new Font(emptyInfo);
++        MaterializedFonts[this] = m_Font;
 +    }
 +#endif
 +    return m_Font != nullptr;
@@ -6087,7 +6147,7 @@ index acb7f6f..27642be 100644
  }
  
  void FontAsset::CreateInstance()
-@@ -34,4 +146,4 @@ void FontAsset::CreateInstance()
+@@ -34,4 +155,4 @@ void FontAsset::CreateInstance()
  FontAsset* FontAsset::Create()
  {
      return new FontAsset;
@@ -6893,10 +6953,10 @@ index a60b197..214df7f 100644
      void                            RenderTriangle_2(const Vector3<float>&, const Vector3<float>&, const Vector3<float>&, const ColorRGB&, const ColorRGB&, const ColorRGB&); // @451BC0
      void                            RenderTexturedTriangle(const Texture* tex, const Vector3<float>& top, const Vector3<float>& bottomleft, const Vector3<float>& bottomright, const Vector2<float>& textop, const Vector2<float>& texbottomleft, const Vector2<float>& texbottomright, const ColorRGB& clrtop, const ColorRGB& clrbottomleft, const ColorRGB& clrbottomright); // @451E90
 diff --git a/TOD1/GfxInternal_OGL.cpp b/TOD1/GfxInternal_OGL.cpp
-index a936785..e61a8ef 100644
+index a936785..41a5165 100644
 --- a/TOD1/GfxInternal_OGL.cpp
 +++ b/TOD1/GfxInternal_OGL.cpp
-@@ -1,3 +1,1282 @@
+@@ -1,3 +1,1301 @@
 -#ifdef OPENGL
  #include "GfxInternal_OGL.h"
 -#endif
@@ -7541,6 +7601,25 @@ index a936785..e61a8ef 100644
 +        const char* path = std::getenv("TOD_SCREENSHOT_2");
 +        if (path && *path)
 +            writeFrame(path);
++    }
++    // TOD_SCREENSHOT_EVERY=<n>: after TOD_SCREENSHOT_FRAME, write
++    // <TOD_SCREENSHOT>_0001.ppm, _0002.ppm, ... every n frames (bounded).
++    if (const char* everyEnv = std::getenv("TOD_SCREENSHOT_EVERY"))
++    {
++        const unsigned int every = (unsigned int)std::max(1, std::atoi(everyEnv));
++        const unsigned int first = frameEnv ? (unsigned int)std::atoi(frameEnv) : 60u;
++        static unsigned int burstIndex = 0;
++        if (frameNumber >= first && (frameNumber - first) % every == 0 &&
++            burstIndex < 40)
++        {
++            char path[512];
++            const char* base = std::getenv("TOD_SCREENSHOT");
++            if (base && *base)
++            {
++                std::snprintf(path, sizeof(path), "%s_%04u.ppm", base, ++burstIndex);
++                writeFrame(path);
++            }
++        }
 +    }
 +#endif
 +
@@ -8621,10 +8700,26 @@ index e544623..3ebeb82 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/IntegerType.cpp b/TOD1/IntegerType.cpp
-index fb9e812..a74b125 100644
+index fb9e812..9e52463 100644
 --- a/TOD1/IntegerType.cpp
 +++ b/TOD1/IntegerType.cpp
-@@ -60,6 +60,17 @@ void IntegerType::CallGetterFunction(const Node* callerNode, EntityGetterFunctio
+@@ -51,15 +51,30 @@ void IntegerType::CallGetterFunction(const Node* callerNode, EntityGetterFunctio
+ {
+     int32_t result = 0;
+ 
+-    //  TODO: this is ridiculous!
++    //  Integer getters are `T Fn() const` and return the value in eax; the
++    //  generic void* member-pointer type must not be dereferenced here.
++    typedef int32_t (Entity::* IntegerGetter)();
++    const IntegerGetter getter = reinterpret_cast<IntegerGetter>(getterPtr);
++
+     if (a5)
+-        result = *(int32_t*)((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*(getterPtr))();
++        result = ((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*getter)();
+     else
+-        result = *(int32_t*)((Node*)(callerNode + a3)->*(getterPtr))();
++        result = ((Node*)(callerNode + a3)->*getter)();
+ 
      memcpy(outResult, &result, sizeof(result));
  }
  
@@ -8655,7 +8750,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..ac233fe 100644
+index dd6b912..ab51e0f 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9002,7 +9097,15 @@ index dd6b912..ac233fe 100644
  
  namespace Script
  {
-@@ -563,6 +879,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -307,6 +623,7 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+     if (FileBuffer::IsFileValid("/uk_sounds.zip") || FileBuffer::IsFileValid("/uk_sounds.naz"))
+         Script::LanguageStringsOffset = 0;
+ 
++
+     if (m_ConfigurationVariables->IsVariableSet("language_mode"))
+     {
+         String countrycodestr;
+@@ -563,6 +880,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -9023,7 +9126,7 @@ index dd6b912..ac233fe 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +962,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +963,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -9038,7 +9141,7 @@ index dd6b912..ac233fe 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +1003,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +1004,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -9162,7 +9265,7 @@ index dd6b912..ac233fe 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +1128,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +1129,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -9176,7 +9279,7 @@ index dd6b912..ac233fe 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1201,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1202,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -9222,7 +9325,7 @@ index dd6b912..ac233fe 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,12 +1283,23 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,12 +1284,23 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -9247,7 +9350,7 @@ index dd6b912..ac233fe 100644
  }
  
  void KapowEngineClass::ReloadScripts()
-@@ -862,7 +1373,120 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1374,120 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -9368,7 +9471,7 @@ index dd6b912..ac233fe 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1494,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1495,10 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9379,7 +9482,7 @@ index dd6b912..ac233fe 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1515,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1516,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9395,7 +9498,7 @@ index dd6b912..ac233fe 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1540,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1541,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9403,7 +9506,7 @@ index dd6b912..ac233fe 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1548,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1549,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9412,7 +9515,7 @@ index dd6b912..ac233fe 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2049,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2050,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -12930,7 +13033,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..5eb42f1 100644
+index 5cb12f7..a3d8884 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -13104,7 +13207,7 @@ index 5cb12f7..5eb42f1 100644
 +                    matches = String::EqualIgnoreCase(fileName.m_Str, nodeName, fileName.m_Length);
 +                }
 +            }
- 
++
 +            if (matches)
 +            {
 +                if (!foundNode)
@@ -13114,7 +13217,7 @@ index 5cb12f7..5eb42f1 100644
 +                    LogDump::LogA("FindNode: duplicate node name '%s' under '%s'\n", nodeName, m_Name ? m_Name : "");
 +            }
 +        }
-+
+ 
 +        if (foundNode)
 +            return foundNode;
 +        // Port fallback: the fast vector can be stale/empty for this
@@ -13566,16 +13669,16 @@ index 5cb12f7..5eb42f1 100644
 +    // HasFragment test was wrong: the constructor sets HasFragment
 +    // unconditionally, which made this function a no-op.
 +    if (m_Flags._29 || m_Flags.Volatile)
-+        return;
-+
+         return;
+ 
 +    if (!m_ScriptEntity || !m_ScriptEntity->Script || !m_Parameters)
 +        return;
 +
 +    // Out-of-range selectors are a safe no-op in the port; the native caller
 +    // is expected to pass a valid property index.
 +    if (propertyId >= m_ScriptEntity->Script->m_PropertiesList.size())
-         return;
- 
++        return;
++
 +    // Native @0x86B4B0 then reads the 2-bit property-presence field at
 +    // m_Parameters[propertyId / 16] (the presence bitmask occupies the first
 +    // m_PropertiesBlocksTotal words, see Scriptbaked::CalculateSize). A field
@@ -13765,7 +13868,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::GetContactMaterialID(int* args) const
-@@ -1421,56 +1853,81 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,56 +1853,57 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -13777,18 +13880,6 @@ index 5cb12f7..5eb42f1 100644
 +    // falls through to the attached script.
 +    EntityType* entityType = m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent : m_ScriptEntity;
 +    const auto propertyIndex = entityType->PropertiesMappings.find(propertyId);
-+
-+#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
-+    {
-+        static int n = 0;
-+        if (n++ < 6)
-+            LogDump::LogA("SETTER pos prop=12 type='%s' mapping=%s mapped=%d\n",
-+                          m_ScriptEntity && m_ScriptEntity->TypeName.m_Str ? m_ScriptEntity->TypeName.m_Str : "?",
-+                          propertyIndex == entityType->PropertiesMappings.end() ? "MISS" : "hit",
-+                          propertyIndex == entityType->PropertiesMappings.end() ? -999 : (int)(short)propertyIndex->second);
-+    }
-+#endif
  
 -    if (propertyIndex->first)
 +    if (propertyIndex == entityType->PropertiesMappings.end())
@@ -13863,20 +13954,8 @@ index 5cb12f7..5eb42f1 100644
 +        if (offset < 0 || offset >= (int)script->GlobalPropertiesList.size())
 +            return;
 +        scriptpropertyinfo = &script->GlobalPropertiesList[offset];
-+    }
-+
-+#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_POS_DEBUG") && propertyId == 12)
-+    {
-+        static int n = 0;
-+        if (n++ < 6)
-+            LogDump::LogA("DISPATCH pos script='%s' info=%d setter=%p rettype='%s' off=%d\n",
-+                          script ? script->TypeName.m_Str : "?", scriptpropertyinfo ? 1 : 0,
-+                          scriptpropertyinfo ? (void*)(scriptpropertyinfo->Setter) : nullptr,
-+                          scriptpropertyinfo && scriptpropertyinfo->ReturnType ? scriptpropertyinfo->ReturnType->TypeName.m_Str : "?",
-+                          script ? (int)(scriptpropertyinfo ? 0 : 0) : -1);
      }
-+#endif
++
 +    if (scriptpropertyinfo && scriptpropertyinfo->Setter)
 +        scriptpropertyinfo->ReturnType->CallSetterFunction(
 +            data,
@@ -13888,7 +13967,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1564,23 +2021,27 @@ void Node::RotateZ_Impl(const float orientZ)
+@@ -1564,23 +1997,27 @@ void Node::RotateZ_Impl(const float orientZ)
      SetOrient(newOrientation);
  }
  
@@ -13930,7 +14009,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::GetBlockIDBelow(int* args) const
-@@ -1655,24 +2116,36 @@ void Node::GetContactFlags(int* args) const
+@@ -1655,24 +2092,36 @@ void Node::GetContactFlags(int* args) const
          args[0] = m_QuadTree->GetContactFlags(args[2]);
  }
  
@@ -13970,7 +14049,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) const
-@@ -1686,9 +2159,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +2135,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -13983,7 +14062,7 @@ index 5cb12f7..5eb42f1 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +2179,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +2155,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -13996,7 +14075,7 @@ index 5cb12f7..5eb42f1 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1718,57 +2191,13 @@ void Node::_88D230(const int a1)
+@@ -1718,57 +2167,13 @@ void Node::_88D230(const int a1)
  {
  }
  
@@ -14059,7 +14138,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::SetFlags(int flags)
-@@ -1792,8 +2221,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +2197,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -14074,7 +14153,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::Instantiate()
-@@ -1876,22 +2309,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
+@@ -1876,22 +2285,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
      return &outBounds;
  }
  
@@ -14107,7 +14186,7 @@ index 5cb12f7..5eb42f1 100644
  
      m_NodePosition = new NodePosition();
  
-@@ -1902,10 +2337,12 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1902,10 +2313,12 @@ Node::Node(unsigned char allocationBitmask)
          m_QuadTree = new AuxQuadTree(this);
  
      if (allocationBitmask & NODE_MASK_FRAGMENT)
@@ -14122,7 +14201,7 @@ index 5cb12f7..5eb42f1 100644
      m_GlobalIdInSceneList = -1;
  }
  
-@@ -1934,6 +2371,11 @@ void Node::SaveScriptThreadData()
+@@ -1934,6 +2347,11 @@ void Node::SaveScriptThreadData()
      if (!Scene::RewindBuffer2DataPtr)
          return;
  
@@ -14134,7 +14213,7 @@ index 5cb12f7..5eb42f1 100644
      *Scene::RewindBuffer2DataPtr++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
      if (m_ScriptData && m_ScriptData->m_ScriptThread)
      {
-@@ -1962,7 +2404,7 @@ void Node::StoreScriptData()
+@@ -1962,7 +2380,7 @@ void Node::StoreScriptData()
  
      if (!m_PropertiesSlots[0])
      {
@@ -14143,7 +14222,7 @@ index 5cb12f7..5eb42f1 100644
          if (entityDataBuffer)
          {
              *entityDataBuffer++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
-@@ -1972,15 +2414,36 @@ void Node::StoreScriptData()
+@@ -1972,15 +2390,36 @@ void Node::StoreScriptData()
                  entityDataBuffer += m_ScriptData->m_ScriptThread->WriteScriptInformation(entityDataBuffer);
              }
  
@@ -14181,7 +14260,7 @@ index 5cb12f7..5eb42f1 100644
      const int blockinglistid = m_GlobalIdInBlockigList;
      if (blockinglistid >= 0)
      {
-@@ -2000,7 +2463,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2439,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -14190,7 +14269,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2478,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2454,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -14198,7 +14277,7 @@ index 5cb12f7..5eb42f1 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2485,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2461,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -14209,7 +14288,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2046,9 +2512,10 @@ Node* Node::GetParent() const
+@@ -2046,9 +2488,10 @@ Node* Node::GetParent() const
      return m_Parent;
  }
  
@@ -14221,7 +14300,7 @@ index 5cb12f7..5eb42f1 100644
      if (m_Parent == parent)
          return;
  
-@@ -2070,8 +2537,70 @@ void Node::SetParent(const Node* parent)
+@@ -2070,8 +2513,70 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -14294,24 +14373,15 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::DestroyAddon()
-@@ -2087,18 +2616,25 @@ void Node::DestroyAddon()
+@@ -2087,7 +2592,6 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
  void Node::SetPos(const Vector4f& newpos)
  {
-+#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_POS_DEBUG"))
-+    {
-+        static int n = 0;
-+        if ((newpos.x || newpos.y || newpos.z) && n++ < 8)
-+            LogDump::LogA("POS '%s' (%.2f %.2f %.2f)\n", m_Name ? m_Name : "-", newpos.x, newpos.y, newpos.z);
-+    }
-+#endif
      if (!m_Position)
-         return;
- 
+@@ -2096,9 +2600,9 @@ void Node::SetPos(const Vector4f& newpos)
      if (m_Position->m_Owner != this)
          return;
  
@@ -14324,7 +14394,7 @@ index 5cb12f7..5eb42f1 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2695,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2663,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -14332,7 +14402,7 @@ index 5cb12f7..5eb42f1 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2191,7 +2728,22 @@ const char* Node::GetFragment() const
+@@ -2191,7 +2696,22 @@ const char* Node::GetFragment() const
          return m_Fragment->m_Name;
  
      if (m_Fragment->m_FragmentRes)
@@ -14356,7 +14426,7 @@ index 5cb12f7..5eb42f1 100644
  
      return nullptr;
  }
-@@ -2205,9 +2757,65 @@ void Node::CalculateLod(unsigned int a1)
+@@ -2205,9 +2725,65 @@ void Node::CalculateLod(unsigned int a1)
              chld->CalculateLod(a1);
  }
  
@@ -14423,7 +14493,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  AuxQuadTree* Node::GetEntityQuadTreeOrParentQuadTree() const
-@@ -2246,12 +2854,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2246,12 +2822,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -14438,7 +14508,7 @@ index 5cb12f7..5eb42f1 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2868,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2836,31 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
@@ -14473,7 +14543,7 @@ index 5cb12f7..5eb42f1 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2905,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2873,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -14542,7 +14612,7 @@ index 5cb12f7..5eb42f1 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +3018,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +2986,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -14550,7 +14620,7 @@ index 5cb12f7..5eb42f1 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +3032,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +3000,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -14559,7 +14629,7 @@ index 5cb12f7..5eb42f1 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3208,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3176,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -14621,23 +14691,29 @@ index 367c42d..b842242 100644
      void                SaveScriptData() const;  //  @86AED0
      void                SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t* param) const; //  @86ABD0
 diff --git a/TOD1/NumberType.cpp b/TOD1/NumberType.cpp
-index 18f3ca5..7c74874 100644
+index 18f3ca5..8c7d609 100644
 --- a/TOD1/NumberType.cpp
 +++ b/TOD1/NumberType.cpp
-@@ -49,13 +49,13 @@ int NumberType::MakeFromString(const char* const input, char* const outdata) con
+@@ -49,13 +49,18 @@ int NumberType::MakeFromString(const char* const input, char* const outdata) con
  
  void NumberType::CallGetterFunction(const Node* callerNode, EntityGetterFunction getterPtr, int a3, int virtualMethodIndex, int a5, uint8_t* const outResult) const
  {
 -    float_t result = 0.f;
 +    float result = 0.f;
++
++    //  Native @0x86a6c0 takes the float straight out of the xmm0 return; the
++    //  getters are `float Fn() const`, so the generic void* member-pointer
++    //  type must not be dereferenced here (that crashed on every numeric read).
++    typedef float (Entity::* NumberGetter)();
++    const NumberGetter getter = reinterpret_cast<NumberGetter>(getterPtr);
  
-     //  TODO: this is ridiculous!
+-    //  TODO: this is ridiculous!
      if (a5)
 -        result = *(float_t*)((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*(getterPtr))();
-+        result = *(float*)((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*(getterPtr))();
++        result = ((Node*)(callerNode + a3 + virtualMethodIndex + *(int*)(*(int*)callerNode + virtualMethodIndex) + a5)->*getter)();
      else
 -        result = *(float_t*)((Node*)(callerNode + a3)->*(getterPtr))();
-+        result = *(float*)((Node*)(callerNode + a3)->*(getterPtr))();
++        result = ((Node*)(callerNode + a3)->*getter)();
  
      memcpy(outResult, &result, sizeof(result));
  }
@@ -22141,7 +22217,7 @@ index 0df6dfb..8b0396b 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..e2a52a7 100644
+index 17d947a..399e7cd 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
 @@ -1,4 +1,6 @@
@@ -22198,6 +22274,21 @@ index 17d947a..e2a52a7 100644
      m_Texture = AssetLoader(texture);
      m_Id._3 = 1;
  }
+@@ -110,12 +131,12 @@ void Sprite::SetBlendMode(const eBlendMode blendmode)
+ 
+ const float Sprite::GetOpacity() const
+ {
+-    return (float)m_Opacity * (1.f / 255.f);
++    return (float)(unsigned char)m_Opacity * (1.f / 255.f);
+ }
+ 
+ void Sprite::SetOpacity(const float opacity)
+ {
+-    const float currentOpacity = (float)m_Opacity * (1.f / 255.f);
++    const float currentOpacity = (float)(unsigned char)m_Opacity * (1.f / 255.f);
+     StoreProperty(13, &currentOpacity, tNUMBER);
+ 
+     m_Opacity = (char)(opacity * 255.f);
 @@ -578,6 +599,14 @@ void Sprite::SetTextureFromSprite(int* args)
          return;
  
@@ -22260,7 +22351,7 @@ index 17d947a..e2a52a7 100644
                      (*it)->TriggerGlobalScript(OnMouseEnterCommand, 0);
                      (*it)->m_SpriteState.MouseOver = true;
                  }
-@@ -690,4 +749,209 @@ void Sprite::TriggerMouseCallbacks()
+@@ -690,4 +749,154 @@ void Sprite::TriggerMouseCallbacks()
              }
          }
      }
@@ -22284,36 +22375,6 @@ index 17d947a..e2a52a7 100644
 +        if (skipName && skipName[0] && GetName() && std::strstr(GetName(), skipName))
 +            return;
 +    }
-+
-+    // Env-gated one-shot diagnostics (TOD_SPRITE_TRACE=1): report why this
-+    // sprite does or does not submit its quad, once per sprite instance.
-+    static const bool spriteTraceEnabled = std::getenv("TOD_SPRITE_TRACE") != nullptr;
-+    static std::unordered_set<const Sprite*> tracedSprites;
-+    const bool traceNew = spriteTraceEnabled && tracedSprites.insert(this).second;
-+    const auto traceState = [&](const char* stage, const Texture* resolved)
-+    {
-+        if (!traceNew)
-+            return;
-+        const TextureAsset* asset = (m_Texture && m_Texture.m_AssetPtr)
-+            ? m_Texture.GetAsset<TextureAsset>() : nullptr;
-+        std::fprintf(stderr,
-+            "[sprite-trace] node='%s' stage=%s assetPtr=%p assetTex=%p deviceTex=%p resolvedTex=%p "
-+            "texName='%s' size=(%.1f,%.1f) screenRel=%d is3d=%d prio=%d opacityByte=%d colorA1=%.3f "
-+            "uv1=(%.2f,%.2f) uv2=(%.2f,%.2f) uv3=(%.2f,%.2f) uv4=(%.2f,%.2f)\n",
-+            GetName() ? GetName() : "(null)", stage,
-+            (void*)m_Texture.m_AssetPtr,
-+            asset ? (void*)asset->m_Texture_1 : nullptr,
-+            (asset && asset->m_Texture_1) ? (void*)asset->m_Texture_1->m_Texture : nullptr,
-+            (void*)resolved,
-+            m_TextureName ? m_TextureName : "(null)",
-+            m_SpriteSize_X, m_SpriteSize_Y,
-+            m_SpriteFlags.IsScreenRelative ? 1 : 0,
-+            m_SpriteFlags.Is3D ? 1 : 0,
-+            static_cast<int>(m_SpriteFlags.PriorityLayer),
-+            static_cast<int>(static_cast<unsigned char>(m_Opacity)),
-+            static_cast<float>(m_ColorRGB_1.Alpha) / 255.0f,
-+            m_v1u, m_v1v, m_v2u, m_v2v, m_v3u, m_v3v, m_v4u, m_v4v);
-+    };
 +
 +    Texture* tex = nullptr;
 +    TextureAsset* texAsset = (m_Texture && m_Texture.m_AssetPtr)
@@ -22369,17 +22430,11 @@ index 17d947a..e2a52a7 100644
 +    }
 +
 +    if (!tex)
-+    {
-+        traceState("unresolved-texture", nullptr);
 +        return;
-+    }
 +
 +    const float opacity = static_cast<float>(static_cast<unsigned char>(m_Opacity)) / 255.0f;
 +    if (opacity < 0.1f)
-+    {
-+        traceState("opacity", tex);
 +        return;
-+    }
 +
 +    if (!m_FrameBuffer)
 +        m_FrameBuffer = new FrameBuffer(70, 70, 2);
@@ -22446,25 +22501,6 @@ index 17d947a..e2a52a7 100644
 +            tex, tl, bl, tr, br,
 +            uvTL, uvBL, uvTR, uvBR,
 +            clr);
-+
-+        if (traceNew)
-+        {
-+            Vector4f pos{};
-+            GetPos(pos);
-+            std::fprintf(stderr,
-+                "[sprite-trace] node='%s' stage=submitted pos=(%.1f,%.1f) scale=(%.4f,%.4f) "
-+                "tl=(%.1f,%.1f) bl=(%.1f,%.1f) tr=(%.1f,%.1f) br=(%.1f,%.1f) layer=%d "
-+                "tex=%p texName='%s' clrA=%.3f uv1=(%.3f,%.3f) uv2=(%.3f,%.3f) uv3=(%.3f,%.3f) uv4=(%.3f,%.3f)\n",
-+                GetName() ? GetName() : "(null)", pos.x, pos.y, scaleX, scaleY,
-+                tl.x, tl.y, bl.x, bl.y, tr.x, tr.y, br.x, br.y,
-+                21 + std::min(static_cast<int>(m_SpriteFlags.PriorityLayer), 4),
-+                (void*)tex, m_TextureName ? m_TextureName : "(null)", clr.a,
-+                m_v1u, m_v1v, m_v2u, m_v2v, m_v3u, m_v3v, m_v4u, m_v4v);
-+        }
-+    }
-+    else if (traceNew)
-+    {
-+        traceState("is3d-noquad", tex);
 +    }
 +
 +    m_FrameBuffer->_436BF0();
@@ -23901,17 +23937,20 @@ index 0590c99..f05751a 100644
  private:
      static SurroundGeometry*    Create(AllocatorIndex); //  @8FCD40
 diff --git a/TOD1/TextAsset.cpp b/TOD1/TextAsset.cpp
-index c9ca67a..8cf703a 100644
+index c9ca67a..69f116f 100644
 --- a/TOD1/TextAsset.cpp
 +++ b/TOD1/TextAsset.cpp
-@@ -1,7 +1,78 @@
+@@ -1,7 +1,88 @@
  #include "TextAsset.h"
  
 +#ifdef PLATFORM_LINUX
 +#include "AssetManager.h"
 +#include <algorithm>
 +#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
 +#include <cstring>
++#include <vector>
 +
 +namespace
 +{
@@ -23946,14 +23985,21 @@ index c9ca67a..8cf703a 100644
 +        int64_t largestTarget = -1;
 +        for (size_t i = 0; i < 3; ++i)
 +        {
-+            int32_t relative = 0;
-+            std::memcpy(&relative, base + pointerOffsets[i], sizeof(relative));
-+            if (relative == 0 || relative == INT32_MIN)
++            uint32_t raw = 0;
++            std::memcpy(&raw, base + pointerOffsets[i], sizeof(raw));
++            if (raw == 0 || raw == static_cast<uint32_t>(INT32_MIN))
 +            {
 +                lists[i].target = -1;
 +                continue;
 +            }
-+            lists[i].target = static_cast<int64_t>(pointerOffsets[i]) + relative;
++            // Fields may already be resolved to absolute in-asset pointers
++            // (ApplyAssetData now converts on the THREE call too, before this
++            // ZERO extent pass); accept both forms.
++            if (raw >= baseAddress && raw - baseAddress < kMaxAssetRecordOffset)
++                lists[i].target = static_cast<int64_t>(raw - baseAddress);
++            else
++                lists[i].target = static_cast<int64_t>(pointerOffsets[i]) +
++                                  static_cast<int32_t>(raw);
 +            std::memcpy(&lists[i].count, base + countOffsets[i], sizeof(uint32_t));
 +            lists[i].stride = strides[i];
 +            if (lists[i].target < kMaxAssetRecordOffset && lists[i].target > largestTarget)
@@ -23983,7 +24029,7 @@ index c9ca67a..8cf703a 100644
  AssetInstance* TextAsset::Instance;
  
  AssetInstance* TextAsset::GetInstancePtr() const
-@@ -9,6 +80,41 @@ AssetInstance* TextAsset::GetInstancePtr() const
+@@ -9,6 +90,56 @@ AssetInstance* TextAsset::GetInstancePtr() const
      return Instance;
  }
  
@@ -23999,21 +24045,36 @@ index c9ca67a..8cf703a 100644
 +        const size_t alignedExtent = (extent + alignment - 1) & ~(alignment - 1);
 +        assetInfoPtr->InstanceDataSize = std::max(assetInfoPtr->InstanceDataSize,
 +                                                  static_cast<int>(alignedExtent));
++    }
 +
-+        // Block records are placement-constructed from serialized bytes, so
-+        // the list descriptors and the character map still hold self-relative
-+        // offsets. Convert them to real pointers in place (native ApplyAssetData
-+        // does the same via OffsetToPtr). The resolved pointers stay inside the
-+        // asset block, which owns them; nothing here is heap-owned.
++    // Block records are placement-constructed from serialized bytes, so
++    // the list descriptors and the character map still hold self-relative
++    // offsets. Convert them to real pointers in place (native ApplyAssetData
++    // does the same via OffsetToPtr). The resolved pointers stay inside the
++    // asset block, which owns them; nothing here is heap-owned.
++    // This must run for every asset type, not only ZERO: Asset::Instantiate
++    // calls ApplyAssetData with the record's THREE type first, and scene text
++    // assets loaded that way otherwise keep serialized offsets, so
++    // GetGameString bails out empty (dictionary root unresolved) and
++    // TextBox::Render draws nothing. Idempotent: a field that already holds
++    // an absolute pointer inside this asset is left alone.
++    {
 +        auto* base = reinterpret_cast<uint8_t*>(this);
++        const uintptr_t self = reinterpret_cast<uintptr_t>(base);
 +        const size_t pointerOffsets[4] = { 0x20, 0x30, 0x40, 0x50 };
 +        for (const size_t offset : pointerOffsets)
 +        {
-+            int32_t relative = 0;
-+            std::memcpy(&relative, base + offset, sizeof(relative));
-+            if (relative == 0 || relative == INT32_MIN)
++            uint32_t raw = 0;
++            std::memcpy(&raw, base + offset, sizeof(raw));
++            if (raw == 0 || raw == static_cast<uint32_t>(INT32_MIN))
 +                continue;
-+            auto* resolved = reinterpret_cast<uint8_t*>(base + offset) + relative;
++            if (raw >= self && raw < self + 0x1000000)
++                continue; // already an absolute in-asset pointer
++            auto* resolved = reinterpret_cast<uint8_t*>(base + offset) +
++                             static_cast<int32_t>(raw);
++            const uintptr_t resolvedAddress = reinterpret_cast<uintptr_t>(resolved);
++            if (resolvedAddress < self || resolvedAddress >= self + 0x1000000)
++                continue;
 +            std::memcpy(base + offset, &resolved, sizeof(resolved));
 +        }
 +    }
@@ -24025,41 +24086,74 @@ index c9ca67a..8cf703a 100644
  void TextAsset::CreateInstance()
  {
      Instance = new AssetInstance("textres", (CREATOR)Create);
-@@ -75,16 +181,31 @@ void TextAsset::GetTextContents(String& outString, const unsigned int ind) const
+@@ -75,16 +206,63 @@ void TextAsset::GetTextContents(String& outString, const unsigned int ind) const
  void TextAsset::GetGameString(const unsigned short indicieslistindex, unsigned short* outString, const unsigned int maxlength, const bool contents) const
  {
      //  NOTE: argument 'contents' decides what information should be in the output - only text identifier OR actual contents.
+-    _A3CE80 = (char*)&m_List_3[indicieslistindex];
++    const uintptr_t self = reinterpret_cast<uintptr_t>(this);
++    auto inAssetRange = [&](const uintptr_t ptr) {
++        return ptr >= self && ptr <= self + 0x1000000;
++    };
++    // Resolve a serialized self-relative pointer field: the stored value is
++    // either already an absolute in-asset pointer (ApplyAssetData ran) or a
++    // relative offset from the field's own address. Anything else is invalid.
++    auto resolveField = [&](const void* fieldAddr) -> Dictionary* {
++        const uintptr_t raw = *reinterpret_cast<const uintptr_t*>(fieldAddr);
++        if (raw == 0)
++            return nullptr;
++        if (inAssetRange(raw))
++            return reinterpret_cast<Dictionary*>(raw);
++        const uintptr_t resolved = reinterpret_cast<uintptr_t>(fieldAddr) +
++                                   static_cast<int32_t>(static_cast<uint32_t>(raw));
++        return inAssetRange(resolved) ? reinterpret_cast<Dictionary*>(resolved) : nullptr;
++    };
++
++    Dictionary* const dictRoot = resolveField(&field_50);
++    if (!dictRoot)
 +    {
-+        // Dictionary root never resolved (asset data not applied): it is
-+        // either null or still a serialized self-relative offset, which
-+        // cannot point inside this asset's own allocation. Native
-+        // dereferences it unchecked; the port must not crash rendering.
-+        const uintptr_t self = reinterpret_cast<uintptr_t>(this);
-+        const uintptr_t dictPtr = reinterpret_cast<uintptr_t>(field_50);
-+        if (!field_50 || dictPtr < self || dictPtr > self + 0x1000000)
++        if (maxlength > 0)
++            outString[0] = 0;
++        return;
++    }
++    s_characterInfoBase = self;
++
++    // m_List_3 elements pointer gets the same lazy resolution.
++    char* list3Elements = nullptr;
++    {
++        const uintptr_t raw = reinterpret_cast<uintptr_t>(m_List_3.m_Elements);
++        if (inAssetRange(raw))
++            list3Elements = reinterpret_cast<char*>(raw);
++        else if (raw)
 +        {
-+            if (maxlength > 0)
-+                outString[0] = 0;
-+            return;
++            const uintptr_t resolved = reinterpret_cast<uintptr_t>(&m_List_3.m_Elements) +
++                                       static_cast<int32_t>(static_cast<uint32_t>(raw));
++            if (inAssetRange(resolved))
++                list3Elements = reinterpret_cast<char*>(resolved);
 +        }
 +    }
-+    s_characterInfoBase = reinterpret_cast<uintptr_t>(this);
-     _A3CE80 = (char*)&m_List_3[indicieslistindex];
++    if (!list3Elements)
++    {
++        if (maxlength > 0)
++            outString[0] = 0;
++        return;
++    }
++    _A3CE80 = list3Elements + indicieslistindex;
      _A3CE84 = 0;
  
      unsigned int i = 0;
 -    for (Dictionary* charinfo = GetCharacterInfo(field_50); (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
-+    for (Dictionary* charinfo = GetCharacterInfo(field_50); charinfo && (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
++    for (Dictionary* charinfo = GetCharacterInfo(dictRoot); charinfo && (char)charinfo->m_Contents; charinfo = GetCharacterInfo(dictRoot))
          if (!contents)
              outString[i++] = charinfo->m_Contents;
  
      if (contents)
 -        for (Dictionary* charinfo = GetCharacterInfo(field_50); (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
-+        for (Dictionary* charinfo = GetCharacterInfo(field_50); charinfo && (char)charinfo->m_Contents; charinfo = GetCharacterInfo(field_50))
++        for (Dictionary* charinfo = GetCharacterInfo(dictRoot); charinfo && (char)charinfo->m_Contents; charinfo = GetCharacterInfo(dictRoot))
              outString[i++] = charinfo->m_Contents;
  }
  
-@@ -101,6 +222,16 @@ int TextAsset::GetGameStringLength(const unsigned short* str)
+@@ -101,9 +279,38 @@ int TextAsset::GetGameStringLength(const unsigned short* str)
  
  TextAsset::Dictionary* TextAsset::GetCharacterInfo(Dictionary* dict)
  {
@@ -24076,16 +24170,43 @@ index c9ca67a..8cf703a 100644
      if (dict->m_Contents != 0xA74)
          return dict;
  
-@@ -117,6 +248,8 @@ TextAsset::Dictionary* TextAsset::GetCharacterInfo(Dictionary* dict)
-             dict = (Dictionary*)ALIGN_4BYTES(dict->m_Prev);
++    // Node links are serialized self-relative offsets unless ApplyAssetData
++    // resolved them (the Linux conversion only resolves the header fields).
++    // Resolve lazily against the link field's own address, mirroring the
++    // OffsetToPtr semantics used for the header pointers.
++    auto resolveLink = [&](Dictionary* raw, const void* fieldAddr) -> Dictionary* {
++        const uintptr_t rawPtr = reinterpret_cast<uintptr_t>(raw);
++        Dictionary* resolved = nullptr;
++        if (inRange(raw))
++            resolved = (Dictionary*)ALIGN_4BYTES(rawPtr);
++        else if (rawPtr)
++        {
++            const uintptr_t rel = reinterpret_cast<uintptr_t>(fieldAddr) +
++                                  static_cast<int32_t>(static_cast<uint32_t>(rawPtr));
++            if (rel >= self && rel <= self + 0x1000000)
++                resolved = (Dictionary*)ALIGN_4BYTES(rel);
++        }
++        return inRange(resolved) ? resolved : nullptr;
++    };
++
+     do
+     {
+         if (_A3CE84 >= 8)
+@@ -114,9 +321,11 @@ TextAsset::Dictionary* TextAsset::GetCharacterInfo(Dictionary* dict)
+ 
+         const unsigned char currchar = *_A3CE80 >> _A3CE84++;
+         if ( (currchar & 1) != 0)
+-            dict = (Dictionary*)ALIGN_4BYTES(dict->m_Prev);
++            dict = resolveLink(dict->m_Prev, &dict->m_Prev);
          else
-             dict = (Dictionary*)ALIGN_4BYTES(dict->m_Next);
-+        if (!inRange(dict))
+-            dict = (Dictionary*)ALIGN_4BYTES(dict->m_Next);
++            dict = resolveLink(dict->m_Next, &dict->m_Next);
++        if (!dict)
 +            return nullptr;
      } while (dict->m_Contents == 0xA74);
  
      return dict;
-@@ -146,4 +279,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
+@@ -146,4 +355,4 @@ void TextAsset::CopyCharArrayToGameString(unsigned short* gamestring, char* inst
          else
              gamestring[i] = (unsigned short)instring[i];
      }
@@ -24146,7 +24267,7 @@ index cbae474..cf82d23 100644
 \ No newline at end of file
 +ASSERT_CLASS_SIZE(TextAsset, 88);
 diff --git a/TOD1/TextBox.cpp b/TOD1/TextBox.cpp
-index 9a2c0fd..cbfef58 100644
+index 9a2c0fd..e290a07 100644
 --- a/TOD1/TextBox.cpp
 +++ b/TOD1/TextBox.cpp
 @@ -9,6 +9,14 @@
@@ -24249,7 +24370,7 @@ index 9a2c0fd..cbfef58 100644
  
      if (!args[0])
          return;
-@@ -772,4 +798,141 @@ void TextBox::Register()
+@@ -772,4 +798,107 @@ void TextBox::Register()
  TextBox* TextBox::Create(AllocatorIndex)
  {
      return new TextBox;
@@ -24291,15 +24412,6 @@ index 9a2c0fd..cbfef58 100644
 +        for (const char* p = m_Text->m_Str; *p && utf16.size() < 4096; ++p)
 +            utf16.push_back(static_cast<uint8_t>(*p));
 +        utf16.push_back(0);
-+
-+        if (std::getenv("TOD_TEXTSLOT_DUMP"))
-+        {
-+            static std::unordered_set<const TextBox*> dumped1;
-+            if (dumped1.insert(this).second)
-+                std::fprintf(stderr, "[textslot1] node='%s' idx=%d resMode=%d mText='%s'\n",
-+                             m_Name ? m_Name : "(null)", (int)m_Flags.TextSlotIndex,
-+                             m_Flags.TextResMode ? 1 : 0, m_Text->m_Str);
-+        }
 +    }
 +    else if (m_TextSlot && m_TextSlot->m_TextAsset && m_TextSlot->m_TextAsset.m_AssetPtr)
 +    {
@@ -24314,31 +24426,6 @@ index 9a2c0fd..cbfef58 100644
 +            for (const unsigned short* src = gamestring; *src; ++src)
 +                utf16.push_back(*src);
 +            utf16.push_back(0);
-+
-+            // Diagnostic: dump what Render actually displays (once,
-+            // and only once the dictionary has resolved non-empty).
-+            if (gamestring[0] && std::getenv("TOD_TEXTSLOT_DUMP"))
-+            {
-+                static std::unordered_set<const TextBox*> dumped;
-+                if (dumped.insert(this).second)
-+                {
-+                    auto narrowOf = [](const auto* s) {
-+                        char buf[256] = {};
-+                        if (s)
-+                            for (int k = 0; k < 255 && s[k]; ++k)
-+                                buf[k] = (s[k] < 128) ? (char)s[k] : '?';
-+                        return std::string(buf);
-+                    };
-+                    std::fprintf(stderr,
-+                                 "[textslot] node='%s' idx=%zu resMode=%d mText='%s' gs85='%s' contents0='%s' contents1='%s'\n",
-+                                 m_Name ? m_Name : "(null)", idx,
-+                                 m_Flags.TextResMode ? 1 : 0,
-+                                 (m_Text && m_Text->m_Str) ? m_Text->m_Str : "(null)",
-+                                 narrowOf(gamestring).c_str(),
-+                                 m_TextSlotsContents ? narrowOf(m_TextSlotsContents[0]).c_str() : "(null)",
-+                                 m_TextSlotsContents ? narrowOf(m_TextSlotsContents[1]).c_str() : "(null)");
-+                }
-+            }
 +        }
 +    }
 +
@@ -33020,10 +33107,10 @@ index 03b8295..a553a4c 100644
 \ No newline at end of file
 +IntroInputCtrl::Create();
 diff --git a/TOD1/scripts/IntroMain.h b/TOD1/scripts/IntroMain.h
-index 4993749..c8a08ae 100644
+index 4993749..0170668 100644
 --- a/TOD1/scripts/IntroMain.h
 +++ b/TOD1/scripts/IntroMain.h
-@@ -1,16 +1,2594 @@
+@@ -1,16 +1,2601 @@
 +#include "../BuiltinType.h"
 +
 +// IntroMain script class.
@@ -34291,7 +34378,14 @@ index 4993749..c8a08ae 100644
 +    state15:
 +        if (gate(15)) return;
 +        currentNode->_86B4B0(0x1a);
-+        params[0x74 / 4] = MenuFloatToBits(90.0f);
++        // TOD_FAST_INTRO (temporary): shorten the pre-blink countdown so a
++        // slow headless capture can reach the prompt-blink states.
++        {
++            float countdownSeconds = 90.0f;
++            if (std::getenv("TOD_FAST_INTRO"))
++                countdownSeconds = 5.0f;
++            params[0x74 / 4] = MenuFloatToBits(countdownSeconds);
++        }
 +        goto sharedTail;
 +    state16_17:
 +        if (gate(17)) return;
@@ -46591,10 +46685,10 @@ index e919c80..809ec77 100644
  		//	TODO: add members and methods to master_control_pedestrian_path_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_realtime_input_ctrl.h b/TOD1/scripts/master_control_realtime_input_ctrl.h
-index 5763901..c257ae6 100644
+index 5763901..43121bf 100644
 --- a/TOD1/scripts/master_control_realtime_input_ctrl.h
 +++ b/TOD1/scripts/master_control_realtime_input_ctrl.h
-@@ -1,16 +1,2373 @@
+@@ -1,16 +1,2384 @@
 +// master_control_realtime_input_ctrl script class.
 +//
 +// Native ctor 0x75DB40 in the unpacked EXE (objdump linear listing):
@@ -46820,10 +46914,11 @@ index 5763901..c257ae6 100644
 +        if (MissionTraceOn())
 +        {
 +            std::fprintf(stderr,
-+                         "[mission-trace] realtime controls ids menu_up=%d menu_select=%d pause=%d r3=%d raw94=0x%x\n",
++                         "[mission-trace] realtime controls ids menu_up=%d menu_select=%d pause=%d r3=%d raw94=0x%x raw98=%d(0x%x) raw9c=%d\n",
 +                         (int32_t)params[0x70 / 4], (int32_t)params[0x94 / 4],
 +                         (int32_t)params[0xb8 / 4], (int32_t)params[0xc0 / 4],
-+                         params[0x94 / 4]);
++                         params[0x94 / 4], (int32_t)params[0x98 / 4], params[0x98 / 4],
++                         (int32_t)params[0x9c / 4]);
 +            std::fprintf(stderr, "[mission-trace] PC children:");
 +            for (Node* c = controlsNode ? controlsNode->m_FirstChild : nullptr; c; c = c->m_NextSibling)
 +                std::fprintf(stderr, " %s(%s)", c->m_Name ? c->m_Name : "(null)",
@@ -47408,6 +47503,16 @@ index 5763901..c257ae6 100644
 +        goto poll8;
 +    poll7:
 +        flagA = ctrlPressed(paramF(0x98));
++        if (MissionTraceOn())
++        {
++            static bool poll7Traced = false;
++            if (!poll7Traced)
++            {
++                poll7Traced = true;
++                std::fprintf(stderr, "[mission-trace] realtime poll7 menu_mouse_select pressed=%d raw98=%d\n",
++                             flagA ? 1 : 0, (int32_t)params[0x98 / 4]);
++            }
++        }
 +        resultWord = flagA ? 1 : 0;
 +        if (!flagA)
 +            goto poll7b;
