@@ -3438,10 +3438,10 @@ index b1cf726..d15c79a 100644
      auto& texIndiciesList = ((TextAsset*)textslot->m_TextAsset.m_AssetPtr)->m_TextIndicies;
      if (textslot->m_TextAsset)
 diff --git a/TOD1/ControlSetup.h b/TOD1/ControlSetup.h
-index 4a3beb7..8aa344c 100644
+index 4a3beb7..159524a 100644
 --- a/TOD1/ControlSetup.h
 +++ b/TOD1/ControlSetup.h
-@@ -84,6 +84,43 @@ private:
+@@ -84,6 +84,47 @@ private:
      static void             SetWaitForControllerText_Impl(TextSlot* textslot, const int textindex);  //  @9252F0
  
  public:
@@ -3451,6 +3451,10 @@ index 4a3beb7..8aa344c 100644
 +    bool                    IsControlPressedForScript(const float control) const
 +    {
 +        return IsControlPressed_Impl(control);
++    }
++    static const char* const GetKeyPressedStringForScript()
++    {
++        return GetKeyPressedString_Impl();
 +    }
 +    bool                    IsControlDownForScript(const float control) const
 +    {
@@ -26733,10 +26737,10 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..f0d457b 100644
+index da95044..597dece 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
-@@ -1,16 +1,5264 @@
+@@ -1,16 +1,6322 @@
 +// HUD_intermission script class.
 +//
 +// Constructor 0x6D6B50 in the unpacked EXE (objdump; REA target was not
@@ -26854,12 +26858,14 @@ index da95044..f0d457b 100644
 +// Thread_6AEeb0 entry segment + gate, State_6D3190
 +// (above), State_6C0BA0, State_6D62D0, State_6D6A90 and
 +// Thread_6D32E0 (state-0 selector/sleep tail deviation,
-+// states 1/2 + arm segment + gate 3; below) and Thread_6D3A30
-+// (full 0x19-state jump-table port; below) are ported; the
++// states 1/2 + arm segment + gate 3; below), Thread_6D3A30
++// (full 0x19-state jump-table port; below), Thread_6D4270
++// (full 0x13-state port; below) and Thread_6D3860/Thread_6AE540
++// (full jump-table ports; below) are ported; the
 +// rest are stubs: handlers park
 +// (HUD_root ThreadAlt shape) and bodies only Decrease, because the
 +// remaining jump-table states (0x6CECE0 0x15..0x38/0x39..0x3B,
-+// 0x6D5800, 0x6D4270, 0x6D55B0) and method bodies are not ported yet.
++// 0x6D5800, 0x6D55B0) and method bodies are not ported yet.
 +// Thread creation: _48A1B0 (ScriptDatabase.cpp) creates a thread
 +// only after walking the dispatched method's group for an entry
 +// whose handler == field_60 (0x6AE490): groups 0x161, 0x464, 0x465,
@@ -27902,9 +27908,10 @@ index da95044..f0d457b 100644
 +    // Remaining native handlers are jump-table state machines
 +    // (0x6CECE0: 0x5D states, state 0 + continuation to the
 +    // [0x2D4] clear block ported below, other states stubbed;
-+    // 0x6D5800: 0x1F, 0x6D4270: 0x13, 0x6D55B0: 10; 0x6AEeb0 has no
++    // 0x6D5800: 0x1F, 0x6D55B0: 10; 0x6AEeb0 has no
 +    // jump table - entry segment + gate 2 ported below) and are
-+    // otherwise not ported.
++    // otherwise not ported. (0x6D4270: 0x13, 0x6D3860: 9 and
++    // 0x6AE540: 0xB states are ported below.)
 +    // Park stubs follow the HUD_root ThreadAlt shape (state 0 ->
 +    // state 1 + sleep -1; states 1/2 gate 2; else pop).
 +    static void ParkThread(ScriptThread* t)
@@ -30467,7 +30474,583 @@ index da95044..f0d457b 100644
 +        t->SetSleepTime(-1.0f, false); // @0x6AEF4E (48F2E0)
 +    }
 +    static void Thread_6D5800(ScriptThread* t) { ParkThread(t); }
-+    static void Thread_6D4270(ScriptThread* t) { ParkThread(t); }
++    // 6D4270 pop tail @0x6D54F6: 0x4778D0(LocalSlot(1),0,0) @0x6D54FE
++    // (destructor for the LocalSlot(1) string; modelled tSTRING Delete,
++    // the master_control_load_ctrl precedent), then WORD [t+0x34]+=0xFFF6
++    // (-10) @0x6D5503 + PopFromCallstack 0x48E470 @0x6D550E =
++    // DropStackSlots(10), releasing the state-0 AdjustStackSize(10).
++    static void PopTail6D4270(ScriptThread* t)
++    {
++        if (tSTRING)
++            tSTRING->Delete((char*)&t->LocalSlot(1)); // 0x4778D0 @0x6D54FE
++        t->DropStackSlots(10); // @0x6D5503/@0x6D550E pop tail
++    }
++    // 0x48E8F0 gate inside 6D4270: no saved stack ([t+0x3C]==0) ->
++    // fall through; Pop result -1 -> pop tail @0x6D54F6, 1 -> plain
++    // return @0x6D5513, else fall through.
++    static bool Gate6D4270(ScriptThread* t, int index)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(index);
++        if (result == -1)
++        {
++            PopTail6D4270(t);
++            return true;
++        }
++        return result == 1;
++    }
++    // Native 0x6D4270 handler (body @0x6D4270-0x6D555B, no VM entry
++    // thunk; jump table @0x6D555C, 0x13 states from [[t+0x40]+8];
++    // >0x12 -> ja pop tail @0x6D54F6; next proc 0x6D55B0, and this
++    // start address has no procedures.jsonl row). ebx = thread
++    // @0x6D4277, ebp = node [[t+0x40]] @0x6D428C, esi = params
++    // [ebp+0x18] @0x6D4295, edi = &stack[LocalOffset] @0x6D4299
++    // (LocalSlot base; Local0 flag, Local1 key-name char*, Local2-4 /
++    // Local5-7 position vectors, Local9 = [edi+0x24] word @0x6D5249).
++    // State map (table entry -> gate Pop index): 0 entry @0x6D42A9
++    // (AdjustStackSize(10) @0x6D42AD, Local0=1, Local1 = Clone("")
++    // @0x6D42E5, mark 0x12, jmp [0x12AEB3C] plain-return deviation,
++    // below), 1->gate1 @0x6D4BCF, 2->gate2 @0x6D4C3A, 3->gate3
++    // @0x6D5181 (Clone("") tail -> state 5 + frame wait), 4->gate4
++    // @0x6D4DE0 (prop-0x32 ==1 -> Local0=0 + unscaled setters ->
++    // reset block @0x6D4F3F; else state 5 + frame wait), 5/6->gate6
++    // @0x6D4444 (mark 0xF5, [0x43C]++, jmp loop head @0x6D4BB1),
++    // 7->gate7 @0x6D44CF, 8->gate8 @0x6D453A, 9->gate9 @0x6D50B3,
++    // 0xA->gateA @0x6D46DA, 0xB/0xC->gateC @0x6D447D (Pop(0xC);
++    // mark 0xF5, [0x43C]++, fall into loop head @0x6D44B1),
++    // 0xD->gateD @0x6D528B, 0xE->gateE @0x6D52E8, 0xF->gateF
++    // @0x6D5385, 0x10/0x11->gate11 @0x6D5429 (Pop(0x11)), 0x12->gate12
++    // @0x6D54DC (special: no saved / -1 / other -> pop tail, 1 ->
++    // plain ret). Loop heads: @0x6D44B1 ([0x43C]>5 -> @0x6D471F
++    // Local0 check; else Proc_6AEBA0 deviation -> gate7) and
++    // @0x6D4BB1 ([0x43C]>5 -> reset @0x6D4F3F; else Proc_6AEBA0
++    // deviation -> gate1). Key-name block (twice, gates 7/8 and
++    // 1/2): Local1 = copy of 0x924ED0 result (old freed 0x4778D0),
++    // tSTRING op2 vs "" @0x6D457A/@0x6D4C7A (result 0 -> frame-wait
++    // state 0xB/5), op1 vs "ESCAPE" (match -> Local1 = copy(""),
++    // Local0=0 -> @0x6D4719/@0x6D4F3F), op1 vs "LWIN"/"RWIN"/"P"
++    // (any match -> -19 {0x7E,1.0f} send on Master[0x254]->[0x3C]
++    // @0x6D5064/@0x6D5132, gate9/3, Clone("") -> frame wait),
++    // op1 vs "SYSRQ" (match -> same -19 send with the op result
++    // slot set), else TriggerGlobalScript(0x479,{Local1,opResult})
++    // on params[0x80], gate A/4, params[0x80] prop 0x32 ==1 ->
++    // Local0=0 and on to @0x6D471F/@0x6D4F3F. Local0!=0 block
++    // @0x6D471F: SetTextScale {Local2-4 * 0.95 ([0x9BF0C4]),0},
++    // SetPos {pos.x+2.0 ([0x9B363C]),pos.y,pos.z,0} and
++    // SetPos {pos.x,pos.y+2.0,pos.z,0} on the params[0x88] element
++    // at index params[0xCC]+params[0xD0] (elemSize [[0xA3B8A8]+0x24]),
++    // mark 0xF5, [0x43C]=0, loop via @0x6D4BB1. Reset block
++    // @0x6D4F3F: unscaled SetTextScale {Local2-4,0} + SetPos
++    // {Local5-7,0}, mark 0xF5, [0x43C]=0, loop via @0x6D44B1.
++    // Local0==0 tail @0x6D51E4: op2 vs "" ==0 -> @0x6D53A7 black
++    // SetTextColor {0,0,0,0} + mark 0xEC + [0x418]=1 @0x6D5408;
++    // else mark 0x1D, Local9 = params[0xB4] element at the same
++    // index @0x6D5249, -19 {0x5A,1.0f} on Master[0x254]->[0x3C]
++    // @0x6D5276, gate D, 0x476 {Local1,Local9,0} on params[0x80]
++    // @0x6D52D3, gate E, mark 0x12, Local9 prop 0x19 -> SetTextSlotIndex
++    // on the [0x88] element @0x6D534D, 0x478 {Local1,Local9} on
++    // params[0x80] @0x6D5370, gate F, then @0x6D53A7. Tail
++    // @0x6D544B: IsControlDown 0x925880 on Cache[0x304] word with
++    // Master[0x254]->[0x30] params[0x70] then [0x74] (raw dword bits
++    // as float, master_control controlFloat precedent): either
++    // nonzero -> state 0x10 + frame wait @0x6D551E; both zero ->
++    // StoreMethodInformation(6D4270,-1,6CECE0,node,null) @0x6D54D7,
++    // gate12. Watched-offset scan (bounded, this body): NO access
++    // in any form to params[0x398]/[0x394]/[0x180]/[0x38C]/[0x388]/
++    // [0x2FC]/[0x330]; params stores are only [0x43C] inc/clear and
++    // [0x418]=1; the only indexed forms are list-element reads
++    // [data+idx*4] with idx = params[0xCC]+params[0xD0] scaled by
++    // elemSize (reads, no indexed params store). No 0x3C2/0x3C3/
++    // 0x208 send. DEVIATIONS: Proc_6AEBA0(t,0) @0x6D44C7/@0x6D4BC7
++    // not ported (no-op, CurrentScriptNode preset kept); state-0
++    // jmp [0x12AEB3C] @0x6D4306 modelled as plain return (the
++    // following block @0x6D430C has no static predecessor and is
++    // not ported); 0x5145F0 Clone and 0x488290 allocator-copy
++    // modelled through tSTRING Clone (owned copy) with the old
++    // slot freed via tSTRING Delete (0x4778D0/0x4014B0 precedent,
++    // master_control_load_ctrl/master_mission_ctrl); 0x924ED0
++    // modelled as ControlSetup::GetKeyPressedString_Impl() (native
++    // ecx=Cache[0x304] word and pushed args (0x2D,0) are not
++    // modelled; a null result clones to null, which the op2 check
++    // then treats as ""); tSTRING op1 via PerformOperation(1,...)
++    // and op2 via NotEqualTo directly (native STRING op bodies
++    // @0x87A4A1/@0x87A4BC call vtable+0x38 AreEqual / +0x3C
++    // NotEqualTo; the port's PerformOperation implements only
++    // op1); unchecked native derefs (incl. the [0x88] element and
++    // Cache/Master chains) are null/bounds-guarded; float stack
++    // shuffles collapsed (repeated GetPos calls kept).
++    // Frame-wait tails (@0x6D5111/@0x6D551E) are WaitOneFrame with
++    // the state preset by the caller block.
++    static void Thread_6D4270(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 0x12)
++        {
++            PopTail6D4270(t); // ja 0x6D54F6 pop tail
++            return;
++        }
++        Node* node = t->CurrentCallStackNode(); // ebp = [[t+0x40]] @0x6D428C
++        if (!node)
++            node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            ParkThread(t);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters; // esi = [ebp+0x18] @0x6D4295
++        // Temporaries shared across goto labels (declared before
++        // the dispatch so no goto jumps over an initialization).
++        Node* elemNode;
++        Node* node80;
++        Node* sendTarget;
++        Node* local9Node;
++        int argPair[3];
++        int opWord;
++        int propWord;
++        float scaleArr[4];
++        Vector4f vecPos;
++        Vector4f vecPos2;
++        Vector4f vecPos3;
++        Vector4f vecPos4;
++        // params[0x88] element at index params[0xCC]+params[0xD0]
++        // (native [data+idx*4] with idx scaled by [[0xA3B8A8]+0x24];
++        // deviation: bounds-guarded instead of unchecked).
++        auto elem88 = [&]() -> Node* {
++            const int elemSize = EntityListElementSize();
++            const int idx = (int)params[0xcc / 4] + (int)params[0xd0 / 4];
++            const int count = elemSize > 0
++                ? ListLength(params[0x88 / 4]) / elemSize : 0;
++            const uint32_t w = (idx >= 0 && idx < count)
++                ? ListWordAt(params[0x88 / 4], idx, elemSize) : 0;
++            return (Node*)(uintptr_t)w;
++        };
++        // Local1 = owned copy of "" (native 0x5145F0 Clone in place /
++        // 0x488290 copy, old slot freed 0x4778D0 @0x6D45CC et al.).
++        auto cloneEmptyToLocal1 = [&]() {
++            int copied = (int)(uintptr_t)"";
++            if (tSTRING)
++                tSTRING->Clone((const int*)&copied, &copied);
++            if (tSTRING)
++                tSTRING->Delete((char*)&t->LocalSlot(1));
++            t->LocalSlot(1) = copied;
++        };
++        // Local1 = copy of GetKeyPressedString result (native
++        // 0x924ED0 + 0x488290 @0x6D4504/@0x6D450A, old freed @0x6D452B).
++        auto fetchKeyToLocal1 = [&]() {
++            const char* const keyStr =
++                ControlSetup::GetKeyPressedStringForScript(); // 0x924ED0
++            int copied = (int)(uintptr_t)keyStr;
++            if (tSTRING)
++                tSTRING->Clone((const int*)&copied, &copied);
++            if (tSTRING)
++                tSTRING->Delete((char*)&t->LocalSlot(1));
++            t->LocalSlot(1) = copied;
++        };
++        // tSTRING op2 vs "": NotEqualTo(Local1, "") @0x87A4BC.
++        auto local1NotEmpty = [&]() -> bool {
++            int keyWord = (int)(uintptr_t)"";
++            return tSTRING &&
++                tSTRING->NotEqualTo((const void*)&t->LocalSlot(1),
++                                    (const void*)&keyWord);
++        };
++        // tSTRING op1: AreEqual(Local1, key) @0x87A4A1.
++        auto keyEquals = [&](const char* key) -> bool {
++            int opParams[3] = { 0, (int)(uintptr_t)key, t->LocalSlot(1) };
++            if (tSTRING)
++                tSTRING->PerformOperation(1, opParams);
++            return opParams[0] != 0;
++        };
++        switch (state)
++        {
++        case 0:     goto state0_entry;
++        case 1:     goto gate1_resume;
++        case 2:     goto gate2_resume;
++        case 3:     goto gate3_resume;
++        case 4:     goto gate4_resume;
++        case 5:     goto gate6_resume; // table [5] = [6] = 0x6D4444
++        case 6:     goto gate6_resume;
++        case 7:     goto gate7_resume;
++        case 8:     goto gate8_resume;
++        case 9:     goto gate9_resume;
++        case 0xa:   goto gateA_resume;
++        case 0xb:   goto gateC_resume; // table [0xB] = [0xC] = 0x6D447D
++        case 0xc:   goto gateC_resume;
++        case 0xd:   goto gateD_resume;
++        case 0xe:   goto gateE_resume;
++        case 0xf:   goto gateF_resume;
++        case 0x10:  goto gate11_resume; // table [0x10] = [0x11] = 0x6D5429
++        case 0x11:  goto gate11_resume;
++        case 0x12:  goto gate12_resume;
++        default:    ParkThread(t); return; // unreachable (range-checked above)
++        }
++
++    state0_entry: // @0x6D42A9
++        t->AdjustStackSize(10); // @0x6D42AD (48E6A0, push 0xA)
++        t->LocalSlot(0) = 1; // @0x6D42D0 ([edi]=1)
++        cloneEmptyToLocal1(); // Clone("") @0x6D42E5 + 0x4014B0(old) @0x6D42EE
++        if (MissionTraceOn())
++        {
++            static bool entryTraced = false;
++            if (!entryTraced)
++            {
++                entryTraced = true;
++                std::fprintf(stderr,
++                             "[mission-trace] 6D4270 state0 entry Adjust=10 43C=%u node='%s'\n",
++                             params[0x43c / 4],
++                             node->m_Name ? node->m_Name : "(null)");
++            }
++        }
++        node->_86B4B0(0x12); // @0x6D4301
++        return; // deviation: jmp [0x12AEB3C] @0x6D4306 plain return
++    gate6_resume: // states 5/6 entry @0x6D4444 (Pop(6))
++        if (Gate6D4270(t, 6))
++            return;
++        node->_86B4B0(0xf5); // @0x6D446D
++        params[0x43c / 4]++; // inc [esi+0x43C] @0x6D4472
++        goto head4bb1; // jmp @0x6D4478
++    gateC_resume: // states 0xB/0xC entry @0x6D447D (Pop(0xC))
++        if (Gate6D4270(t, 0xc))
++            return;
++        node->_86B4B0(0xf5); // @0x6D44A6
++        params[0x43c / 4]++; // inc [esi+0x43C] @0x6D44AB
++        goto head44b1; // fall-through @0x6D44B1
++    head44b1: // @0x6D44B1
++        if ((int)params[0x43c / 4] > 5) // cmp [esi+0x43C],5 @0x6D44B1
++            goto checkLocal0; // jg @0x6D471F
++        ScriptThread::CurrentScriptNode = node; // @0x6D44C1
++        // deviation: Proc_6AEBA0(t,0) @0x6D44C7 not ported (no-op)
++        goto gate7_resume;
++    gate7_resume: // state 7 entry @0x6D44CF (Pop(7))
++        if (Gate6D4270(t, 7))
++            return;
++        fetchKeyToLocal1(); // @0x6D44F1 key fetch block
++        goto gate8_resume;
++    gate8_resume: // state 8 entry @0x6D453A (Pop(8))
++        if (Gate6D4270(t, 8))
++            return;
++        // op2 vs "" @0x6D455C: result 0 -> state 0xB frame wait
++        if (!local1NotEmpty())
++            goto stateB_wait;
++        if (keyEquals("ESCAPE")) // op1 @0x6D45A7, jne fall-through
++        {
++            cloneEmptyToLocal1(); // copy("") @0x6D45BB + free @0x6D45CC
++            t->LocalSlot(0) = 0; // @0x6D4719 (via jmp @0x6D45DB)
++            goto checkLocal0;
++        }
++        // op1 vs "LWIN"/"RWIN"/"P" @0x6D45E0-6D4660: any match -> -19 send
++        if (keyEquals("LWIN") || keyEquals("RWIN") || keyEquals("P"))
++            goto send7e5064;
++        opWord = keyEquals("SYSRQ") ? 1 : 0; // result slot [esp+0x28] @0x6D469E
++        if (opWord) // jne @0x6D506C
++            goto send7e506c;
++        node80 = ParamNode(node, 0x80); // [esi+0x80] @0x6D46BA
++        argPair[0] = t->LocalSlot(1); // @0x6D46B3 (struct word0)
++        argPair[1] = opWord; // native word1 unwritten on this path (0 here)
++        if (node80)
++            node80->TriggerGlobalScript(0x479, argPair); // @0x6D46C5 (86A340)
++        goto gateA_resume; // fall-through after edi rebuild @0x6D46D7
++    send7e5064: // @0x6D5064
++        opWord = 1; // [esp+0x28]=1 @0x6D5064
++    send7e506c: // @0x6D506C (SYSRQ entry keeps the op result in opWord)
++        sendTarget = ParamNode(CacheParamNode(0x254), 0x3c); // @0x6D5082-91
++        {
++            float oneF = 1.0f; // [0x9B33EC] @0x6D5075
++            int arg7e[2] = { 0x7e, *(int*)&oneF }; // @0x6D5090/@0x6D5098
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-19, arg7e); // @0x6D509E (869E60)
++        }
++        goto gate9_resume; // after edi rebuild @0x6D50B0
++    gate9_resume: // state 9 entry @0x6D50B3 (Pop(9))
++        if (Gate6D4270(t, 9))
++            return;
++        cloneEmptyToLocal1(); // Clone("") @0x6D50EB + free @0x6D50F8
++        goto stateB_wait;
++    stateB_wait: // @0x6D5107: state=0xB @0x6D510A + frame-wait tail @0x6D5111
++        t->SetCurrentStackState(0xb);
++        t->WaitOneFrame();
++        return;
++    gateA_resume: // state 0xA entry @0x6D46DA (Pop(0xA))
++        if (Gate6D4270(t, 0xa))
++            return;
++        node80 = ParamNode(node, 0x80); // [esi+0x80] @0x6D4701
++        propWord = 0;
++        if (node80)
++            node80->_869E80(0x32, &propWord); // @0x6D4709 (869E80)
++        if (propWord != 1) // cmp [esp+0x28],1 @0x6D470E; jne @0x6D5107
++            goto stateB_wait;
++        t->LocalSlot(0) = 0; // @0x6D4719
++        goto checkLocal0;
++    checkLocal0: // @0x6D471F: cmp [edi],0
++        if (t->LocalSlot(0) == 0) // je @0x6D51E4
++            goto tail51e4;
++        node->_86B4B0(0x12); // @0x6D472C
++        // SetTextScale {Local2-4 * 0.95, 0} @0x6D4873 (0x8FD200);
++        // [0x9BF0C4]=0.95f scale @0x6D478B/@0x6D47A9/@0x6D47C7.
++        elemNode = elem88();
++        if (elemNode)
++        {
++            scaleArr[0] = *(const float*)&t->LocalSlot(2) * 0.95f;
++            scaleArr[1] = *(const float*)&t->LocalSlot(3) * 0.95f;
++            scaleArr[2] = *(const float*)&t->LocalSlot(4) * 0.95f;
++            scaleArr[3] = 0.0f; // xorps w @0x6D47CB
++            ((TextBox*)elemNode)->SetTextScale(scaleArr);
++        }
++        node->_86B4B0(0x12); // @0x6D487C
++        node->_86B4B0(0x12); // @0x6D4885
++        elemNode = elem88();
++        if (elemNode)
++            elemNode->GetPos(vecPos); // 0x483620 @0x6D48B7
++        node->_86B4B0(0x12); // @0x6D48D6
++        elemNode = elem88();
++        if (elemNode)
++        {
++            elemNode->GetPos(vecPos2); // 0x483620 @0x6D4908
++            // SetPos {pos2.x+2.0, pos1.y, pos1.z, 0} @0x6D49FC (0x88D6C0);
++            // [0x9B363C]=2.0f add @0x6D493F.
++            elemNode->SetPos(Vector4f(vecPos2.x + 2.0f, vecPos.y, vecPos.z, 0.0f));
++        }
++        node->_86B4B0(0x12); // @0x6D4A05
++        node->_86B4B0(0x12); // @0x6D4A0E
++        elemNode = elem88();
++        if (elemNode)
++            elemNode->GetPos(vecPos3); // 0x483620 @0x6D4A40
++        node->_86B4B0(0x12); // @0x6D4A5E
++        elemNode = elem88();
++        if (elemNode)
++        {
++            elemNode->GetPos(vecPos4); // 0x483620 @0x6D4A90
++            // SetPos {pos3.x, pos4.y+2.0, pos3.z, 0} @0x6D4B96;
++            // [0x9B363C]=2.0f add @0x6D4ADA.
++            elemNode->SetPos(Vector4f(vecPos3.x, vecPos4.y + 2.0f, vecPos3.z, 0.0f));
++        }
++        node->_86B4B0(0xf5); // @0x6D4BA2
++        params[0x43c / 4] = 0; // @0x6D4BA7
++        goto head4bb1;
++    tail51e4: // @0x6D51E4 (Local0 == 0)
++        if (!local1NotEmpty()) // op2 vs "" @0x6D5202; je @0x6D53A7
++            goto black53a7;
++        node->_86B4B0(0x1d); // @0x6D5215
++        {
++            // Local9 = params[0xB4] element at index CC+D0 @0x6D5226-3E,
++            // stored [edi+0x24] @0x6D5249.
++            const int elemSize = EntityListElementSize();
++            const int idx = (int)params[0xcc / 4] + (int)params[0xd0 / 4];
++            const int count = elemSize > 0
++                ? ListLength(params[0xb4 / 4]) / elemSize : 0;
++            const uint32_t w = (idx >= 0 && idx < count)
++                ? ListWordAt(params[0xb4 / 4], idx, elemSize) : 0;
++            t->LocalSlot(9) = (int)w; // [edi+0x24] @0x6D5249
++        }
++        sendTarget = ParamNode(CacheParamNode(0x254), 0x3c); // @0x6D525A-63
++        {
++            float oneF = 1.0f; // [0x9B33EC] @0x6D5241
++            int arg5a[2] = { 0x5a, *(int*)&oneF }; // @0x6D5268/@0x6D5270
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-19, arg5a); // @0x6D5276 (869E60)
++        }
++        goto gateD_resume; // after edi rebuild @0x6D5288
++    gateD_resume: // state 0xD entry @0x6D528B (Pop(0xD))
++        if (Gate6D4270(t, 0xd))
++            return;
++        node80 = ParamNode(node, 0x80); // [esi+0x80] @0x6D52B8
++        argPair[0] = t->LocalSlot(1); // struct word0 @0x6D52C3
++        argPair[1] = t->LocalSlot(9); // struct word1 @0x6D52C7
++        argPair[2] = 0; // struct word2 @0x6D52CB
++        if (node80)
++            node80->TriggerGlobalScript(0x476, argPair); // @0x6D52D3 (86A340)
++        goto gateE_resume; // after edi rebuild @0x6D52E5
++    gateE_resume: // state 0xE entry @0x6D52E8 (Pop(0xE))
++        if (Gate6D4270(t, 0xe))
++            return;
++        node->_86B4B0(0x12); // @0x6D530E
++        local9Node = (Node*)(uintptr_t)t->LocalSlot(9); // [edi+0x24] @0x6D5313
++        propWord = 0;
++        if (local9Node)
++            local9Node->_869E80(0x19, &propWord); // @0x6D531D (869E80)
++        elemNode = elem88();
++        if (elemNode)
++            ((TextBox*)elemNode)->SetTextSlotIndex(propWord); // 60FA50 @0x6D534D
++        node80 = ParamNode(node, 0x80); // [esi+0x80] @0x6D535D
++        argPair[0] = t->LocalSlot(1); // @0x6D5368
++        argPair[1] = t->LocalSlot(9); // @0x6D536C
++        if (node80)
++            node80->TriggerGlobalScript(0x478, argPair); // @0x6D5370 (86A340)
++        goto gateF_resume; // after edi rebuild @0x6D5382
++    gateF_resume: // state 0xF entry @0x6D5385 (Pop(0xF))
++        if (Gate6D4270(t, 0xf))
++            return;
++        goto black53a7;
++    black53a7: // @0x6D53A7
++        node->_86B4B0(0x12); // @0x6D53AB
++        elemNode = elem88();
++        if (elemNode)
++            ((TextBox*)elemNode)->SetTextColor(
++                ColorRGB(0.0f, 0.0f, 0.0f, 0.0f)); // 0x8FCFE0 @0x6D53F7 (all-zero args)
++        node->_86B4B0(0xec); // @0x6D5403
++        params[0x418 / 4] = 1; // @0x6D5408 ([esi+0x418]=1)
++        goto tail544b; // jmp @0x6D5412
++    head4bb1: // @0x6D4BB1
++        if ((int)params[0x43c / 4] > 5) // cmp [esi+0x43C],5 @0x6D4BB1
++            goto reset4f3f; // jg @0x6D4F3F
++        ScriptThread::CurrentScriptNode = node; // @0x6D4BC1
++        // deviation: Proc_6AEBA0(t,0) @0x6D4BC7 not ported (no-op)
++        goto gate1_resume;
++    gate1_resume: // state 1 entry @0x6D4BCF (Pop(1))
++        if (Gate6D4270(t, 1))
++            return;
++        fetchKeyToLocal1(); // @0x6D4BF1 key fetch block
++        goto gate2_resume;
++    gate2_resume: // state 2 entry @0x6D4C3A (Pop(2))
++        if (Gate6D4270(t, 2))
++            return;
++        // op2 vs "" @0x6D4C5C: result 0 -> state 5 frame wait
++        if (!local1NotEmpty())
++            goto state5_wait;
++        if (keyEquals("ESCAPE")) // op1 @0x6D4CA7, jne fall-through
++        {
++            cloneEmptyToLocal1(); // copy("") @0x6D4CBB + free @0x6D4CCC
++            t->LocalSlot(0) = 0; // [edi]=0 @0x6D4CDB
++            goto reset4f3f; // jmp @0x6D4CE1
++        }
++        // op1 vs "LWIN"/"RWIN"/"P" @0x6D4CE6-6D4D66: any match -> -19 send
++        if (keyEquals("LWIN") || keyEquals("RWIN") || keyEquals("P"))
++            goto send7e5132;
++        opWord = keyEquals("SYSRQ") ? 1 : 0; // result slot [esp+0x28] @0x6D4DA4
++        if (opWord) // jne @0x6D513A
++            goto send7e513a;
++        node80 = ParamNode(node, 0x80); // [esi+0x80] @0x6D4DC0
++        argPair[0] = t->LocalSlot(1); // @0x6D4DB9 (struct word0)
++        argPair[1] = opWord; // native word1 unwritten on this path (0 here)
++        if (node80)
++            node80->TriggerGlobalScript(0x479, argPair); // @0x6D4DCB (86A340)
++        goto gate4_resume; // after edi rebuild @0x6D4DDD -> @0x6D4DE0
++    send7e5132: // @0x6D5132
++        opWord = 1; // [esp+0x28]=1 @0x6D5132
++    send7e513a: // @0x6D513A (SYSRQ entry keeps the op result in opWord)
++        sendTarget = ParamNode(CacheParamNode(0x254), 0x3c); // @0x6D5150-59
++        {
++            float oneF = 1.0f; // [0x9B33EC] @0x6D5143
++            int arg7e[2] = { 0x7e, *(int*)&oneF }; // @0x6D515E/@0x6D5166
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-19, arg7e); // @0x6D516C (869E60)
++        }
++        goto gate3_resume; // after edi rebuild @0x6D517E
++    gate3_resume: // state 3 entry @0x6D5181 (Pop(3))
++        if (Gate6D4270(t, 3))
++            return;
++        cloneEmptyToLocal1(); // Clone("") @0x6D51B9 + free @0x6D51C6
++        goto state5_wait;
++    state5_wait: // @0x6D51D5: state=5 @0x6D51D8 + jmp frame-wait tail @0x6D5111
++        t->SetCurrentStackState(5);
++        t->WaitOneFrame();
++        return;
++    gate4_resume: // state 4 entry @0x6D4DE0 (Pop(4))
++        if (Gate6D4270(t, 4))
++            return;
++        node80 = ParamNode(node, 0x80); // [esi+0x80] @0x6D4E07
++        propWord = 0;
++        if (node80)
++            node80->_869E80(0x32, &propWord); // @0x6D4E0F (869E80)
++        if (propWord != 1) // cmp [esp+0x28],1 @0x6D4E14; jne @0x6D51D5
++            goto state5_wait;
++        t->LocalSlot(0) = 0; // [edi]=0 @0x6D4E23 (before mark call)
++        node->_86B4B0(0x12); // @0x6D4E29
++        elemNode = elem88();
++        if (elemNode)
++        {
++            scaleArr[0] = *(const float*)&t->LocalSlot(2);
++            scaleArr[1] = *(const float*)&t->LocalSlot(3);
++            scaleArr[2] = *(const float*)&t->LocalSlot(4);
++            scaleArr[3] = 0.0f; // xorps w @0x6D4E7E
++            ((TextBox*)elemNode)->SetTextScale(scaleArr); // 0x8FD200 @0x6D4EAD
++        }
++        node->_86B4B0(0x12); // @0x6D4EB6
++        elemNode = elem88();
++        if (elemNode)
++            elemNode->SetPos(Vector4f(
++                *(const float*)&t->LocalSlot(5), // @0x6D4EBE-EC
++                *(const float*)&t->LocalSlot(6),
++                *(const float*)&t->LocalSlot(7),
++                0.0f)); // 0x88D6C0 @0x6D4F3A
++        goto reset4f3f;
++    reset4f3f: // @0x6D4F3F
++        node->_86B4B0(0x12); // @0x6D4F43
++        elemNode = elem88();
++        if (elemNode)
++        {
++            scaleArr[0] = *(const float*)&t->LocalSlot(2);
++            scaleArr[1] = *(const float*)&t->LocalSlot(3);
++            scaleArr[2] = *(const float*)&t->LocalSlot(4);
++            scaleArr[3] = 0.0f; // xorps w @0x6D4F98
++            ((TextBox*)elemNode)->SetTextScale(scaleArr); // 0x8FD200 @0x6D4FC6
++        }
++        node->_86B4B0(0x12); // @0x6D4FCF
++        elemNode = elem88();
++        if (elemNode)
++            elemNode->SetPos(Vector4f(
++                *(const float*)&t->LocalSlot(5), // @0x6D4FD4-FF
++                *(const float*)&t->LocalSlot(6),
++                *(const float*)&t->LocalSlot(7),
++                0.0f)); // 0x88D6C0 @0x6D5044
++        node->_86B4B0(0xf5); // @0x6D5050
++        params[0x43c / 4] = 0; // @0x6D5055
++        goto head44b1; // jmp @0x6D505F
++    gate11_resume: // states 0x10/0x11 entry @0x6D5429 (Pop(0x11))
++        if (Gate6D4270(t, 0x11))
++            return;
++        goto tail544b; // fall-through @0x6D544B
++    tail544b: // @0x6D544B (also state 0x10/0x11 fall-through)
++        {
++            // this = Cache params[0x304] word @0x6D545A; ids =
++            // Master[0x254]->[0x30] node params[0x70] @0x6D5463-69
++            // then [0x74] @0x6D5499-9F (raw dword bits as float).
++            Node* const master = CacheParamNode(0x254);
++            Node* const node30 = master ? ParamNode(master, 0x30) : nullptr;
++            ControlSetup* const controls = CacheScriptNode && CacheScriptNode->m_Parameters
++                ? (ControlSetup*)(uintptr_t)CacheScriptNode->m_Parameters[0x304 / 4]
++                : nullptr; // deviation: native unchecked Cache deref guarded
++            auto ctrlDown70 = [&](int byteOffset) -> bool {
++                const uint32_t bits = (node30 && node30->m_Parameters)
++                    ? node30->m_Parameters[byteOffset / 4] : 0;
++                const float control = *(const float*)&bits;
++                return controls && controls->IsControlDownForScript(control);
++            };
++            if (ctrlDown70(0x70)) // 0x925880 @0x6D546D, jne @0x6D551E
++                goto state10_wait;
++            if (ctrlDown70(0x74)) // 0x925880 @0x6D54A3, jne @0x6D551E
++                goto state10_wait;
++        }
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6D4270 tail install 6CECE0 state=%d 418=%u node='%s'\n",
++                         state, params[0x418 / 4],
++                         node->m_Name ? node->m_Name : "(null)");
++        // pushes ([0xA3BBC0], node, 6CECE0, 6D4270) -> 48CDF0
++        // inserts phase -1 = (handler=6D4270 current frame,
++        // -1, method=6CECE0, node, [0xA3BBC0]->null):
++        t->StoreMethodInformation(&Thread_6D4270, -1, &Thread_6CECE0, node, nullptr); // @0x6D54D7
++        // fall-through to gate 0x12 @0x6D54DC:
++    gate12_resume: // state 0x12 entry @0x6D54DC (special gate)
++        if (!t->HasSavedCallStack()) // je @0x6D54F6 @0x6D54DC-DF
++        {
++            PopTail6D4270(t);
++            return;
++        }
++        {
++            const int result = t->PopFromStackAndSetCurrent(0x12); // @0x6D54E7 (48E8F0)
++            if (result == 1) // je @0x6D5513 plain ret
++                return;
++        }
++        PopTail6D4270(t); // -1 (je @0x6D54EF) / other -> pop tail @0x6D54F6
++        return;
++    state10_wait: // @0x6D551E: state=0x10 @0x6D5521 + frame-wait tail
++        t->SetCurrentStackState(0x10);
++        t->WaitOneFrame();
++        return;
++    }
 +    static void Thread_6D55B0(ScriptThread* t) { ParkThread(t); }
 +    // Native 0x6D32E0 handler (@0x6D32E0-0x6D3848; jump table
 +    // @0x6D384C: 0->0x6D3313, 1->0x6D3729, 2->0x6D3729,
@@ -30631,8 +31214,288 @@ index da95044..f0d457b 100644
 +            return;
 +        }
 +    }
-+    static void Thread_6D3860(ScriptThread* t) { ParkThread(t); }
-+    static void Thread_6AE540(ScriptThread* t) { ParkThread(t); }
++    // 0x48E8F0 gate shared by 6D3860/6AE540 (neither state 0 calls
++    // AdjustStackSize, so the pop tail is a plain PopFromCallstack
++    // 0x48E470 @0x6D39FB/@0x6AE75C): no saved stack ([t+0x3C]==0) ->
++    // fall through; Pop result -1 -> pop tail, 1 -> plain return,
++    // else fall through.
++    static bool Gate6D3860(ScriptThread* t, int index)
++    {
++        if (!t->HasSavedCallStack())
++            return false;
++        const int result = t->PopFromStackAndSetCurrent(index);
++        if (result == -1)
++        {
++            t->PopFromCallstack(); // pop tail @0x6D39FB/@0x6AE75C
++            return true;
++        }
++        return result == 1;
++    }
++    // Native 0x6D3860 handler (@0x6D3860-0x6D3A08; jump table
++    // @0x6D3A08: 0->0x6D3881, 1->0x6D38EC, 2/3->0x6D392C,
++    // 4/5->0x6D395A, 6/7->0x6D39AF, 8->0x6D39E1; state>8 -> ja pop
++    // tail @0x6D39FB; next proc 0x6D3A30). No VM entry thunk.
++    // esi = thread @0x6D3864, edi = node [[t+0x40]] @0x6D386C; the
++    // params pointer is never loaded and no frame AdjustStackSize
++    // call exists in this body. State 0 @0x6D3881: Cache[0x314]
++    // null (test @0x6D388F) -> state=6 + frame-wait tail @0x6D397C;
++    // else Cache[0x314] prop-0x28 setter 1.0f (0x86A6C0 @0x6D38AC)
++    // + Master[0x254]->[0x60] -4 send {node314,0.3f} (@0x6D38E7,
++    // 869E60) -> gate1. Gate1 fall-through: state=2 @0x6D391A +
++    // SetSleepTime(0.3f,true) @0x6D3921 (48F2E0). States 2/3:
++    // Pop(3) -> state=4 @0x6D3951 + frame-wait tail @0x6D3986.
++    // States 4/5: Pop(5) -> state=6 @0x6D397F + same tail.
++    // States 6/7: Pop(7) -> StoreMethodInformation(6D3860,-1,
++    // 6CECE0,node,null) @0x6D39DC (48CDF0) -> gate8. State 8
++    // @0x6D39E1 (special): no saved -> pop tail; Pop(8) -1/other
++    // -> pop tail, 1 -> plain ret @0x6D3A02. Frame-wait tail
++    // @0x6D3986 is WaitOneFrame (bit-28 test on [t+0x34],
++    // [t+0x30] = scene counter + 1). Watched-offset scan: NO
++    // access to params[0x398]/[0x394]/[0x180]/[0x38C]/[0x388]/
++    // [0x2FC]/[0x330] in any form (this body loads no params
++    // pointer at all). DEVIATION: null Cache/Master holders skip
++    // the setter/send (native unchecked derefs; the Cache[0x314]
++    // null test itself is native and kept).
++    static void Thread_6D3860(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 8)
++        {
++            t->PopFromCallstack(); // ja 0x6D39FB pop tail
++            return;
++        }
++        Node* node = t->CurrentCallStackNode(); // edi = [[t+0x40]] @0x6D386C
++        if (!node)
++            node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            ParkThread(t);
++            return;
++        }
++        // Temporaries shared across goto labels.
++        Node* node314;
++        Node* sendTarget;
++        int argPair[2];
++        switch (state)
++        {
++        case 0:     goto state0_entry;
++        case 1:     goto gate1_resume;
++        case 2:     goto gate3_resume; // table [2] = [3] = 0x6D392C
++        case 3:     goto gate3_resume;
++        case 4:     goto gate5_resume; // table [4] = [5] = 0x6D395A
++        case 5:     goto gate5_resume;
++        case 6:     goto gate7_resume; // table [6] = [7] = 0x6D39AF
++        case 7:     goto gate7_resume;
++        case 8:     goto gate8_resume;
++        default:    ParkThread(t); return; // unreachable (range-checked above)
++        }
++
++    state0_entry: // @0x6D3881
++        node314 = CacheParamNode(0x314); // [[0xA3B58C]+0x18]+0x314 @0x6D3889
++        if (!node314) // test ecx @0x6D388F; je @0x6D397C
++            goto state6_wait;
++        {
++            float oneF = 1.0f; // [0x9B33EC] @0x6D3897
++            node314->CallPropertySetter(0x28, &oneF); // @0x6D38AC (86A6C0)
++        }
++        sendTarget = ParamNode(CacheParamNode(0x254), 0x60); // @0x6D38CE-DC
++        {
++            float point3F = 0.3f; // [0x9B74EC] @0x6D38BF
++            argPair[0] = (int)(uintptr_t)node314; // [esp+0x8] @0x6D38C7
++            argPair[1] = *(int*)&point3F; // movss @0x6D38E1
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-4, argPair); // @0x6D38E7 (869E60)
++        }
++        goto gate1_resume;
++    gate1_resume: // state 1 entry @0x6D38EC (Pop(1))
++        if (Gate6D3860(t, 1))
++            return;
++        // fall-through @0x6D390E:
++        t->SetCurrentStackState(2); // @0x6D391A ([[t+0x40]+8]=2)
++        t->SetSleepTime(0.3f, true); // @0x6D3921 (48F2E0; push 1 / push 0x3E99999A)
++        return;
++    gate3_resume: // states 2/3 entry @0x6D392C (Pop(3))
++        if (Gate6D3860(t, 3))
++            return;
++        t->SetCurrentStackState(4); // @0x6D3951
++        goto framewait;
++    gate5_resume: // states 4/5 entry @0x6D395A (Pop(5))
++        if (Gate6D3860(t, 5))
++            return;
++        goto state6_wait; // fall-through @0x6D397C
++    state6_wait: // @0x6D397C: state=6 @0x6D397F + frame-wait tail @0x6D3986
++        t->SetCurrentStackState(6);
++    framewait:
++        t->WaitOneFrame();
++        return;
++    gate7_resume: // states 6/7 entry @0x6D39AF (Pop(7))
++        if (Gate6D3860(t, 7))
++            return;
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 6D3860 tail install 6CECE0 state=%d node='%s'\n",
++                         state,
++                         node->m_Name ? node->m_Name : "(null)");
++        // pushes ([0xA3BBC0], node, 6CECE0, 6D3860) -> 48CDF0
++        // inserts phase -1 = (handler=6D3860 current frame,
++        // -1, method=6CECE0, node, [0xA3BBC0]->null):
++        t->StoreMethodInformation(&Thread_6D3860, -1, &Thread_6CECE0, node, nullptr); // @0x6D39DC
++        goto gate8_resume; // fall-through @0x6D39E1
++    gate8_resume: // state 8 entry @0x6D39E1 (special gate)
++        if (!t->HasSavedCallStack()) // je @0x6D39FB @0x6D39E1-E6
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        {
++            const int result = t->PopFromStackAndSetCurrent(8); // @0x6D39EC (48E8F0)
++            if (result == 1) // je @0x6D3A02 plain ret
++                return;
++        }
++        t->PopFromCallstack(); // -1 (je @0x6D39F4) / other -> pop tail @0x6D39FB
++        return;
++    }
++    // Native 0x6AE540 handler (@0x6AE540-0x6AE76C; jump table
++    // @0x6AE76C: 0->0x6AE565, 1->0x6AE5C8, 2/3->0x6AE609,
++    // 4/5->0x6AE637, 6/7->0x6AE68E, 8->0x6AE6D3, 9->0x6AE71A,
++    // 0xA->0x6AE742; state>0xA -> ja pop tail @0x6AE75C; next proc
++    // 0x6AE7A0). No VM entry thunk. esi = thread @0x6AE545,
++    // edi = node [[t+0x40]] @0x6AE54D, ebx = params [edi+0x18]
++    // @0x6AE555. State 0 @0x6AE565: Cache[0x314] prop-0x28 setter
++    // 1.0f (0x86A6C0 @0x6AE588; NO null test here, unlike 6D3860)
++    // + Master[0x254]->[0x60] -4 send {node314,0.3f} (@0x6AE5C3)
++    // -> gate1. Gate1 fall-through: state=2 @0x6AE5F6 +
++    // SetSleepTime(0.3f,true) @0x6AE5FD. States 2/3: Pop(3) ->
++    // state=4 + frame-wait tail @0x6AE663. States 4/5: Pop(5) ->
++    // state=6 + same tail. States 6/7: Pop(7) -> Cache[0x25C] -10
++    // send {1} @0x6AE6CE (869E60) -> gate8. State 8: Pop(8) ->
++    // Cache[0x25C] -5 send {params[0x444],0} @0x6AE715 -> gate9.
++    // State 9: Pop(9) -> node TriggerGlobalScript(0x11F,null)
++    // @0x6AE73D (86A340) -> gate 0xA. State 0xA @0x6AE742
++    // (special): no saved -> pop tail; Pop(0xA) -1/other -> pop
++    // tail, 1 -> plain ret @0x6AE763. Frame-wait tail @0x6AE663
++    // is WaitOneFrame. Watched-offset scan: NO access to
++    // params[0x398]/[0x394]/[0x180]/[0x38C]/[0x388]/[0x2FC]/
++    // [0x330] in any form; the only params read is [0x444] @0x6AE6ED
++    // and there are no params stores. No StoreMethodInformation
++    // install in this body. DEVIATION: null Cache/Master holders
++    // skip the setter/sends (native state 0 dereferences
++    // Cache[0x314] unchecked, with no null test).
++    static void Thread_6AE540(ScriptThread* t)
++    {
++        if (!t)
++            return;
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 0xa)
++        {
++            t->PopFromCallstack(); // ja 0x6AE75C pop tail
++            return;
++        }
++        Node* node = t->CurrentCallStackNode(); // edi = [[t+0x40]] @0x6AE54D
++        if (!node)
++            node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++        {
++            ParkThread(t);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters; // ebx = [edi+0x18] @0x6AE555
++        // Temporaries shared across goto labels.
++        Node* node314;
++        Node* sendTarget;
++        int argPair[2];
++        switch (state)
++        {
++        case 0:     goto state0_entry;
++        case 1:     goto gate1_resume;
++        case 2:     goto gate3_resume; // table [2] = [3] = 0x6AE609
++        case 3:     goto gate3_resume;
++        case 4:     goto gate5_resume; // table [4] = [5] = 0x6AE637
++        case 5:     goto gate5_resume;
++        case 6:     goto gate7_resume; // table [6] = [7] = 0x6AE68E
++        case 7:     goto gate7_resume;
++        case 8:     goto gate8_resume;
++        case 9:     goto gate9_resume;
++        case 0xa:   goto gateA_resume;
++        default:    ParkThread(t); return; // unreachable (range-checked above)
++        }
++
++    state0_entry: // @0x6AE565 (no Cache[0x314] null test in native)
++        node314 = CacheParamNode(0x314); // [[0xA3B58C]+0x18]+0x314 @0x6AE56D
++        if (node314) // deviation: native unchecked deref guarded
++        {
++            float oneF = 1.0f; // [0x9B33EC] @0x6AE573
++            node314->CallPropertySetter(0x28, &oneF); // @0x6AE588 (86A6C0)
++            sendTarget = ParamNode(CacheParamNode(0x254), 0x60); // @0x6AE5AA-B8
++            float point3F = 0.3f; // [0x9B74EC] @0x6AE59B
++            argPair[0] = (int)(uintptr_t)node314; // [esp+0xC] @0x6AE5A3
++            argPair[1] = *(int*)&point3F; // movss @0x6AE5BD
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-4, argPair); // @0x6AE5C3 (869E60)
++        }
++        goto gate1_resume;
++    gate1_resume: // state 1 entry @0x6AE5C8 (Pop(1))
++        if (Gate6D3860(t, 1))
++            return;
++        // fall-through @0x6AE5EA:
++        t->SetCurrentStackState(2); // @0x6AE5F6 ([[t+0x40]+8]=2)
++        t->SetSleepTime(0.3f, true); // @0x6AE5FD (48F2E0; push 1 / push 0x3E99999A)
++        return;
++    gate3_resume: // states 2/3 entry @0x6AE609 (Pop(3))
++        if (Gate6D3860(t, 3))
++            return;
++        t->SetCurrentStackState(4); // @0x6AE62E
++        goto framewait; // jmp @0x6AE663 frame-wait tail
++    gate5_resume: // states 4/5 entry @0x6AE637 (Pop(5))
++        if (Gate6D3860(t, 5))
++            return;
++        t->SetCurrentStackState(6); // @0x6AE65C
++        goto framewait; // fall-through @0x6AE663 frame-wait tail
++    framewait: // @0x6AE663
++        t->WaitOneFrame();
++        return;
++    gate7_resume: // states 6/7 entry @0x6AE68E (Pop(7))
++        if (Gate6D3860(t, 7))
++            return;
++        // fall-through @0x6AE6B0: Cache[0x25C] -10 send {1}:
++        sendTarget = CacheParamNode(0x25c); // [[0xA3B58C]+0x18]+0x25C @0x6AE6B9
++        {
++            int arg10[1] = { 1 }; // slot [esp+0x14]=1 @0x6AE6C6
++            if (sendTarget)
++                sendTarget->TriggerGlobalScript(-10, arg10); // @0x6AE6CE (869E60)
++        }
++        goto gate8_resume;
++    gate8_resume: // state 8 entry @0x6AE6D3 (Pop(8))
++        if (Gate6D3860(t, 8))
++            return;
++        // fall-through @0x6AE6ED: Cache[0x25C] -5 send {params[0x444],0}:
++        sendTarget = CacheParamNode(0x25c); // @0x6AE705 ([eax+0x25C])
++        argPair[0] = (int)params[0x444 / 4]; // [ebx+0x444] @0x6AE6ED
++        argPair[1] = 0; // [esp+0x18]=0 @0x6AE70D
++        if (sendTarget)
++            sendTarget->TriggerGlobalScript(-5, argPair); // @0x6AE715 (869E60)
++        goto gate9_resume;
++    gate9_resume: // state 9 entry @0x6AE71A (Pop(9))
++        if (Gate6D3860(t, 9))
++            return;
++        node->TriggerGlobalScript(0x11f, nullptr); // @0x6AE73D (86A340, ecx=edi)
++        goto gateA_resume; // fall-through @0x6AE742
++    gateA_resume: // state 0xA entry @0x6AE742 (special gate)
++        if (!t->HasSavedCallStack()) // je @0x6AE75C @0x6AE742-47
++        {
++            t->PopFromCallstack();
++            return;
++        }
++        {
++            const int result = t->PopFromStackAndSetCurrent(0xa); // @0x6AE74D (48E8F0)
++            if (result == 1) // je @0x6AE763 plain ret
++                return;
++        }
++        t->PopFromCallstack(); // -1 (je @0x6AE755) / other -> pop tail @0x6AE75C
++        return;
++    }
 +    // 0x48E8F0 gate inside 6D3A30 (Gate6CECE0 analogue; the pop
 +    // tail @0x6D41F1 is WORD [thread+0x34]-=2 + PopFromCallstack =
 +    // DropStackSlots(2), releasing the state-0 AdjustStackSize(2)):
@@ -31181,8 +32044,11 @@ index da95044..f0d457b 100644
 +        ScriptThread::CurrentScriptNode = node;
 +        if (MissionTraceOn())
 +            std::fprintf(stderr,
-+                         "[mission-trace] 6D3190 0x3c2 body arg=%d 180=%u node='%s'\n",
++                         "[mission-trace] 6D3190 0x3c2 body arg=%d 180=%u 384=%d 388=%u 38C=%d 390=0x%x 394=0x%x 398=%u node='%s'\n",
 +                         controlArg, params[0x180 / 4],
++                         (int32_t)params[0x384 / 4], params[0x388 / 4],
++                         (int32_t)params[0x38c / 4], params[0x390 / 4],
++                         params[0x394 / 4], params[0x398 / 4],
 +                         node->m_Name ? node->m_Name : "(null)");
 +        Proc_6CE3C0(t);
 +        if (t->HasSavedCallStack())
@@ -31243,6 +32109,26 @@ index da95044..f0d457b 100644
 +            ((Sprite*)tnode)->SetColorRGB4(colour); // 0x8F4450
 +        }
 +    }
++    // Native op7 find on list(entity) type [0xA3B8A8] (vtable+0x44
++    // call @0x6CD205/@0x6CD441, args {&out@[esp+0x34], arg0Word,
++    // listValue}): the port's ListType::PerformOperation implements
++    // only ops 3/9/0xB, so op7 is modelled as a manual scan
++    // (precedent: master_control_load_ctrl.h loop C) — first index
++    // whose element word0 == needle, -1 if none. Deviation: op7's
++    // exact compare (word0 vs whole element) is inferred from the
++    // call-site args plus the bounds checks that follow; a null
++    // needle/list also yields -1 (native unchecked).
++    static int FindEntityListIndex_6CC920(uint32_t listValue, uint32_t needle)
++    {
++        if (!listValue || !needle)
++            return -1;
++        const int elemSize = EntityListElementSize(); // [0xA3B8A8]+0x24
++        const int count = elemSize > 0 ? ListLength(listValue) / elemSize : 0;
++        for (int i = 0; i < count; i++)
++            if (ListWordAt(listValue, i, elemSize) == needle)
++                return i;
++        return -1;
++    }
 +    // Native FUN_6CC920 @0x6CC920-0x6CD523, plain helper (plain ret on
 +    // every path, never Decreases; the State_6CD7F0/6CD840 callers own
 +    // the Decrease tail). Called only from State_6CD7F0 @0x6CD82A and
@@ -31254,8 +32140,43 @@ index da95044..f0d457b 100644
 +    // (mode, stored by the caller) @0x6CC940-975: 0/1/other -> ret;
 +    // 2 -> @0x6CD1A2, 3 -> @0x6CD184 (mark 0xCB, [0x384]=-1, ret),
 +    // 4 -> @0x6CCD50, 5 -> fall-through @0x6CC97B.
-+    // DEVIATION: cases 0/1/2/3/other are not ported (documented plain
-+    // returns, the previous stub behaviour); only cases 4/5 below.
++    // DEVIATION: cases 0/1/other remain documented plain returns.
++    // Case 3 @0x6CD184: mark 0xCB; [0x384]=-1 @0x6CD191; ret.
++    // Case 2 @0x6CD1A2: mark 0xCB; ebx=-1; [0x384]=-1 @0x6CD1B9.
++    // Dispatch @0x6CD1AE-C7/@0x6CD1CD-D3: ([0x280]==0 && [0x284]==0)
++    // || [0x28C]==0 -> @0x6CD2D3 subcases; else ([0x28C]!=0) @0x6CD1D9.
++    // B0 branch: mark 0x1C, op7 find on [0xB0] (helper above), mark
++    // 0x1C @0x6CD20C, idx<0 or >=count([0xB0])/entityElemSize ->
++    // tail; mark 0x23, [0xCC]=idx, idx>=[0xC8] -> mark 0x23 again +
++    // [0xCC]=[0xC8]-1 @0x6CD253-263. Then CurrentScriptNode=node,
++    // call 0x6C5FE0 @0x6CD275 (the REA pseudocode's
++    // thunk_FUN_012f9450: objdump target is direct 0x6C5FE0 =
++    // Proc_6C5FE0 above, already ported, not a stub); saved stack
++    // -> plain ret @0x6CD51C. Send -19 on Cache[0x254] params[0x3C]
++    // (0x869E60 @0x6CD4DE): [0x280]!=0 -> {0x60,-1.0f [0x9B3364]}
++    // @0x6CD2B1-B9, else {0x5A,1.0f [0x9B33EC]} @0x6CD2C6 (floats
++    // read from .rdata this session; corrects the pseudocode
++    // summary's single {0x5A,1.0f} for this branch). Saved ->
++    // plain ret; mark 0xCB; [0x384]=idx; fall to tail.
++    // Subcase A @0x6CD3DE ([0x280]==0 && [0x284]==0): any of
++    // [0x330]/[0x294]/[0x29C]/[0x2A4]!=0 -> tail; mark 0x80, op7
++    // find on [0x240], mark 0x80 @0x6CD448, bounds vs
++    // count([0x240]) -> tail; mark 0x83; [0x24C]=idx @0x6CD487.
++    // Subcase B @0x6CD2E3 (else): mark 0xF5, mark 0x4E + [0x43C]=0,
++    // scan [0x178] (menu elem size [0xA3B7C4]+0x24): per iter mark
++    // 0x4E @0x6CD330, arg0Word==[elemWord+4] -> ebx=idx (cmove
++    // @0x6CD367), mark 0xF5, [0x43C]++, mark 0x4E; exit mark 0x4E
++    // @0x6CD39C, ebx<0 or >=count -> tail; mark 0x4F; [0x17C]=idx.
++    // Common A/B @0x6CD48E: Current=node, call 0x6C5FE0 @0x6CD499;
++    // saved -> plain ret; send -19 {0x5A,0.5f [0x9B37C8]}
++    // @0x6CD4BD-D8 (same constant as case 4); saved -> plain ret;
++    // mark 0xCB; [0x384]=ebx; tail @0x6CD4FC: [0x384]>=0 (not jl)
++    // -> mark 0xCC, [0x388]=0 @0x6CD512. Unchecked list/elem derefs
++    // null/bounds-guarded as elsewhere. Cross-checked vs objdump
++    // 0x6CC920-0x6CD523 this session (REA pseudocode parent
++    // ev_2c8f58999f72b59f0273ec1fc7e2ed2fc6561a4c7c9438806f5ed1f3a0b25fbc /
++    // ev_2e7809145f7e9355529e078d56506f40be25b2affe6f676ea0ef05a90290529a,
++    // derived).
 +    // Case 4 @0x6CCD50: mark 0xCB; [0x384]=-1 @0x6CCD63 (store
 +    // interleaved before mark 0xCE call); [0x390]=arg0 @0x6CCD7D;
 +    // arg0->_869E80(3,&prop3) @0x6CCD87; mark 0xCD; [0x38C]=prop3
@@ -31356,9 +32277,150 @@ index da95044..f0d457b 100644
 +                               HasTextColor_6CC920(prop6Node)); // @0x6CCB85..6CCD43
 +            return; // ret @0x6CCBF4 / @0x6CCD4F
 +        }
-+        // deviation: modes 0/1/2/3/other not ported (plain return;
-+        // native case 3 @0x6CD184 would mark 0xCB + [0x384]=-1, case 2
-+        // @0x6CD1A2 is the large tail block).
++        if (mode == 3)
++        {
++            node->_86B4B0(0xcb); // @0x6CD184
++            params[0x384 / 4] = 0xffffffffu; // @0x6CD191
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] FUN_6CC920 case3 set384=-1 node='%s'\n",
++                             node->m_Name ? node->m_Name : "(null)");
++            return; // ret @0x6CD1A1
++        }
++        if (mode == 2)
++        {
++            node->_86B4B0(0xcb); // @0x6CD1A2
++            int iVar3 = -1; // ebx=-1 @0x6CD1B4
++            params[0x384 / 4] = 0xffffffffu; // @0x6CD1B9 (ebx)
++            const int entityElemSize = EntityListElementSize(); // [0xA3B8A8]+0x24
++            if (!((params[0x280 / 4] == 0 && params[0x284 / 4] == 0) ||
++                  params[0x28c / 4] == 0)) // @0x6CD1CD je @0x6CD2D3 else
++            {
++                // B0 branch @0x6CD1D9 ([0x28C]!=0)
++                node->_86B4B0(0x1c); // @0x6CD1D9
++                iVar3 = FindEntityListIndex_6CC920(params[0xb0 / 4], arg0Word); // op7 @0x6CD205
++                node->_86B4B0(0x1c); // @0x6CD20C
++                if (iVar3 < 0) // jl @0x6CD4FC tail
++                    goto tail;
++                if (iVar3 >= ListLength(params[0xb0 / 4]) / entityElemSize) // jge @0x6CD236
++                    goto tail;
++                node->_86B4B0(0x23); // @0x6CD23C
++                params[0xcc / 4] = (uint32_t)iVar3; // @0x6CD24B
++                if (iVar3 >= (int)params[0xc8 / 4]) // jl @0x6CD269 else
++                {
++                    node->_86B4B0(0x23); // @0x6CD253
++                    params[0xcc / 4] = params[0xc8 / 4] - 1; // @0x6CD263
++                }
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] FUN_6CC920 case2C setCC=%d node='%s'\n",
++                                 (int)params[0xcc / 4],
++                                 node->m_Name ? node->m_Name : "(null)");
++                ScriptThread::CurrentScriptNode = node; // @0x6CD26F
++                Proc_6C5FE0(t); // call 0x6C5FE0 @0x6CD275
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CD51C plain ret
++                Node* const sendTarget = ParamNode(CacheParamNode(0x254), 0x3c);
++                int sendWord = 0x5a;
++                float sendFloat = 1.0f; // [0x9B33EC] @0x6CD2C6
++                if (params[0x280 / 4] != 0) // @0x6CD288 je else-send
++                {
++                    sendWord = 0x60; // @0x6CD2B9
++                    sendFloat = -1.0f; // [0x9B3364] @0x6CD2B1
++                }
++                int argPair[2] = { sendWord, *(int*)&sendFloat }; // @0x6CD4D0/D8
++                if (sendTarget)
++                    sendTarget->TriggerGlobalScript(-19, argPair); // @0x6CD4DE (869E60)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CD51C (@0x6CD4E8)
++                node->_86B4B0(0xcb); // @0x6CD4EC
++                params[0x384 / 4] = (uint32_t)iVar3; // @0x6CD4F6
++                goto tail;
++            }
++            if (params[0x280 / 4] == 0 && params[0x284 / 4] == 0) // @0x6CD2D3-D7 je subcase A
++            {
++                // Subcase A @0x6CD3DE
++                if (params[0x330 / 4] != 0 || params[0x294 / 4] != 0 ||
++                    params[0x29c / 4] != 0 || params[0x2a4 / 4] != 0) // jne @0x6CD4FC tail
++                    goto tail;
++                node->_86B4B0(0x80); // @0x6CD412
++                iVar3 = FindEntityListIndex_6CC920(params[0x240 / 4], arg0Word); // op7 @0x6CD441
++                node->_86B4B0(0x80); // @0x6CD448
++                if (iVar3 < 0) // jl @0x6CD4FC
++                    goto tail;
++                if (iVar3 >= ListLength(params[0x240 / 4]) / entityElemSize) // jge @0x6CD475
++                    goto tail;
++                node->_86B4B0(0x83); // @0x6CD47B
++                params[0x24c / 4] = (uint32_t)iVar3; // @0x6CD487
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] FUN_6CC920 case2A set24C=%d node='%s'\n",
++                                 iVar3,
++                                 node->m_Name ? node->m_Name : "(null)");
++            }
++            else
++            {
++                // Subcase B @0x6CD2E3
++                node->_86B4B0(0xf5); // @0x6CD2E3
++                node->_86B4B0(0x4e); // @0x6CD2F7
++                params[0x43c / 4] = 0; // @0x6CD2FB
++                const int menuElemSize = MenuOptionListElementSize(); // [0xA3B7C4]+0x24
++                for (;;)
++                {
++                    if ((int)params[0x43c / 4] >
++                        ListLength(params[0x178 / 4]) / menuElemSize - 1) // jg @0x6CD322/@0x6CD39A exit
++                        break;
++                    node->_86B4B0(0x4e); // @0x6CD330
++                    const int idx = (int)params[0x43c / 4]; // @0x6CD342
++                    const uint32_t elemWord = (idx >= 0)
++                        ? ListWordAt(params[0x178 / 4], idx, menuElemSize) : 0; // @0x6CD339-357
++                    const uint32_t elemWord4 = elemWord
++                        ? *(const uint32_t*)(uintptr_t)(elemWord + 4) : 0; // [ecx+4] @0x6CD35D
++                    if (elemWord && elemWord4 == arg0Word) // cmove ebx,eax @0x6CD367
++                        iVar3 = idx;
++                    node->_86B4B0(0xf5); // @0x6CD360
++                    params[0x43c / 4]++; // @0x6CD36F
++                    node->_86B4B0(0x4e); // @0x6CD375
++                }
++                node->_86B4B0(0x4e); // @0x6CD39C
++                if (iVar3 < 0) // jl @0x6CD4FC tail
++                    goto tail;
++                if (iVar3 >= ListLength(params[0x178 / 4]) / menuElemSize) // jge @0x6CD3C2
++                    goto tail;
++                node->_86B4B0(0x4f); // @0x6CD3C8
++                params[0x17c / 4] = (uint32_t)iVar3; // @0x6CD3D1
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] FUN_6CC920 case2B set17C=%d node='%s'\n",
++                                 iVar3,
++                                 node->m_Name ? node->m_Name : "(null)");
++            }
++            // Common A/B @0x6CD48E (braced so the B0-branch gotos
++            // above do not cross these initializations)
++            {
++                ScriptThread::CurrentScriptNode = node; // @0x6CD493
++                Proc_6C5FE0(t); // call 0x6C5FE0 @0x6CD499
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CD51C (@0x6CD4A6)
++                Node* const sendTarget = ParamNode(CacheParamNode(0x254), 0x3c);
++                float halfF = 0.5f; // [0x9B37C8] @0x6CD4BD
++                int argPair[2] = { 0x5a, *(int*)&halfF }; // @0x6CD4D0/D8
++                if (sendTarget)
++                    sendTarget->TriggerGlobalScript(-19, argPair); // @0x6CD4DE (869E60)
++                if (t && t->HasSavedCallStack())
++                    return; // jne @0x6CD51C (@0x6CD4E8)
++                node->_86B4B0(0xcb); // @0x6CD4EC
++                params[0x384 / 4] = (uint32_t)iVar3; // @0x6CD4F6
++            }
++        tail:
++            if ((int)params[0x384 / 4] >= 0) // jl @0x6CD51C @0x6CD504
++            {
++                node->_86B4B0(0xcc); // @0x6CD506
++                params[0x388 / 4] = 0; // @0x6CD512
++            }
++            return;
++        }
++        // deviation: modes 0/1/other not ported (plain return).
 +        return;
 +    }
 +    // Native State_6CD7F0 @0x6CD7F0 (0x3C3, handler 6CECE0) and

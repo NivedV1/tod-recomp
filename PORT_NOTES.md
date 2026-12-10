@@ -7003,3 +7003,29 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   `[0x38C]`/`[0x388]`/`[0x2FC]`/`[0x330]` in any form. `[0x398]` and
   `[0x394]` therefore remain authored-data candidates (words
   `0xE6`/`0xE5`) or indexed-store targets outside the scanned range.
+
+## 259. AB6/AB7 ported; main-scene probe clean at HEAD (M6, 2026-12-11)
+
+- **AB6**: ported `Thread_6D4270` (0x6D4270–0x6D555B, 0x13 states;
+  tail installs `Thread_6CECE0` continuation @0x6D54D7 gated by both
+  `IsControlDown` checks == 0), `Thread_6D3860` and `Thread_6AE540`
+  from objdump. No watched-offset writes in any of the three (see
+  §258). Headless probe: `Thread_6D4270` never dispatched (no entry
+  traces) — its dispatch driver is still unlocated.
+- **AB7**: ported `FUN_6CC920` modes 2+3 (REA pseudocode
+  `ev_2c8f5899…` cross-checked vs objdump): mode 3 =
+  `[0x384]=-1`; mode 2 = selection-index logic (`[0x24C]`/`[0x17C]`/
+  `[0xCC]` writes, `-19` sends, tail clears `[0x388]` when
+  `[0x384]>-1`). The `thunk_FUN_012f9450` calls are direct
+  `Proc_6C5FE0` calls (already ported). `DAT_a3b8a8+0x44` op7
+  modelled as first-match word0 scan (inferred; port
+  `PerformOperation` lacks op7). `ControlSetup::GetKeyPressedStringForScript`
+  public wrapper added for AB6's `0x924ED0` call.
+- **Main-scene probe at HEAD** (`TOD_SCENE=Overdose.scene
+  TOD_LOAD_BLOCKS=1`): `PROGRESS COMPLETE`, `Game init complete`,
+  `BLOCK LOAD (1) StartMap` + `(2) SUBMAP01_Map01_DEA_HQ_US_Border`,
+  1489 `Model created`, 0 heap errors in 600 s.
+- **Pending**: authored-value probe (`State_6D3190` now dumps
+  `[0x384]/[0x388]/[0x38C]/[0x390]/[0x394]/[0x398]`) to settle
+  authored-vs-written for `[0x398]`/`[0x394]`; AB7 mode traces ride
+  the same run. Build + selftests (14/42/16) pass.
