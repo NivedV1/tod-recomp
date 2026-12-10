@@ -6467,3 +6467,36 @@ difference was ours, not the table's.
   count=711 checksum=0xE99606BA` re-printed from a fresh `--engine` run with
   `TOD_DUMP_PROPERTIES=1`; `tod_smoke` opens and exits on the harness timeout
   as designed.
+
+
+## 248. Four reference-fork fixes ported: arg float bits, unaligned store, struct stride, callstack guard (M6, 2026-12-10)
+
+All four are small, targeted ports from `NivedV1/tod_tools` (now at
+`429407d`), each checked as genuinely absent here before applying.
+
+- `TOD1/Node.cpp` `SetWorldPos` (reference `8dffe76`) — was
+  `(float)args[0..2]`, i.e. a numeric int→float conversion. Script vector
+  arguments are marshaled as float **bit patterns** in the int buffer, so
+  every call wrote a wrong position. Now reinterprets the bits.
+  Observed: `unpacked_no_dvd/TOD.exe` at `0x88e600` (true entry, prologue
+  `sub esp,0x20`) reads the first component with `movss xmm0,[eax]` at
+  `0x88e607` — no `cvtdq2ps`/`cvtsi2ss` anywhere in the function.
+- `TOD1/Node.cpp` `GetWorldOrient` (reference `f24051b`) — was
+  `*(DirectX::XMVECTOR*)args = quat`, which MSVC compiles to a 16-byte
+  `movaps` store; callers pass a plain 4-byte-aligned `int[4]`, so this is a
+  latent `movaps` fault. Now `XMStoreFloat4`. Observed: the same EXE function
+  at `0x88cae0` writes the quaternion as four scalar `movss` stores
+  (`0x88cb03`, `0x88cb0d`, `0x88cb18`, `0x88cb23`) — unaligned-safe by
+  construction, matching the fix.
+- `TOD1/StructType.cpp` (reference `d3c4ea5`) — the constructor passed the
+  `TYPE_STRUCT_SIZE` placeholder (1 dword) to `DataType` and never overrode
+  `Size`, so `ListType` used a one-dword element stride for struct elements.
+  Now `Size = fields.m_TotalSize` when the field total is positive.
+- `TOD1/ScriptThread.cpp` `_48E8A0` (reference `85fdc7d`) — the entry guard
+  `if (!m_CallStack.size())` did not cover the stack being emptied **by**
+  `RunActiveThreadFunction()`, so `m_CallStack[0]` at the tail could index an
+  empty vector. Added the same size re-check before indexing.
+
+Verification after all four: build 0 errors; `--script-selftest` 14 PASS,
+0 FAIL, 399 scripts, 0 mismatches; `--engine` still reports
+`[props] builtin count=711 checksum=0xE99606BA` and completes scene load.
