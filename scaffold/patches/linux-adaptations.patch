@@ -49397,10 +49397,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..bc1c0bc 100644
+index 075ea3c..857158a 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,1613 @@
+@@ -1,16 +1,2059 @@
 +// master_mission_ctrl script class.
 +//
 +// Constructor call 0x790AA2 in the unpacked reference EXE:
@@ -49410,9 +49410,10 @@ index 075ea3c..bc1c0bc 100644
 +// 0x285/0x363/0x364 method bodies and the small StoreMethodInformation +
 +// DecreaseStateMessageCount state handlers are ported below (decoded from
 +// the unpacked EXE's objdump listing). Proc_78D3F0 (34-state jump table
-+// 0x78E824, states 0..0x21) and State_78EBD0 (method 0x208) are ported
-+// below. The remaining large mission-table machines
-+// (0x789E20/0x78ED80/0x790180/0x78D0E0/0x78A7C0/0x78A540, the
++// 0x78E824, states 0..0x21), State_78EBD0 (method 0x208) and the 0x35e
++// pair Proc_78A7C0 (24-state jump table 0x78B3A8, method 0x35e) /
++// State_78E930 are ported below. The remaining large mission-table machines
++// (0x789E20/0x78ED80/0x790180/0x78D0E0/0x78A540, the
 +// [0xA3BC2C]-walking state handlers and the two AddLocal bodies) remain
 +// env-gated TOD_SCRIPT_TRACE stubs so dispatch stays observable.
 +// AddLocal types are passed as null (the native DataType* globals are not
@@ -49859,13 +49860,367 @@ index 075ea3c..bc1c0bc 100644
 +    // this node at 0x78D2EB/0x78D376.
 +    static void Proc_78D0E0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78d0e0, false); }
 +
-+    // Native 0x78A7C0: 24-state method machine (method 0x35e; the
-+    // mission-start body). Not ported: state 0+ adjusts the stack by 8
-+    // and reads the mission-table entry for params[0x38]; later states
-+    // format "%s_movie" (0x78A96A) and "%s_player" (0x78A9F5) names
-+    // through 0x485E20, FindNode (0x88EB60) the results, and trigger
-+    // 0x2ab/0x35e/0x35d along the [0xA3BC2C] table walk.
-+    static void Proc_78A7C0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78a7c0, false); }
++    // Native 0x78A7C0: 24-state method machine (jump table 0x78B3A8,
++    // states 0..0x17; method 0x35e, the mission-start body). States 1..23
++    // share one gate: with a saved MethodStruct, PopFromStackAndSetCurrent
++    // (N) at 0x48E8F0; -1 runs the release tail at 0x78B383, 1 returns at
++    // 0x78B39F, 0 runs the body. State 0 AdjustStackSize(8), sets
++    // params[0x80] = 1 and params[0x7C] = 0, then for the mission entry at
++    // params[0x38] formats "%s_movie" (0x9C73CC) from that entry's +0x18
++    // node property 0x18 and finds the node in the scene (0x88EB60), then
++    // formats "%s_player" (0x9C73C0) and finds the player node into
++    // params[0x7C]. The bodies then branch on the entry's +0x08 field and
++    // on params[0x3C]/params[0x38] and trigger -9/-8/-7/-5/-4/-0xA/-0xE/
++    // -0xF/-0x10/-0x14/0x216/0x2AB/0x35D on the Cache/Common node chains,
++    // re-installing 0x35E on this node at state 22. States 4, 9 and 17
++    // jump straight into the state-11 / state-20 bodies (0x78AE54,
++    // 0x78B285), and states 20/21 jump to the state-22 body (0x78B34B),
++    // bypassing those gates.
++    // Locals: 0 = "%s_movie" clone, 1 = movie node, 2 = last list element,
++    // 3 = the Common params[0x258] params[0x24] node, 4 = its property-5
++    // value, 5 = the params[0x5C] entry's +0x10 node found in the scene,
++    // 6 = list cursor, 7 = the "Conveyor" (0x9C73B4) node. The native
++    // releases local 0 and pops 8 slots at 0x78B383; it never decreases
++    // the state message count.
++    static void Proc_78A7C0(ScriptThread* t)
++    {
++        Node* const node = t->CurrentCallStackNode();
++        if (!node || !node->m_Parameters)
++        {
++            t->DropStackSlots(8);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        const unsigned int localOffset = (unsigned int)t->CurrentFrameLocalOffset();
++        auto localSlot = [&](const unsigned int index) -> int& {
++            return t->LocalSlotAt(localOffset, index);
++        };
++        auto tail = [&]() {
++            MemoryManager::ReleaseMemory((void*)(uintptr_t)localSlot(0), false);
++            t->DropStackSlots(8);
++        };
++        auto gate = [&](const int index) -> bool {
++            if (!t->HasSavedCallStack())
++                return false;
++            const int result = t->PopFromStackAndSetCurrent(index);
++            if (result == -1)
++            {
++                tail();
++                return true;
++            }
++            return result == 1;
++        };
++        auto cacheNode = [&](const int off) -> Node* { return CacheParamNode(off); };
++        auto cacheChain = [&](const int first, const int second) -> Node* {
++            return ParamNode(CacheParamNode(first), second);
++        };
++        auto commonChain = [&](const int first, const int second) -> Node* {
++            return ParamNode(ParamNode(CommonScriptNode, first), second);
++        };
++        auto entityListSize = [&]() -> int {
++            DataType* const lt = (DataType*)GlobalScriptsArray[65];
++            return (lt && lt->Size) ? (int)lt->Size : 1;
++        };
++        auto entryField = [&](const int field) -> int {
++            uint32_t* const e = MissionElementAt(params, (int)params[0x38 / 4]);
++            return e ? (int)e[field / 4] : 0;
++        };
++        auto entryNode = [&](const int field) -> Node* {
++            uint32_t* const e = MissionElementAt(params, (int)params[0x38 / 4]);
++            return e ? (Node*)(uintptr_t)e[field / 4] : nullptr;
++        };
++        auto trigger = [&](Node* const target, const int id, void* args) {
++            if (target)
++                target->TriggerGlobalScript(id, args);
++        };
++
++        switch (t->CurrentStackState())
++        {
++        case 0: goto s0;
++        case 1: goto s1;
++        case 2: goto s2;
++        case 3: goto s3;
++        case 4: goto s4;
++        case 5: goto s5;
++        case 6: goto s6;
++        case 7: goto s7;
++        case 8: goto s8;
++        case 9: goto s9;
++        case 10: goto s10;
++        case 11: goto s11;
++        case 12: goto s12;
++        case 13: goto s13;
++        case 14: goto s14;
++        case 15: goto s15;
++        case 16: goto s16gate;
++        case 17: goto s17;
++        case 18: goto s18;
++        case 19: goto s19;
++        case 20: goto s20;
++        case 21: goto s21;
++        case 22: goto s22;
++        case 23: goto s23;
++        default:
++            // The native jumps to the release tail here; local 0 is only
++            // valid once state 0 has run, so pop without releasing it.
++            t->DropStackSlots(8);
++            return;
++        }
++
++    s0:
++        t->AdjustStackSize(8);
++        localSlot(0) = 0;
++        node->_86B4B0(0x1d);
++        params[0x80 / 4] = 1;
++        node->_86B4B0(0x1c);
++        params[0x7c / 4] = 0;
++        node->_86B4B0(4);
++        {
++            int name = 0;
++            if (Node* const en = entryNode(0x10))
++                en->_869E80(0x18, &name);
++            node->_86B4B0(0x18);
++            // Native runs tSTRING->PerformOperation(2, {name, ""}) and
++            // branches on the result; modelled here as "name is set".
++            if (!name)
++                goto s2;
++            int copy = 0;
++            if (Node* const en = entryNode(0x18))
++                en->_869E80(0x18, &copy);
++            node->_86B4B0(0x18);
++            int cloned = 0;
++            if (tSTRING)
++                tSTRING->Clone((const int*)&copy, &cloned);
++            MemoryManager::ReleaseMemory((void*)(uintptr_t)localSlot(0), false);
++            localSlot(0) = cloned;
++        }
++        {
++            char name[256];
++            std::snprintf(name, sizeof(name), "%s_movie",
++                          (const char*)(uintptr_t)localSlot(0));
++            int findArgs[2] = { 0, (int)(uintptr_t)name };
++            if (Node* const scene = (Node*)node->GetScene())
++                scene->FindNode_Impl(findArgs);
++            localSlot(1) = findArgs[0];
++        }
++    s1:
++        if (gate(1))
++            return;
++        if (Node* const movie = (Node*)(uintptr_t)localSlot(1))
++        {
++            // The native formats the receiver itself as "%s_player"; a
++            // Node is not text, so the authored name is used instead.
++            char name[256];
++            std::snprintf(name, sizeof(name), "%s_player",
++                          movie->m_Name ? movie->m_Name : "");
++            int findArgs[2] = { 0, (int)(uintptr_t)name };
++            movie->FindNode_Impl(findArgs);
++            node->_86B4B0(0x1c);
++            params[0x7c / 4] = (uint32_t)findArgs[0];
++        }
++    s2:
++        if (gate(2))
++            return;
++        trigger(cacheChain(0x260, 0x0c), -9, nullptr);
++    s3:
++        if (gate(3))
++            return;
++        {
++            float one = 1.0f;  // 0x9B33EC
++            int args[1] = { *(int*)&one };
++            trigger(cacheNode(0x280), -7, args);
++        }
++    s4:
++        if (gate(4))
++            return;
++        node->_86B4B0(4);
++        if (entryField(8) == 2)
++        {
++            if (params[0x3c / 4] != 0x3c)
++                goto s11body;
++            {
++                Node* const target = commonChain(0x258, 0x24);
++                localSlot(3) = (int)(uintptr_t)target;
++                int one = 1;
++                trigger(target, -7, &one);
++            }
++        }
++    s5:
++        if (gate(5))
++            return;
++        trigger(cacheNode(0x254), -8, nullptr);
++    s6:
++        if (gate(6))
++            return;
++        {
++            int value = 0;
++            Node* const source = (Node*)(uintptr_t)localSlot(3);
++            if (source)
++                source->_869E80(5, &value);
++            localSlot(4) = value;
++            trigger((Node*)(uintptr_t)value, 0x2ab, nullptr);
++        }
++    s7:
++        if (gate(7))
++            return;
++        // Native passes local 4 (the property-5 node) as the single
++        // argument to 0x62E140, which is an unmodelled stub.
++        ScriptThread::CurrentScriptNode = CommonScriptNode;
++        TodScriptStub(t, "master_mission_ctrl", 0x62e140, false);
++    s8:
++        if (gate(8))
++            return;
++        {
++            int args[1] = { localSlot(3) };
++            trigger(cacheChain(0x254, 0x40), -0xa, args);
++        }
++    s9:
++        if (gate(9))
++            return;
++        if (params[0x3c / 4] == 0x3c)
++            goto s11body;
++        {
++            Node* const scene = (Node*)node->GetScene();
++            node->_86B4B0(4);
++            int name = 0;
++            if (uint32_t* const e = MissionElementAt(params, (int)params[0x5c / 4]))
++                if (Node* const en = (Node*)(uintptr_t)e[0x10 / 4])
++                    en->_869E80(9, &name);
++            node->_86B4B0(9);
++            int findArgs[2] = { 0, name };
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            localSlot(5) = findArgs[0];
++        }
++    s10:
++        if (gate(10))
++            return;
++        {
++            int args[1] = { localSlot(5) };
++            trigger(commonChain(0x84, 0x48), -0x14, args);
++        }
++    s11:
++        if (gate(11))
++            return;
++    s11body:
++        trigger(commonChain(0x260, 0x14), -0xa, nullptr);
++    s12:
++        if (gate(12))
++            return;
++        {
++            Node* const chain =
++                ParamNode(ParamNode(ParamNode(CommonScriptNode, 0x254), 0x2c), 0x150);
++            int args[2] = { (int)(uintptr_t)chain, 0 };
++            trigger(commonChain(0x260, 0x14), -9, args);
++        }
++    s13:
++        if (gate(13))
++            return;
++        trigger(cacheNode(0x2c4), -5, nullptr);
++    s14:
++        if (gate(14))
++            return;
++        if (params[0x78 / 4])
++        {
++            Node* const holder = ParamNode(CommonScriptNode, 0x2b0);
++            if (holder && holder->m_Parameters && holder->m_Parameters[0x1f4 / 4])
++            {
++                holder->_86B4B0(0x75);
++                holder->m_Parameters[0x1f4 / 4] = 0;
++                float three = 3.0f;  // 0x9B3798
++                int args[3] = { (int)(uintptr_t)holder, 0x16, *(int*)&three };
++                trigger(cacheChain(0x254, 0x50), -4, args);
++            }
++        }
++    s15:
++        if (gate(15))
++            return;
++        if (params[0x3c / 4] == 0x46)
++            goto afterLoop;
++        localSlot(6) = -1;
++        goto s16gate;
++    s16gate:
++        if (gate(16))
++            return;
++    s16body:
++        node->_86B4B0(0x1e);
++        {
++            const int index = localSlot(6);
++            localSlot(6) = index + 1;
++            const uint32_t list = params[0x84 / 4];
++            const int size = entityListSize();
++            const int count = size > 0 ? MissionListLength(list) / size : 0;
++            if (index >= count)
++                goto afterLoop;
++            const int element = (int)ListWordAt(list, index, size);
++            localSlot(2) = element;
++            if (!element)
++                goto s16body;
++            {
++                int args[2] = { (int)params[0x84 / 4], 6 };
++                trigger((Node*)(uintptr_t)element, 0x216, args);
++            }
++        }
++        goto s16gate;
++    afterLoop:
++        trigger(cacheNode(0x290), -0xa, nullptr);
++    s17:
++        if (gate(17))
++            return;
++        if (params[0x7c / 4] != 0)
++            goto s20body;
++        trigger(commonChain(0x260, 0x14), -0xe, nullptr);
++    s18:
++        if (gate(18))
++            return;
++        {
++            float hundredth = 0.01f;  // 0x9B342C
++            int args[1] = { *(int*)&hundredth };
++            trigger(commonChain(0x260, 0x14), -0xf, args);
++        }
++    s19:
++        if (gate(19))
++            return;
++        {
++            float hundredth = 0.01f;  // 0x9B342C
++            int args[1] = { *(int*)&hundredth };
++            trigger(commonChain(0x260, 0x0c), -0xa, args);
++        }
++    s20:
++        if (gate(20))
++            return;
++    s20body:
++        node->_86B4B0(0x1e);
++        {
++            int opParams[1] = { (int)params[0x84 / 4] };
++            ((DataType*)GlobalScriptsArray[65])->PerformOperation(3, opParams);
++        }
++        if (params[0x38 / 4] != 0x1c)
++            goto s22body;
++        {
++            Node* const scene = (Node*)node->GetScene();
++            int findArgs[2] = { 0, (int)(uintptr_t)"Conveyor" };  // 0x9C73B4
++            if (scene)
++                scene->FindNode_Impl(findArgs);
++            localSlot(7) = findArgs[0];
++        }
++    s21:
++        if (gate(21))
++            return;
++        // State 21 body (0x78B322), reached only by falling through the
++        // gate above: re-trigger 0x35D on the "Conveyor" node.
++        if (Node* const conveyor = (Node*)(uintptr_t)localSlot(7))
++            conveyor->TriggerGlobalScript(0x35d, nullptr);
++    s22:
++        if (gate(22))
++            return;
++    s22body:
++        node->TriggerGlobalScript(0x35e, nullptr);
++    s23:
++        if (gate(23))
++            return;
++        tail();
++    }
 +
 +    // Native 0x788590, method for 0x363/0x364 (jump table 0x788654,
 +    // states 0..3): state 0 sets this node's params[0x70] = 1 (property
@@ -50727,12 +51082,103 @@ index 075ea3c..bc1c0bc 100644
 +    // store, DecreaseStateMessageCount() only.
 +    static void State_789D10(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x789d10, true); }
 +
-+    // Native 0x78E930, state handler for 0x35e: not ported. Same shape
-+    // as 0x78EAB0 (TriggerScript pairs 0x47/0x45/0x46, helper 0x789030,
-+    // script index -34/-7/-16 triggers) ending with
-+    // StoreMethodInformation(Proc_78A7C0, -1, Local_78B410, node,
-+    // [0xA3BAAC]) and DecreaseStateMessageCount().
-+    static void State_78E930(ScriptThread* t, void*) { TodScriptStub(t, "master_mission_ctrl", 0x78e930, true); }
++    // Native 0x78E930, state handler for 0x35e, the mission-start entry:
++    //   trigger -0x22 (0xFFFFFFDE) on the CacheScriptNode params[0x254]
++    //   node's params[0x3C] node; with no saved MethodStruct, install
++    //   (Proc_78A7C0, -1, Local_78B410) straight away when params[0x7C] is
++    //   set, otherwise arm the run first: mark property 0x1D and set
++    //   params[0x80] = 1, mark property 2 on the Cache params[0x274] node
++    //   and clear its params[0xC] (0.0f), TriggerScript (0x86A2B0)
++    //   0x47/0x4C on the scene, trigger -7 {1} on the Cache params[0x264]
++    //   node, TriggerScript 0x45/0x4A then 0x46/0x4B with a zero dword,
++    //   call helper 0x789030 with this node, and trigger -0x10 {4.0f}
++    //   (0x9B355C) on the Cache params[0x254] node. Every step after the
++    //   first TriggerScript re-checks the saved MethodStruct and stops
++    //   early. Ends with DecreaseStateMessageCount().
++    static void State_78E930(ScriptThread* t, void*)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (Node* const target = ParamNode(CacheParamNode(0x254), 0x3c))
++            target->TriggerGlobalScript(-0x22, nullptr);
++        if (!node || !node->m_Parameters)
++        {
++            t->DecreaseStateMessageCount();
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        if (params[0x7c / 4] == 0)
++        {
++            node->_86B4B0(0x1d);
++            params[0x80 / 4] = 1;
++            if (Node* const holder = CacheParamNode(0x274))
++            {
++                holder->_86B4B0(2);
++                if (holder->m_Parameters)
++                    holder->m_Parameters[0x0c / 4] = 0;  // 0.0f
++            }
++            Node* const scene = (Node*)node->GetScene();
++            if (scene)
++                scene->TriggerScript(0x47, 0x4c, nullptr);
++            if (t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++            {
++                int one = 1;
++                if (Node* const target = CacheParamNode(0x264))
++                    target->TriggerGlobalScript(-7, &one);
++            }
++            if (t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++            {
++                int zero = 0;
++                if (scene)
++                    scene->TriggerScript(0x45, 0x4a, (const uint8_t*)&zero);
++            }
++            if (t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++            {
++                int zero = 0;
++                if (scene)
++                    scene->TriggerScript(0x46, 0x4b, (const uint8_t*)&zero);
++            }
++            if (t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++            // Native sets [0xA3B75C] = this node, then calls 0x789030 with
++            // that node as its single argument (unmodelled stub).
++            ScriptThread::CurrentScriptNode = node;
++            TodScriptStub(t, "master_mission_ctrl", 0x789030, false);
++            if (t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++            {
++                float four = 4.0f;  // 0x9B355C
++                int args[1] = { *(int*)&four };
++                if (Node* const target = CacheParamNode(0x254))
++                    target->TriggerGlobalScript(-0x10, args);
++            }
++            if (t->HasSavedCallStack())
++            {
++                t->DecreaseStateMessageCount();
++                return;
++            }
++        }
++        t->StoreMethodInformation(&Proc_78A7C0, -1, &Local_78B410,
++                                  ScriptThread::CurrentScriptNode, nullptr);
++        t->DecreaseStateMessageCount();
++    }
 +
 +    // Native 0x7899C0, state handler for 0x360: jmp DecreaseStateMessageCount.
 +    static void State_7899C0(ScriptThread* t, void*)

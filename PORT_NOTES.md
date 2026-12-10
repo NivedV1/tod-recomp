@@ -6051,6 +6051,81 @@ directory omitted it failed in `Scriptbaked::CalculateSize` during startup.
   [0x38C] via [0x394] hovered entity prop3 / FUN case4 ([0x398]
   gate). Next: sibling stubs + mouse-button injection probe.
 
+## 246. `0x35e` mission-start pair ported: `Proc_78A7C0` + `State_78E930` (M6, 2026-12-10)
+
+- `Proc_78A7C0` is a **24-state** machine (jump table `0x78B3A8`, states
+  `0..0x17`, method `0x35e`). States `1..23` share one gate: the saved
+  MethodStruct test `t[0x3C]` then `0x48E8F0`
+  `PopFromStackAndSetCurrent(state)`; a result of `-1` runs the release tail,
+  `1` continues into the state body. Read from the disassembly of the gate
+  block following the jump table.
+- The release tail is **only** `ReleaseMemory(local 0, false)` plus
+  `DropStackSlots(8)`: the native's `call 0x48E470` (PopFromCallstack) is
+  already performed inside `DropStackSlots`, so no second pop was added.
+  `Proc_78A7C0` never calls `DecreaseStateMessageCount`; `State_78E930` does.
+- State flow (property sends are `-N` script ids on cached nodes): s0 clears
+  properties, resolves the mission's `%s_movie` node by name; s1 resolves
+  `%s_player` under it into `params[0x7C]`; s2 `-9` on `0x260→0x0C`;
+  s3 `-7{1.0f}` on `0x280`; s4 `-7{1}` on `0x258→0x24` only when the mission
+  entry's `+0x08` field is 2 and `params[0x3C] != 0x3C`, else jumps straight to
+  s11; s5 `-8` on `0x254`; s6 reads property 5 into local 4 and sends `0x2AB`
+  on it; s7 sets `CurrentScriptNode` and calls stub `0x62e140`; s8
+  `-0xA{local3}` on `0x254→0x40`; s9 looks the `params[0x5C]` entry's `+0x10`
+  node's property 9 up in the scene; s10 `-0x14{local5}` on `0x84→0x48`;
+  s11 `-0xA` on `0x260→0x14`; s12 `-9{Common→0x254→0x2C→0x150, 0}` on
+  `0x260→0x14`; s13 `-5` on `0x2C4`; s14 (only when `params[0x78]` is set)
+  clears `0x1F4` on `Common→0x2B0` and sends `-4{holder, 0x16, 3.0f}` on
+  `0x254→0x50`; s15 either ends the loop when `params[0x3C] == 0x46` or walks
+  `params[0x84]`; s16 marks `0x1E` and sends `0x216{list, 6}` per element;
+  s17 either jumps to s20 when `params[0x7C] != 0` or sends `-0xE` on
+  `0x260→0x14`; s18 `-0xF{0.01f}` and s19 `-0xA{0.01f}` on `0x260→0x14` /
+  `0x260→0x0C`; s20 marks `0x1E`, runs
+  `GlobalScriptsArray[65]->PerformOperation(3, {params[0x84]})` and resolves
+  `"Conveyor"` when `params[0x38] == 0x1C`; s21 re-sends `0x35D` on it;
+  s22 re-sends `0x35E` on this node; s23 releases.
+- Corrections to earlier readings: s5's receiver is the single node at
+  `0x254`, not the `0x254→0x40` chain (that chain belongs to s8); s5 falls
+  through into gate 6 rather than jumping to state 11; s14's float is `3.0f`
+  (`0x9B3798`), not `255.0f`; s18 and s19 both push `0.01f` (`0x9B342C`);
+  s15's cursor reset is `-1`.
+- s0 runs `tSTRING->PerformOperation(2, {name, ""})` (native `0x5145F0`) and
+  branches on the result; this is ported as "the name is set", because the
+  operation's return convention for an empty string is not modelled.
+- The `%s_movie` / `%s_player` names are formatted into a stack `char[256]`
+  with `snprintf` and the native `ReleaseMemory(formatted)` is skipped. This
+  is a deliberate deviation: the native allocates the formatted string from
+  the script heap and frees it immediately; the stack buffer needs no
+  ownership.
+- s1 formats `%s_player` from the movie node's authored `m_Name`, because the
+  native reads the receiver as a string while a `Node*` is not text.
+- `Node::TriggerScript(uint16_t rankIndex, uint16_t id, const uint8_t*)`
+  (`Node.cpp:342`) takes the **rank** as its first argument, i.e. the lower of
+  the two native pushes. `State_78E930`'s `push 0x4c; push 0x47` is therefore
+  `TriggerScript(0x47, 0x4c, nullptr)`, matching the existing callers
+  `init_cache.h:1264` (`0x4c, 0x51`) and `master_control_load_ctrl.h:419`
+  (`0x45, 0x4a`). Recorded because the argument order is easy to invert.
+- `State_78E930` sends `-0x22` on `CacheParamNode(0x254)→0x3C`, then arms the
+  movie chain only when `params[0x7C] == 0`: mark `0x1D`, `params[0x80] = 1`,
+  clear `params[0x0C]` on `CacheParamNode(0x274)`, script `0x47`/`0x4c`,
+  `-7{1}` on `CacheParamNode(0x264)`, scripts `0x45`/`0x4a` and `0x46`/`0x4b`
+  with a zero argument, stub `0x789030`, `-0x10{4.0f}` on
+  `CacheParamNode(0x254)`; then `StoreMethodInformation(&Proc_78A7C0, -1,
+  &Local_78B410, ...)` and `DecreaseStateMessageCount()`.
+- Deviation in `State_78E930`: it returns early when the call-stack node or
+  its parameter block is null. The native performs no such test; the guard
+  only prevents a null dereference when `CurrentCallStackNode()` is unset.
+- `0x78a943`, referenced from the state-1 gate region, lands inside a SecuROM
+  trampoline area of the unpacked EXE; that boundary was taken from the
+  surrounding `0x78A7C0` listing rather than from a decoded instruction.
+- Still stubs, and therefore still blocking the stage transition:
+  `State_78CE00` (`0x206`), `Proc_789E20`/`Proc_78ED80` (`0x208` bodies),
+  `Proc_78D0E0` (`0x2ed`), `Proc_78A540` (`0x36a`) and `Local_78B410` in
+  `master_mission_ctrl.h`; `FUN_6D32E0` states 1/2 in
+  `HUD_intermission.h`; and the empty `database_Mission_ID` rows.
+- Coverage limit: these two functions were ported from a static listing. The
+  engine still never reaches `Proc_6CE3C0` (the intermission gate that would
+  send `0x406`), so no runtime evidence of this machine executing exists yet.
+
 ## 243. QuadTree insert chain + State_72C100 ported (M6, 2026-12-09)
 
 - Ported upstream `0f8a501` QuadTree insert chain verbatim
