@@ -7052,3 +7052,31 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   mouse tracking is the next candidate) or via keyboard arg=4 →
   state-4 → `[0x2FC]` (written by `Proc_6C5FE0` segment A when
   `[0x28C]!=0`).
+
+## 261. Writer hunts exhausted for [0x394]; circle-breaker refined (M6, 2026-12-11)
+
+- `FUN_00743230` (REA pseudocode, parent
+  `ev_935ff9a4ddeeac991e49c92ae1cec797485d4134e16dbe30bd32e400245e5d11`):
+  an input-ctrl-type state machine writing `[0x384]/[0x388](float)/
+  [0x38C]/[0x394]/[0x398](float)/[0x39C]` on its *own* node's params
+  gated by `IsControlDown` on control ids at thread-node params
+  `+0xF0..+0xFC`. Offset collisions, not InterMission_HUD.
+  `init_cache @0x71B9EF` writes cache slot `0xE5`, also unrelated.
+- Full-`.text` constant-displacement store scan: every
+  `[reg+0x394]`/`[reg+0x398]` store site belongs to another type's
+  params (vehicle, cache holder, input ctrls). `[0x28C]` stores in
+  `0x6C0000–0x6D7000` exist only in `Proc_6C8D06`/`Proc_6CA2D0`
+  (@0x6C9ABA =1; @0x6C9D12/@0x6C9E77/@0x6CA17D =0).
+- Circle-breaker refined: `Proc_6CE3C0` state-4 fallback (0x4A1) is
+  inside the `[0x2FC]==1` gate; state-8 `[0x38C]==6` fallback is
+  not, BUT state-8 entry itself requires `[0x388]==1` or
+  `[0x394]!=0`. Both are 0 authored/runtime. So the first
+  `Proc_6CA2D0` entry in retail still needs a `[0x394]` (or
+  `[0x398]`) writer — indexed store or script bytecode remain
+  candidates. REA `trace_native_values` from `Proc_6CE3C0` is the
+  queued probe (timeout must be re-raised after server restarts).
+- Anomaly: `menu_mouse_select` raw id read 21 in one run and 48 in
+  another (`params[0x98]` after `AssignControlsFromCache`) —
+  population-order dependent; arg=8 never fired headless either
+  way (`pressed=0`). Finding 254's graphical run fired arg=8
+  ×4266 with 0× `0x3C3`.
