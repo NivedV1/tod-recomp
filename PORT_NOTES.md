@@ -6624,3 +6624,60 @@ Verification after all four: build 0 errors; `--script-selftest` 14 PASS,
 - Not claimed: which function requests `mm092` in retail (not located this
   session), and whether `LoadResourceBlock` can already parse the `.mission`
   kind (untested — the only proven block kind is the intro's).
+
+## Finding 252 — the `.mission` block kind loads and instantiates (proven at runtime)
+
+- Question: does `AssetManager::LoadResourceBlock` already handle the mission
+  block kind, so that the only remaining gap for the first jungle mission is
+  whatever *requests* the load?
+- **Observed (container bytes, all three block kinds):** `.main` and `.mission`
+  share one layout — 24-byte header `<6I>` (timestamp, checksum1, checksum2,
+  totalResources, resourcesInfoSize, maximumAssetSize), then the info buffer,
+  then a `totalResources*4` size table, then the payload. Sizes are exact:
+  - `overdoseintro.main` 413 476 B: `24 + 3232 + 15*4 = 3316`, table sums to
+    410 160 = payload bytes, all 15 entries non-zero.
+  - `mm092_escapejungle_uk.mission` (localized) 19 916 B: `24 + 19568 + 81*4 =
+    19916` exactly, all 81 entries zero, `maximumAssetSize=0` (info-only).
+  - `mm092_escapejungle.mission` (shared) 1 087 060 B: `24 + 292752 + 11*4`,
+    7 of 11 entries non-zero summing to 794 240 = payload bytes.
+  All three carry the same timestamp `0x0AF79AB1` and checksums
+  `0x65C37710`/`0xE5AE7722`, so the loader's version/checksum gates pass for
+  missions by construction. Correction to finding 251's open item: the size
+  table is **not** at `0x18`; it sits at `0x18 + resourcesInfoSize`.
+- **Observed (local source):** `File_Linux.cpp:649` `SetPosAligned(0)` is a
+  no-op (`AlignmentArray[0]==1`, `~(1-1) & (1+pos-1) == pos`), not a seek to
+  zero. So `AssetManager.cpp`'s info read lands right after the 24-byte header
+  and its size-table read lands right after the info buffer — which is exactly
+  the layout above. The existing code order is correct, not a placeholder bug.
+- **Observed (runtime, local build):** with the folder inventory enumerated
+  from the live scene, `Overdose.scene` carries **5 414** `Folder_` nodes:
+  4 730 with block id 0, 384 with id 3 (mission), 126 with id 2 (submap), 114
+  with id 5 (playerdata), 60 with id 1 (map). The 384 mission folders equal
+  the archive's 384 `mission` entries exactly, and `MM092_EscapeJungle` is
+  among them. Forcing that one folder into the loader's mission slot produced:
+  - `Read asset block file: /data_pc/overdose_the_game/overdose/shared/
+    mm092_escapejungle.mission` and the `uk` localized counterpart, both
+    resolved from `blocks.naz` through the mounted-archive search — no
+    extraction to disk needed;
+  - `Done. Loading 11 resource` (shared) and `Done. Loading 81 resource`
+    (localized) — matching the headers' `totalResources` (`11`, `81`) and the
+    intro main's `15`;
+  - a full `CompiledAssetInfo`/`AssetLoader`/`Fragment`/`Entity`/`Model`/
+    `PlaceHolder` cascade, i.e. the mission fragment instantiated its scene
+    graph and pulled its referenced characters (`default_enemy`),
+    animations, weapons and vehicles. The run ended by timeout with no fault.
+  A folder name -> path mapping detail that makes this work: the Linux block
+  path is built from the lowercased node name (`Folder.cpp`), so
+  `MM092_EscapeJungle` resolves to `mm092_escapejungle[_uk].mission`.
+- **Derived:** the block load is not the blocker. Both halves of a mission
+  (shared data + localized strings) load, parse and instantiate from the
+  shipped archive into the live scene. What is missing for the first jungle
+  mission is only the *request*: something has to set the mission slot from a
+  mission folder the way the map slot is set today. This keeps finding 251's
+  conclusion and narrows it.
+- **Not claimed:** which retail function issues that request for `mm092`
+  (still not located), and whether the mission's script-side start handlers
+  then run to completion — the load was forced through the debug block path,
+  not through gameplay. The forced-load probe was removed before commit and
+  the regenerated `scaffold/patches/linux-adaptations.patch` is byte-identical
+  to the committed one, so no probe code survives in the tree.

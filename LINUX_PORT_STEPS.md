@@ -401,6 +401,16 @@ the first frame.
   records, and reaches the SDL event loop. See section 36 of `PORT_NOTES.md`.
 - [ ] Verify that the loaded map fragment creates Model entities and submits
   visible geometry. Script-driven selection and transitions remain open.
+- [x] Load a `.mission` block: the scene carries 384 mission folders (block id
+  3, equal to the archive's 384 `mission` entries), and forcing
+  `MM092_EscapeJungle` through the block loader reads both halves from
+  `blocks.naz` (`mm092_escapejungle.mission`, 11 records;
+  `mm092_escapejungle_uk.mission`, 81 records) and instantiates the mission's
+  fragments, characters, animations, weapons and vehicles with no fault. The
+  container layout is confirmed for all three kinds (24-byte header + info +
+  `total*4` size table + payload, sizes exact). What remains is the *request*
+  that fills the mission slot during gameplay. See finding 252 of
+  `PORT_NOTES.md`.
 
 Local direct-scene probes now instantiate every record in both main-scene
 blocks: 1,308 in `Overdose.shared.main` and 713 in `Overdose_uk.main`. A probe
