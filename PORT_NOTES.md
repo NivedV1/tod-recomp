@@ -6569,3 +6569,58 @@ Verification after all four: build 0 errors; `--script-selftest` 14 PASS,
   script-state coverage. Runtime-relevance order for that day: `cb918b7`
   (`MemoryCard`, method `0x3B9`), `48d3033` (`cutscene_camera`), `6bd2463`
   (`Controller_input` `0x521`), then the property-only ones.
+
+## 251. The mission blocker is the mission *request*, not a missing bytecode executor (M6, 2026-12-10)
+
+- Question: findings 246/250 concluded the stage transition stalls because the
+  sender of method `14` (`0x35e` on `master_mission_ctrl`) "is script bytecode"
+  and the port has no bytecode executor. That premise decides the whole work
+  plan, so it was re-tested before any executor port was attempted.
+- **Observed (local source):** there is no bytecode VM to port. The call stack
+  stores resolved native entry points — `ScriptThread.h` `MethodStruct` holds
+  `void (*m_FuncPtr)(ScriptThread*)`, `m_CallStack` is an array of those, and
+  `ScriptThread::EnqueueScriptMethod` / `RunActiveThreadFunction`
+  (`ScriptThread.cpp:766`, `:257`) call the pointer directly. Shipped script
+  bodies are the `Proc_*` / `State_*` functions this port reconstructs by hand;
+  "porting a script" means porting its compiled native body.
+- **Observed (retail EXE, objdump byte-scan of `unpacked_no_dvd/TOD.exe`,
+  `call 0xADDR` sites, enclosing function derived from `int3` padding):** the
+  retail callers of `Proc_6CA2D0` are exactly `0x6CE3C0` and `0x6CECE0`; the
+  only caller of `0x6CE3C0` is `0x6D3190` (body of method `0x3C2`). All three
+  are already ported here (`scripts/HUD_intermission.h`, `State_6D3190`,
+  `Proc_6CE3C0`). `Proc_6C8D06` has no direct `call` site — it is reached
+  through a jump-table case, which matches finding 246's switch reading.
+- **Observed (runtime, `tod_native --engine`, `TOD_NO_MOVIE=1
+  TOD_INJECT_KEY=28 TOD_MISSION_TRACE=1`, 200 s):** Enter now works end to end.
+  `OverdoseIntro.scene` is unloaded and `Overdose.scene` is created in its place;
+  `[mission-trace] 6D62D0 install 6CECE0 node='InterMission_HUD'` and
+  `6CECE0 clear2D4 state=0 174=1` fire, and the HUD tick `6C5FE0` is entered and
+  branches into `6C3A10 -> case0 6C4388`. So the intermission HUD *is* running.
+  After that the frame settles at 74/78 threads sleeping, 0 running, game clock
+  frozen at 882 ms.
+- **Observed (local source):** the `0x2FC=1` store that opens the gate is
+  already ported — `HUD_intermission.h:2349` (`@0x6C67F0`), with the clear at
+  `:2372` (`@0x6C689F`). It sits behind `params[0x250]==6` plus a populated
+  `[0xB4]` element list and `[0xC8]`/`[0xCC]` counters, i.e. behind the mission
+  being in progress.
+- **Derived:** the chain is complete up to a gate whose input is "a mission is
+  running". The HUD waits for the mission and the mission is never requested —
+  not an executor gap. Consistent with the same run showing no `.mission`
+  resource access at all: `blocks.naz` does contain
+  `data_pc/overdose_the_game/overdose/de/mm092_escapejungle_de.mission`
+  (19 916 bytes, entry 34) and `intermission_after_jungle_de.mission` (45 872
+  bytes, entry 7), listed with `tools/naz_extract.py --list`, and the only
+  level-load builtin the port wires is `BuiltinType::LoadScene` (`.scene`).
+- Correction to 246/250: the phrase "the bytecode executor does not exist in
+  the port" is wrong in its premise — no such executor exists in retail either.
+  What is missing is (a) a `.mission` block load and (b) whatever requests it.
+  The queue in finding 250 changes accordingly: script-body coverage is still
+  the long pole for gameplay, but it does not gate the first mission *load*.
+- Method note for future scans: `objdump -d --no-show-raw-insn` prints PE
+  calls as `call   0xADDR` and emits no function labels, so an enclosing
+  function must be recovered from the `int3` padding runs. Retail addresses in
+  the port's `// @XXXXXX` comments are VAs (image base `0x400000`), e.g.
+  `GlobalCommandsList @A11470` lands inside `.data`.
+- Not claimed: which function requests `mm092` in retail (not located this
+  session), and whether `LoadResourceBlock` can already parse the `.mission`
+  kind (untested — the only proven block kind is the intro's).
