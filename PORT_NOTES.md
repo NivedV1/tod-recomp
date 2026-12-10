@@ -6971,3 +6971,35 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
 - `0x78FED0` — `ev_792e10f5c90f8ffe5685da35fb0af7a5b65b2aeef3e244a445e598e6782e4bfd`
 - `0x7908E0` — `ev_79bd7d39d8d37a75679405e5942e735bc50b0e2b998bf8435f4a83123503487f`
 - `0x78EBD0` — `ev_00545b7dc7f0b4c64f83729edf7cacb9d90c1979d4368489f47fdf2d1138ee34`
+
+## 258. No native sender of 0x208; FUN_6CC920 modes 2/3 unported in port (M6, 2026-12-11)
+
+- **Bounded negative (objdump, full `.text` streaming scans):** no
+  `push 0x208` (or immediate-store) site feeds a `TriggerGlobalScript
+  @0x86A340` / `TriggerScript @0x86A2B0` / `0x869E60` call within 12
+  instructions. The only `push 0x208` sites in `.text` are the four
+  `AddMethod(0x208, …)` registrations in the `master_mission_ctrl`
+  ctor @0x790DDA–0x790E23 (call @0x48A690), plus SecuROM VM junk
+  @0xBBAD73/0xCA1DD5/0xF157xx. So the first `0x208` send in retail
+  gameplay comes from script bytecode or a computed id, not a native
+  handler — same shape as finding 254 (`0x3C3` has no sender at all)
+  and finding 246 (`0x35E` is bytecode). Runtime tracing of
+  `TriggerGlobalScript(0x208)` in ordinary gameplay remains the way
+  to catch its origin.
+- **REA (provider restored after raising `ghidra.startup_timeout_ms`
+  to 1800000):** `FUN_6CC920` pseudocode
+  (`ev_2c8f58999f72b59f0273ec1fc7e2ed2fc6561a4c7c9438806f5ed1f3a0b25fbc`)
+  confirms the port's case 4/5 logic and shows the unported cases:
+  mode 3 = mark `0xCB`, `[0x384]=-1`, ret — the port plain-returns,
+  so `[0x384]` keeps its authored ≥0 value and `State_6D3190`
+  rewrites `[0x180]` 8→4, starving the state-8 dispatch; mode 2 =
+  selection-index logic writing `[0x24C]`/`[0x17C]`/`[0xCC]`, ending
+  `[0x384]=index` (tail clears `[0x388]` when `[0x384]>-1`). Porting
+  modes 2+3 is the next slice (AB7).
+- **Writer hunts (bounded, objdump):** no constant-displacement store
+  to InterMission_HUD `+0x394` anywhere in `0x6C0000–0x6D7000`; the
+  last three thread stubs (`Thread_6D4270`/`6D3860`/`6AE540`, now
+  ported) contain no writes to `[0x398]`/`[0x394]`/`[0x180]`/
+  `[0x38C]`/`[0x388]`/`[0x2FC]`/`[0x330]` in any form. `[0x398]` and
+  `[0x394]` therefore remain authored-data candidates (words
+  `0xE6`/`0xE5`) or indexed-store targets outside the scanned range.
