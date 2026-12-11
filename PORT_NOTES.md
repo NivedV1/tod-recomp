@@ -7107,3 +7107,27 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   only fills an empty list): 21 via the lazy fallback path, 48 via
   the `0x3ED` assign path. Headless button pulses produced no
   arg=8 in either population.
+
+## 263. Proc_78D0E0 ported; -13 chain clarified (M6, 2026-12-11)
+
+- Ported `Proc_78D0E0` (0x78D0E0–0x78D3A2, 10-state machine) from
+  objdump, replacing the `TodScriptStub`: triggers `0x1EE` ×2,
+  `-9`, re-triggers `0x2ED` ×2, sleep segment, gates 4/5/6/0x16/
+  0x18/0x19 + terminal 0x1A/0x1B. Only callee stubbed: `0x78C2F0`
+  helper. Build + selftests (14/42/16) pass.
+- Probe: `-13` dispatch fires from `init_cache` Proc_713440
+  state20_21 onto **MasterControl** (cache slot `0x254`), mapping
+  to master_control registration index 11 = `State_72D870`
+  (controls/startup chain: `0x53/0xAB` trigger, `-2`, `-26` to
+  RealtimeInputCtrl) — handled, as before. The other `-13` site
+  (`Proc_72C650` timer10C → Cache[0x25C]) never fires:
+  `params[0x10C]` first-read is `0.000` (authored zero; one-time
+  trace added). So `State_790120`/`Proc_78D3F0` install via that
+  path is also dead in retail.
+- Remaining sender hunt for the first `0x208`/`0x2ED`-to-mission:
+  no native site exists (bounded scans §258/262); fragment script
+  data is the remaining candidate. An env-gated bridge
+  (`TOD_MISSION_REQUEST`) synthesizing `SelectMission(0)` after
+  the Overdose scene loads is the next probe to prove the
+  downstream chain (`78D0E0` → `790120` install → `78D3F0` →
+  folder loads) end to end.

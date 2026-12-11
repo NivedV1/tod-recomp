@@ -13071,7 +13071,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..0108e04 100644
+index 5cb12f7..18aef67 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -13932,7 +13932,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::ConvertDirectionFromWorldSpace(int* args) const
-@@ -1421,56 +1860,64 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,60 +1860,75 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -14038,7 +14038,18 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -1564,23 +2011,27 @@ void Node::RotateZ_Impl(const float orientZ)
+ {
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && strcmp(m_Name, "InterMission_HUD") == 0)
++        std::fprintf(stderr, "[author] HUD _86B560 propIdx=%u param0=0x%x sender='%s'\n",
++                     propertyIndex, param ? param[0] : 0,
++                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
++                         ? ScriptThread::CurrentScriptNode->m_Name : "(null)");
++#endif
+     if (!m_ScriptEntity || m_Flags._29 || m_Flags.Volatile)
+         return;
+ 
+@@ -1564,23 +2018,27 @@ void Node::RotateZ_Impl(const float orientZ)
      SetOrient(newOrientation);
  }
  
@@ -14080,7 +14091,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::GetBlockIDBelow(int* args) const
-@@ -1655,24 +2106,36 @@ void Node::GetContactFlags(int* args) const
+@@ -1655,24 +2113,36 @@ void Node::GetContactFlags(int* args) const
          args[0] = m_QuadTree->GetContactFlags(args[2]);
  }
  
@@ -14120,7 +14131,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) const
-@@ -1686,9 +2149,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +2156,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -14133,7 +14144,7 @@ index 5cb12f7..0108e04 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +2169,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +2176,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -14146,7 +14157,7 @@ index 5cb12f7..0108e04 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1718,57 +2181,13 @@ void Node::_88D230(const int a1)
+@@ -1718,57 +2188,13 @@ void Node::_88D230(const int a1)
  {
  }
  
@@ -14209,7 +14220,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::SetFlags(int flags)
-@@ -1792,8 +2211,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +2218,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -14224,7 +14235,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::Instantiate()
-@@ -1876,22 +2299,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
+@@ -1876,22 +2306,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
      return &outBounds;
  }
  
@@ -14257,7 +14268,7 @@ index 5cb12f7..0108e04 100644
  
      m_NodePosition = new NodePosition();
  
-@@ -1902,10 +2327,12 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1902,10 +2334,12 @@ Node::Node(unsigned char allocationBitmask)
          m_QuadTree = new AuxQuadTree(this);
  
      if (allocationBitmask & NODE_MASK_FRAGMENT)
@@ -14272,7 +14283,7 @@ index 5cb12f7..0108e04 100644
      m_GlobalIdInSceneList = -1;
  }
  
-@@ -1934,6 +2361,11 @@ void Node::SaveScriptThreadData()
+@@ -1934,6 +2368,11 @@ void Node::SaveScriptThreadData()
      if (!Scene::RewindBuffer2DataPtr)
          return;
  
@@ -14284,7 +14295,7 @@ index 5cb12f7..0108e04 100644
      *Scene::RewindBuffer2DataPtr++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
      if (m_ScriptData && m_ScriptData->m_ScriptThread)
      {
-@@ -1962,7 +2394,7 @@ void Node::StoreScriptData()
+@@ -1962,7 +2401,7 @@ void Node::StoreScriptData()
  
      if (!m_PropertiesSlots[0])
      {
@@ -14293,7 +14304,7 @@ index 5cb12f7..0108e04 100644
          if (entityDataBuffer)
          {
              *entityDataBuffer++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
-@@ -1972,15 +2404,36 @@ void Node::StoreScriptData()
+@@ -1972,15 +2411,36 @@ void Node::StoreScriptData()
                  entityDataBuffer += m_ScriptData->m_ScriptThread->WriteScriptInformation(entityDataBuffer);
              }
  
@@ -14331,7 +14342,7 @@ index 5cb12f7..0108e04 100644
      const int blockinglistid = m_GlobalIdInBlockigList;
      if (blockinglistid >= 0)
      {
-@@ -2000,7 +2453,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2460,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -14340,7 +14351,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2468,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2475,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -14348,7 +14359,7 @@ index 5cb12f7..0108e04 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2475,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2482,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -14359,7 +14370,7 @@ index 5cb12f7..0108e04 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2046,9 +2502,10 @@ Node* Node::GetParent() const
+@@ -2046,9 +2509,10 @@ Node* Node::GetParent() const
      return m_Parent;
  }
  
@@ -14371,7 +14382,7 @@ index 5cb12f7..0108e04 100644
      if (m_Parent == parent)
          return;
  
-@@ -2070,8 +2527,73 @@ void Node::SetParent(const Node* parent)
+@@ -2070,8 +2534,73 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -14447,7 +14458,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::DestroyAddon()
-@@ -2087,7 +2609,6 @@ void Node::DestroyAddon()
+@@ -2087,7 +2616,6 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -14455,7 +14466,7 @@ index 5cb12f7..0108e04 100644
  void Node::SetPos(const Vector4f& newpos)
  {
      if (!m_Position)
-@@ -2096,9 +2617,9 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2096,9 +2624,9 @@ void Node::SetPos(const Vector4f& newpos)
      if (m_Position->m_Owner != this)
          return;
  
@@ -14468,7 +14479,7 @@ index 5cb12f7..0108e04 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2680,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2687,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -14476,7 +14487,7 @@ index 5cb12f7..0108e04 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2191,7 +2713,22 @@ const char* Node::GetFragment() const
+@@ -2191,7 +2720,22 @@ const char* Node::GetFragment() const
          return m_Fragment->m_Name;
  
      if (m_Fragment->m_FragmentRes)
@@ -14500,7 +14511,7 @@ index 5cb12f7..0108e04 100644
  
      return nullptr;
  }
-@@ -2205,9 +2742,65 @@ void Node::CalculateLod(unsigned int a1)
+@@ -2205,9 +2749,65 @@ void Node::CalculateLod(unsigned int a1)
              chld->CalculateLod(a1);
  }
  
@@ -14567,7 +14578,7 @@ index 5cb12f7..0108e04 100644
  }
  
  AuxQuadTree* Node::GetEntityQuadTreeOrParentQuadTree() const
-@@ -2246,12 +2839,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2246,12 +2846,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -14582,7 +14593,7 @@ index 5cb12f7..0108e04 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2853,36 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2860,36 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
@@ -14622,7 +14633,7 @@ index 5cb12f7..0108e04 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2895,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2902,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -14691,7 +14702,7 @@ index 5cb12f7..0108e04 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +3008,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +3015,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -14699,7 +14710,7 @@ index 5cb12f7..0108e04 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +3022,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +3029,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -14708,7 +14719,7 @@ index 5cb12f7..0108e04 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3198,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3205,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -17814,7 +17825,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..8b60a17 100644
+index e2b4fec..a89a060 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -19223,22 +19234,22 @@ index e2b4fec..8b60a17 100644
 +            if (id > scriptId || length <= 0)
                  break;
 +            first += length;
-+        }
-+
+         }
+ 
+-        scriptId = i;
 +        if (!found)
 +        {
 +            if (thread)
 +                thread->DumpDispatchFailure(scriptId);
 +            return trace13aExit(2, "not-found", false, first);
-         }
++        }
 +    }
- 
--        scriptId = i;
-+    if (first >= m_MethodsList.size())
-+        return trace13aExit(3, "index-oob", false, first);
  
 -        if (i == m_MethodsList.size())
 -            return false;
++    if (first >= m_MethodsList.size())
++        return trace13aExit(3, "index-oob", false, first);
++
 +    // FUN_0048a7e0 calls FUN_0048a1b0 when the node has no live thread; that
 +    // creates the thread, pushes field_60 and dispatches the method body.
 +    if (!thread)
@@ -19258,16 +19269,16 @@ index e2b4fec..8b60a17 100644
 +    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
 +        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
 +        return trace13aExit(6, "bad-group", false, first);
-+
+ 
+-    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
+-    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
 +    const auto groupBegin = m_MethodsList.begin() + first;
 +    const auto groupEnd = groupBegin + length;
 +    const int previousParameterOffset = ScriptThread::CurrentParameterOffset;
 +    const int previousLocalOffset = ScriptThread::CurrentLocalOffset;
 +    Node* const previousScriptNode = ScriptThread::CurrentScriptNode;
 +    bool handled = false;
- 
--    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
--    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
++
 +    for (size_t i = 0; i < thread->m_CallStack.size(); ++i)
      {
 -        if (methodInfo.m_PropertyBlockId)
@@ -19388,9 +19399,18 @@ index e2b4fec..8b60a17 100644
      else
          return -1;
  }
-@@ -2208,9 +3322,14 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2207,10 +3321,23 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+ 
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_TRACE_AUTHOR") && callerNode && callerNode->m_Name &&
++        strcmp(callerNode->m_Name, "InterMission_HUD") == 0)
++        std::fprintf(stderr, "[author] HUD AddPropByRef id=%d data0=0x%x sender='%s'\n",
++                     propertyInd, data ? *(const uint32_t*)data : 0,
++                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
++                         ? ScriptThread::CurrentScriptNode->m_Name : "(null)");
++#endif
      std::map<int, int>::const_iterator propval = m_PropertiesValues.find(propertyInd);
 -    if (propval->first)
 +    if (propval != m_PropertiesValues.end())
@@ -19405,7 +19425,7 @@ index e2b4fec..8b60a17 100644
      }
      else
      {
-@@ -2266,7 +3385,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3393,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -19414,7 +19434,7 @@ index e2b4fec..8b60a17 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3461,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3469,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -19509,7 +19529,7 @@ index e2b4fec..8b60a17 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3528,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3536,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -19540,7 +19560,7 @@ index e2b4fec..8b60a17 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3615,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3623,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -43629,10 +43649,10 @@ index 873245f..884a57e 100644
  		//	TODO: add members and methods to light_ctrl.
  		
 diff --git a/TOD1/scripts/master_control.h b/TOD1/scripts/master_control.h
-index a3bc365..7df4078 100644
+index a3bc365..730f6e5 100644
 --- a/TOD1/scripts/master_control.h
 +++ b/TOD1/scripts/master_control.h
-@@ -1,16 +1,1173 @@
+@@ -1,16 +1,1185 @@
 +// master_control script class.
 +//
 +// Constructor 0x72EE70 (Scriptbaked call 0x72EEA2) in the unpacked
@@ -43996,6 +44016,18 @@ index a3bc365..7df4078 100644
 +            return;
 +    timer10C:
 +        scratchFloat = *(float*)&params[0x10c / 4];
++#ifdef PLATFORM_LINUX
++        if (std::getenv("TOD_MISSION_TRACE"))
++        {
++            static bool timer10CTraced = false;
++            if (!timer10CTraced)
++            {
++                timer10CTraced = true;
++                std::fprintf(stderr, "[mission-trace] 72C650 timer10C first=%.3f node='%s'\n",
++                             scratchFloat, node->m_Name ? node->m_Name : "(null)");
++            }
++        }
++#endif
 +        if (scratchFloat > 0.0f)
 +        {
 +            node->_86B4B0(0x3e);
@@ -50580,10 +50612,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..0c80aec 100644
+index 075ea3c..eccfcd6 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,2087 @@
+@@ -1,16 +1,2285 @@
 +// master_mission_ctrl script class.
 +//
 +// Constructor call 0x790AA2 in the unpacked reference EXE:
@@ -50596,7 +50628,7 @@ index 075ea3c..0c80aec 100644
 +// 0x78E824, states 0..0x21), all four method 0x208 handlers and the 0x35e
 +// pair Proc_78A7C0 (24-state jump table 0x78B3A8, method 0x35e) /
 +// State_78E930 are ported below. The remaining large mission-table machines
-+// (0x789E20/0x78ED80/0x790180/0x78D0E0/0x78A540, the
++// (0x789E20/0x78ED80/0x790180/0x78A540, the
 +// [0xA3BC2C]-walking state handlers and the two AddLocal bodies) remain
 +// env-gated TOD_SCRIPT_TRACE stubs so dispatch stays observable.
 +// AddLocal types are passed as null (the native DataType* globals are not
@@ -51037,11 +51069,209 @@ index 075ea3c..0c80aec 100644
 +        t->SetSleepTime(-1.0f, false);
 +    }
 +
-+    // Native 0x78D0E0: 10-state method machine (methods 0x2eda and the
-+    // saved function installed by most State_* handlers below). Not
-+    // ported: it triggers 0x1ee twice and re-triggers its own 0x2ed on
-+    // this node at 0x78D2EB/0x78D376.
-+    static void Proc_78D0E0(ScriptThread* t) { TodScriptStub(t, "master_mission_ctrl", 0x78d0e0, false); }
++    // Native 0x78D0E0, method for 0x2ed and the saved function
++    // installed by State_790120 / SelectMission / the 0x363/0x368
++    // State_* handlers below (jump table 0x78D3A4, 10 targets indexed
++    // 0..9 via the byte table at 0x78D3CC by native state 0..0x1B:
++    // 0->0, 4->1, 5->2, 6->3, 0x16->4, 0x17->5, 0x18->6, 0x19->7,
++    // 0x1A->8, 1/2/3/7..0x15/0x1B->9; state > 0x1B also takes target 9,
++    // the drop tail at 0x78D30A). State 0 AdjustStackSize(1), marks
++    // 0x22, clears params[0x94]; when params[0xAC]==0 it calls the
++    // unported helper 0x78C2F0(t, 0) with CurrentScriptNode = this
++    // node, runs gate 4, marks 0x28 and clears params[0xAC]. It then
++    // triggers 0x1EE (0x86A340) on the CacheScriptNode params[0x264]
++    // node's params[0x20] node (gate 5) and again on that node's
++    // params[0x24] node (gate 6), stores the CacheScriptNode
++    // params[0x254] node's params[0x5C] node's params[0x48] value in
++    // local 0 (native reloads edi, its local-slot pointer, at
++    // 0x78D1E8; the port lambda re-reads the frame offset), and reads
++    // property 4 (_869E80) on the CacheScriptNode params[0x398] node:
++    //   != 1: re-triggers 0x2ED on this node (0x78D2EB), then the
++    //     terminal gate 0x1B at 0x78D2F0 (entry state 0x1A);
++    //   == 1, params[0x5C]==0: gate 0x19 at 0x78D353 (entry state
++    //     0x18), re-triggers 0x2ED on this node (0x78D376), then the
++    //     terminal gate 0x1A at 0x78D37B (entry state 0x19);
++    //   == 1, params[0x5C]!=0: AddScriptProperty(0x16, {2}) (0x869EA0)
++    //     on the params[0x5C] node's params[0x48] node, triggers -9
++    //     (0x869E60) on the params[0x5C] node, gate 0x16, marks 0x26
++    //     and sets params[0xA4] = 1, then the sleep segment.
++    // Sleep segment (0x78D335, also entered via gate 0x18 at 0x78D31B
++    // on entry state 0x17): state = 0x17, SetSleepTime(-1, false).
++    // Gates: with a saved MethodStruct, PopFromStackAndSetCurrent(N)
++    // (0x48E8F0); -1 runs the drop tail (dec word [thread+0x34] +
++    // PopFromCallstack 0x48E470 at 0x78D30A, i.e. DropStackSlots(1)
++    // matching the AdjustStackSize(1)), 1 returns plainly, 0 runs the
++    // body; with no saved struct the body runs directly. Gates 0x1A
++    // and 0x1B are terminal: no saved struct or result 0 also drops.
++    // No write to params[0x5C] or params[0x70] occurs in this body.
++    // Deviations: helper 0x78C2F0 (a large Common/Cache trigger walk,
++    // still running at 0x78C420) is a traced stub; the _869E80 output
++    // is initialised to 0 (the native stack slot is uninitialised in
++    // the listing); chain dereferences are null-guarded.
++    static void Proc_78D0E0(ScriptThread* t)
++    {
++        Node* const node = t->CurrentCallStackNode();
++        if (!node || !node->m_Parameters)
++        {
++            t->DropStackSlots(1);
++            return;
++        }
++        uint32_t* const params = node->m_Parameters;
++        auto localSlot = [&](const unsigned int index) -> int& {
++            return t->LocalSlotAt((unsigned int)t->CurrentFrameLocalOffset(), index);
++        };
++        auto gate = [&](const int index) -> bool {
++            if (!t->HasSavedCallStack())
++                return false;
++            const int result = t->PopFromStackAndSetCurrent(index);
++            if (result == -1)
++            {
++                t->DropStackSlots(1);
++                return true;
++            }
++            return result == 1;
++        };
++        auto terminalGate = [&](const int index) {
++            if (!t->HasSavedCallStack())
++            {
++                t->DropStackSlots(1);
++                return;
++            }
++            if (t->PopFromStackAndSetCurrent(index) != 1)
++                t->DropStackSlots(1);
++        };
++        auto cache254_5CNode = [&]() -> Node* {
++            return ParamNode(CacheParamNode(0x254), 0x5c);
++        };
++        auto trigger = [&](Node* const target, const int id, void* args) {
++            if (target)
++                target->TriggerGlobalScript(id, args);
++        };
++        auto traceNode = [&](const char* what, Node* const target) {
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 78D0E0 %s target=%p name='%s'\n",
++                             what, (void*)target,
++                             target && target->m_Name ? target->m_Name : "(null)");
++        };
++
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 78D0E0 entry state=%d params38=%d 3C=%d 5C=%d 70=%d 94=%d A4=%d AC=%d\n",
++                         t->CurrentStackState(),
++                         (int)params[0x38 / 4], (int)params[0x3c / 4],
++                         (int)params[0x5c / 4], (int)params[0x70 / 4],
++                         (int)params[0x94 / 4], (int)params[0xa4 / 4],
++                         (int)params[0xac / 4]);
++
++        const int state = t->CurrentStackState();
++        if (state < 0 || state > 0x1b)
++        {
++            t->DropStackSlots(1);
++            return;
++        }
++        switch (state)
++        {
++        case 0: goto s0;
++        case 4: goto s4gate;
++        case 5: goto s5gate;
++        case 6: goto s6gate;
++        case 0x16: goto s22gate;
++        case 0x17: goto s24gate;
++        case 0x18: goto s25gate;
++        case 0x19: goto s26gate;
++        case 0x1a: goto s27gate;
++        default:
++            // Byte-table target 9 (0x78D30A): states 1/2/3/7..0x15/0x1B.
++            t->DropStackSlots(1);
++            return;
++        }
++
++    s0:
++        t->AdjustStackSize(1);
++        localSlot(0) = 0;
++        node->_86B4B0(0x22);
++        params[0x94 / 4] = 0;
++        if ((int)params[0xac / 4] != 0)
++            goto trig1EEa;
++        ScriptThread::CurrentScriptNode = node;
++        TodScriptStub(t, "master_mission_ctrl", 0x78c2f0, false);
++    s4gate:
++        if (gate(4))
++            return;
++        node->_86B4B0(0x28);
++        params[0xac / 4] = 0;
++    trig1EEa:
++        {
++            Node* const target = ParamNode(CacheParamNode(0x264), 0x20);
++            traceNode("trig1EEa (Cache264->20)", target);
++            trigger(target, 0x1ee, nullptr);
++        }
++    s5gate:
++        if (gate(5))
++            return;
++        {
++            Node* const target = ParamNode(CacheParamNode(0x264), 0x24);
++            traceNode("trig1EEb (Cache264->24)", target);
++            trigger(target, 0x1ee, nullptr);
++        }
++    s6gate:
++        if (gate(6))
++            return;
++        {
++            Node* const holder = cache254_5CNode();
++            localSlot(0) = (holder && holder->m_Parameters)
++                ? (int)holder->m_Parameters[0x48 / 4] : 0;
++        }
++        {
++            int value = 0;
++            if (Node* const propNode = CacheParamNode(0x398))
++                propNode->_869E80(4, &value);
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 78D0E0 Cache398 prop4=%d params5C=%d local0=%p\n",
++                             value, (int)params[0x5c / 4],
++                             (void*)(uintptr_t)localSlot(0));
++            if (value != 1)
++                goto retrig2EDa;
++        }
++        if ((int)params[0x5c / 4] == 0)
++            goto s25gate;
++        {
++            Node* const holder = cache254_5CNode();
++            Node* const target = ParamNode(holder, 0x48);
++            uint32_t two = 2;
++            if (target && target->m_ScriptEntity && target->m_ScriptEntity->Script)
++                target->AddScriptProperty(0x16, &two);
++            traceNode("trig-9 (Cache254->5C)", holder);
++            trigger(holder, -9, nullptr);
++        }
++    s22gate:
++        if (gate(0x16))
++            return;
++        node->_86B4B0(0x26);
++        params[0xa4 / 4] = 1;
++        goto sleep;
++    retrig2EDa:
++        traceNode("retrig2EDa (this, prop4!=1)", node);
++        trigger(node, 0x2ed, nullptr);
++    s27gate:
++        terminalGate(0x1b);
++        return;
++    s25gate:
++        if (gate(0x19))
++            return;
++        traceNode("retrig2EDb (this, 5C==0)", node);
++        trigger(node, 0x2ed, nullptr);
++    s26gate:
++        terminalGate(0x1a);
++        return;
++    s24gate:
++        if (gate(0x18))
++            return;
++    sleep:
++        t->SetCurrentStackState(0x17);
++        t->SetSleepTime(-1.0f, false);
++    }
 +
 +    // Native 0x78A7C0: 24-state method machine (jump table 0x78B3A8,
 +    // states 0..0x17; method 0x35e, the mission-start body). States 1..23
