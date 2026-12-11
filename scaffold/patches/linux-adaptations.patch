@@ -5014,7 +5014,7 @@ index 774b8be..e911faa 100644
  public:
      virtual ~FileBuffer(); // @417E20
 diff --git a/TOD1/Folder.cpp b/TOD1/Folder.cpp
-index 2a026e3..cd78bd2 100644
+index 2a026e3..71b91aa 100644
 --- a/TOD1/Folder.cpp
 +++ b/TOD1/Folder.cpp
 @@ -18,6 +18,16 @@ int Folder_::_A11B84[9] =
@@ -5056,7 +5056,7 @@ index 2a026e3..cd78bd2 100644
  
      if (assinfo->m_ResourceDataBufferPtr)
          LogDump::LogA("Read asset block file: %s\n", assfname);
-@@ -138,6 +155,9 @@ Folder_::Folder_() : Node(NODE_MASK_EMPTY)
+@@ -138,7 +155,11 @@ Folder_::Folder_() : Node(NODE_MASK_EMPTY)
      MESSAGE_CLASS_CREATED(Folder_);
  
      m_BlockId = 0;
@@ -5064,9 +5064,11 @@ index 2a026e3..cd78bd2 100644
 +    m_TaggedForUnload = 0;
 +    _31 = 0;
      m_AssetBlockInfo = nullptr;
++    m_SpecificId = 0;
  }
  
-@@ -153,14 +173,8 @@ void Folder_::UnloadBlocks()
+ void Folder_::UnloadBlocks()
+@@ -153,14 +174,8 @@ void Folder_::UnloadBlocks()
          if (m_BlockId < 0)
              g_AssetManager->m_BlocksUnloaded = 1;
  
@@ -5083,7 +5085,24 @@ index 2a026e3..cd78bd2 100644
  
          m_Fragment->LoadResourceFile(nullptr);
          DestroyAllChildren();
-@@ -216,10 +230,19 @@ void Folder_::SetBlockId(unsigned int blockid)
+@@ -207,6 +222,16 @@ const int Folder_::GetBlockId() const
+     return m_BlockId;
+ }
+ 
++const int Folder_::GetSpecificId() const
++{
++    return (int)m_SpecificId;
++}
++
++void Folder_::SetSpecificId(unsigned int specificId)
++{
++    m_SpecificId = specificId;
++}
++
+ void Folder_::SetBlockId(unsigned int blockid)
+ {
+     if (m_BlockId == blockid)
+@@ -216,10 +241,19 @@ void Folder_::SetBlockId(unsigned int blockid)
      if (blockid)
          m_Flags.HasFragment = false;
  
@@ -5104,7 +5123,7 @@ index 2a026e3..cd78bd2 100644
  }
  
  void Folder_::UnloadAssets()
-@@ -254,11 +277,38 @@ void Folder_::LoadAssetBlock()
+@@ -254,11 +288,38 @@ void Folder_::LoadAssetBlock()
      FileBuffer::ExtractFileName(folderFragmentName, m_Fragment->m_Name);
      strcat(fragmentPlatformPath, folderFragmentName.m_Str);
  
@@ -5143,7 +5162,7 @@ index 2a026e3..cd78bd2 100644
  
      FileBuffer::FindFileEverywhere(assetSharedPath.m_Str, 0);
  
-@@ -284,24 +334,32 @@ void Folder_::LoadFragment()
+@@ -284,24 +345,32 @@ void Folder_::LoadFragment()
  
      m_Flags.HasFragment = true;
  
@@ -5192,6 +5211,42 @@ index 2a026e3..cd78bd2 100644
  }
  
  Node* Folder_::_87E640() const
+@@ -347,6 +416,11 @@ void Folder_::Register()
+     tFolder->SetCreator((CREATOR)Create);
+ 
+     tFolder->RegisterProperty(tINTEGER, "block_id", (EntityGetterFunction)&GetBlockId, (EntitySetterFunction)&SetBlockId, "control=dropdown|All=0|Map=1|Submap=2|Mission=3|Cutscene=4|Playerdata=5");
++    //  NOTE: Specific_ID (gid 2719) is NOT registered here: native
++    //  Folder::Register @87E810 registers only block_id; the member
++    //  arrives via database.bin entity records merged at load
++    //  (finding 268). Registering it by name here creates a wrong
++    //  gid (database not yet loaded) and desyncs fragment apply.
+ 
+     tFolder->PropagateProperties();
+ }
+diff --git a/TOD1/Folder.h b/TOD1/Folder.h
+index 1ab99e1..5e3966a 100644
+--- a/TOD1/Folder.h
++++ b/TOD1/Folder.h
+@@ -37,6 +37,10 @@ protected:
+         unsigned    _31 : 1;
+     };
+     AssetInfo      *m_AssetBlockInfo;
++    //  Port completion (finding 268): native Folder type carries
++    //  Specific_ID (gid 2719) via database type records; appended
++    //  last so existing member offsets are unchanged.
++    unsigned int    m_SpecificId;
+ 
+     void            DestroyAllChildren(); // @88C1D0
+     void            ReadAssetBlockFile(AssetInfo::ActualAssetInfo *assinfo, const char* const assfname) const; // @87E790
+@@ -50,6 +54,8 @@ public:
+ 
+     const int       GetBlockId() const; // @87E630
+     void            SetBlockId(unsigned int blockid); // @87E6A0
++    const int       GetSpecificId() const;
++    void            SetSpecificId(unsigned int specificId);
+     void            UnloadAssets(); //  @87F000
+     void            LoadAssetBlock();   //  @87E8D0
+     void            LoadFragment(); //  @87EDB0
 diff --git a/TOD1/Font.cpp b/TOD1/Font.cpp
 index 6ecce1d..64425c1 100644
 --- a/TOD1/Font.cpp
@@ -43780,10 +43835,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..32c34f9 100644
+index c9ef5cc..5f30a49 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,2947 @@
+@@ -1,16 +1,2966 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -43982,6 +44037,12 @@ index c9ef5cc..32c34f9 100644
 +        if (!triple)
 +            return;
 +        Node* const root = (Node*)(uintptr_t)triple[1];
++        if (std::getenv("TOD_MISSION_TRACE"))
++            std::fprintf(stderr, "[mission-trace] 70F220 root='%s' firstChild='%s' name='%s'\n",
++                         root && root->m_Name ? root->m_Name : "(null)",
++                         root && root->m_FirstChild && root->m_FirstChild->m_Name
++                             ? root->m_FirstChild->m_Name : "(null)",
++                         (const char*)(uintptr_t)triple[2]);
 +        if (!root)
 +            return;
 +        Node* const savedCurrent = ScriptThread::CurrentScriptNode;
@@ -43993,6 +44054,10 @@ index c9ef5cc..32c34f9 100644
 +                    ? CacheScriptNode->m_Parameters[0x12c / 4] : 0;
 +            int hasIdArgs[2] = { 0, (int)propId };
 +            child->HasPropertyId(hasIdArgs);
++            if (std::getenv("TOD_MISSION_TRACE") && child->m_Name &&
++                (strstr(child->m_Name, "Map") || strstr(child->m_Name, "MAINMAP") || strstr(child->m_Name, "StartMap")))
++                std::fprintf(stderr, "[mission-trace] 70F220 child='%s' propId12c=%u hasId=%d\n",
++                             child->m_Name, propId, hasIdArgs[0]);
 +            if (hasIdArgs[0] != 0)
 +            {
 +                int hasArgs[2] = { 0, (int)triple[2] };
@@ -44001,6 +44066,9 @@ index c9ef5cc..32c34f9 100644
 +                {
 +                    uint32_t value = 0;
 +                    child->GetScriptEntityPropertyValue(0xa9f, (uint8_t*)&value);
++                    if (std::getenv("TOD_MISSION_TRACE"))
++                        std::fprintf(stderr, "[mission-trace] 70F220 fill child='%s' propA9F=%u\n",
++                                     child->m_Name ? child->m_Name : "(null)", value);
 +                    uint32_t op11[3] = { value, (uint32_t)(uintptr_t)child, triple[0] };
 +                    if (GlobalScriptsArray[65])
 +                        ((DataType*)GlobalScriptsArray[65])->PerformOperation(0xb, op11);
@@ -44740,6 +44808,12 @@ index c9ef5cc..32c34f9 100644
 +        // both triples), then FUN_0070F220 triples, then the scene
 +        // "PlayerData" find (retained in its stack slot for S17).
 +        pair360(0xf8, 0x460, 0x2e0);
++        if (std::getenv("TOD_MISSION_TRACE"))
++            std::fprintf(stderr, "[mission-trace] 71CC80 S15 presize460 bound=%d common2E0=%d\n",
++                         cacheParam(0x460)
++                             ? (int)((const uint32_t*)(uintptr_t)cacheParam(0x460))[0x08 / 4] - 1 : -99,
++                         (CommonScriptNode && CommonScriptNode->m_Parameters)
++                             ? (int)CommonScriptNode->m_Parameters[0x2e0 / 4] : -99);
 +        if (bail()) return;
 +        Node* mapsNode = FindNodeOn(sceneNode(), "maps");
 +        if (bail()) return;
@@ -54834,10 +54908,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..bea78b4 100644
+index 075ea3c..b2cfb80 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,2887 @@
+@@ -1,16 +1,2896 @@
 +#include "ListType.h"
 +
 +// master_mission_ctrl script class.
@@ -56615,6 +56689,9 @@ index 075ea3c..bea78b4 100644
 +        // Returns false when the walk skips (value -1 or element 0).
 +        auto walkA = [&](const int src, const int init) -> bool {
 +            int v = propRead(src, 0xa, init);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 78D3F0 walkA src=0x%x v=%d elem460=%d\n",
++                             src, v, v >= 0 ? cacheListElem(0x460, v) : -1);
 +            if (v == -1)
 +                return false;
 +            markCache(0xf8);
@@ -56627,6 +56704,9 @@ index 075ea3c..bea78b4 100644
 +        };
 +        auto walkB = [&](const int src) -> bool {
 +            int v = propRead(src, 0xb, -1);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 78D3F0 walkB src=0x%x v=%d elem464=%d\n",
++                             src, v, v >= 0 ? cacheListElem(0x464, v) : -1);
 +            if (v == -1)
 +                return false;
 +            markCache(0xf9);
@@ -56798,6 +56878,9 @@ index 075ea3c..bea78b4 100644
 +        }
 +        node->_86B4B0(0x21);
 +        params[0x90 / 4] = 1;
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 78D3F0 dispatch 64=0x%x 3C=%d slot0=0x%x\n",
++                         params[0x64 / 4], (int)params[0x3c / 4], localSlot(0));
 +        if (params[0x64 / 4] != 0)
 +            goto b22f;
 +        if ((int)params[0x3c / 4] == 0x46)

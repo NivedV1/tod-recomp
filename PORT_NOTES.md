@@ -7184,6 +7184,20 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   params[0x20]/[0x24] empty), Cache398 prop4=1 → trig−9 target
   **nil** (MasterControl params[0x5C] empty) → sleep park. No
   `Proc_78D3F0` entry, no `0x273`, no `BLOCK LOAD (3)` yet.
+- Follow-up probe with bridge args `{0,0}`: retrig2EDb fires,
+  `State_790120` installs `Proc_78D3F0`, entry node =
+  `MM010_ErnestoCruz_award`; flow exits via `finalBlock` before
+  any `0x273` — `walkA` reads prop 0xA=1 but cache[0x460] (maps)
+  is empty. Root cause: `HasPropertyId(2719 Specific_ID)` fails on
+  Folder nodes — native Folder::Register (@87E810) also registers
+  only `block_id`; per-type members arrive via database.bin entity
+  records merged at load, which the port's `ReadDatabaseFile`
+  (names only) never does. Same systemic gap as B43 (worked around
+  by append) and SettingsSaveNode prop≥16 (guarded). Proper fix
+  queued: parse database.bin entity section + merge mappings
+  (AB17). A by-name RegisterProperty for Specific_ID was tried and
+  reverted: it creates a wrong gid (database loads after
+  registrations) and desyncs fragment apply.
 - Remaining: authored slots HUD[0x20]/[0x24] and
   MasterControl[0x5C] (AB15 static parse), the wake source for
   the parked `78D0E0` thread, and `Cache268` (Combo_Ctrl)
