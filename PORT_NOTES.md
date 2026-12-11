@@ -7131,3 +7131,32 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   the Overdose scene loads is the next probe to prove the
   downstream chain (`78D0E0` → `790120` install → `78D3F0` →
   folder loads) end to end.
+
+## 264. Op9 framing bug: mission list + blockload queue (M6, 2026-12-11)
+
+- **Root cause (runtime-observed):** `ListType::PerformOperation(9)`
+  reads the list pointer at `params[elementSize]` (native
+  @871621). `list(s_Mission_data)` (type 290) has elementSize 17
+  (inline structs) and `list(s_blockload)` (type 83) likewise >1,
+  but port call sites framed appends as 2-element arrays
+  `{entry, list}`, putting garbage at `params[elementSize]` — every
+  append silently failed its header check. This left both the
+  mission catalogue (`MissionCtrl params[0x1C]`) and the load_ctrl
+  block queue permanently empty (the Dec-9 "queueLen=0" blocker).
+- **Fixes:** dynamic framing via new `AppendBlockLoad` helper and
+  the Phase-B append in `FUN_0078C720` (list pointer placed at
+  index `elementSize`, from `ListType::GetListElementSize()`);
+  `MissionElementAt` now returns the inline element *address*
+  (`&data[index*17]`) instead of casting the first word to a
+  pointer. `ListType.h` gained the public accessor.
+- **Bridge chain proven:** env-gated `TOD_MISSION_REQUEST=1`
+  synthesizes `SelectMission(0x208,{0,0})` on MissionCtrl after the
+  Overdose scene loads (retries until its Script exists; no native
+  sender exists, §258). Observed: populate via `0x13B` dispatch
+  (list bound 81 after fix), `SelectMission` → `Proc_78D0E0`
+  (trig1EE ×2, retrigger `0x2ED`) → `State_790120` → `Proc_78D3F0`
+  entry with valid mission entry. Remaining gap: Phase C source
+  `Cache[0x450]` list is empty (header exists, length 0; no
+  setter-path applications — static `.main` parse queued, AB9),
+  so entry node fields stay null and `78D3F0` exits via
+  `finalBlock` before any `0x273` folder trigger.

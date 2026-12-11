@@ -8788,7 +8788,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..ab51e0f 100644
+index dd6b912..041abbc 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9509,7 +9509,7 @@ index dd6b912..ab51e0f 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1495,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1495,44 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9517,10 +9517,44 @@ index dd6b912..ab51e0f 100644
 +    //  (native inc @89663B is inside Render; skipping Render froze the
 +    //  frame-wait counter and deadlocked synced=0 threads — §244).
 +    Scene::NewFrameNumber++;
++
++#ifdef PLATFORM_LINUX
++    //  Port-side diagnostic bridge (env-gated, off by default):
++    //  synthesize the first SelectMission (0x208) request once the
++    //  Overdose scene is running and the MissionCtrl node's Script
++    //  exists (Scene::Start was too early: dispatch fell into the
++    //  ScriptsList fallback). No native sender exists in the retail
++    //  image (findings 258/262); proves the downstream chain
++    //  (SelectMission -> Proc_78D0E0 -> State_790120 -> Proc_78D3F0
++    //  -> folder loads).
++    if (std::getenv("TOD_MISSION_REQUEST"))
++    {
++        static bool missionRequestSent = false;
++        static unsigned long missionRequestFrame = 0;
++        const char* const fragName = Scene::SceneInstance->GetFragment();
++        if (!missionRequestSent && fragName && strstr(fragName, "Overdose.scene") &&
++            (++missionRequestFrame % 60) == 0)
++        {
++            if (Node* const missionCtrl = Scene::SceneInstance->FindNode("MissionCtrl"))
++            {
++                if (missionCtrl->m_ScriptEntity && missionCtrl->m_ScriptEntity->Script)
++                {
++                    int mrArgs[2] = { 0, 0 };
++                    std::fprintf(stderr, "[mission-request] bridge SelectMission(0x208) on '%s' type='%s' script=%p frag='%s'\n",
++                                 missionCtrl->m_Name ? missionCtrl->m_Name : "(null)",
++                                 missionCtrl->m_ScriptEntity->TypeName.m_Str,
++                                 (void*)missionCtrl->m_ScriptEntity->Script, fragName);
++                    missionCtrl->TriggerGlobalScript(0x208, mrArgs);
++                    missionRequestSent = true;
++                }
++            }
++        }
++    }
++#endif
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1516,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1550,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9536,7 +9570,7 @@ index dd6b912..ab51e0f 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1541,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1575,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9544,7 +9578,7 @@ index dd6b912..ab51e0f 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1549,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1583,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9553,7 +9587,7 @@ index dd6b912..ab51e0f 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2050,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2084,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -10101,10 +10135,10 @@ index 604757f..6e5b1ab 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ListType.h b/TOD1/ListType.h
-index af78691..4b128d6 100644
+index af78691..2d19224 100644
 --- a/TOD1/ListType.h
 +++ b/TOD1/ListType.h
-@@ -12,18 +12,18 @@ public:
+@@ -12,18 +12,20 @@ public:
      ListType(DataType* elementsType); // @870630
      virtual        ~ListType();
  
@@ -10117,6 +10151,8 @@ index af78691..4b128d6 100644
 -    virtual int     CopyNoAllocate(char*, char*); // @870C60
 -    virtual int     CopyAndAllocate(char*, char*); // @8711A0
 -    virtual int     AsString(char*, String&, int); // @870AE0
++    unsigned int    GetListElementSize() const { return m_ListElementSize; }
++
 +    virtual int     GetSize(int*, int*) const override; // @870CD0
 +    virtual void*   ReturnNew(void*) const override; // @4C8A50
 +    virtual void    Delete(char*) override; // @8718D0
@@ -13071,7 +13107,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..18aef67 100644
+index 5cb12f7..e0213fd 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -14021,7 +14057,7 @@ index 5cb12f7..18aef67 100644
      }
 +
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && strcmp(m_Name, "InterMission_HUD") == 0)
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0))
 +        std::fprintf(stderr, "[author] HUD propId=%d mapped=%d data0=0x%x data1=0x%x\n",
 +                     (int)propertyId, mapped,
 +                     data ? *(const uint32_t*)data : 0,
@@ -14040,7 +14076,7 @@ index 5cb12f7..18aef67 100644
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
  {
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && strcmp(m_Name, "InterMission_HUD") == 0)
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0))
 +        std::fprintf(stderr, "[author] HUD _86B560 propIdx=%u param0=0x%x sender='%s'\n",
 +                     propertyIndex, param ? param[0] : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -14612,7 +14648,7 @@ index 5cb12f7..18aef67 100644
 +    // _48A7E0 is still skipped when Script is null, and the fallback still
 +    // runs exactly when _48A7E0 did not dispatch.
 +    static const bool trace13aOn = std::getenv("TOD_DISPATCH_TRACE") != nullptr;
-+    const bool trace13a = trace13aOn && (scriptId == 0x13a || scriptId == 0x451 || scriptId == 0x452 || scriptId == 0x3c2 || scriptId < 0);
++    const bool trace13a = trace13aOn && (scriptId == 0x13a || scriptId == 0x13b || scriptId == 0x451 || scriptId == 0x452 || scriptId == 0x3c2 || scriptId < 0);
 +    ScriptThread* const preThread = (trace13a && m_ScriptData) ? m_ScriptData->m_ScriptThread : nullptr;
 +    const bool preSuspended = preThread && preThread->m_ThreadFlags.Suspended;
 +    const size_t preFrames = preThread ? preThread->m_CallStack.size() : 0;
@@ -16248,7 +16284,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..e291906 100644
+index 97ad82f..bcfc7f9 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -17099,7 +17135,19 @@ index 97ad82f..e291906 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -1101,7 +1722,9 @@ void Scene::Load(const char* sceneName)
+@@ -979,6 +1600,11 @@ void Scene::Start()
+     NewFrameNumber = NULL;
+ 
+     const int startCommandId = GetCommandByName("start");
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_MISSION_TRACE"))
++        std::fprintf(stderr, "[mission-trace] Scene::Start startCommandId=%d frag='%s'\n",
++                     startCommandId, GetFragment() ? GetFragment() : "(null)");
++#endif
+     if (startCommandId >= 0)
+         TriggerScriptForAllChildren(startCommandId, this, nullptr);
+ 
+@@ -1101,7 +1727,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -17110,7 +17158,7 @@ index 97ad82f..e291906 100644
              }
          }
      }
-@@ -1172,20 +1795,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1800,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -17139,7 +17187,7 @@ index 97ad82f..e291906 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1841,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1846,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -17192,7 +17240,7 @@ index 97ad82f..e291906 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1894,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1899,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -17380,7 +17428,7 @@ index 97ad82f..e291906 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2139,4 @@ void Scene::Register()
+@@ -1311,4 +2144,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -17825,7 +17873,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..a89a060 100644
+index e2b4fec..653dbfb 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -19405,7 +19453,7 @@ index e2b4fec..a89a060 100644
  {
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_TRACE_AUTHOR") && callerNode && callerNode->m_Name &&
-+        strcmp(callerNode->m_Name, "InterMission_HUD") == 0)
++        (strcmp(callerNode->m_Name, "InterMission_HUD") == 0 || strcmp(callerNode->m_Name, "cache") == 0))
 +        std::fprintf(stderr, "[author] HUD AddPropByRef id=%d data0=0x%x sender='%s'\n",
 +                     propertyInd, data ? *(const uint32_t*)data : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -44968,10 +45016,10 @@ index c49d221..0d29dab 100644
  		//	TODO: add members and methods to master_control_input_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..3ebab06 100644
+index a2a5375..4f2b01b 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,2512 @@
+@@ -1,16 +1,2526 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -45006,6 +45054,8 @@ index a2a5375..3ebab06 100644
 +// 0x74BE10 parent ev_3283984c2ebdc9b4231a536d1d4ced13cf46c797839f9a4b3593b075118dd17f,
 +// 0x746C40 parent ev_b5e6c83e18507242ce1a306e66db924d22329685d9d60fb651be7f7b3adfc14f.
 +// Env gate TOD_MISSION_TRACE adds queue/consumer/final-link diagnostics.
++#include "ListType.h"
++
  class master_control_load_ctrl : public Scriptbaked
  {
 +    static Node* ParamNode(Node* node, int byteOffset)
@@ -45026,6 +45076,24 @@ index a2a5375..3ebab06 100644
 +    {
 +        DataType* const listType = (DataType*)GlobalScriptsArray[83];
 +        return (listType && listType->Size) ? (int)listType->Size : 1;
++    }
++    //  Op9 (append) reads the list pointer at params[elementSize]
++    //  (native @871621). list(s_blockload) elements are inline
++    //  structs, so elementSize > 1 and a 2-element pair array puts
++    //  garbage there — every append silently failed its header
++    //  check and the queue stayed empty (§264, same bug as the
++    //  mission list in master_mission_ctrl.h).
++    static void AppendBlockLoad(const int bufferInt, const int listValue)
++    {
++        DataType* const listType = GlobalScriptsArray[83];
++        if (!listType)
++            return;
++        const int elemSize = ((ListType*)listType)->GetListElementSize();
++        int pair[64] = {};
++        pair[0] = bufferInt;
++        if (elemSize > 0 && elemSize < 64)
++            pair[elemSize] = listValue;
++        listType->PerformOperation(9, pair);
 +    }
 +    static int ListLength(uint32_t listValue)
 +    {
@@ -46034,8 +46102,7 @@ index a2a5375..3ebab06 100644
 +            const int listValue = t->LocalSlotAt(localOffset, 2);
 +            if (bufferWord && listValue && GlobalScriptsArray[83])
 +            {
-+                int pair[2] = { (int)bufferWord, listValue };
-+                ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
++                AppendBlockLoad((int)bufferWord, listValue);
 +            }
 +        };
 +        auto appendLocal0 = [&]() {
@@ -46683,8 +46750,7 @@ index a2a5375..3ebab06 100644
 +        }
 +        if (params && GlobalScriptsArray[83])
 +        {
-+            int pair[2] = { bufferInt, (int)params[0x0c / 4] };
-+            ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
++            AppendBlockLoad(bufferInt, (int)params[0x0c / 4]);
 +        }
 +        if (MissionTraceOn())
 +            std::fprintf(stderr,
@@ -47194,10 +47260,7 @@ index a2a5375..3ebab06 100644
 +            if (node)
 +                node->_86B4B0(0);
 +            if (params && GlobalScriptsArray[83])
-+            {
-+                int pair[2] = { bufferInt, (int)params[0x0c / 4] };
-+                ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
-+            }
++                AppendBlockLoad(bufferInt, (int)params[0x0c / 4]);
 +            if (bufferInt && GlobalScriptsArray[95])
 +                ((StructType*)GlobalScriptsArray[95])->_87AE10(&bufferInt);
 +        }
@@ -47313,8 +47376,7 @@ index a2a5375..3ebab06 100644
 +                return;
 +            if (node)
 +                node->_86B4B0(0);
-+            int pair[2] = { bufferInt, (int)params[0x0c / 4] };
-+            ((DataType*)GlobalScriptsArray[83])->PerformOperation(9, pair);
++            AppendBlockLoad(bufferInt, (int)params[0x0c / 4]);
 +        };
 +        auto segment = [&](const int localProp, const int cacheOffset, const uint32_t mark) {
 +            int idx = -1;
@@ -50612,10 +50674,12 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..eccfcd6 100644
+index 075ea3c..ad35009 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,2285 @@
+@@ -1,16 +1,2366 @@
++#include "ListType.h"
++
 +// master_mission_ctrl script class.
 +//
 +// Constructor call 0x790AA2 in the unpacked reference EXE:
@@ -50668,8 +50732,9 @@ index 075ea3c..eccfcd6 100644
 +    // Script list header (ListType.cpp, dword units): +0x00 allocator,
 +    // +0x04 holder (holder[1] is element storage), +0x08 length in dwords.
 +    // Native element access is data[index * [type+0x24]]; [type+0x24] is
-+    // ListType::m_ListElementSize, which is 1 here for both list types
-+    // (entity pointer / s_mission_data pointer word).
++    // ListType::m_ListElementSize: 1 for list(Entity) (pointer words)
++    // but 17 for list(s_Mission_data) (inline structs) — runtime
++    // verified (§264); op9 reads its list pointer at params[elementSize].
 +    static int MissionListLength(uint32_t listValue)
 +    {
 +        if (!listValue)
@@ -50708,9 +50773,19 @@ index 075ea3c..eccfcd6 100644
 +        // cache list bound, which can exceed it).
 +        if (index < 0 || index > ListBound(params[0x1c / 4], MissionElementSize()))
 +            return nullptr;
-+        const uint32_t word =
-+            ListWordAt(params[0x1c / 4], index, MissionElementSize());
-+        return (uint32_t*)(uintptr_t)word;
++        //  list(s_Mission_data) elements are inline 17-dword structs
++        //  (elementSize 17, not pointers): the entry is the element
++        //  storage address, not its first word (§264).
++        const uint32_t listValue = params[0x1c / 4];
++        const int elementSize = MissionElementSize();
++        if (!listValue || elementSize <= 0)
++            return nullptr;
++        const uint32_t* const holder =
++            (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
++        if (!holder)
++            return nullptr;
++        uint32_t* const data = (uint32_t*)(uintptr_t)holder[1];
++        return data ? &data[index * elementSize] : nullptr;
 +    }
 +
 +    static uint32_t CacheListValue()
@@ -50740,6 +50815,33 @@ index 075ea3c..eccfcd6 100644
 +        Node* const node = ScriptThread::CurrentScriptNode;
 +        if (!node || !node->m_Parameters)
 +            return;
++        if (MissionTraceOn())
++        {
++            DataType* const t290 = (DataType*)GlobalScriptsArray[290];
++            DataType* const t277 = (DataType*)GlobalScriptsArray[277];
++            DataType* const t65 = (DataType*)GlobalScriptsArray[65];
++            std::fprintf(stderr, "[mission-trace] 78C720 populate entry node='%s' common2C4=%d cache450bound=%d list1Cbound=%d\n",
++                         node->m_Name ? node->m_Name : "(null)",
++                         (CommonScriptNode && CommonScriptNode->m_Parameters)
++                             ? (int)CommonScriptNode->m_Parameters[0x2c4 / 4] : -99,
++                         ListBound(CacheListValue(), 1),
++                         ListBound(node->m_Parameters[0x1c / 4], MissionElementSize()));
++            {
++                const uint32_t clv = CacheListValue();
++                const uint32_t* const hdr = (const uint32_t*)(uintptr_t)clv;
++                std::fprintf(stderr, "[mission-trace] 78C720 cache450 ptr=0x%x words=[0x%x 0x%x len=%d] cacheNode='%s'\n",
++                             clv, hdr ? hdr[0] : 0, hdr ? hdr[1] : 0, hdr ? (int)hdr[2] : -1,
++                             CacheScriptNode && CacheScriptNode->m_Name ? CacheScriptNode->m_Name : "(null)");
++            }
++            std::fprintf(stderr, "[mission-trace] 78C720 types 290='%s' elemSize=%u size=%d | 277='%s' size=%d | 65='%s' elemSize=%u\n",
++                         t290 && t290->TypeName.m_Str ? t290->TypeName.m_Str : "(null)",
++                         t290 ? ((ListType*)t290)->GetListElementSize() : 9999,
++                         t290 ? (int)t290->Size : -1,
++                         t277 && t277->TypeName.m_Str ? t277->TypeName.m_Str : "(null)",
++                         t277 ? (int)t277->Size : -1,
++                         t65 && t65->TypeName.m_Str ? t65->TypeName.m_Str : "(null)",
++                         t65 ? ((ListType*)t65)->GetListElementSize() : 9999);
++        }
 +        uint32_t* const params = node->m_Parameters;
 +
 +        int bufferInt = 0;
@@ -50797,7 +50899,18 @@ index 075ea3c..eccfcd6 100644
 +                node->_86B4B0(4);
 +                if (params[0x1c / 4])
 +                {
-+                    int appendParams[2] = { bufferInt, (int)params[0x1c / 4] };
++                    //  Op9 reads the list pointer at params[elementSize]
++                    //  (native @871621: [param + edi*4], edi =
++                    //  m_ListElementSize). Type 290 (list(s_Mission_data))
++                    //  has elementSize 17 (inline structs), not 1 — a
++                    //  2-element array put garbage there and every append
++                    //  silently failed the header check, leaving the
++                    //  mission list empty (runtime traces, §264).
++                    const int elemSize = ((ListType*)GlobalScriptsArray[290])->GetListElementSize();
++                    int appendParams[64] = {};
++                    appendParams[0] = bufferInt;
++                    if (elemSize > 0 && elemSize < 64)
++                        appendParams[elemSize] = (int)params[0x1c / 4];
 +                    ((DataType*)GlobalScriptsArray[290])->PerformOperation(9, appendParams);
 +                }
 +
@@ -51739,6 +51852,18 @@ index 075ea3c..eccfcd6 100644
 +            t->DropStackSlots(4);
 +            return;
 +        }
++        if (MissionTraceOn())
++        {
++            static bool entryTraced = false;
++            if (!entryTraced)
++            {
++                entryTraced = true;
++                std::fprintf(stderr, "[mission-trace] 78D3F0 entry state=%d 5C=%u 70=%u node='%s'\n",
++                             t->CurrentStackState(), node->m_Parameters[0x5c / 4],
++                             node->m_Parameters[0x70 / 4],
++                             node->m_Name ? node->m_Name : "(null)");
++            }
++        }
 +        uint32_t* const params = node->m_Parameters;
 +        const unsigned int localOffset = (unsigned int)t->CurrentFrameLocalOffset();
 +        auto localSlot = [&](const unsigned int index) -> int& {
@@ -51887,6 +52012,15 @@ index 075ea3c..eccfcd6 100644
 +        t->AdjustStackSize(4);
 +        node->_86B4B0(0x26);
 +        params[0xa4 / 4] = 0;
++        if (MissionTraceOn())
++        {
++            uint32_t* const e0 = MissionElementAt(params, (int)params[0x5c / 4]);
++            Node* const en0 = e0 ? (Node*)(uintptr_t)e0[0x10 / 4] : nullptr;
++            std::fprintf(stderr, "[mission-trace] 78D3F0 s0 listBound=%d entry5C=%p e0=%u e38=%d enode='%s' list1C=0x%x\n",
++                         ListBound(params[0x1c / 4], MissionElementSize()),
++                         (void*)e0, e0 ? e0[0] : 0, e0 ? (int)e0[0x38 / 4] : -99,
++                         en0 && en0->m_Name ? en0->m_Name : "(null)", params[0x1c / 4]);
++        }
 +        if (Node* const target = cache254Param(0x3c))
 +            target->TriggerGlobalScript(-0x20, nullptr);
 +    s1:
@@ -52396,6 +52530,10 @@ index 075ea3c..eccfcd6 100644
 +            if (entry && entry[0x08 / 4])
 +                saved = &Proc_788590;
 +        }
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] SelectMission mode=%d idx5C=%u opt70=%u saved=%p node='%s'\n",
++                         (int)mode, params[0x5c / 4], params[0x70 / 4], (void*)saved,
++                         node->m_Name ? node->m_Name : "(null)");
 +        t->StoreMethodInformation(caller, -1, saved, node,
 +                                  (Scriptbaked*)GlobalScriptsArray[194]);
 +        t->DecreaseStateMessageCount();
@@ -52507,6 +52645,11 @@ index 075ea3c..eccfcd6 100644
 +    //   -1, Proc_78D3F0, node, [0xA3BAAC]); DecreaseStateMessageCount().
 +    static void State_790120(ScriptThread* t, void*)
 +    {
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 790120 (0x2ed) body saved=%d node='%s'\n",
++                         t && t->HasSavedCallStack() ? 1 : 0,
++                         ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
++                             ? ScriptThread::CurrentScriptNode->m_Name : "(null)");
 +        if (Node* const holder = CacheParamNode(0x264))
 +            if (Node* const target = ParamNode(holder, 0x30))
 +                target->TriggerGlobalScript(0x34e, nullptr);
