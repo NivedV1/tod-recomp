@@ -7152,6 +7152,26 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   their B43 indices. Bridge probe with first-valid scan then
   reaches `Proc_78D3F0` with a populated entry node.
 
+## 268. AB11/AB12/AB14 fills ported; parked at 78D0E0 sleep (M6, 2026-12-11)
+
+- Ported `FUN_0071CC80` (AB11, the cache[0x450] filler family),
+  `FUN_0070F220`/`FUN_0070F320`/`FUN_0071C230` (AB12; fills for
+  cache 0x460/0x464/0x468/0x510/0x514/0x414/0x418/0x46C/0x540), and
+  `Helper_78C2F0`/`Helper_788740` (AB14; `FUN_0062E140` real port,
+  VM wake `0x501050` traced no-op). Note: two sections share the
+  number 266 (parallel-session append) — cosmetic only.
+- Bridge probe (first-valid = index 15): populate → SelectMission
+  → `Proc_78D0E0` → `Helper_78C2F0` (send −22 to PlayerCharacter;
+  copies Cache268[C4/D0]→params[0x20]/[0x24] both nil) →
+  `Helper_788740` cascade → trig1EEa/b targets **nil** (HUD
+  params[0x20]/[0x24] empty), Cache398 prop4=1 → trig−9 target
+  **nil** (MasterControl params[0x5C] empty) → sleep park. No
+  `Proc_78D3F0` entry, no `0x273`, no `BLOCK LOAD (3)` yet.
+- Remaining: authored slots HUD[0x20]/[0x24] and
+  MasterControl[0x5C] (AB15 static parse), the wake source for
+  the parked `78D0E0` thread, and `Cache268` (Combo_Ctrl)
+  [0xC4]/[0xD0] slot sources.
+
 ## 263. Proc_78D0E0 ported; -13 chain clarified (M6, 2026-12-11)
 
 - Ported `Proc_78D0E0` (0x78D0E0–0x78D3A2, 10-state machine) from

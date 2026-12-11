@@ -54771,10 +54771,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..840524c 100644
+index 075ea3c..bea78b4 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,2374 @@
+@@ -1,16 +1,2887 @@
 +#include "ListType.h"
 +
 +// master_mission_ctrl script class.
@@ -55163,6 +55163,511 @@ index 075ea3c..840524c 100644
 +        return result == 1;
 +    }
 +
++    // --- Helper_788740 / Helper_78C2F0 ----------------------------------
++    // Local param-word accessors (the file otherwise writes
++    // m_Parameters[...] inline; these keep the two helpers below
++    // readable without changing ParamNode's established behaviour).
++    static uint32_t ParamWord(Node* node, int byteOffset)
++    {
++        return (node && node->m_Parameters)
++            ? node->m_Parameters[byteOffset / 4] : 0;
++    }
++
++    static void SetParamWord(Node* node, int byteOffset, const uint32_t value)
++    {
++        if (node && node->m_Parameters)
++            node->m_Parameters[byteOffset / 4] = value;
++    }
++
++    // Node-returning property polls used by both helpers: 0x86A6A0
++    // GetScriptEntityPropertyValue and 0x869E80 (the local Node
++    // wrapper for Script->GetEntityPropertyValue). The native
++    // callers initialise the slot to 0 and use the word as a node;
++    // the m_ScriptEntity/Script guards are port-side (the local
++    // wrappers dereference them unchecked).
++    static Node* PollPropNode_86A6A0(Node* node, const uint32_t propertyId)
++    {
++        uint32_t word = 0;
++        if (node && node->m_ScriptEntity)
++            node->GetScriptEntityPropertyValue((int)propertyId, (uint8_t*)&word);
++        return (Node*)(uintptr_t)word;
++    }
++
++    static Node* PollPropNode_869E80(Node* node, const uint32_t propertyIndex)
++    {
++        int word = 0;
++        if (node && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++            node->_869E80(propertyIndex, &word);
++        return (Node*)(uintptr_t)(uint32_t)word;
++    }
++
++    // Shared native suspend-bit clear: [thr+0x34] &= 0xF3FFFFFF on
++    // node->m_ScriptData->m_ScriptThread ([node+0x20]+4), guarded
++    // exactly as the native setne-tested walk (State_78D010 uses
++    // the same inline form).
++    static void ClearNodeThreadSuspendFlags(Node* node)
++    {
++        if (node && node->m_ScriptData && node->m_ScriptData->m_ScriptThread)
++        {
++            uint32_t* const flags =
++                (uint32_t*)((char*)node->m_ScriptData->m_ScriptThread + 0x34);
++            *flags &= 0xf3ffffffu;
++        }
++    }
++
++    // VM wake thunk 0x501050, called with ecx = the node's script
++    // thread at every site in both helpers (spot-checked objdump:
++    // 0x501050 is `jmp DWORD PTR ds:0x12af840`, an indirect
++    // SecuROM thunk whose target body is not statically
++    // recoverable; the return value is discarded at every site).
++    // Traced no-op deviation: only the wake attempt is observable.
++    static void WakeNodeThread501050(Node* node)
++    {
++        if (!node || !node->m_ScriptData || !node->m_ScriptData->m_ScriptThread)
++            return;
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 788740/78C2F0 VM wake 501050 traced-noop node='%s' thread=%p\n",
++                         node->m_Name ? node->m_Name : "(null)",
++                         (void*)node->m_ScriptData->m_ScriptThread);
++    }
++
++    // Native 0x62E140 (spot-checked): with CurrentScriptNode's
++    // params[0x84] != target and params[0x88] == 0 and target
++    // non-null, target->SetFlags((flags & 0xFFE) | 1) via the
++    // 0x500BE0 SetFlags thunk. The native argument is &slot; the
++    // slot's first dword is the target. Same model as
++    // HUD_root's Dispatch62E140, reading CurrentScriptNode as
++    // native does (the caller presets it to CommonScriptNode).
++    static void FUN_0062E140(Node* target)
++    {
++        Node* const node = ScriptThread::CurrentScriptNode;
++        if (!node || !node->m_Parameters)
++            return;
++        if ((uint32_t)(uintptr_t)target == node->m_Parameters[0x84 / 4])
++            return;
++        if (node->m_Parameters[0x88 / 4] != 0)
++            return;
++        if (!target)
++            return;
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 788740 62E140 SetFlags target=%p name='%s'\n",
++                         (void*)target, target->m_Name ? target->m_Name : "(null)");
++        target->SetFlags((int)((target->m_Flags.m_Flags & 0xffe) | 1u));
++    }
++
++    // Native 0x788740-0x78902B ret, int3 pad to 0x789030 (helper
++    // called from Helper_78C2F0 with (thread, 0), arg2 unread, and
++    // from State_78D010). Fixed cascade over the Cache264 node's
++    // slots 0xC/0x10/0x14/0x20/0x40 (+ slot 0x18 last): poll each
++    // working node, clear its thread suspend bits while
++    // IsSuspended, fire TriggerGlobalScript ids, and VM-wake the
++    // thread when the suspend flag (esi) was set. Every
++    // TriggerGlobalScript/TriggerScript/0x62E140 site is followed
++    // by the [thread+0x3C] bail (HasSavedCallStack -> return);
++    // VM wakes have no bail after them. The working node is
++    // re-polled/re-derived before each use, as native reloads it
++    // from its slot each time. Step census (objdump-verified):
++    // 1: nodeC IsSuspended->flag+clear, trig 0x341 nodeC;
++    // 2: trig 0x342 {0.0f} nodeC, wake nodeC if flag;
++    // 3: W=prop0xB3D(nodeC) IsSuspended->flag+clear(fresh poll),
++    //    trig 0x343 {Cache268 params[0x2C] float} on fresh poll;
++    // 4: trig 0x344 fresh B3D poll, wake fresh poll if flag;
++    // 5: poll1(nodeC) IsSuspended->flag+clear, trig 0x341 then
++    //    0x344 on fresh poll-1 nodes, wake fresh poll if flag;
++    // 6: W=poll0xC(slot0x10), TriggerScript(0x4F,0x102,&1.0f
++    //    @0x9B33EC) on W, bail, set Current=CommonScriptNode
++    //    (left set, as native @0x788B6D) and 0x62E140 on a fresh
++    //    poll0xC(slot0x10);
++    // 7: poll0(slot0x10) IsSuspended->flag+clear, trig 0x344
++    //    fresh poll, wake fresh poll if flag;
++    // 8/9/10: slot0x14 IsSuspended->flag+clear, trig 0x345;
++    //    slot0x40, trig 0x341; slot0x20, trig 0x341; each wakes
++    //    its (re-derived) slot node if flag;
++    // 11: poll2(nodeC) IsSuspended->flag+clear, trig 0x346 fresh
++    //    poll, wake fresh poll if flag (native does not reset
++    //    the flag here; it is dead afterwards);
++    // 12: clear suspend bits on slot0x18 node unconditionally,
++    //    trig 0x29E on it (no bail after).
++    // Local mapping: sends/triggers go through
++    // TriggerGlobalScript (this file's send idiom; native
++    // 0x869E60/0x86A340), floats via bit-cast locals.
++    static void Helper_788740(ScriptThread* t)
++    {
++        Node* const cache264 = ParamNode(CacheScriptNode, 0x264);
++        auto srcC = [&]() { return ParamNode(cache264, 0xc); };
++        auto bail = [&]() { return t && t->HasSavedCallStack(); };
++        auto suspended = [](Node* n) {
++            bool out = false;
++            if (n)
++                n->IsSuspended(&out);
++            return out;
++        };
++        auto trig = [&](Node* target, const int id, void* args) {
++            if (!target)
++                return;
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 788740 trig 0x%x target=%p name='%s'\n",
++                             id, (void*)target,
++                             target->m_Name ? target->m_Name : "(null)");
++            target->TriggerGlobalScript(id, args);
++        };
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 788740 entry cache264=%p name='%s' current='%s'\n",
++                         (void*)cache264,
++                         cache264 && cache264->m_Name ? cache264->m_Name : "(null)",
++                         ScriptThread::CurrentScriptNode &&
++                             ScriptThread::CurrentScriptNode->m_Name
++                             ? ScriptThread::CurrentScriptNode->m_Name : "(null)");
++        bool flag = false;
++        // Block 1
++        {
++            Node* const n = srcC();
++            if (suspended(n))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(n);
++            }
++            trig(n, 0x341, nullptr);
++        }
++        if (bail())
++            return;
++        // Block 2
++        {
++            float zero = 0.0f;
++            trig(srcC(), 0x342, &zero);
++        }
++        if (bail())
++            return;
++        if (flag)
++        {
++            WakeNodeThread501050(srcC());
++            flag = false;
++        }
++        // Block 3
++        {
++            if (suspended(PollPropNode_86A6A0(srcC(), 0xb3d)))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(PollPropNode_86A6A0(srcC(), 0xb3d));
++            }
++            Node* const w = PollPropNode_86A6A0(srcC(), 0xb3d);
++            uint32_t fbits = ParamWord(ParamNode(CacheScriptNode, 0x268), 0x2c);
++            float f = *(float*)&fbits;
++            trig(w, 0x343, &f);
++        }
++        if (bail())
++            return;
++        // Block 4
++        trig(PollPropNode_86A6A0(srcC(), 0xb3d), 0x344, nullptr);
++        if (bail())
++            return;
++        if (flag)
++        {
++            WakeNodeThread501050(PollPropNode_86A6A0(srcC(), 0xb3d));
++            flag = false;
++        }
++        // Block 5 (poll 1 on nodeC)
++        {
++            if (suspended(PollPropNode_869E80(srcC(), 1)))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(PollPropNode_869E80(srcC(), 1));
++            }
++            trig(PollPropNode_869E80(srcC(), 1), 0x341, nullptr);
++        }
++        if (bail())
++            return;
++        trig(PollPropNode_869E80(srcC(), 1), 0x344, nullptr);
++        if (bail())
++            return;
++        if (flag)
++        {
++            WakeNodeThread501050(PollPropNode_869E80(srcC(), 1));
++            flag = false;
++        }
++        // Block 6 (slot 0x10, poll 0xC)
++        {
++            Node* const src10 = ParamNode(cache264, 0x10);
++            Node* const w = PollPropNode_869E80(src10, 0xc);
++            float one = 1.0f;  // 0x9B33EC
++            if (w && w->m_ScriptEntity)
++            {
++                if (MissionTraceOn())
++                    std::fprintf(stderr,
++                                 "[mission-trace] 788740 TriggerScript 4F/102 target=%p name='%s'\n",
++                                 (void*)w, w->m_Name ? w->m_Name : "(null)");
++                w->TriggerScript(0x4f, 0x102, (const uint8_t*)&one);
++            }
++            if (bail())
++                return;
++            Node* const w2 = PollPropNode_869E80(src10, 0xc);
++            ScriptThread::CurrentScriptNode = CommonScriptNode;
++            FUN_0062E140(w2);
++        }
++        if (bail())
++            return;
++        // Block 7 (slot 0x10, poll 0)
++        {
++            Node* const src10 = ParamNode(cache264, 0x10);
++            if (suspended(PollPropNode_869E80(src10, 0)))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(PollPropNode_869E80(src10, 0));
++            }
++            trig(PollPropNode_869E80(src10, 0), 0x344, nullptr);
++        }
++        if (bail())
++            return;
++        if (flag)
++        {
++            WakeNodeThread501050(PollPropNode_869E80(ParamNode(cache264, 0x10), 0));
++            flag = false;
++        }
++        // Blocks 8-10 (slots 0x14 / 0x40 / 0x20)
++        {
++            Node* const src14 = ParamNode(cache264, 0x14);
++            if (suspended(src14))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(src14);
++            }
++            trig(src14, 0x345, nullptr);
++        }
++        if (bail())
++            return;
++        if (flag)
++        {
++            WakeNodeThread501050(ParamNode(cache264, 0x14));
++            flag = false;
++        }
++        {
++            Node* const src40 = ParamNode(cache264, 0x40);
++            if (suspended(src40))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(src40);
++            }
++            trig(src40, 0x341, nullptr);
++        }
++        if (bail())
++            return;
++        if (flag)
++        {
++            WakeNodeThread501050(ParamNode(cache264, 0x40));
++            flag = false;
++        }
++        {
++            Node* const src20 = ParamNode(cache264, 0x20);
++            if (suspended(src20))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(src20);
++            }
++            trig(src20, 0x341, nullptr);
++        }
++        if (bail())
++            return;
++        if (flag)
++        {
++            WakeNodeThread501050(ParamNode(cache264, 0x20));
++            flag = false;
++        }
++        // Block 11 (poll 2 on nodeC; flag not reset, as native)
++        {
++            if (suspended(PollPropNode_869E80(srcC(), 2)))
++            {
++                flag = true;
++                ClearNodeThreadSuspendFlags(PollPropNode_869E80(srcC(), 2));
++            }
++            trig(PollPropNode_869E80(srcC(), 2), 0x346, nullptr);
++        }
++        if (bail())
++            return;
++        if (flag)
++            WakeNodeThread501050(PollPropNode_869E80(srcC(), 2));
++        // Block 12 (slot 0x18; unconditional clear, no bail after)
++        {
++            Node* const src18 = ParamNode(cache264, 0x18);
++            ClearNodeThreadSuspendFlags(src18);
++            trig(src18, 0x29e, nullptr);
++        }
++    }
++
++    // Native 0x78C2F0-0x78C713 ret, int3 pad to 0x78C720 (helper
++    // called from Proc_78D0E0 state 0 with (thread, 0) and
++    // CurrentScriptNode = this node @0x78D141, and from
++    // Proc_790180 @0x7902CE, still stubbed locally; arg2 unread).
++    // Drives the Common84 node's 0x8C child (sends -12 with
++    // {v, v} where v = that child's params[0x1C], then -16,
++    // _86B4B0(3) + zero params[0x10] on its 0x88 sibling, send
++    // -22 on the Common84 node), the Cache258 node (_86B4B0(3) +
++    // zero params[0x20]), the Cache264 params[0x10] node's
++    // poll-1 node (trig 0x22D), Cache268 (unconditional
++    // suspend-bit clear, trig 0x269 {1} on its params[0x20]
++    // node), and the Cache264 params[0xC] poll-1 node (clear,
++    // trig 0x247 {current params[0x94]} on a fresh poll, VM
++    // wake on a fresh poll). Then copies Cache268
++    // params[0xC4]/[0xD0] into the current node's
++    // params[0x20]/[0x24] (journalled _86B4B0(5)/_86B4B0(6);
++    // native @0x78C58A/0x78C5C2 loads each source before its
++    // mark and stores after). When current params[0x38] != -1
++    // (_86B4B0(4)) and the mission entry at that index has
++    // field +0x08 != 2, it resolves current params[0x4C]:
++    // params[0x74] != 0 -> journal 0x1A, clear params[0x74],
++    // journal 0xF4 on CacheScriptNode, poll property 0xF
++    // (0x869E80) on CacheListValue()[params[0x38]]
++    // (params[0x450] list, element size 1), journal 0x10,
++    // store the poll word; else journal 0x10 and store
++    // Cache268 params[0x40]. Native indexing @0x78C5EF-0x78C607
++    // reads [data + index*[290]+0x24*4] then [word+8]; in this
++    // file's inline mission-list model (MissionElementAt,
++    // §264) that is entry[0x08]. Finally sends -9 {1} to
++    // Cache268, VM-wakes Cache268, sets CurrentScriptNode =
++    // current node (@0x78C6FE) and hands off to
++    // Helper_788740. Bails (HasSavedCallStack -> return) follow
++    // sends/triggers only, as native; the marker/poll/wake
++    // middle section has none. Deviation: a missing mission
++    // entry (MissionElementAt nullptr) skips the resolve
++    // instead of treating a zeroed entry as word2 != 2.
++    static void Helper_78C2F0(ScriptThread* t, void*)
++    {
++        Node* const csn = ScriptThread::CurrentScriptNode;
++        auto bail = [&]() { return t && t->HasSavedCallStack(); };
++        auto send = [&](Node* target, const int id, void* args) {
++            if (!target)
++                return;
++            if (MissionTraceOn())
++                std::fprintf(stderr,
++                             "[mission-trace] 78C2F0 send %d target=%p name='%s'\n",
++                             id, (void*)target,
++                             target->m_Name ? target->m_Name : "(null)");
++            target->TriggerGlobalScript(id, args);
++        };
++        Node* const common84 = ParamNode(CommonScriptNode, 0x84);
++        Node* const sw = ParamNode(common84, 0x8c);
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 78C2F0 entry csn='%s' common84=%p name='%s' sw8C=%p name='%s'\n",
++                         csn && csn->m_Name ? csn->m_Name : "(null)",
++                         (void*)common84,
++                         common84 && common84->m_Name ? common84->m_Name : "(null)",
++                         (void*)sw, sw && sw->m_Name ? sw->m_Name : "(null)");
++        {
++            const uint32_t v = ParamWord(sw, 0x1c);
++            uint32_t buf[2] = { v, v };
++            send(sw, -12, buf);
++        }
++        if (bail())
++            return;
++        send(sw, -16, nullptr);
++        if (bail())
++            return;
++        if (Node* const sw2 = ParamNode(common84, 0x88))
++        {
++            sw2->_86B4B0(3);
++            SetParamWord(sw2, 0x10, 0);
++        }
++        send(common84, -22, nullptr);
++        if (bail())
++            return;
++        if (Node* const cache258 = ParamNode(CacheScriptNode, 0x258))
++        {
++            cache258->_86B4B0(3);
++            SetParamWord(cache258, 0x20, 0);
++        }
++        Node* const cache264 = ParamNode(CacheScriptNode, 0x264);
++        Node* const node10 = ParamNode(cache264, 0x10);
++        send(PollPropNode_869E80(node10, 1), 0x22d, nullptr);
++        if (bail())
++            return;
++        Node* const cache268 = ParamNode(CacheScriptNode, 0x268);
++        ClearNodeThreadSuspendFlags(cache268);
++        {
++            Node* const rcv = ParamNode(cache268, 0x20);
++            uint32_t buf[1] = { 1 };
++            send(rcv, 0x269, buf);
++        }
++        if (bail())
++            return;
++        Node* const nodeC = ParamNode(cache264, 0xc);
++        ClearNodeThreadSuspendFlags(PollPropNode_869E80(nodeC, 1));
++        {
++            Node* const w = PollPropNode_869E80(nodeC, 1);
++            uint32_t buf[1] = { ParamWord(csn, 0x94) };
++            send(w, 0x247, buf);
++        }
++        if (bail())
++            return;
++        WakeNodeThread501050(PollPropNode_869E80(nodeC, 1));
++        if (csn)
++            csn->_86B4B0(5);
++        SetParamWord(csn, 0x20, ParamWord(cache268, 0xc4));
++        if (csn)
++            csn->_86B4B0(6);
++        SetParamWord(csn, 0x24, ParamWord(cache268, 0xd0));
++        if (MissionTraceOn())
++            std::fprintf(stderr,
++                         "[mission-trace] 78C2F0 csn params20=%p <- Cache268[C4] params24=%p <- [D0] cache268=%p name='%s'\n",
++                         (void*)(uintptr_t)ParamWord(csn, 0x20),
++                         (void*)(uintptr_t)ParamWord(csn, 0x24),
++                         (void*)cache268,
++                         cache268 && cache268->m_Name ? cache268->m_Name : "(null)");
++        if ((int32_t)ParamWord(csn, 0x38) != -1)
++        {
++            if (csn)
++                csn->_86B4B0(4);
++            uint32_t* const entry = (csn && csn->m_Parameters)
++                ? MissionElementAt(csn->m_Parameters, (int)ParamWord(csn, 0x38))
++                : nullptr;
++            if (entry && (int)entry[0x08 / 4] != 2)
++            {
++                if (ParamWord(csn, 0x74) != 0)
++                {
++                    if (csn)
++                        csn->_86B4B0(0x1a);
++                    SetParamWord(csn, 0x74, 0);
++                    if (CacheScriptNode)
++                        CacheScriptNode->_86B4B0(0xf4);
++                    Node* const elem450 = (Node*)(uintptr_t)ListWordAt(
++                        CacheListValue(), (int)ParamWord(csn, 0x38), 1);
++                    Node* const pollNode = PollPropNode_869E80(elem450, 0xf);
++                    if (csn)
++                        csn->_86B4B0(0x10);
++                    SetParamWord(csn, 0x4c, (uint32_t)(uintptr_t)pollNode);
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] 78C2F0 csn params4C=%p <- poll0xF(Cache450[idx]) elem450=%p name='%s'\n",
++                                     (void*)(uintptr_t)ParamWord(csn, 0x4c),
++                                     (void*)elem450,
++                                     elem450 && elem450->m_Name ? elem450->m_Name : "(null)");
++                }
++                else
++                {
++                    if (csn)
++                        csn->_86B4B0(0x10);
++                    SetParamWord(csn, 0x4c, ParamWord(cache268, 0x40));
++                    if (MissionTraceOn())
++                        std::fprintf(stderr,
++                                     "[mission-trace] 78C2F0 csn params4C=%p <- Cache268[40]\n",
++                                     (void*)(uintptr_t)ParamWord(csn, 0x4c));
++                }
++            }
++        }
++        {
++            uint32_t buf[1] = { 1 };
++            send(cache268, -9, buf);
++        }
++        if (bail())
++            return;
++        WakeNodeThread501050(cache268);
++        ScriptThread::CurrentScriptNode = csn;
++        Helper_788740(t);
++    }
++
 +    // Native 0x789900, field_60 and method for 0x13b/0x1a0/0x206/0x223/
 +    // 0x2be/0x360/0x361. Same ThreadMain shape as IntroMain's
 +    // FUN_00723BB0, plus AdjustStackSize(5) at state 0 and a matching
@@ -55295,7 +55800,7 @@ index 075ea3c..840524c 100644
 +    // 0x1A->8, 1/2/3/7..0x15/0x1B->9; state > 0x1B also takes target 9,
 +    // the drop tail at 0x78D30A). State 0 AdjustStackSize(1), marks
 +    // 0x22, clears params[0x94]; when params[0xAC]==0 it calls the
-+    // unported helper 0x78C2F0(t, 0) with CurrentScriptNode = this
++    // helper 0x78C2F0(t, 0) with CurrentScriptNode = this
 +    // node, runs gate 4, marks 0x28 and clears params[0xAC]. It then
 +    // triggers 0x1EE (0x86A340) on the CacheScriptNode params[0x264]
 +    // node's params[0x20] node (gate 5) and again on that node's
@@ -55322,10 +55827,11 @@ index 075ea3c..840524c 100644
 +    // body; with no saved struct the body runs directly. Gates 0x1A
 +    // and 0x1B are terminal: no saved struct or result 0 also drops.
 +    // No write to params[0x5C] or params[0x70] occurs in this body.
-+    // Deviations: helper 0x78C2F0 (a large Common/Cache trigger walk,
-+    // still running at 0x78C420) is a traced stub; the _869E80 output
-+    // is initialised to 0 (the native stack slot is uninitialised in
-+    // the listing); chain dereferences are null-guarded.
++    // Deviations: helper 0x78C2F0 is ported above (Common/Cache
++    // trigger walk handing off to Helper_788740; its 0x501050 VM
++    // wakes are traced no-ops); the _869E80 output is initialised
++    // to 0 (the native stack slot is uninitialised in the
++    // listing); chain dereferences are null-guarded.
 +    static void Proc_78D0E0(ScriptThread* t)
 +    {
 +        Node* const node = t->CurrentCallStackNode();
@@ -55412,7 +55918,7 @@ index 075ea3c..840524c 100644
 +        if ((int)params[0xac / 4] != 0)
 +            goto trig1EEa;
 +        ScriptThread::CurrentScriptNode = node;
-+        TodScriptStub(t, "master_mission_ctrl", 0x78c2f0, false);
++        Helper_78C2F0(t, nullptr);
 +    s4gate:
 +        if (gate(4))
 +            return;
@@ -56702,13 +57208,18 @@ index 075ea3c..840524c 100644
 +    // [node+0x20]+4 = m_ScriptData->m_ScriptThread) and trigger script
 +    // index -7 (0xFFFFFFF9 via 0x869E60) on it. Then, while no saved
 +    // MethodStruct exists ([thread+0x3C]==0), run FUN_0078C720(t,&slot)
-+    // (the slot is written 1 but never tested here), FUN_00788740(t,0)
++    // (the slot is written 1 but never tested here), Helper_788740(t,0)
 +    // and StoreMethodInformation(Proc_789900, 0, Proc_788520, node,
 +    // [0xA3BAAC]) via thunk 0x48CE10; DecreaseStateMessageCount() always.
-+    // FUN_00788740 is a further suspend/resume helper (triggers 0x341/
-+    // 0x342, property 0xB3D); it remains a documented stub.
++    // Native saves the entry node in edi (@0x78D022), restores
++    // CurrentScriptNode=[0xA3B75C] from it before each helper
++    // (@0x78D08E/@0x78D0A6) and passes the saved edi (not a re-read
++    // of CurrentScriptNode) to the store (@0x78D0C2) -- required
++    // now that Helper_788740 sets CurrentScriptNode =
++    // CommonScriptNode in its block 6 and leaves it set.
 +    static void State_78D010(ScriptThread* t, void*)
 +    {
++        Node* const node = ScriptThread::CurrentScriptNode;
 +        Node* const target = CacheParamNode(0x268);
 +        bool suspended = false;
 +        if (target)
@@ -56732,13 +57243,15 @@ index 075ea3c..840524c 100644
 +        }
 +
 +        int slot = 0;
++        ScriptThread::CurrentScriptNode = node;
 +        FUN_0078C720(t, &slot);
 +        if (!t->HasSavedCallStack())
 +        {
-+            TodScriptStub(t, "master_mission_ctrl", 0x788740, false);
++            ScriptThread::CurrentScriptNode = node;
++            Helper_788740(t);
 +            if (!t->HasSavedCallStack())
 +                t->StoreMethodInformation(&Proc_789900, 0, &Proc_788520,
-+                                          ScriptThread::CurrentScriptNode, nullptr);
++                                          node, nullptr);
 +        }
 +        t->DecreaseStateMessageCount();
 +    }
