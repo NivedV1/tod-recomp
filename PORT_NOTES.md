@@ -7108,6 +7108,50 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   the `0x3ED` assign path. Headless button pulses produced no
   arg=8 in either population.
 
+## 266. Op9 queue framing fixed; bridge reaches 78D3F0 (M6, 2026-12-11)
+
+- Same op9 framing bug in `master_control_load_ctrl.h`: all four
+  `list(s_blockload)` append sites used 2-element pair arrays, so
+  the queue appends silently failed (the long-standing
+  "queueLen=0" blocker). Fixed via `AppendBlockLoad` (list pointer
+  at `params[elementSize]`). HUD_intermission's op9 site uses
+  type 65 (elementSize 1) and was already correct.
+- Ported `FUN_0071CC80` (AB11; the `cache[0x450]` filler family
+  0x434–0x460) and `FUN_0071E280` (AB10). Runtime:
+  `cache450bound=80` at populate entry (was -1). Stubs remaining
+  on this path: `FUN_0070F220` fills (cache 0x460 maps / 0x464
+  submaps / 0x468 player_block), `FUN_0070F320` (0x510/0x514),
+  `FUN_0071C230` tail (cache 0x414/0x418), `Helper_78BF60`,
+  `Helper_78C2F0`, `FUN_00717820` (SecuROM-scrambled).
+- Bridge probe: entry 0 of the mission list is an invalid dummy
+  (`Tutorial_award`, valid=0, next=0) — `SelectMission(0)` walks
+  in place and `Proc_78D3F0` exits via `finalBlock`. The bridge
+  must start at the first valid entry (Phase C now fills entry
+  nodes from `cache[0x450]`, e.g. `Tutorial_award`).
+- Direct-scene crash fixed: `AddProperty` indexed
+  `m_PropertiesList` unchecked; `database_settings_dict`
+  registration is incomplete in port (<16 members), so the
+  `SettingsSaveNode` prop-15 write read OOB. Bounds guard added
+  (port deviation, documented in code; native dereferences
+  unchecked and retail data never goes OOB). Bisect confirmed the
+  crash pre-dates AB10/AB11 (present with both stubbed).
+
+## 267. B43 registration completion; S11 indices flow (M6, 2026-12-11)
+
+- Award nodes are type `database_mission_award_info`, whose port
+  registration was a bare stub (AB13 harvested the sibling
+  `database_mission_award` instead). Its members come from
+  `database.bin` type records in native; the port's mapping lacked
+  gid 2883 (`Mission:integer`), so fragment applications of B43
+  silently no-op'd and S11 reads returned 0 for every node
+  (~64 writes all landing at index 0).
+- Ported the upstream `_info` registration (6 members) and appended
+  `AddMember(0xB43)` last (existing offsets unchanged; documented
+  port completion). Runtime: S11 now reads sequential indices
+  (MM010=0, MM013=1, IM00=2, …) and Phase C fills entry nodes at
+  their B43 indices. Bridge probe with first-valid scan then
+  reaches `Proc_78D3F0` with a populated entry node.
+
 ## 263. Proc_78D0E0 ported; -13 chain clarified (M6, 2026-12-11)
 
 - Ported `Proc_78D0E0` (0x78D0E0–0x78D3A2, 10-state machine) from

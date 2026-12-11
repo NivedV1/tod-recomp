@@ -4780,7 +4780,7 @@ index 946134c..86eb039 100644
      char            m_ScriptSlots[5];       //  NOTE: 5 slots with 8 bytes each - 40 possible script arguments. If bit slot is set, then entity script has this argument used.
      char            m_PropertiesSlots[5];   //  NOTE: same as above, but for properties.
 diff --git a/TOD1/EntityType.cpp b/TOD1/EntityType.cpp
-index daef647..9594fc7 100644
+index daef647..9fa1bcd 100644
 --- a/TOD1/EntityType.cpp
 +++ b/TOD1/EntityType.cpp
 @@ -3,6 +3,58 @@
@@ -4856,7 +4856,17 @@ index daef647..9594fc7 100644
  
          GlobalPropertiesList.push_back(propinfo);
      }
-@@ -114,47 +171,46 @@ void EntityType::GetPropertyValue(const Node* callerNode, uint32_t* nodeParamete
+@@ -111,50 +168,63 @@ void EntityType::RegisterProperty(DataType* returntype, const char* const proper
+ void EntityType::GetPropertyValue(const Node* callerNode, uint32_t* nodeParameters, const uint32_t propertyIndex, uint8_t* outPropertyValue) const
+ {
+     *outPropertyValue = 0;
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_TRACE_AUTHOR") && propertyIndex == 2883)
++        std::fprintf(stderr, "[author] GetPropVal2883 script=%p caller='%s' type='%s'\n",
++                     (void*)Script,
++                     callerNode && callerNode->m_Name ? callerNode->m_Name : "(null)",
++                     TypeName.m_Str ? TypeName.m_Str : "(null)");
++#endif
  
      if (!Script || !Script->GetMappedPropertyValue(nodeParameters, propertyIndex, outPropertyValue))
      {
@@ -4865,6 +4875,13 @@ index daef647..9594fc7 100644
 +        //  and a failed lookup returns without reading anything.
 +        const auto& mappings = IsBaseEntity ? Parent->PropertiesMappings : PropertiesMappings;
 +        const auto it = mappings.find((unsigned short)propertyIndex);
++#ifdef PLATFORM_LINUX
++        if (std::getenv("TOD_TRACE_AUTHOR") && propertyIndex == 2883)
++            std::fprintf(stderr, "[author] GetPropVal2883 fallback find=%d mapped=%d totalLocal=%d totalGlobal=%d base=%d\n",
++                         it != mappings.end() ? 1 : 0,
++                         it != mappings.end() ? (int)it->second : 0,
++                         TotalLocalProperties, (int)TotalGlobalProperties, IsBaseEntity ? 1 : 0);
++#endif
 +        if (it == mappings.end())
 +            return;
  
@@ -4936,7 +4953,7 @@ index daef647..9594fc7 100644
      }
  }
  
-@@ -334,4 +390,4 @@ Entity* EntityType::IsParentOf(EntityType* ett, Entity* ent)
+@@ -334,4 +404,4 @@ Entity* EntityType::IsParentOf(EntityType* ett, Entity* ent)
      }
  
      return ent;
@@ -8933,7 +8950,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..4654c21 100644
+index dd6b912..cc495a2 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9689,7 +9706,7 @@ index dd6b912..4654c21 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1516,44 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1516,71 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9717,13 +9734,40 @@ index dd6b912..4654c21 100644
 +        {
 +            if (Node* const missionCtrl = Scene::SceneInstance->FindNode("MissionCtrl"))
 +            {
-+                if (missionCtrl->m_ScriptEntity && missionCtrl->m_ScriptEntity->Script)
++                if (missionCtrl->m_ScriptEntity && missionCtrl->m_ScriptEntity->Script &&
++                    missionCtrl->m_Parameters)
 +                {
-+                    int mrArgs[2] = { 0, 0 };
-+                    std::fprintf(stderr, "[mission-request] bridge SelectMission(0x208) on '%s' type='%s' script=%p frag='%s'\n",
++                    //  Start at the first valid mission entry: index 0
++                    //  is an invalid dummy (Tutorial_award, §266) whose
++                    //  next-index is itself. List layout mirrors
++                    //  master_mission_ctrl.h helpers (header +0x04
++                    //  holder, holder[1] storage, +0x08 dword length;
++                    //  s_Mission_data elements are 17 dwords inline).
++                    int firstValid = 0;
++                    const uint32_t listValue = missionCtrl->m_Parameters[0x1c / 4];
++                    if (listValue)
++                    {
++                        const uint32_t* const holder =
++                            (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
++                        const uint32_t* const data =
++                            holder ? (const uint32_t*)(uintptr_t)holder[1] : nullptr;
++                        const int length = (int)((const uint32_t*)(uintptr_t)listValue)[0x08 / 4];
++                        const int elemSize = 17;
++                        const int count = elemSize > 0 ? length / elemSize : 0;
++                        for (int i = 0; i < count; ++i)
++                        {
++                            if (data && data[i * elemSize] != 0)
++                            {
++                                firstValid = i;
++                                break;
++                            }
++                        }
++                    }
++                    int mrArgs[2] = { firstValid, 0 };
++                    std::fprintf(stderr, "[mission-request] bridge SelectMission(0x208) on '%s' type='%s' script=%p frag='%s' firstValid=%d\n",
 +                                 missionCtrl->m_Name ? missionCtrl->m_Name : "(null)",
 +                                 missionCtrl->m_ScriptEntity->TypeName.m_Str,
-+                                 (void*)missionCtrl->m_ScriptEntity->Script, fragName);
++                                 (void*)missionCtrl->m_ScriptEntity->Script, fragName, firstValid);
 +                    missionCtrl->TriggerGlobalScript(0x208, mrArgs);
 +                    missionRequestSent = true;
 +                }
@@ -9734,7 +9778,7 @@ index dd6b912..4654c21 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1571,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1598,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9750,7 +9794,7 @@ index dd6b912..4654c21 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1596,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1623,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9758,7 +9802,7 @@ index dd6b912..4654c21 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1604,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1631,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9767,7 +9811,7 @@ index dd6b912..4654c21 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2105,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2132,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -13287,7 +13331,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..c37d67b 100644
+index 5cb12f7..f90316f 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -14237,7 +14281,7 @@ index 5cb12f7..c37d67b 100644
      }
 +
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0))
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD propId=%d mapped=%d data0=0x%x data1=0x%x\n",
 +                     (int)propertyId, mapped,
 +                     data ? *(const uint32_t*)data : 0,
@@ -14256,7 +14300,7 @@ index 5cb12f7..c37d67b 100644
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
  {
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0))
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD _86B560 propIdx=%u param0=0x%x sender='%s'\n",
 +                     propertyIndex, param ? param[0] : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -18082,7 +18126,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..653dbfb 100644
+index e2b4fec..5a33a17 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -19342,7 +19386,7 @@ index e2b4fec..653dbfb 100644
              //v25 = v33;
              auto threadPropertyRef = propertyRef;
  
-@@ -2012,73 +2959,213 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2959,222 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      if (it == m_PropertiesValues.end())
          return false;
  
@@ -19357,6 +19401,15 @@ index e2b4fec..653dbfb 100644
 +        return false;
 +
 +    const Property& scriptPropertyRef = m_PropertiesList[it->second];
++#ifdef PLATFORM_LINUX
++    if (std::getenv("TOD_TRACE_AUTHOR") && (propertyIndex == 0xb43 || propertyIndex == 2883))
++        std::fprintf(stderr, "[author] GetMapped id=%u localIdx=%d offset=%u type=%p size=%d param0=%u\n",
++                     propertyIndex, it->second, scriptPropertyRef.m_Offset,
++                     scriptPropertyRef.m_Info ? (void*)scriptPropertyRef.m_Info->m_PropertyType : nullptr,
++                     (scriptPropertyRef.m_Info && scriptPropertyRef.m_Info->m_PropertyType)
++                         ? (int)scriptPropertyRef.m_Info->m_PropertyType->Size : -1,
++                     nodeParameters ? nodeParameters[scriptPropertyRef.m_Offset] : 0);
++#endif
 +    if (!nodeParameters || !outPropertyValue || !scriptPropertyRef.m_Info ||
 +        !scriptPropertyRef.m_Info->m_PropertyType)
 +        return false;
@@ -19437,7 +19490,7 @@ index e2b4fec..653dbfb 100644
 -        return false;
 +    if (thread && thread->m_ThreadFlags.Suspended)
 +        return trace13aExit(1, "suspended", false, static_cast<size_t>(-1));
- 
++
 +#ifdef PLATFORM_LINUX
 +    // Diagnostic: which script ids the engine dispatches (bounded).
 +    static const bool traceDispatch = std::getenv("TOD_SCRIPT_DISPATCH") != nullptr;
@@ -19457,7 +19510,7 @@ index e2b4fec..653dbfb 100644
 +        }
 +    }
 +#endif
-+
+ 
 +    size_t first = 0;
      if (scriptId < 0)
      {
@@ -19526,16 +19579,16 @@ index e2b4fec..653dbfb 100644
 +    if (length <= 0 || static_cast<size_t>(length) > m_MethodsList.size() - first ||
 +        ScriptThread::CurrentThread >= static_cast<int>(std::size(ScriptThread::Threads)))
 +        return trace13aExit(6, "bad-group", false, first);
- 
--    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
--    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
++
 +    const auto groupBegin = m_MethodsList.begin() + first;
 +    const auto groupEnd = groupBegin + length;
 +    const int previousParameterOffset = ScriptThread::CurrentParameterOffset;
 +    const int previousLocalOffset = ScriptThread::CurrentLocalOffset;
 +    Node* const previousScriptNode = ScriptThread::CurrentScriptNode;
 +    bool handled = false;
-+
+ 
+-    Scriptbaked::Method& methodInfo = m_MethodsList[scriptId];
+-    for (size_t i = 0; i < scriptThread->m_CallStack.size(); ++i)
 +    for (size_t i = 0; i < thread->m_CallStack.size(); ++i)
      {
 -        if (methodInfo.m_PropertyBlockId)
@@ -19593,7 +19646,7 @@ index e2b4fec..653dbfb 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2088,7 +3175,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
+@@ -2088,7 +3184,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
          for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
              m_PropertiesList[i].m_Info->m_PropertyType->Delete((char*)&ent->m_Parameters[m_PropertiesList[i].m_Offset]);
  
@@ -19606,7 +19659,7 @@ index e2b4fec..653dbfb 100644
      }
  }
  
-@@ -2107,6 +3198,15 @@ const int Scriptbaked::GetPropertiesListSize() const
+@@ -2107,6 +3207,15 @@ const int Scriptbaked::GetPropertiesListSize() const
  
  void Scriptbaked::GetEntityPropertyValue(Entity* ent, const unsigned int propertyindex, int* outPropValue)
  {
@@ -19622,7 +19675,7 @@ index e2b4fec..653dbfb 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3222,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3231,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -19641,7 +19694,7 @@ index e2b4fec..653dbfb 100644
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3281,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3290,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -19656,13 +19709,29 @@ index e2b4fec..653dbfb 100644
      else
          return -1;
  }
-@@ -2207,10 +3321,23 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2185,6 +3308,15 @@ void Scriptbaked::AddLocal(void(*procPtr)(ScriptThread*), DataType* localType)
+ 
+ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex, const int* const propertyValue)
+ {
++#ifdef PLATFORM_LINUX
++    //  Port guard (finding 266): native @489EA0 indexes
++    //  m_PropertiesList unchecked; port registrations for some
++    //  database_* types are incomplete (e.g. SettingsSaveNode has
++    //  <16 members), so an out-of-range index read garbage and
++    //  crashed direct-scene probes. Skip instead.
++    if (propertyIndex >= m_PropertiesList.size() || !scriptNode->m_Parameters)
++        return;
++#endif
+     DataType* propertyType = m_PropertiesList[propertyIndex].m_Info->m_PropertyType;
+     uint32_t* nodePropertyPtr = &scriptNode->m_Parameters[m_PropertiesList[propertyIndex].m_Offset];
+     const uint32_t slot = scriptNode->m_Parameters[propertyIndex / 16];
+@@ -2207,10 +3339,23 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_TRACE_AUTHOR") && callerNode && callerNode->m_Name &&
-+        (strcmp(callerNode->m_Name, "InterMission_HUD") == 0 || strcmp(callerNode->m_Name, "cache") == 0))
++        (strcmp(callerNode->m_Name, "InterMission_HUD") == 0 || strcmp(callerNode->m_Name, "cache") == 0 || strncmp(callerNode->m_Name, "MM0", 3) == 0 || strncmp(callerNode->m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD AddPropByRef id=%d data0=0x%x sender='%s'\n",
 +                     propertyInd, data ? *(const uint32_t*)data : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -19682,7 +19751,7 @@ index e2b4fec..653dbfb 100644
      }
      else
      {
-@@ -2266,7 +3393,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3411,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -19691,7 +19760,7 @@ index e2b4fec..653dbfb 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3469,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3487,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -19786,7 +19855,7 @@ index e2b4fec..653dbfb 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3536,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3554,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -19817,7 +19886,7 @@ index e2b4fec..653dbfb 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3623,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3641,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -39351,10 +39420,10 @@ index b3e3745..669f9a4 100644
  		//	TODO: add members and methods to Trigger_Root.
  		
 diff --git a/TOD1/scripts/Trigger_Root_Menu.h b/TOD1/scripts/Trigger_Root_Menu.h
-index b9c3b8c..dcc8395 100644
+index b9c3b8c..6c8f23c 100644
 --- a/TOD1/scripts/Trigger_Root_Menu.h
 +++ b/TOD1/scripts/Trigger_Root_Menu.h
-@@ -1,16 +1,875 @@
+@@ -1,16 +1,886 @@
 +// Trigger_Root_Menu script class (main-menu root triggers in
 +// Overdose.scene). Native ctor @0x7FF830: Scriptbaked ctor
 +// 0x48A530 ("Trigger_Root_Menu", "Node", 0, 1), field_60 =
@@ -39411,9 +39480,20 @@ index b9c3b8c..dcc8395 100644
 +	//  stores one dword property on the target node.
 +	static void AddProp869EA0(Node* node, uint32_t propertyIndex, int value)
 +	{
++		//  Port guard: native AddProperty (@489EA0) dereferences
++		//  m_Parameters unchecked; in direct-scene probes the
++		//  SettingsSaveNode (cache[0x398]) has no params allocated
++		//  yet and crashes there (§266). Skip instead.
 +		if (node && (uintptr_t)node >= 0x1000000 && ((uintptr_t)node & 3) == 0 &&
-+		    node->m_ScriptEntity && node->m_ScriptEntity->Script)
++		    node->m_ScriptEntity && node->m_ScriptEntity->Script && node->m_Parameters)
++		{
++			if (std::getenv("TOD_MISSION_TRACE"))
++				std::fprintf(stderr, "[mission-trace] AddProp869EA0 node='%s' type='%s' idx=%u params=%p\n",
++				             node->m_Name ? node->m_Name : "(null)",
++				             node->m_ScriptEntity->TypeName.m_Str,
++				             propertyIndex, (void*)node->m_Parameters);
 +			node->AddScriptProperty(propertyIndex, (const uint32_t*)&value);
++		}
 +	}
 +
 +	//  Purpose: direct script send (@0x869E60 thunk): forwards to
@@ -42310,31 +42390,173 @@ index 9e9b445..6b4dfdb 100644
  		//	TODO: add members and methods to database_menu_gfx_index.
  		
 diff --git a/TOD1/scripts/database_mission_award.h b/TOD1/scripts/database_mission_award.h
-index 8896da8..dd51a21 100644
+index 8896da8..dc0d528 100644
 --- a/TOD1/scripts/database_mission_award.h
 +++ b/TOD1/scripts/database_mission_award.h
-@@ -3,7 +3,7 @@ class database_mission_award : public Scriptbaked
+@@ -1,16 +1,123 @@
+ class database_mission_award : public Scriptbaked
+ {
  public:
++	//  Purpose: park thread handler for the database_mission_award
++	//  data script (mission award record). Handler @0x647880
++	//  (field_60; thread handler for method 0x1E7; objdump):
++	//  AdjustStackSize(7) on state 0, states 1/2 pop via @48E8F0(2),
++	//  stack size decremented by 7 on the pop paths, park epilogue.
++	//  Port adaptation (finding 250): CurrentStackState /
++	//  SetCurrentStackState, HasSavedCallStack and
++	//  MarkSleepingNoFrameWait replace the upstream direct
++	//  m_Current / HasCallStackRef / SetSleepFlags+SetSleepUntil.
++	static void Handler_647880(ScriptThread* thread)
++	{
++		switch (thread->CurrentStackState())
++		{
++		case 0:
++			thread->AdjustStackSize(7);
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					for (int i = 0; i < 7; ++i)
++						thread->DecrementStackSize();
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			for (int i = 0; i < 7; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->SetCurrentStackState(1);
++		thread->MarkSleepingNoFrameWait();
++		thread->GetSceneTime();
++	}
++
++	//  Purpose: paired state for method 0x1E7 (@0x647900, objdump):
++	//  tail DecreaseStateMessageCount only.
++	static void State_647900(ScriptThread* thread, void*)
++	{
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_mission_award", "Node", false, false);
+-		
+-		//	TODO: add members and methods to database_mission_award.
+-		
 +		Scriptbaked* inst = new Scriptbaked("database_mission_award", "Node", false, false);
- 		
- 		//	TODO: add members and methods to database_mission_award.
- 		
++
++		inst->AddMember(0xb55, (char*)"true", 0);
++		inst->AddMember(0xb43, nullptr, 0);
++		inst->AddMember(0xea6, nullptr, 0);
++		inst->AddMember(0x1044, nullptr, 0);
++		inst->AddMember(0xb56, nullptr, 0);
++		inst->AddMember(0x1046, nullptr, 0);
++		inst->AddMember(0x1053, (char*)"0", 0);
++		inst->AddMember(0xb5b, nullptr, 0);
++		inst->AddMember(0xb58, (char*)"1", 0);
++		inst->AddMember(0xb5f, nullptr, 0);
++		inst->AddMember(0xb63, nullptr, 0);
++		inst->AddMember(0xb64, nullptr, 0);
++		inst->AddMember(0xb57, nullptr, 0);
++		inst->AddMember(0x1042, nullptr, 0);
++		inst->AddMember(0x1041, (char*)"1", 0);
++		inst->AddMember(0xb45, (char*)"0", 0);
++		inst->AddMember(0x105d, (char*)"0", 0);
++		inst->AddMember(0x1040, nullptr, 0);
++		inst->AddMember(0x103f, (char*)"1", 0);
++		inst->AddMember(0xb46, (char*)"0", 0);
++		inst->AddMember(0x103e, nullptr, 0);
++		inst->AddMember(0x103d, (char*)"1", 0);
++		inst->AddMember(0xb47, (char*)"0", 0);
++		inst->AddMember(0xb5d, (char*)"false", 0);
++		inst->AddMember(0xb69, nullptr, 0);
++		inst->AddMember(0xb65, nullptr, 0);
++		inst->AddMember(0xb59, (char*)"-1", 0);
++		inst->AddMember(0xa3e, (char*)"false", 0);
++		inst->AddMember(0x1468, (char*)"true", 0);
++		inst->AddMember(0xb44, (char*)"1", 0);
++		inst->AddMember(0xd12, nullptr, 0);
++		inst->AddMember(0xd13, nullptr, 0);
++		inst->AddMember(0xd14, nullptr, 0);
++		inst->AddMember(0xd0f, nullptr, 0);
++		inst->AddMember(0xd0e, nullptr, 0);
++		inst->AddMember(0xd11, nullptr, 0);
++		inst->AddMember(0xd10, nullptr, 0);
++		//  *(inst+0x60) = FUN_00647880 (objdump @0x647910, observed),
++		//  via the local SetField60 accessor (field_60 is protected
++		//  in Scriptbaked; cf. Controller_input Create() shape).
++		inst->SetField60(&Handler_647880);
++
++		//  Method registration in @0x647910 (observed): 0x1E7 (thread
++		//  @647880, state @647900).
++		inst->AddMethod(0x1e7, &Handler_647880, &State_647900);
++
++		//  Local registrations in @0x647910 (observed): (@647880,
++		//  tEntity) x7 (DAT_00A3CEE0 = tEntity).
++		inst->AddLocal(&Handler_647880, tEntity);
++		inst->AddLocal(&Handler_647880, tEntity);
++		inst->AddLocal(&Handler_647880, tEntity);
++		inst->AddLocal(&Handler_647880, tEntity);
++		inst->AddLocal(&Handler_647880, tEntity);
++		inst->AddLocal(&Handler_647880, tEntity);
++		inst->AddLocal(&Handler_647880, tEntity);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-database_mission_award::Create();
+\ No newline at end of file
++database_mission_award::Create();
 diff --git a/TOD1/scripts/database_mission_award_info.h b/TOD1/scripts/database_mission_award_info.h
-index 78a6bb3..6f90590 100644
+index 78a6bb3..9fc48b5 100644
 --- a/TOD1/scripts/database_mission_award_info.h
 +++ b/TOD1/scripts/database_mission_award_info.h
-@@ -3,7 +3,7 @@ class database_mission_award_info : public Scriptbaked
+@@ -3,12 +3,23 @@ class database_mission_award_info : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_mission_award_info", "Node", false, false);
+-		
+-		//	TODO: add members and methods to database_mission_award_info.
+-		
 +		Scriptbaked* inst = new Scriptbaked("database_mission_award_info", "Node", false, false);
- 		
- 		//	TODO: add members and methods to database_mission_award_info.
- 		
++
++		inst->AddMember(0x11b8, nullptr, 0);
++		inst->AddMember(0x1058, nullptr, 0);
++		inst->AddMember(0x86f, nullptr, 0);
++		inst->AddMember(0x1059, nullptr, 0);
++		inst->AddMember(0x1467, (char*)"0.000000", 0);
++		inst->AddMember(0x105b, nullptr, 0);
++		//  Port completion (finding 267): native resolves gid 2883
++		//  (Mission:integer) through database.bin type records; the
++		//  port's registration lacked it, so fragment applications
++		//  and S11 reads of 0xB43 silently no-op/return 0. Appended
++		//  last so existing member offsets are unchanged.
++		inst->AddMember(0xb43, nullptr, 0);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
 diff --git a/TOD1/scripts/database_mission_objective.h b/TOD1/scripts/database_mission_objective.h
 index f434310..47f0919 100644
 --- a/TOD1/scripts/database_mission_objective.h
@@ -42531,18 +42753,174 @@ index fd0e533..52a2633 100644
  		//	TODO: add members and methods to database_road_folder.
  		
 diff --git a/TOD1/scripts/database_settings_dict.h b/TOD1/scripts/database_settings_dict.h
-index 00726f7..15be50c 100644
+index 00726f7..c0ad2e5 100644
 --- a/TOD1/scripts/database_settings_dict.h
 +++ b/TOD1/scripts/database_settings_dict.h
-@@ -3,7 +3,7 @@ class database_settings_dict : public Scriptbaked
+@@ -1,16 +1,157 @@
+ class database_settings_dict : public Scriptbaked
+ {
  public:
++	//  Purpose: park thread handler for the database_settings_dict
++	//  data script (settings dictionary record; its paired state seeds
++	//  dictionary parameters from the session region). Handler
++	//  @0x650970 (field_60; thread handler for method 0x13A; objdump):
++	//  no AdjustStackSize on state 0, states 1/2 pop via @48E8F0(2),
++	//  no decrement on pops, park epilogue.
++	//  Port adaptation (finding 250): CurrentStackState /
++	//  SetCurrentStackState, HasSavedCallStack and
++	//  MarkSleepingNoFrameWait replace the upstream direct
++	//  m_Current / HasCallStackRef / SetSleepFlags+SetSleepUntil.
++	static void Handler_650970(ScriptThread* thread)
++	{
++		switch (thread->CurrentStackState())
++		{
++		case 0:
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->SetCurrentStackState(1);
++		thread->MarkSleepingNoFrameWait();
++		thread->GetSceneTime();
++	}
++
++	//  Purpose: paired state for method 0x13A (@0x6509E0, objdump):
++	//  polls tBuiltin->GetSessionVariableTruth("session_no_autosave")
++	//  (@485350, args {out, name}); when the result is 1, journals
++	//  _86B4B0(4) and zeroes params+0x24; then DecreaseStateMessageCount
++	//  (regular call). Port-side null guards on tBuiltin / node /
++	//  m_Parameters follow the HUD_intermission and
++	//  master_control_realtime_input_ctrl precedents.
++	static void State_6509E0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		int args[2] = {0, (int)(uintptr_t)"session_no_autosave"};
++		if (tBuiltin)
++			tBuiltin->GetSessionVariableTruth(args);
++		if (args[0] == 1 && node)
++		{
++			node->_86B4B0(4);
++			if (node->m_Parameters)
++				node->m_Parameters[0x24 / sizeof(uint32_t)] = 0;
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_settings_dict", "Node", false, false);
+-		
+-		//	TODO: add members and methods to database_settings_dict.
+-		
 +		Scriptbaked* inst = new Scriptbaked("database_settings_dict", "Node", false, false);
- 		
- 		//	TODO: add members and methods to database_settings_dict.
- 		
++
++		inst->AddMember(0x5a8, (char*)"2", 0);
++		inst->AddMember(0x5a9, (char*)"1", 0);
++		inst->AddMember(0x5aa, (char*)"true", 0);
++		inst->AddMember(0x5ab, (char*)"true", 0);
++		inst->AddMember(0x5ac, (char*)"true", 0);
++		inst->AddMember(0x5ad, (char*)"false", 0);
++		inst->AddMember(0x5ae, (char*)"false", 0);
++		inst->AddMember(0x5af, (char*)"false", 0);
++		inst->AddMember(0x5b0, (char*)"1", 0);
++		inst->AddMember(0x5b1, (char*)"1.000000", 0);
++		inst->AddMember(0x5b2, (char*)"5.000000", 0);
++		inst->AddMember(0x5a6, (char*)"1.000000", 0);
++		inst->AddMember(0x5a7, (char*)"1.000000", 0);
++		inst->AddMember(0x5a4, (char*)"1.000000", 0);
++		inst->AddMember(0x5a5, (char*)"1.000000", 0);
++		inst->AddMember(0x81f, (char*)"0", 0);
++		inst->AddMember(0x375, (char*)"120", 0);
++		inst->AddMember(0x376, (char*)"120", 0);
++		inst->AddMember(0x377, (char*)"120", 0);
++		inst->AddMember(0x378, (char*)"120", 0);
++		inst->AddMember(0x379, (char*)"120", 0);
++		inst->AddMember(0x37a, (char*)"120", 0);
++		inst->AddMember(0x37b, (char*)"120", 0);
++		inst->AddMember(0x37c, (char*)"120", 0);
++		inst->AddMember(0x37d, (char*)"120", 0);
++		inst->AddMember(0x37e, (char*)"120", 0);
++		inst->AddMember(0x37f, (char*)"120", 0);
++		inst->AddMember(0x380, (char*)"120", 0);
++		inst->AddMember(0x381, (char*)"120", 0);
++		inst->AddMember(0x382, (char*)"120", 0);
++		inst->AddMember(0x383, (char*)"120", 0);
++		inst->AddMember(0x384, (char*)"120", 0);
++		inst->AddMember(0x385, (char*)"120", 0);
++		inst->AddMember(0x386, (char*)"120", 0);
++		inst->AddMember(0x387, (char*)"120", 0);
++		inst->AddMember(0x388, (char*)"120", 0);
++		inst->AddMember(0x389, (char*)"120", 0);
++		inst->AddMember(0x38a, (char*)"120", 0);
++		inst->AddMember(0x38b, (char*)"120", 0);
++		inst->AddMember(0x38c, (char*)"120", 0);
++		inst->AddMember(0x38d, (char*)"120", 0);
++		inst->AddMember(0x38e, (char*)"120", 0);
++		inst->AddMember(0x38f, (char*)"120", 0);
++		inst->AddMember(0x390, (char*)"120", 0);
++		inst->AddMember(0x391, (char*)"120", 0);
++		inst->AddMember(0x392, (char*)"120", 0);
++		inst->AddMember(0x393, (char*)"120", 0);
++		inst->AddMember(0x394, (char*)"120", 0);
++		inst->AddMember(0x395, (char*)"120", 0);
++		inst->AddMember(0x396, (char*)"120", 0);
++		inst->AddMember(0x397, (char*)"120", 0);
++		inst->AddMember(0x398, (char*)"120", 0);
++		inst->AddMember(0x399, (char*)"120", 0);
++		inst->AddMember(0x39a, (char*)"120", 0);
++		inst->AddMember(0x39b, (char*)"120", 0);
++		inst->AddMember(0x39c, (char*)"120", 0);
++		inst->AddMember(0x39d, (char*)"120", 0);
++		inst->AddMember(0x39e, (char*)"120", 0);
++		inst->AddMember(0x39f, (char*)"120", 0);
++		inst->AddMember(0x3a0, (char*)"120", 0);
++		inst->AddMember(0x3a1, (char*)"120", 0);
++		inst->AddMember(0x3a2, (char*)"120", 0);
++		inst->AddMember(0x3a3, (char*)"120", 0);
++		inst->AddMember(0x3a4, (char*)"120", 0);
++		inst->AddMember(0x3a5, (char*)"120", 0);
++		inst->AddMember(0x3a6, (char*)"120", 0);
++		inst->AddMember(0x3a7, (char*)"120", 0);
++		//  *(inst+0x60) = FUN_00650970 (objdump @0x650A30, observed),
++		//  via the local SetField60 accessor (field_60 is protected
++		//  in Scriptbaked; cf. Controller_input Create() shape).
++		inst->SetField60(&Handler_650970);
++
++		//  Method registration in @0x650A30 (observed): 0x13A (thread
++		//  @650970, state @6509E0).
++		inst->AddMethod(0x13a, &Handler_650970, &State_6509E0);
++
++		//  Local registration in @0x650A30 (observed): (@650970, null).
++		inst->AddLocal(&Handler_650970, nullptr);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-database_settings_dict::Create();
+\ No newline at end of file
++database_settings_dict::Create();
 diff --git a/TOD1/scripts/database_string_dict.h b/TOD1/scripts/database_string_dict.h
 index f51973a..8440cf7 100644
 --- a/TOD1/scripts/database_string_dict.h
@@ -43339,10 +43717,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..8c822d4 100644
+index c9ef5cc..32c34f9 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,2161 @@
+@@ -1,16 +1,2947 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -43521,6 +43899,88 @@ index c9ef5cc..8c822d4 100644
 +        }
 +    }
 +
++    // Native 0x70F220(thread, triple) (0x70F220-0x70F31F, next proc
++    // 0x70F320; real prologue, no entry thunk): depth-first walk of
++    // ((Node*)triple[1])->m_FirstChild (+0x44) via m_NextSibling (+0x34).
++    // Per child (propId re-read from cache params[0x12c] at the loop head
++    // 0x70F251 every iteration): if child->HasPropertyId(propId)
++    // (0x86A130) AND child->HasProperty((const char*)triple[2]) (0x86A0E0,
++    // args {out, name}), read property 0xA9F (0x86A6A0) and dispatch
++    // list(entity) [0xA3B8A8] PerformOperation(0xB, {value, child,
++    // triple[0]}); then recurse with {triple[0], child, triple[2]} (with
++    // [0xA3B75C] CurrentScriptNode restored to the entry-saved value
++    // first, @0x70F2EB); stop early when a saved callstack exists
++    // (checkpoint after the recursion only, @0x70F2F5). Null root / null
++    // first child exits immediately (@0x70F23D/@0x70F248); the native
++    // reads triple[1]->m_FirstChild before that test -- the port's
++    // null-root guard follows FUN_0070F150.
++    static void FUN_0070F220(ScriptThread* t, const uint32_t* triple)
++    {
++        if (!triple)
++            return;
++        Node* const root = (Node*)(uintptr_t)triple[1];
++        if (!root)
++            return;
++        Node* const savedCurrent = ScriptThread::CurrentScriptNode;
++        Node* child = root->m_FirstChild;
++        while (child)
++        {
++            const uint32_t propId =
++                (CacheScriptNode && CacheScriptNode->m_Parameters)
++                    ? CacheScriptNode->m_Parameters[0x12c / 4] : 0;
++            int hasIdArgs[2] = { 0, (int)propId };
++            child->HasPropertyId(hasIdArgs);
++            if (hasIdArgs[0] != 0)
++            {
++                int hasArgs[2] = { 0, (int)triple[2] };
++                child->HasProperty(hasArgs);
++                if (hasArgs[0] != 0)
++                {
++                    uint32_t value = 0;
++                    child->GetScriptEntityPropertyValue(0xa9f, (uint8_t*)&value);
++                    uint32_t op11[3] = { value, (uint32_t)(uintptr_t)child, triple[0] };
++                    if (GlobalScriptsArray[65])
++                        ((DataType*)GlobalScriptsArray[65])->PerformOperation(0xb, op11);
++                }
++            }
++            const uint32_t childTriple[3] = { triple[0], (uint32_t)(uintptr_t)child, triple[2] };
++            ScriptThread::CurrentScriptNode = savedCurrent;
++            FUN_0070F220(t, childTriple);
++            if (t->HasSavedCallStack())
++                return;
++            child = child->m_NextSibling;
++        }
++    }
++
++    // Native 0x70F320(thread, pair) (0x70F320-0x70F35B, next proc
++    // 0x70F360; real prologue -- the thread arg is unused): for each
++    // child on ((Node*)pair[1])->m_FirstChild (+0x44) sibling chain
++    // (+0x34), dispatch list(entity) PerformOperation(9, {child,
++    // pair[0]}). The call sits after a mid-function SecuROM thunk
++    // (jmp [0x12AEA5C] @0x70F339 -> stub 0x12F9620 -> dispatcher
++    // 0xCB86D0; resumed body @0x70F33F builds {child, pair[0]} and calls
++    // [ecx]+0x44). The dispatcher's register restore is not statically
++    // observed, so the port follows the FUN_0070F360 precedent:
++    // `this` is GlobalScriptsArray[65], list at params[elementSize] ==
++    // params[1] (call-site proof: FUN_0071CC80 @0x71D34F puts
++    // cache[0x510], a list header, in pair[0]). No checkpoints, no
++    // recursion. Null root is an empty walk (native dereferences
++    // pair[1]->m_FirstChild unchecked @0x70F32C; FUN_0070F150 precedent).
++    static void FUN_0070F320(const uint32_t* pair)
++    {
++        if (!pair || !GlobalScriptsArray[65])
++            return;
++        Node* const root = (Node*)(uintptr_t)pair[1];
++        Node* child = root ? root->m_FirstChild : nullptr;
++        DataType* const listType = (DataType*)GlobalScriptsArray[65];
++        while (child)
++        {
++            uint32_t op9[2] = { (uint32_t)(uintptr_t)child, pair[0] };
++            listType->PerformOperation(9, op9);
++            child = child->m_NextSibling;
++        }
++    }
++
 +    static Node* FindNodeOn(Node* from, const char* name)
 +    {
 +        if (!from)
@@ -43584,6 +44044,698 @@ index c9ef5cc..8c822d4 100644
 +        TodScriptStub(t, "init_cache", 0x717820, false);
 +    }
 +
++    // FUN_00629A10 (native 0x629A10-0x629A60, next proc 0x629A60): script
++    // pair {result, candidate} sibling advance used by the 0x450/0x470/
++    // 0x454/0x45C loops below. Derived from its .text body at 0x629A2C,
++    // reached via the SecuROM thunk at 0x629A26 (jmp [0x12AE998] ->
++    // .securom stub 0x12FA0E0 -> dispatcher 0xCB86D0; the dispatcher's
++    // register restore was not observed): eax = candidate->m_Name via
++    // GetName (0x48C3E0, @0x629A21), then a vtable+0x44 op1 call with
++    // params {out, "NodeCursor", name} -- StringType op1 shapes
++    // (params[0] = AreEqual(params[2], params[1])), so out is nonzero
++    // iff the candidate is named "NodeCursor"; the result pair[0] is
++    // candidate->m_NextSibling (+0x34) when equal, else candidate, and
++    // null when candidate is null. DEVIATION (derived, not traced): the
++    // name check is inlined here; a null m_Name is treated as not-equal
++    // (native GetName jumps to an abort helper on a null name).
++    static Node* FUN_00629A10(Node* candidate)
++    {
++        if (!candidate)
++            return nullptr;
++        if (candidate->m_Name && std::strcmp(candidate->m_Name, "NodeCursor") == 0)
++            return candidate->m_NextSibling;
++        return candidate;
++    }
++
++    // FUN_0071C230 (native 0x71C230-0x71CC7F, next proc 0x71CC80; real
++    // prologue, no entry thunk), called from FUN_0071CC80's tail as
++    // FUN_0071C230(thread, 0). Ported from objdump. Structure (marks on
++    // CacheScriptNode; [0xA3B58C]=Cache, [0xA3B590]=Common,
++    // [0xA3B8A8]=GlobalScriptsArray[65] list(entity), [0xA3BAD0]=[203]
++    // list(list(entity)), [0xA3B7EC]=[18] list(number); entry
++    // [0xA3B75C] CurrentScriptNode saved and restored around the
++    // FUN_0070F360/FUN_0070F150/FUN_00713FA0 calls; every checkpoint
++    // (cmp [thread+0x3C],0 / jne 0x71CC61) exits through the epilogue
++    // Delete @0x71CC6C of the scratch list -- ported via bail()):
++    //   entry: zeroed 9-word scratch, list65 ReturnNew (0x4C8A50) into
++    //     it; Vehicles = cache[0x344] FindNode("Vehicles"); checkpoint.
++    //   mark 0xE5 + type203 op3-clear cache[0x414]. Then Common[0x1B4]
++    //     iterations (dec/js signed entry test @0x71C2F4, jle back-edge
++    //     @0x71C423): FUN_0070F360({scratch, Common[0x240]}); checkpoint;
++    //     Sedan = Vehicles FindNode("Sedan"); checkpoint;
++    //     FUN_0070F150({scratch, Sedan}); checkpoint; mark 0xE5;
++    //     type203 op9 {scratch -> cache[0x414]}; mark 0xE6;
++    //     type18 op9 {Sedan->_869E80(0) float bits -> cache[0x418]}.
++    //     (op9 list framing: params[elementSize], elemSize-framed below;
++    //     both list types have elementSize 1 here, so the native 2-word
++    //     structs port semantically as-is.)
++    //   after the loop (mark 0xE5): FUN_00713FA0({scratch,
++    //     Sedan->m_Parent (+0x40)}) -- DEVIATION: stubbed (traced
++    //     no-op), as at its FUN_0071E280 sites; checkpoint.
++    //   chained finds on the last Sedan slot, each: FindNode, checkpoint,
++    //     mark 0xE6, type18 op11 {idx, node->_869E80(0) bits,
++    //     cache[0x418]} -- Pickup_Truck/1, Dirtbike/2, old_car/4,
++    //     Sport_car/5, Tractor/6, Truck/3 (no checkpoint after op11s).
++    //   mark 0xFB segment, list cache[0x46C]: FUN_0070F360({cache[0x46C],
++    //     Common[0x134]}); checkpoint; scene = entryCurrent->GetScene
++    //     (0x88C570 @0x71C7A2); DefaultDamageMod = scene
++    //     FindNode("DamageModDict") -> FindNode("DefaultDamageMod")
++    //     (checkpoint after the second find only); mark 0xFB op11s
++    //     idx13+idx9 = DefaultDamageMod (no checkpoints between);
++    //     then on its m_Parent (+0x40), mark 0xFB + FindNode + list65
++    //     op11, checkpoint after each op11: CharacterDamageMod/0,
++    //     VehicleDamageMod/1, VehicleDamageMod/2, MeleeWeaponDamageMod/3,
++    //     StructureDamageMod/6, BulletDamageMod/8, ShellDamageMod/14,
++    //     ParticleDamageMod/20.
++    //   mark 0x130 segment, list cache[0x540]: list65 op3-clear; when
++    //     cache[0x394] != 0, FUN_00629A10 chain over its first children
++    //     (CurrentScriptNode = Common around the advances, @0x71CBB5/
++    //     @0x71CC2D): mark 0x130 + list65 op9 {node -> cache[0x540]} per
++    //     node, checkpoint after each advance.
++    //   tail @0x71CC4D: restore CurrentScriptNode, FUN_00716050(thread, 0)
++    //     call @0x71CC59 -- DEVIATION: stubbed at this call boundary
++    //     (traced no-op). FUN_00716050 sits inside the scrambled
++    //     0x716050-0x719030 region (see FUN_00717820); the call is a
++    //     plain call, not a jmp tail, so the epilogue Delete @0x71CC6C
++    //     still runs after it and is ported below.
++    //   Direct params writes: none -- cache[0x414]/[0x418]/[0x46C]/[0x540]
++    //     already hold their list headers; every fill above appends to
++    //     those same headers (params[off] re-read at each use).
++    //   DEVIATIONS (beyond the two stubs): null guards on the Sedan
++    //     chain / DamageMod parent reads (native unchecked [node+0x40]
++    //     and _869E80 on the find slot; a zero-iteration loop leaves the
++    //     Sedan slot null); _869E80(0) float bits move through an int
++    //     (native movss).
++    static void FUN_0071C230(ScriptThread* t, void*)
++    {
++        Node* const cache = CacheScriptNode;
++        if (!cache || !cache->m_Parameters)
++            return;
++        uint32_t* const params = cache->m_Parameters;
++        uint32_t* const commonParams =
++            (CommonScriptNode && CommonScriptNode->m_Parameters)
++                ? CommonScriptNode->m_Parameters : nullptr;
++
++        auto cacheParam = [&](uint32_t off) -> uint32_t { return params[off / 4]; };
++        auto commonParam = [&](uint32_t off) -> uint32_t {
++            return commonParams ? commonParams[off / 4] : 0;
++        };
++        Node* const soundDict = (Node*)(uintptr_t)cacheParam(0x344);
++        DataType* const listType65 = GlobalScriptsArray[65]
++            ? (DataType*)GlobalScriptsArray[65] : nullptr;
++        DataType* const type203 = GlobalScriptsArray[203]
++            ? (DataType*)GlobalScriptsArray[203] : nullptr;
++        DataType* const type18 = GlobalScriptsArray[18]
++            ? (DataType*)GlobalScriptsArray[18] : nullptr;
++        Node* const entryCurrent = ScriptThread::CurrentScriptNode;
++
++        // Entry scratch list (ReturnNew @0x4C8A50, as in FUN_0071E280).
++        uint32_t scratchListStorage[9] = {};
++        if (listType65)
++            listType65->ReturnNew(scratchListStorage);
++        const uint32_t scratchList = scratchListStorage[0];
++
++        // Saved-callstack gate: native exits via the 0x71CC61 epilogue,
++        // which Delete()s the scratch (@0x71CC6C).
++        auto bail = [&]() -> bool {
++            if (!t->HasSavedCallStack())
++                return false;
++            if (listType65)
++                listType65->Delete((char*)scratchListStorage);
++            return true;
++        };
++
++        // op9 with the list pointer at params[elementSize] (native
++        // @0x871621 framing, as in master_control_load_ctrl's
++        // AppendBlockLoad); elementSize is 1 for types 203/18 here.
++        auto op9Framed = [&](DataType* type, uint32_t value, uint32_t listValue) {
++            if (!type)
++                return;
++            const int elemSize = (int)((ListType*)type)->GetListElementSize();
++            uint32_t pair[64] = {};
++            pair[0] = value;
++            if (elemSize > 0 && elemSize < 64)
++                pair[elemSize] = listValue;
++            type->PerformOperation(9, pair);
++        };
++        auto op11Word = [&](DataType* type, uint32_t index, uint32_t value, uint32_t listValue) {
++            if (!type)
++                return;
++            uint32_t op[3] = { index, value, listValue };
++            type->PerformOperation(0xb, op);
++        };
++        auto op11Node = [&](uint32_t index, Node* valueNode, uint32_t listValue) {
++            op11Word(listType65, index, (uint32_t)(uintptr_t)valueNode, listValue);
++        };
++
++        Node* const vehiclesNode = FindNodeOn(soundDict, "Vehicles");
++        if (bail()) return;
++        cache->_86B4B0(0xe5);
++        {
++            uint32_t op3[1] = { cacheParam(0x414) };
++            if (type203)
++                type203->PerformOperation(3, op3);
++        }
++
++        Node* sedanNode = nullptr;
++        for (uint32_t counter = 0; counter < commonParam(0x1b4); ++counter)
++        {
++            const uint32_t pair360[2] = { scratchList, commonParam(0x240) };
++            ScriptThread::CurrentScriptNode = entryCurrent;
++            FUN_0070F360(pair360);
++            if (bail()) return;
++            sedanNode = FindNodeOn(vehiclesNode, "Sedan");
++            if (bail()) return;
++            const uint32_t pair150[2] = { scratchList, (uint32_t)(uintptr_t)sedanNode };
++            ScriptThread::CurrentScriptNode = entryCurrent;
++            FUN_0070F150(t, pair150);
++            if (bail()) return;
++            cache->_86B4B0(0xe5);
++            op9Framed(type203, scratchList, cacheParam(0x414));
++            cache->_86B4B0(0xe6);
++            int propValue = 0;
++            if (sedanNode)
++                sedanNode->_869E80(0, &propValue);
++            op9Framed(type18, (uint32_t)propValue, cacheParam(0x418));
++        }
++
++        cache->_86B4B0(0xe5);
++        {
++            Node* const sedanParent = sedanNode ? sedanNode->m_Parent : nullptr;
++            const uint32_t pair[2] = { scratchList, (uint32_t)(uintptr_t)sedanParent };
++            ScriptThread::CurrentScriptNode = entryCurrent;
++            TodScriptStub(t, "init_cache", 0x713fa0, false); // DEVIATION: FUN_00713FA0 pair {scratch, Sedan->m_Parent}
++            (void)pair;
++        }
++        if (bail()) return;
++
++        Node* curNode = sedanNode;
++        auto sedanStep = [&](const char* name, uint32_t index) -> bool {
++            curNode = FindNodeOn(curNode, name);
++            if (bail()) return true;
++            cache->_86B4B0(0xe6);
++            int propValue = 0;
++            if (curNode)
++                curNode->_869E80(0, &propValue);
++            op11Word(type18, index, (uint32_t)propValue, cacheParam(0x418));
++            return false;
++        };
++        if (sedanStep("Pickup_Truck", 1)) return;
++        if (sedanStep("Dirtbike", 2)) return;
++        if (sedanStep("old_car", 4)) return;
++        if (sedanStep("Sport_car", 5)) return;
++        if (sedanStep("Tractor", 6)) return;
++        if (sedanStep("Truck", 3)) return;
++
++        cache->_86B4B0(0xfb);
++        {
++            const uint32_t pair[2] = { cacheParam(0x46c), commonParam(0x134) };
++            ScriptThread::CurrentScriptNode = entryCurrent;
++            FUN_0070F360(pair);
++        }
++        if (bail()) return;
++        Node* const sceneNode = entryCurrent ? (Node*)entryCurrent->GetScene() : nullptr;
++        Node* const damageModNode = FindNodeOn(sceneNode, "DamageModDict");
++        Node* const defaultModNode = FindNodeOn(damageModNode, "DefaultDamageMod");
++        if (bail()) return;
++        cache->_86B4B0(0xfb);
++        op11Node(13, defaultModNode, cacheParam(0x46c));
++        cache->_86B4B0(0xfb);
++        op11Node(9, defaultModNode, cacheParam(0x46c));
++        Node* const modParentNode = defaultModNode ? defaultModNode->m_Parent : nullptr;
++        auto modStep = [&](const char* name, uint32_t index) -> bool {
++            cache->_86B4B0(0xfb);
++            Node* const found = FindNodeOn(modParentNode, name);
++            op11Node(index, found, cacheParam(0x46c));
++            return bail();
++        };
++        if (modStep("CharacterDamageMod", 0)) return;
++        if (modStep("VehicleDamageMod", 1)) return;
++        if (modStep("VehicleDamageMod", 2)) return;
++        if (modStep("MeleeWeaponDamageMod", 3)) return;
++        if (modStep("StructureDamageMod", 6)) return;
++        if (modStep("BulletDamageMod", 8)) return;
++        if (modStep("ShellDamageMod", 14)) return;
++        if (modStep("ParticleDamageMod", 20)) return;
++
++        cache->_86B4B0(0x130);
++        {
++            uint32_t op3[1] = { cacheParam(0x540) };
++            if (listType65)
++                listType65->PerformOperation(3, op3);
++        }
++        Node* const node394 = (Node*)(uintptr_t)cacheParam(0x394);
++        Node* chainNode = nullptr;
++        if (node394)
++        {
++            ScriptThread::CurrentScriptNode = CommonScriptNode;
++            chainNode = FUN_00629A10(node394->m_FirstChild);
++            if (bail()) return;
++        }
++        while (chainNode)
++        {
++            cache->_86B4B0(0x130);
++            uint32_t op9[2] = { (uint32_t)(uintptr_t)chainNode, cacheParam(0x540) };
++            if (listType65)
++                listType65->PerformOperation(9, op9);
++            ScriptThread::CurrentScriptNode = CommonScriptNode;
++            chainNode = FUN_00629A10(chainNode->m_NextSibling);
++            if (bail()) return;
++        }
++
++        // Tail @0x71CC4D: FUN_00716050(thread, 0) -- DEVIATION: stubbed at
++        // the call boundary (traced no-op; scrambled region, see header).
++        // The native call returns here and the epilogue Delete runs.
++        ScriptThread::CurrentScriptNode = entryCurrent;
++        TodScriptStub(t, "init_cache", 0x716050, false);
++        if (listType65)
++            listType65->Delete((char*)scratchListStorage);
++    }
++
++    // FUN_0071CC80 (native 0x71CC80-0x71E280, next proc 0x71E280), tail-called
++    // from FUN_0071E280 as FUN_0071CC80(thread, 0) (call @0x720C55). Fully
++    // ported from objdump. Structure (all marks on CacheScriptNode;
++    // [0xA3B58C]=Cache, [0xA3B590]=Common, [0xA3B8A8]=list(entity) =
++    // GlobalScriptsArray[65]; ebx=[0xA3B75C] CurrentScriptNode saved at
++    // entry and restored into [0xA3B75C] around calls):
++    //   segments of FUN_0070F360 pre-size / FUN_0070F150 tree-fill / direct
++    //   PerformOperation(0xB) finds on ModelDict (cache[0x368]), under
++    //   marks 0xED-0xF9, each followed by its native checkpoint
++    //   (cmp [thread+0x3C],0 / jne 0x71E26C, the epilogue variant before
++    //   ebp/edi are pushed being 0x71E26E; this function has no scratch
++    //   list, so bail() is a plain return -- no Delete to run).
++    //   four NodeCursor sibling loops (marks 0xF4/0xFC/0xF5/0xF7):
++    //   FUN_0070F360 pre-size, then per candidate from FUN_00629A10 an
++    //   op11 {index, node, list} where index is the node's property
++    //   0xB43 value (0x450 loop, GetScriptEntityPropertyValue @0x86A6A0)
++    //   or _869E80(0) value (0x470/0x454/0x45C loops, @0x869E80); the
++    //   checkpoint sits after each FUN_00629A10 advance, not after the
++    //   op11/value fetch. The 0x45C loop's first advance takes the
++    //   AwardDict first child's next sibling (@0x71DE0E).
++    //   direct cache stores: only params[0x58C]=0 (mark 0x143; the slot
++    //   at [esp+0x10] is zeroed @0x71D37B then reloaded @0x71D391 into
++    //   params[0x58C]) and params[0x844]=Phone_Handle scene find
++    //   (mark 0x1F1). NO other params slot is written: every list fill
++    //   below operates on the list header already stored in params[off]
++    //   (pair operand / ebp reload), never a fresh ReturnNew list --
++    //   in particular the 0x450 fill pre-sizes with
++    //   FUN_0070F360({cache[0x450], Common[0x2C4]}) @0x71DA81 (edi =
++    //   params[0x450] @0x71DA4B) and the op11 loop reloads
++    //   ebp=params[0x450] @0x71DAE9 every iteration, so pre-size and
++    //   populate append to the SAME list object (op11 grows it in the
++    //   port's ListType op11).
++    //   tail @0x71E264: FUN_0071C230(thread, 0) -- ported above (its own
++    //   FUN_00716050 call @0x71CC59 remains a traced stub; see
++    //   FUN_0071C230). FUN_0070F320 (2 pair calls) and FUN_0070F220
++    //   (3 triple calls) are likewise ported above.
++    // DEVIATION: FUN_00629A10 is derived-inlined (see above) -- the only
++    //   remaining traced stub reachable from here is inside
++    //   FUN_0071C230 (FUN_00713FA0 / FUN_00716050).
++    static void FUN_0071CC80(ScriptThread* t, void*)
++    {
++        Node* const cache = CacheScriptNode;
++        if (!cache || !cache->m_Parameters)
++            return;
++        uint32_t* const params = cache->m_Parameters;
++        uint32_t* const commonParams =
++            (CommonScriptNode && CommonScriptNode->m_Parameters)
++                ? CommonScriptNode->m_Parameters : nullptr;
++
++        auto cacheParam = [&](uint32_t off) -> uint32_t { return params[off / 4]; };
++        auto commonParam = [&](uint32_t off) -> uint32_t {
++            return commonParams ? commonParams[off / 4] : 0;
++        };
++        Node* const modelDict = (Node*)(uintptr_t)cacheParam(0x368);
++        Node* const physicDict = (Node*)(uintptr_t)cacheParam(0x364);
++        Node* const missionDict = (Node*)(uintptr_t)cacheParam(0x36c);
++        Node* const modifyDict = (Node*)(uintptr_t)cacheParam(0x370);
++        Node* const awardDict = (Node*)(uintptr_t)cacheParam(0x374);
++        Node* const modelStatDict = (Node*)(uintptr_t)cacheParam(0x378);
++        DataType* const listType65 = GlobalScriptsArray[65]
++            ? (DataType*)GlobalScriptsArray[65] : nullptr;
++        Node* const entryCurrent = ScriptThread::CurrentScriptNode;
++        auto sceneNode = [&]() -> Node* {
++            return entryCurrent ? (Node*)entryCurrent->GetScene() : nullptr;
++        };
++
++        auto bail = [&]() -> bool { return t->HasSavedCallStack(); };
++        auto pair360 = [&](uint32_t id, uint32_t cacheOff, uint32_t commonOff) {
++            const uint32_t pair[2] = { params[cacheOff / 4], commonParam(commonOff) };
++            cache->_86B4B0(id);
++            FUN_0070F360(pair);
++        };
++        auto pair150 = [&](uint32_t id, uint32_t cacheOff, Node* node) {
++            const uint32_t pair[2] = { params[cacheOff / 4], (uint32_t)(uintptr_t)node };
++            cache->_86B4B0(id);
++            FUN_0070F150(t, pair);
++        };
++        auto op11 = [&](uint32_t index, Node* valueNode, uint32_t listValue) {
++            uint32_t op[3] = { index, (uint32_t)(uintptr_t)valueNode, listValue };
++            if (listType65)
++                listType65->PerformOperation(0xb, op);
++        };
++        auto op3Clear = [&](uint32_t cacheOff) {
++            uint32_t op[1] = { cacheParam(cacheOff) };
++            if (listType65)
++                listType65->PerformOperation(3, op);
++        };
++
++        // S1 (0x71CC80-0x71D013): mark 0xED, list cache[0x434], Shells
++        // finds on ModelDict; skipped wholesale when ModelDict is null
++        // (0x71CCF4 je 0x71D018) or Shells is null (0x71CD1D je 0x71D013).
++        pair360(0xed, 0x434, 0x178);
++        if (bail()) return;
++        if (modelDict)
++        {
++            Node* const shellsNode = FindNodeOn(modelDict, "Shells");
++            if (bail()) return;
++            if (shellsNode)
++            {
++                cache->_86B4B0(0xed);
++                op11(0, FindNodeOn(shellsNode, "SHELL_ROCKET"), cacheParam(0x434));
++                if (bail()) return;
++                cache->_86B4B0(0xed);
++                op11(1, FindNodeOn(shellsNode, "SHELL_LAUNCHED_GREN"), cacheParam(0x434));
++                if (bail()) return;
++                cache->_86B4B0(0xed);
++                op11(2, FindNodeOn(shellsNode, "SHELL_THROWN_GRENADE"), cacheParam(0x434));
++                if (bail()) return;
++                cache->_86B4B0(0xed);
++                op11(3, FindNodeOn(shellsNode, "SHELL_THROWN_DYNAMITE"), cacheParam(0x434));
++                if (bail()) return;
++                cache->_86B4B0(0xed);
++                op11(4, FindNodeOn(shellsNode, "SHELL_THROWN_MOLOTOV_COCKTAIL"), cacheParam(0x434));
++                if (bail()) return;
++                cache->_86B4B0(0xed);
++                op11(5, FindNodeOn(shellsNode, "SHELL_THROWN_PINATA_DUCK"), cacheParam(0x434));
++                if (bail()) return;
++                cache->_86B4B0(0xed);
++                op11(6, FindNodeOn(shellsNode, "SHELL_THROWN_PINATA_HORSE"), cacheParam(0x434));
++                if (bail()) return;
++                cache->_86B4B0(0xed);
++                op11(7, FindNodeOn(shellsNode, "SHELL_THROWN_PINATA_SPHERE"), cacheParam(0x434));
++                if (bail()) return;
++            }
++        }
++
++        // S2 (0x71D013-0x71D0D6): mark 0xF3, list cache[0x44C], AimBrackets
++        // pair150 on ModelDict (no null test on ModelDict in the native).
++        pair360(0xf3, 0x44c, 0x188);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(modelDict, "AimBrackets");
++            if (bail()) return;
++            pair150(0xf3, 0x44c, node);
++            if (bail()) return;
++        }
++
++        // S3 (0x71D0D6-0x71D198): mark 0xF0, list cache[0x440], Wear pair150.
++        pair360(0xf0, 0x440, 0x2d8);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(modelDict, "Wear");
++            if (bail()) return;
++            pair150(0xf0, 0x440, node);
++            if (bail()) return;
++        }
++
++        // S4/S5 (0x71D198-0x71D2DB): marks 0xEE/0xEF pre-sizes (lists
++        // cache[0x438]/[0x43C], both counted by Common[0x1AC]), then the
++        // Vehicles/default_vehicle op11 (idx 0x18) into cache[0x438],
++        // skipped when ModelDict/Vehicles is null (0x71D24D/0x71D276).
++        pair360(0xee, 0x438, 0x1ac);
++        if (bail()) return;
++        pair360(0xef, 0x43c, 0x1ac);
++        if (bail()) return;
++        if (modelDict)
++        {
++            Node* const vehiclesNode = FindNodeOn(modelDict, "Vehicles");
++            if (bail()) return;
++            if (vehiclesNode)
++            {
++                cache->_86B4B0(0xee);
++                op11(0x18, FindNodeOn(vehiclesNode, "default_vehicle"), cacheParam(0x438));
++                if (bail()) return;
++            }
++        }
++
++        // S6 (0x71D2DB-0x71D370): mark 0x124, list cache[0x510] op3-clear
++        // (no checkpoint), scene find, FUN_0070F320 pair.
++        cache->_86B4B0(0x124);
++        op3Clear(0x510);
++        {
++            Node* const node = FindNodeOn(sceneNode(), "VehiclePlaceholderResources");
++            if (bail()) return;
++            cache->_86B4B0(0x124);
++            const uint32_t pair[2] = { cacheParam(0x510), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
++            if (bail()) return;
++        }
++
++        // S6b (0x71D370-0x71D392): mark 0x143, params[0x58C] = 0 (the
++        // zeroed [esp+0x10] slot reload; see header note).
++        cache->_86B4B0(0x143);
++        params[0x58c / 4] = 0;
++        if (bail()) return;
++
++        // S7 (0x71D39B-0x71D434): mark 0x125, list cache[0x514] op3-clear
++        // (no checkpoint), scene find, FUN_0070F320 pair.
++        cache->_86B4B0(0x125);
++        op3Clear(0x514);
++        {
++            Node* const node = FindNodeOn(sceneNode(), "PedestrianPlaceholderResources");
++            if (bail()) return;
++            cache->_86B4B0(0x125);
++            const uint32_t pair[2] = { cacheParam(0x514), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
++            if (bail()) return;
++        }
++
++        // S8 (0x71D434-0x71D4F6): mark 0xF1, list cache[0x444],
++        // DestructableObjects pair150 on ModelDict.
++        pair360(0xf1, 0x444, 0x148);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(modelDict, "DestructableObjects");
++            if (bail()) return;
++            pair150(0xf1, 0x444, node);
++            if (bail()) return;
++        }
++
++        // S9 (0x71D4F6-0x71D630): mark 0xF2, list cache[0x448]; scene
++        // Phone_Handle find (no checkpoint) stored at params[0x844]
++        // under mark 0x1F1; then Animals/Chicken op11 idx 0, skipped
++        // when ModelDict/Animals is null (0x71D5A2/0x71D5CB).
++        pair360(0xf2, 0x448, 0x13c);
++        if (bail()) return;
++        {
++            Node* const phoneNode = FindNodeOn(sceneNode(), "Phone_Handle");
++            cache->_86B4B0(0x1f1);
++            params[0x844 / 4] = (uint32_t)(uintptr_t)phoneNode;
++        }
++        if (bail()) return;
++        if (modelDict)
++        {
++            Node* const animalsNode = FindNodeOn(modelDict, "Animals");
++            if (bail()) return;
++            if (animalsNode)
++            {
++                cache->_86B4B0(0xf2);
++                op11(0, FindNodeOn(animalsNode, "Chicken"), cacheParam(0x448));
++                if (bail()) return;
++            }
++        }
++
++        // S10 (0x71D630-0x71DA42): mark 0xF6, list cache[0x458], PhysicDict
++        // (cache[0x364]) op11 finds (code order 1,5,2,3,4,6,7,0,8).
++        pair360(0xf6, 0x458, 0x264);
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(1, FindNodeOn(physicDict, "Character"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(5, FindNodeOn(physicDict, "Barrel"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(2, FindNodeOn(physicDict, "Car"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(3, FindNodeOn(physicDict, "Bike"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(4, FindNodeOn(physicDict, "Truck"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(6, FindNodeOn(physicDict, "Container"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(7, FindNodeOn(physicDict, "Pole"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(0, FindNodeOn(physicDict, "Bottle"), cacheParam(0x458));
++        if (bail()) return;
++        cache->_86B4B0(0xf6);
++        op11(8, FindNodeOn(physicDict, "Infinite"), cacheParam(0x458));
++        if (bail()) return;
++
++        // S11 (0x71DA42-0x71DB60): mark 0xF4, list cache[0x450] -- the
++        // critical fill (see header note): FUN_0070F360 pre-size with
++        // Common[0x2C4] on the params[0x450] header, then a NodeCursor
++        // sibling loop over MissionDict (cache[0x36C]) first children
++        // with ebp=params[0x450] reloaded per iteration (@0x71DAE9);
++        // index = the node's property 0xB43 value.
++        pair360(0xf4, 0x450, 0x2c4);
++        if (bail()) return;
++        {
++            Node* node = FUN_00629A10(missionDict ? missionDict->m_FirstChild : nullptr);
++            if (bail()) return;
++            while (node)
++            {
++                uint32_t propValue = 0;
++                cache->_86B4B0(0xf4);
++                node->GetScriptEntityPropertyValue(0xb43, (uint8_t*)&propValue);
++                if (std::getenv("TOD_MISSION_TRACE"))
++                    std::fprintf(stderr, "[mission-trace] 71CC80 S11 node='%s' propB43=%u saved=%d next='%s' words=[%u %u %u %u]\n",
++                                 node->m_Name ? node->m_Name : "(null)", propValue,
++                                 t->HasSavedCallStack() ? 1 : 0,
++                                 node->m_NextSibling && node->m_NextSibling->m_Name
++                                     ? node->m_NextSibling->m_Name : "(null)",
++                                 node->m_Parameters ? node->m_Parameters[0] : 0,
++                                 node->m_Parameters ? node->m_Parameters[1] : 0,
++                                 node->m_Parameters ? node->m_Parameters[2] : 0,
++                                 node->m_Parameters ? node->m_Parameters[3] : 0);
++                op11(propValue, node, cacheParam(0x450));
++                node = FUN_00629A10(node->m_NextSibling);
++                if (bail()) return;
++            }
++        }
++
++        // S12 (0x71DB60-0x71DC7D): mark 0xFC, list cache[0x470], NodeCursor
++        // loop over ModelStat (cache[0x378]) first children; index =
++        // _869E80(0) value.
++        pair360(0xfc, 0x470, 0x2d4);
++        if (bail()) return;
++        {
++            Node* node = FUN_00629A10(modelStatDict ? modelStatDict->m_FirstChild : nullptr);
++            if (bail()) return;
++            while (node)
++            {
++                int indexValue = 0;
++                cache->_86B4B0(0xfc);
++                node->_869E80(0, &indexValue);
++                op11((uint32_t)indexValue, node, cacheParam(0x470));
++                node = FUN_00629A10(node->m_NextSibling);
++                if (bail()) return;
++            }
++        }
++
++        // S13 (0x71DC7D-0x71DD9D): mark 0xF5, list cache[0x454], NodeCursor
++        // loop over ModifyDict (cache[0x370]) first children.
++        pair360(0xf5, 0x454, 0x158);
++        if (bail()) return;
++        {
++            Node* node = FUN_00629A10(modifyDict ? modifyDict->m_FirstChild : nullptr);
++            if (bail()) return;
++            while (node)
++            {
++                int indexValue = 0;
++                cache->_86B4B0(0xf5);
++                node->_869E80(0, &indexValue);
++                op11((uint32_t)indexValue, node, cacheParam(0x454));
++                node = FUN_00629A10(node->m_NextSibling);
++                if (bail()) return;
++            }
++        }
++
++        // S14 (0x71DD9D-0x71DECD): mark 0xF7, list cache[0x45C], NodeCursor
++        // loop over AwardDict (cache[0x374]) children starting from the
++        // first child's next sibling (@0x71DE0E); skipped when AwardDict
++        // is null (edi still holds the S13 exit null, @0x71DE44).
++        pair360(0xf7, 0x45c, 0x2c8);
++        if (bail()) return;
++        {
++            Node* node = nullptr;
++            if (awardDict)
++            {
++                Node* const first = awardDict->m_FirstChild;
++                node = FUN_00629A10(first ? first->m_NextSibling : nullptr);
++                if (bail()) return;
++            }
++            while (node)
++            {
++                int indexValue = 0;
++                cache->_86B4B0(0xf7);
++                node->_869E80(0, &indexValue);
++                op11((uint32_t)indexValue, node, cacheParam(0x45c));
++                node = FUN_00629A10(node->m_NextSibling);
++                if (bail()) return;
++            }
++        }
++
++        // S15/S16 (0x71DECD-0x71E04C): marks 0xF8/0xF9, lists
++        // cache[0x460]/[0x464]; scene find "maps" (retained in ebp for
++        // both triples), then FUN_0070F220 triples, then the scene
++        // "PlayerData" find (retained in its stack slot for S17).
++        pair360(0xf8, 0x460, 0x2e0);
++        if (bail()) return;
++        Node* mapsNode = FindNodeOn(sceneNode(), "maps");
++        if (bail()) return;
++        cache->_86B4B0(0xf8);
++        {
++            const uint32_t triple[3] = { cacheParam(0x460), (uint32_t)(uintptr_t)mapsNode, (uint32_t)(uintptr_t)"mainmap" };
++            FUN_0070F220(t, triple);
++        }
++        if (bail()) return;
++        pair360(0xf9, 0x464, 0x2e4);
++        if (bail()) return;
++        cache->_86B4B0(0xf9);
++        {
++            const uint32_t triple[3] = { cacheParam(0x464), (uint32_t)(uintptr_t)mapsNode, (uint32_t)(uintptr_t)"submap" };
++            FUN_0070F220(t, triple);
++        }
++        if (bail()) return;
++        Node* const playerDataNode = FindNodeOn(sceneNode(), "PlayerData");
++        if (bail()) return;
++
++        // S17 (0x71E04C-0x71E0EF): mark 0xFA, list cache[0x468];
++        // FUN_0070F220 triple, skipped when PlayerData is null
++        // (0x71E0A5 je 0x71E0EF).
++        pair360(0xfa, 0x468, 0x1ac);
++        if (bail()) return;
++        if (playerDataNode)
++        {
++            cache->_86B4B0(0xfa);
++            const uint32_t triple[3] = { cacheParam(0x468), (uint32_t)(uintptr_t)playerDataNode, (uint32_t)(uintptr_t)"player_block" };
++            FUN_0070F220(t, triple);
++            if (bail()) return;
++        }
++
++        // S18/S19 (0x71E0EF-0x71E25B): marks 0x12D/0x12E, lists
++        // cache[0x534]/[0x538]; scene finds + pair150 fills.
++        pair360(0x12d, 0x534, 0x2f8);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(sceneNode(), "PedestrianGroups");
++            if (bail()) return;
++            pair150(0x12d, 0x534, node);
++            if (bail()) return;
++        }
++        pair360(0x12e, 0x538, 0x2f4);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(sceneNode(), "PedestrianTypes");
++            if (bail()) return;
++            pair150(0x12e, 0x538, node);
++            if (bail()) return;
++        }
++
++        // Tail @0x71E264: FUN_0071C230(thread, 0) -- ported above (see
++        // its header note; only its FUN_00716050 tail call is stubbed).
++        // The 0x450 fill is already complete above; this tail builds the
++        // cache[0x414]/[0x418]/[0x46C]/[0x540] lists.
++        FUN_0071C230(t, nullptr);
++    }
++
 +    // FUN_0071E280 (native 0x71E280-0x720C73, next proc 0x720C80), tail-called
 +    // from FUN_00720C80 as FUN_0071E280(thread, 0) (call @0x72178E). Fully
 +    // ported from objdump. Structure (all marks on CacheScriptNode;
@@ -43610,9 +44762,11 @@ index c9ef5cc..8c822d4 100644
 +    //     finds under marks 0x1EC/0x1ED/0x1EE). NO access to cache[0x450]
 +    //     anywhere in 0x71E280-0x720C73 (no [reg+0x450] encoding; every
 +    //     pair operand is a slot named below). The 0x450 filler is the
-+    //     tail callee FUN_0071CC80 (see the tail stub note).
-+    // DEVIATIONS (traced no-ops, callees not ported): FUN_0070F320 (8 pair
-+    //   calls), FUN_00713FA0 (2 pair calls), FUN_0071CC80 (tail call).
++    //     tail callee FUN_0071CC80 (see the tail note).
++    // DEVIATION (traced no-op, callee not ported): FUN_00713FA0 (2 pair
++    //   calls). FUN_0070F320 (8 pair calls) is ported above. The
++    //   FUN_0071CC80 tail below is ported above (FUN_0071C230 ported;
++    //   only its FUN_00716050 tail call remains a traced stub).
 +    static void FUN_0071E280(ScriptThread* t, void*)
 +    {
 +        Node* const cache = CacheScriptNode;
@@ -43828,61 +44982,69 @@ index c9ef5cc..8c822d4 100644
 +            if (bail()) return;
 +        }
 +
-+        // G8-G15 (0x71F072-0x71F45E): FUN_0070F320 pairs (stubbed, see header).
++        // G8-G15 (0x71F072-0x71F45E): FUN_0070F320 pairs.
 +        {
 +            Node* const node = FindNodeOn(soundDict, "SubMissionTaunts");
 +            if (bail()) return;
 +            cache->_86B4B0(0xfe);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x478], SubMissionTaunts}
++            const uint32_t pair[2] = { cacheParam(0x478), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +        {
 +            Node* const node = FindNodeOn(soundDict, "EnemyFrenzying");
 +            if (bail()) return;
 +            cache->_86B4B0(0x100);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x480], EnemyFrenzying}
++            const uint32_t pair[2] = { cacheParam(0x480), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +        {
 +            Node* const node = FindNodeOn(soundDict, "Passenger_StealCar");
 +            if (bail()) return;
 +            cache->_86B4B0(0x112);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4C8], Passenger_StealCar}
++            const uint32_t pair[2] = { cacheParam(0x4c8), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +        {
 +            Node* const node = FindNodeOn(soundDict, "Passenger_Damaged");
 +            if (bail()) return;
 +            cache->_86B4B0(0x113);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4CC], Passenger_Damaged}
++            const uint32_t pair[2] = { cacheParam(0x4cc), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +        {
 +            Node* const node = FindNodeOn(soundDict, "Passenger_Panic");
 +            if (bail()) return;
 +            cache->_86B4B0(0x114);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4D0], Passenger_Panic}
++            const uint32_t pair[2] = { cacheParam(0x4d0), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +        {
 +            Node* const node = FindNodeOn(soundDict, "Enemy_Man_Dying");
 +            if (bail()) return;
 +            cache->_86B4B0(0x110);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4C0], Enemy_Man_Dying}
++            const uint32_t pair[2] = { cacheParam(0x4c0), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +        {
 +            Node* const node = FindNodeOn(soundDict, "Enemy_Woman_Dying");
 +            if (bail()) return;
 +            cache->_86B4B0(0x111);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4C4], Enemy_Woman_Dying}
++            const uint32_t pair[2] = { cacheParam(0x4c4), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +        {
 +            Node* const node = FindNodeOn(soundDict, "Traffic_Horns");
 +            if (bail()) return;
 +            cache->_86B4B0(0x115);
-+            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4D4], Traffic_Horns}
++            const uint32_t pair[2] = { cacheParam(0x4d4), (uint32_t)(uintptr_t)node };
++            FUN_0070F320(pair);
 +            if (bail()) return;
 +        }
 +
@@ -44122,13 +45284,14 @@ index c9ef5cc..8c822d4 100644
 +            }
 +        }
 +
-+        // Tail @0x720C55: FUN_0071CC80(thread, 0) -- DEVIATION: callee not
-+        // ported (traced no-op). This is the cache[0x450] filler: inside
-+        // FUN_0071CC80 (0x71CC80-0x71E280) the list at cacheParams[0x450]
-+        // is FUN_0070F360-pre-sized under mark 0xF4 with Common[0x2C4]
++        // Tail @0x720C55: FUN_0071CC80(thread, 0) (ported above; its own
++        // FUN_0071C230 tail remains a traced stub). This is the
++        // cache[0x450] filler: the list at cacheParams[0x450] is
++        // FUN_0070F360-pre-sized under mark 0xF4 with Common[0x2C4]
 +        // (loads @0x71DA4B) and then populated by a property-0xB43 op11
-+        // loop over a node found on cache[0x368] (loads @0x71DAE9).
-+        TodScriptStub(t, "init_cache", 0x71cc80, false);
++        // NodeCursor loop over MissionDict (cache[0x36C]) children
++        // (list reload @0x71DAE9).
++        FUN_0071CC80(t, nullptr);
 +
 +        // Epilogue @0x720C5D: Delete (0x8718D0) the scratch list value
 +        // (bail() already ran it on checkpoint exits).
@@ -44700,8 +45863,9 @@ index c9ef5cc..8c822d4 100644
 +    //   StructureDict/Vehicledict finds on CurrentScriptNode->GetScene()
 +    //     feeding FUN_0070F150 pairs 0xda/0xdb (listValues cacheParams
 +    //     [0x3e8]/[0x3ec]);
-+    //   tail call FUN_0071E280(thread, 0) at 0x72178e (ported above; its own
-+    //     FUN_0071CC80 tail remains a traced stub).
++    //   tail call FUN_0071E280(thread, 0) at 0x72178e (ported above,
++    //     including its FUN_0071CC80 tail; that tail's FUN_0071C230
++    //     call remains a traced stub).
 +    static void FUN_00720C80(ScriptThread* t, void*)
 +    {
 +        Node* const cache = CacheScriptNode;
@@ -53607,10 +54771,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..ad35009 100644
+index 075ea3c..840524c 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,2366 @@
+@@ -1,16 +1,2374 @@
 +#include "ListType.h"
 +
 +// master_mission_ctrl script class.
@@ -53857,12 +55021,20 @@ index 075ea3c..ad35009 100644
 +        params[0x50 / 4] = 0;
 +        node->_86B4B0(0xf4);
 +        int cacheBound = ListBound(CacheListValue(), 1);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 78C720 PhaseC cacheBound=%d list1Cbound=%d\n",
++                         cacheBound, ListBound(params[0x1c / 4], MissionElementSize()));
 +        while ((int)params[0x50 / 4] <= cacheBound)
 +        {
 +            const int index = (int)params[0x50 / 4];
 +            node->_86B4B0(0xf4);
 +            Node* const cacheNode =
 +                (Node*)(uintptr_t)ListWordAt(CacheListValue(), index, 1);
++            if (MissionTraceOn() && index < 4)
++                std::fprintf(stderr, "[mission-trace] 78C720 PhaseC idx=%d cacheNode=%p name='%s' entry=%p\n",
++                             index, (void*)cacheNode,
++                             cacheNode && cacheNode->m_Name ? cacheNode->m_Name : "(null)",
++                             (void*)MissionElementAt(params, index));
 +            if (cacheNode)
 +            {
 +                node->_86B4B0(4);
