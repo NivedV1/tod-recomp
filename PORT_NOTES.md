@@ -7519,3 +7519,73 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
 - `cacheChain` gained a liveness guard (unknown holder → null)
   as a defensive measure; the traced holders were in fact live,
   so the guard alone does not fix this crash.
+
+## 278. ParamNode filter order + Cache/Common swap in Proc_78A7C0 (M6, 2026-12-11)
+
+- Root cause of the §276 crash: the port's `ParamNode`
+  registration filter ran AFTER dereferencing `node->m_Parameters`,
+  so `commonChain(0x260,0x14)` (inner word = 1023) crashed before
+  the filter. Filter now runs first (pointer comparison only).
+- Objdump of native `0x78A7C0` proved the port had **Cache
+  (0xA3B58C) and Common (0xA3B590) swapped** at 7 chain sites:
+  s4 (Cache[0x258], not Common), s11body/s12/s17/s18/s19
+  (Cache[0x260]->[0x14/0xC], not Common), s12 chain
+  (Cache[0x254]->[0x2C]->[0x150]), s14 holder (Cache[0x2B0]).
+  Common[0x260] is RELATION_ANY=1023 (integer constant member;
+  PLAYER_NODE Entity sits at Common+0x84 — the inserted member
+  0x2C2 accounts for the +1 word vs a naive properties.txt walk).
+  Also fixed from the same listing: s4 restructured to native
+  shape (load Cache[0x258] child on every path except
+  field==2&&[0x3C]!=0x3C; send −7 to the [0x258] node itself,
+  child→local3, null child→s11body), s14 args[0]=this node
+  (ebp @0x78AFF8), s16 args[0]=Common[0x84] (not params[0x84]).
+- With these fixes the bridge probe completes `Proc_78A7C0`
+  (all six Cache[0x260] chains), `7478E0` epilogue and
+  `74A8F0` tailClear, then aborts on glibc heap corruption
+  detected in the next `Scene::Update` collect (malloc in
+  vector<ScriptThread*> push_back). Corruption site under
+  trace (78A7C0 sends, tailClear op3 clears, s20 op3).
+  One `[string] Delete of untracked pointer` (skipped by guard)
+  prints during tailClear's op3 element deletes.
+
+## 279. 74A8F0 double-free: local0 must CLONE queue buffers (M6, 2026-12-11)
+
+- Bisect: skipping tailClear's op3 clears (`TOD_SKIP_TAILCLEAR_OPS`)
+  lets the probe run the full 900 s with no abort — corruption is
+  in the tailClear/epilogue ownership, not the op3 deletes
+  themselves (queue element delete path is buffer-pointer correct).
+- Native `0x74A8F0` loopA @0x74AA85: per queue element, Clone the
+  queue buffer to a stack slot, `_87AE10(&local0)` frees the old
+  local0 clone, then local0 = fresh clone. The port assigned the
+  queue's own buffer pointer to local0 in loops A/B/C, so
+  cleanupAndPop freed it AND tailClear's op3 freed it again
+  ("corrupted double-linked list" next frame). Fixed with a
+  `cloneToLocal0` lambda mirroring the native idiom; walkInit/
+  walkTest already cloned correctly.
+- Also added the missing native epilogue slot5 release
+  (@0x74B6E8; port equivalent tSTRING->Delete) to cleanupAndPop.
+  Probe 46 (real fix, no skip env): zero heap corruptions, full
+  900 s run — chain passes tailClear cleanly.
+
+## 280. Descendant broadcasts 745DA0/7458C0 implemented (M6, 2026-12-11)
+
+- REA (ev_a4c6137392…, ev_ccdb586b39…): FUN_00745B50 broadcasts
+  script 0x144 depth-first over descendants (children +0x44,
+  siblings +0x34), stopping when [thread+0x3C] (saved callstack)
+  becomes nonzero; FUN_00745920 broadcasts 0x2BE the same way.
+  FUN_745DA0/FUN_7458C0 are SecuROM thunks (VM bodies not in the
+  EXE image); 745B50/745920 are the unwrapped equivalents.
+  0x48F360 just sets CurrentScriptNode then calls the fn.
+- Ported `BroadcastDescendants` (mirrors init_cache.h idiom) and
+  wired: walkTail → 0x144 over slot0 folder descendants
+  (inferred 745DA0=745B50), exitWalk → 0x2BE over scene
+  (inferred 7458C0=745920), State_746780 (0x404) → 0x144 over
+  argument node. Mapping is inferred from call shapes — probe 47
+  ran both broadcasts with no corruption but still no
+  `BLOCK LOAD (3)`: folder load marking is via s6test's
+  `setloadedblock` (TriggerScript 0x4A/0x4F), gated on
+  HasPropertyId(Cache[0x140]=PROPERTY_BLOCK_ID) — false for the
+  MAINMAP folder in the port (probe 48 traces the cache value).
+  Mission block (slot 2) enqueue source still unlocated
+  (78D3F0 walkB / 78A7C0 Cache260->14 sends are candidates;
+  Cache[0x260]=TIME_CTRL whose [0x14]/[0x0C] words are 0).

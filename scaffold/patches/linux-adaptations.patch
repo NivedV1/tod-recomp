@@ -49281,10 +49281,10 @@ index c49d221..a17cb82 100644
  		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..4779d2a 100644
+index a2a5375..31614ba 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,2585 @@
+@@ -1,16 +1,2651 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -49433,6 +49433,36 @@ index a2a5375..4779d2a 100644
 +    {
 +        static const bool enabled = std::getenv("TOD_MISSION_TRACE") != nullptr;
 +        return enabled;
++    }
++
++    //  Descendant broadcast (native FUN_00745B50 script 0x144 / FUN_00745920
++    //  script 0x2BE, REA ev_a4c6137392…/ev_ccdb586b39…): depth-first over
++    //  children (+0x44) and siblings (+0x34), stopping as soon as the thread
++    //  has a saved callstack ([thread+0x3C] != 0). Mirrors init_cache.h's
++    //  broadcast idiom. FUN_745DA0 (walkTail) / FUN_7458C0 (exitWalk) are
++    //  SecuROM thunks to VM bodies; the plain 745B50/745920 bodies are the
++    //  unwrapped equivalents used here (mapping inferred from call shapes).
++    static void BroadcastDescendants(ScriptThread* t, Node* root, const int scriptId)
++    {
++        if (!t || !root)
++            return;
++        Node* const savedScriptNode = ScriptThread::CurrentScriptNode;
++        auto walk = [&](auto&& self, Node* node) -> void {
++            for (Node* child = node ? node->m_FirstChild : nullptr; child; )
++            {
++                Node* const next = child->m_NextSibling;
++                ScriptThread::CurrentScriptNode = savedScriptNode;
++                child->TriggerGlobalScript(scriptId, nullptr);
++                if (t->HasSavedCallStack())
++                    return;
++                self(self, child);
++                if (t->HasSavedCallStack())
++                    return;
++                child = next;
++            }
++        };
++        walk(walk, root);
++        ScriptThread::CurrentScriptNode = savedScriptNode;
 +    }
 +
 +    // Native 0x746410, field_60: plain park/sleep ThreadMain. State 0
@@ -50419,6 +50449,20 @@ index a2a5375..4779d2a 100644
 +        auto appendLocal0 = [&]() {
 +            appendBuffer((uint32_t)t->LocalSlotAt(localOffset, 0));
 +        };
++        //  Native loop idiom @0x74AA85: Clone the queue buffer into a
++        //  fresh local0 (freeing the previous local0 via _87AE10).
++        //  Assigning the queue's own buffer to local0 double-freed it
++        //  (cleanupAndPop + tailClear op3) — heap corruption (§279).
++        auto cloneToLocal0 = [&](const uint32_t buf) {
++            int src = (int)buf;
++            int fresh = 0;
++            if (GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->Clone(&src, &fresh);
++            int old = t->LocalSlotAt(localOffset, 0);
++            if (GlobalScriptsArray[95])
++                ((StructType*)GlobalScriptsArray[95])->_87AE10(&old);
++            t->LocalSlotAt(localOffset, 0) = fresh;
++        };
 +        auto cleanupAndPop = [&]() {
 +            // Native default epilogue 0x74B6CD: free the temp buffer,
 +            // delete the slot-2 list, StackSize -= 9, pop the frame.
@@ -50428,6 +50472,10 @@ index a2a5375..4779d2a 100644
 +            int listTmp = t->LocalSlotAt(localOffset, 2);
 +            if (listTmp && GlobalScriptsArray[83])
 +                ((DataType*)GlobalScriptsArray[83])->Delete((char*)&listTmp);
++            //  Native @0x74B6E8 also ReleaseMemory(slot5) (the walk
++            //  name dup); port-owned strings free via tSTRING->Delete.
++            if (tSTRING)
++                tSTRING->Delete((char*)&t->LocalSlotAt(localOffset, 5));
 +            t->DropStackSlots(9);
 +        };
 +        auto getLoadedBlock = [&](int index) -> int {
@@ -50558,7 +50606,7 @@ index a2a5375..4779d2a 100644
 +                {
 +                    const uint32_t buf = queueBufferWord(i);
 +                    Node* const elem = bufferNode(buf);
-+                    t->LocalSlotAt(localOffset, 0) = (int)buf;
++                    cloneToLocal0(buf);  // native: Clone into local0 (§279)
 +                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
 +                    if (!elem || reinterpret_cast<Folder_*>(elem)->GetBlockId() != 1)
 +                        continue;
@@ -50573,7 +50621,7 @@ index a2a5375..4779d2a 100644
 +                {
 +                    const uint32_t buf = queueBufferWord(i);
 +                    Node* const elem = bufferNode(buf);
-+                    t->LocalSlotAt(localOffset, 0) = (int)buf;
++                    cloneToLocal0(buf);  // native: Clone into local0 (§279)
 +                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
 +                    if (MissionTraceOn())
 +                        std::fprintf(stderr, "[mission-trace] 74A8F0 loopB i=%d buf=0x%x elem=%p blockId=%d\n",
@@ -50600,7 +50648,7 @@ index a2a5375..4779d2a 100644
 +                {
 +                    const uint32_t buf = queueBufferWord(i);
 +                    Node* const elem = bufferNode(buf);
-+                    t->LocalSlotAt(localOffset, 0) = (int)buf;
++                    cloneToLocal0(buf);  // native: Clone into local0 (§279)
 +                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
 +                    if (MissionTraceOn())
 +                        std::fprintf(stderr, "[mission-trace] 74A8F0 loopC i=%d buf=0x%x elem=%p\n",
@@ -50679,6 +50727,11 @@ index a2a5375..4779d2a 100644
 +            {
 +                int hasArgs[2] = { 0, (int)CacheParam(0x140) };
 +                elem->HasPropertyId(hasArgs);
++                if (MissionTraceOn())
++                    std::fprintf(stderr, "[mission-trace] 74A8F0 s6test has140 cache140=0x%x has=%d elem='%s' type='%s'\n",
++                                 (unsigned)CacheParam(0x140), hasArgs[0],
++                                 elem->m_Name ? elem->m_Name : "(null)",
++                                 elem->m_ScriptEntity ? elem->m_ScriptEntity->TypeName.m_Str : "?");
 +                if (hasArgs[0] != 0)
 +                {
 +                    const int blockId = reinterpret_cast<Folder_*>(elem)->GetBlockId();
@@ -50863,24 +50916,24 @@ index a2a5375..4779d2a 100644
 +    walkTail:
 +        {
 +            // 0x74B4CD: FUN_745DA0(thread,{slot0 node}) descendant
-+            // broadcast, unported (documented no-op).
++            // broadcast (0x144 family, §280).
 +            const int buf = t->LocalSlotAt(localOffset, 0);
 +            Node* const elem = buf ? *(Node**)(uintptr_t)buf : nullptr;
 +            if (MissionTraceOn())
 +                std::fprintf(stderr,
-+                             "[mission-trace] 74A8F0 walk tail 745DA0 stubbed elem='%s'\n",
++                             "[mission-trace] 74A8F0 walk tail broadcast144 elem='%s'\n",
 +                             elem && elem->m_Name ? elem->m_Name : "(null)");
-+            TodScriptStub(t, "master_control_load_ctrl", 0x745da0, false);
++            BroadcastDescendants(t, elem, 0x144);
 +        }
 +        if (Gate(t, 0xe, 9))
 +            return;
 +        goto walkTest;
 +    exitWalk:
-+        // 0x74B4EE: FUN_7458C0(thread,{scene}) descendant broadcast,
-+        // unported (documented no-op).
++        // 0x74B4EE: FUN_7458C0(thread,{scene}) descendant broadcast
++        // (0x2BE family, §280).
 +        if (MissionTraceOn())
-+            std::fprintf(stderr, "[mission-trace] 74A8F0 tail exitWalk 7458C0 stubbed\n");
-+        TodScriptStub(t, "master_control_load_ctrl", 0x7458c0, false);
++            std::fprintf(stderr, "[mission-trace] 74A8F0 tail exitWalk broadcast2BE\n");
++        BroadcastDescendants(t, node ? (Node*)node->GetScene() : nullptr, 0x2be);
 +        if (Gate(t, 0xf, 9))
 +            return;
 +    exitTs:
@@ -50933,15 +50986,23 @@ index a2a5375..4779d2a 100644
 +        // State 0x13/0x14 fallthrough 0x74B67A: clear queue and the
 +        // slot-2 list, then the native epilogue.
 +        node->_86B4B0(0);
-+        if (params && GlobalScriptsArray[83])
++        if (std::getenv("TOD_SKIP_TAILCLEAR_OPS"))
++        {
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 74A8F0 tailClear ops SKIPPED (env)\n"); std::fflush(stderr); }
++        }
++        else if (params && GlobalScriptsArray[83])
 +        {
 +            int clearParams[1] = { (int)params[0x0c / 4] };
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 74A8F0 tailClear op3 queue list=%p\n", (void*)(uintptr_t)clearParams[0]); std::fflush(stderr); }
 +            ((DataType*)GlobalScriptsArray[83])->PerformOperation(3, clearParams);
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 74A8F0 tailClear op3 queue done\n"); std::fflush(stderr); }
 +        }
-+        if (GlobalScriptsArray[83])
++        if (!std::getenv("TOD_SKIP_TAILCLEAR_OPS") && GlobalScriptsArray[83])
 +        {
 +            int clearParams[1] = { t->LocalSlotAt(localOffset, 2) };
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 74A8F0 tailClear op3 local2 list=%p\n", (void*)(uintptr_t)clearParams[0]); std::fflush(stderr); }
 +            ((DataType*)GlobalScriptsArray[83])->PerformOperation(3, clearParams);
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 74A8F0 tailClear op3 local2 done\n"); std::fflush(stderr); }
 +        }
 +        node->_86B4B0(0x10);
 +        if (params)
@@ -51002,6 +51063,11 @@ index a2a5375..4779d2a 100644
 +        uint32_t nameValue = 0;
 +        int hasArgs[2] = { 0, (int)CacheParam(0x140) };
 +        argNode->HasPropertyId(hasArgs);
++        if (MissionTraceOn())
++            std::fprintf(stderr, "[mission-trace] 746C40 has140 cache140=0x%x has=%d argNode='%s' type='%s'\n",
++                         (unsigned)CacheParam(0x140), hasArgs[0],
++                         argNode->m_Name ? argNode->m_Name : "(null)",
++                         argNode->m_ScriptEntity ? argNode->m_ScriptEntity->TypeName.m_Str : "?");
 +        if (hasArgs[0] != 0)
 +        {
 +            resolved = argNode;
@@ -51593,8 +51659,7 @@ index a2a5375..4779d2a 100644
 +
 +    // Native 0x746780, state handler for 0x404 (REA ev_5e337933772836efd4f2e98c3d71402095f4a5f1a813fa43e7cd2f1ebd9b1473):
 +    //   with a nonzero argument: mark 4, params[0x1C] = 0, push
-+    //   0x745B50 (0x48F360) over the argument node; Decrease. The
-+    //   0x745B50 descendant broadcast (0x144) is not ported.
++    //   0x745B50 (0x48F360) over the argument node; Decrease.
 +    static void State_746780(ScriptThread* t, void* args)
 +    {
 +        Node* const node = ScriptThread::CurrentScriptNode;
@@ -51603,6 +51668,7 @@ index a2a5375..4779d2a 100644
 +        {
 +            node->_86B4B0(4);
 +            node->m_Parameters[0x1c / 4] = 0;
++            BroadcastDescendants(t, (Node*)(uintptr_t)argument, 0x144);
 +        }
 +        t->DecreaseStateMessageCount();
 +    }
@@ -55996,10 +56062,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..c920337 100644
+index 075ea3c..b9cf68d 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,3075 @@
+@@ -1,16 +1,3131 @@
 +#include "ListType.h"
 +
 +// master_mission_ctrl script class.
@@ -56035,13 +56101,34 @@ index 075ea3c..c920337 100644
 +    // global, while the other table-walking handlers stay stubs.
 +    static Node* ParamNode(Node* node, int byteOffset)
 +    {
-+        if (!node || !node->m_Parameters)
++        if (!node)
++            return nullptr;
++        //  Registration filter FIRST (pointer comparison only, no
++        //  deref): slots that hold numerics (e.g. Common
++        //  params[0x260]=1023) must not be dereferenced as nodes.
++        //  Checking m_Parameters first crashed on node=(Node*)1023
++        //  from commonChain(0x260,0x14) in Proc_78A7C0 s11 (§277).
++        if (g_AssetManager)
++        {
++            bool known = false;
++            for (int b = 0; b < 6 && !known; ++b)
++                for (Entity* e : g_AssetManager->m_NodesList[b])
++                    if (e == node) { known = true; break; }
++            if (!known)
++                return nullptr;
++        }
++        if (!node->m_Parameters)
 +            return nullptr;
 +#ifdef PLATFORM_LINUX
 +        if (std::getenv("TOD_MISSION_TRACE") && byteOffset >= 0x100)
-+            std::fprintf(stderr, "[mission-trace] ParamNodeBig node=%p params=%p off=0x%x word=%u\n",
-+                         (void*)node, (void*)node->m_Parameters, byteOffset,
++        {
++            std::fprintf(stderr, "[mission-trace] ParamNodeBig node=%p params=%p off=0x%x\n",
++                         (void*)node, (void*)node->m_Parameters, byteOffset);
++            std::fflush(stderr);
++            std::fprintf(stderr, "[mission-trace] ParamNodeBig word=%u\n",
 +                         node->m_Parameters[byteOffset / 4]);
++            std::fflush(stderr);
++        }
 +#endif
 +        return (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
 +    }
@@ -57253,7 +57340,7 @@ index 075ea3c..c920337 100644
 +    // 0x78B285), and states 20/21 jump to the state-22 body (0x78B34B),
 +    // bypassing those gates.
 +    // Locals: 0 = "%s_movie" clone, 1 = movie node, 2 = last list element,
-+    // 3 = the Common params[0x258] params[0x24] node, 4 = its property-5
++    // 3 = the Cache params[0x258] params[0x24] node, 4 = its property-5
 +    // value, 5 = the params[0x5C] entry's +0x10 node found in the scene,
 +    // 6 = list cursor, 7 = the "Conveyor" (0x9C73B4) node. The native
 +    // releases local 0 and pops 8 slots at 0x78B383; it never decreases
@@ -57295,9 +57382,10 @@ index 075ea3c..c920337 100644
 +                    for (Entity* e : g_AssetManager->m_NodesList[b])
 +                        if (e == holder) { known = true; break; }
 +            if (MissionTraceOn())
-+                std::fprintf(stderr, "[mission-trace] 78A7C0 cacheChain first=0x%x holder=%p known=%d params=%p cacheNode=%p\n",
++                std::fprintf(stderr, "[mission-trace] 78A7C0 cacheChain first=0x%x holder=%p known=%d name='%s' params=%p cacheNode=%p\n",
 +                             first, (void*)holder, known ? 1 : 0,
-+                             (void*)(holder ? holder->m_Parameters : nullptr),
++                             known && holder->m_Name ? holder->m_Name : "?",
++                             (void*)(known ? holder->m_Parameters : nullptr),
 +                             (void*)CacheScriptNode);
 +            //  Port guard: a stale cache slot can hold a freed node's
 +            //  address (reused by unrelated allocations); ParamNode
@@ -57322,8 +57410,26 @@ index 075ea3c..c920337 100644
 +            return e ? (Node*)(uintptr_t)e[field / 4] : nullptr;
 +        };
 +        auto trigger = [&](Node* const target, const int id, void* args) {
-+            if (target)
-+                target->TriggerGlobalScript(id, args);
++            if (!target)
++                return;
++            if (MissionTraceOn())
++            {
++                bool known = false;
++                if (g_AssetManager)
++                    for (int b = 0; b < 6 && !known; ++b)
++                        for (Entity* e : g_AssetManager->m_NodesList[b])
++                            if (e == target) { known = true; break; }
++                std::fprintf(stderr, "[mission-trace] 78A7C0 send id=%d target=%p known=%d name='%s'\n",
++                             id, (void*)target, known ? 1 : 0,
++                             known && target->m_Name ? target->m_Name : "?");
++                std::fflush(stderr);
++            }
++            target->TriggerGlobalScript(id, args);
++            if (MissionTraceOn())
++            {
++                std::fprintf(stderr, "[mission-trace] 78A7C0 send id=%d done\n", id);
++                std::fflush(stderr);
++            }
 +        };
 +
 +        switch (t->CurrentStackState())
@@ -57426,16 +57532,22 @@ index 075ea3c..c920337 100644
 +        if (gate(4))
 +            return;
 +        node->_86B4B0(4);
-+        if (entryField(8) == 2)
++        //  Native 0x78AB4B: field==2 && params[0x3C]!=0x3C jumps to
++        //  s11body (0x78AE54); EVERY other path loads
++        //  Cache[0x258]->[0x24] into local 3 @0x78AB5B, jumps to
++        //  s11body if null, else sends -7 to the Cache[0x258] node
++        //  ITSELF @0x78AB92 (not its [0x24] child). Port previously
++        //  used Common and only loaded on the field==2 path (§278).
++        if (entryField(8) == 2 && params[0x3c / 4] != 0x3c)
++            goto s11body;
 +        {
-+            if (params[0x3c / 4] != 0x3c)
++            Node* const holder258 = CacheParamNode(0x258);
++            Node* const child = ParamNode(holder258, 0x24);
++            localSlot(3) = (int)(uintptr_t)child;
++            if (!child)
 +                goto s11body;
-+            {
-+                Node* const target = commonChain(0x258, 0x24);
-+                localSlot(3) = (int)(uintptr_t)target;
-+                int one = 1;
-+                trigger(target, -7, &one);
-+            }
++            int one = 1;
++            trigger(holder258, -7, &one);
 +        }
 +    s5:
 +        if (gate(5))
@@ -57495,15 +57607,18 @@ index 075ea3c..c920337 100644
 +        if (gate(11))
 +            return;
 +    s11body:
-+        trigger(commonChain(0x260, 0x14), -0xa, nullptr);
++        //  Native 0x78AE54: CACHE(0xA3B58C)[0x260]->[0x14], send -10.
++        trigger(cacheChain(0x260, 0x14), -0xa, nullptr);
 +    s12:
 +        if (gate(12))
 +            return;
 +        {
++            //  Native 0x78AEAB: chain via CACHE[0x254]->[0x2C]->[0x150];
++            //  target CACHE[0x260]->[0x14], send -9 args {chain, 0}.
 +            Node* const chain =
-+                ParamNode(ParamNode(ParamNode(CommonScriptNode, 0x254), 0x2c), 0x150);
++                ParamNode(ParamNode(CacheParamNode(0x254), 0x2c), 0x150);
 +            int args[2] = { (int)(uintptr_t)chain, 0 };
-+            trigger(commonChain(0x260, 0x14), -9, args);
++            trigger(cacheChain(0x260, 0x14), -9, args);
 +        }
 +    s13:
 +        if (gate(13))
@@ -57514,13 +57629,15 @@ index 075ea3c..c920337 100644
 +            return;
 +        if (params[0x78 / 4])
 +        {
-+            Node* const holder = ParamNode(CommonScriptNode, 0x2b0);
++            //  Native 0x78AF81: holder = CACHE[0x2B0] (0xA3B58C);
++            //  args[0] = ebp = this node @0x78AFF8, not the holder.
++            Node* const holder = CacheParamNode(0x2b0);
 +            if (holder && holder->m_Parameters && holder->m_Parameters[0x1f4 / 4])
 +            {
 +                holder->_86B4B0(0x75);
 +                holder->m_Parameters[0x1f4 / 4] = 0;
 +                float three = 3.0f;  // 0x9B3798
-+                int args[3] = { (int)(uintptr_t)holder, 0x16, *(int*)&three };
++                int args[3] = { (int)(uintptr_t)node, 0x16, *(int*)&three };
 +                trigger(cacheChain(0x254, 0x50), -4, args);
 +            }
 +        }
@@ -57542,6 +57659,7 @@ index 075ea3c..c920337 100644
 +            const uint32_t list = params[0x84 / 4];
 +            const int size = entityListSize();
 +            const int count = size > 0 ? MissionListLength(list) / size : 0;
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 78A7C0 s16 idx=%d list=%p size=%d count=%d\n", index, (void*)(uintptr_t)list, size, count); std::fflush(stderr); }
 +            if (index >= count)
 +                goto afterLoop;
 +            const int element = (int)ListWordAt(list, index, size);
@@ -57549,7 +57667,9 @@ index 075ea3c..c920337 100644
 +            if (!element)
 +                goto s16body;
 +            {
-+                int args[2] = { (int)params[0x84 / 4], 6 };
++                //  Native 0x78B0BA: args[0] = COMMON[0x84] (0xA3B590),
++                //  not this node's params[0x84] (the list itself).
++                int args[2] = { (int)(uintptr_t)ParamNode(CommonScriptNode, 0x84), 6 };
 +                trigger((Node*)(uintptr_t)element, 0x216, args);
 +            }
 +        }
@@ -57561,14 +57681,14 @@ index 075ea3c..c920337 100644
 +            return;
 +        if (params[0x7c / 4] != 0)
 +            goto s20body;
-+        trigger(commonChain(0x260, 0x14), -0xe, nullptr);
++        trigger(cacheChain(0x260, 0x14), -0xe, nullptr);  // 0x78B15F CACHE
 +    s18:
 +        if (gate(18))
 +            return;
 +        {
 +            float hundredth = 0.01f;  // 0x9B342C
 +            int args[1] = { *(int*)&hundredth };
-+            trigger(commonChain(0x260, 0x14), -0xf, args);
++            trigger(cacheChain(0x260, 0x14), -0xf, args);  // 0x78B1B5 CACHE
 +        }
 +    s19:
 +        if (gate(19))
@@ -57576,7 +57696,7 @@ index 075ea3c..c920337 100644
 +        {
 +            float hundredth = 0.01f;  // 0x9B342C
 +            int args[1] = { *(int*)&hundredth };
-+            trigger(commonChain(0x260, 0x0c), -0xa, args);
++            trigger(cacheChain(0x260, 0x0c), -0xa, args);  // 0x78B21D CACHE
 +        }
 +    s20:
 +        if (gate(20))
@@ -57585,7 +57705,9 @@ index 075ea3c..c920337 100644
 +        node->_86B4B0(0x1e);
 +        {
 +            int opParams[1] = { (int)params[0x84 / 4] };
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 78A7C0 s20 op3 list84=%p\n", (void*)(uintptr_t)opParams[0]); std::fflush(stderr); }
 +            ((DataType*)GlobalScriptsArray[65])->PerformOperation(3, opParams);
++            if (MissionTraceOn()) { std::fprintf(stderr, "[mission-trace] 78A7C0 s20 op3 done\n"); std::fflush(stderr); }
 +        }
 +        if (params[0x38 / 4] != 0x1c)
 +            goto s22body;
