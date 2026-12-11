@@ -7080,3 +7080,30 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   population-order dependent; arg=8 never fired headless either
   way (`pressed=0`). Finding 254's graphical run fired arg=8
   ×4266 with 0× `0x3C3`.
+
+## 262. Writer/sender hunts exhausted natively; chain via -13/78D0E0 (M6, 2026-12-11)
+
+- **Bounded negatives (objdump, full `.text`):** no store to
+  `+0x394`/`+0x398` params offsets in any form (constant, indexed,
+  computed `lea`/`add`) outside other types' params and stack
+  locals; no `push`/mov immediate `0x208` feeding any trigger call
+  within 30 instructions; no `StoreMethodInformation @48CDF0`
+  install referencing the four `0x208` handlers. Runtime probe
+  (`TOD_TRACE_AUTHOR` in `CallPropertySetter`, `_86B560`,
+  `AddPropertyByReference`): zero generic-property writes to
+  `InterMission_HUD` during gameplay. Remaining explanation for
+  `[0x394]`/`[0x398]` and the first `0x208`: fragment script data
+  executed by a path the port does not tick (finding 250), or
+  authored values are final (both read 0 at runtime, §260).
+- **Reframed chain:** `master_control` `Proc_72C650` sends `-13`
+  when its `params[0x10C]` timer expires (ported, observed firing)
+  → `State_790120` (ported) triggers `0x34E` on HUD `params[0x30]`
+  and installs `Proc_78D3F0` under `Proc_78D0E0` — the latter still
+  a `TodScriptStub` locally and upstream. Porting `Proc_78D0E0`
+  (0x78D0E0–0x78D3A2, 10 states; AB8) is the next slice; it is also
+  the saved continuation of all four `0x208` SelectMission handlers.
+- `menu_mouse_select` id depends on population order
+  (`Start_Impl` DFS first-encounter; `PopulateControlsForScript`
+  only fills an empty list): 21 via the lazy fallback path, 48 via
+  the `0x3ED` assign path. Headless button pulses produced no
+  arg=8 in either population.
