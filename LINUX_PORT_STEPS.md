@@ -324,6 +324,15 @@ and one sound from `sounds.naz` without Windows tooling.
 
 - [x] Correct the post-intro collision list traversal and verify repeated render
       passes after the transition to `Overdose.scene` (PORT_NOTES §201).
+- [x] Port selected upstream (`NivedV1/TOD_tools@linux-port`) hunks missing
+      locally: FrameBuffer/GfxInternal submit guards, VirtualHud init,
+      session-variable store allocation + `GetSessionVariableTruth` fix,
+      `TriggerGlobalScript` invalid-target guard, Sprite opacity
+      signedness, AuxQuadTree live-registry guards, and the
+      `Trigger_Root_Menu` / `master_control_object_fade_ctrl` /
+      `Controller_input` / `master_control_input_ctrl` script classes
+      (PORT_NOTES §266; the upstream `SetPos` blend-polarity change was
+      rejected against objdump @0x88D6C0).
 
 - [ ] Work through the ~784 `TODO` comments in `TOD_tools/TOD1/`, prioritized
       by the Step 1 map.

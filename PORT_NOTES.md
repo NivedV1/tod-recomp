@@ -7183,3 +7183,73 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   stubbed init_cache helpers (`FUN_00717820` @0x71C1DC tail,
   `FUN_0071E280` @0x72178E tail) or a pair-fill in `FUN_00720C80`;
   AB10 ports the two helpers and reports every cache-slot write.
+
+## 266. Upstream (NivedV1 linux-port) hunks ported: render guards, VirtualHud/session fixes, Trigger_Root_Menu + fade ctrl (M6, 2026-12-11)
+
+- Source: `NivedV1/TOD_tools` branch `linux-port` at `50ae0bfd3`
+  (scratch clone `/tmp/opencode/tod_tools_ref`); our base remains
+  `Michael0ne@47d5832`. Selected commits were diffed file-by-file
+  against the local tree; only hunks missing locally were ported
+  (targeted edits in `TOD_tools/TOD1/`, captured by
+  `scaffold/patches/linux-adaptations.patch`).
+- Ported (engine): `FrameBuffer::_436040` `_5` resubmit guard and
+  `GfxInternal::_41F8F0` self-loop guard + `_41F950` chain caps
+  (upstream `3518d7643`; applied to both `TOD1/GfxInternal.cpp` and
+  the linked `platform/linux/GfxInternal_Engine_Linux.cpp`); 
+  `VirtualHud` ctor `CalculateDimensions()` + `IsInitialized()`/
+  `InitializeFromScreen()` and the KapowEngineClass else-branch
+  VirtualHud init from the configured screen size (`b8ac54d9f`);
+  `KapowEngineClass::Init` allocating the empty `m_SessionVariables`
+  store and `BuiltinType::GetSessionVariableTruth` corrected to the
+  native `int* {out,name}` convention with null guards
+  (`38c13a19d`; objdump @0x485350: store at `[g_KapowEngine+0x28]`,
+  `IsVariableSet` @0x410080, `GetParamValueBool` @0x410900
+  zero-extended into `*out`; local caller in `HUD_intermission.h`
+  updated from `(char*)` cast); `Node::TriggerGlobalScript`
+  invalid-target guard (heap/alignment check before the
+  `m_ScriptEntity` deref, `38c13a19d`); `Sprite::m_Opacity`
+  `char`→`unsigned char` (objdump @0x664C57 `and $0xff` zero-extends;
+  upstream `7d5a805b3`); `AuxQuadTree` live-node registry + guards in
+  dtor/`_8A3320`/`GetForNode`/`UpdateLodDistance` (`b8ac54d9f`,
+  adapted to local ctor/dtor).
+- **Rejected hunk (binary-verified):** upstream `b8ac54d9f`'s
+  `Node::SetPos` blend-polarity "fix" — objdump @0x88D6C0–0x88D721
+  decodes (lahf/test `$0x44`/jp-jnp idiom) to early-return iff
+  x/y/z unchanged **and** `[0xA11C90] == 1.0f` (`[0x9B33EC]` = 1.0f),
+  which is exactly our local code. Upstream's `blend != 1` form
+  inverts the `jnp` at `0x88D721`; not ported.
+- Deferred (already present locally, or would regress): upstream
+  `Scene::Render` walk / iterative `_88C310` (`3518d7643`) — local
+  Linux `NodeRenderPass` walk with visit/depth caps already renders
+  the authored scene (§38/§48); upstream `Sprite::Render/2D/3D`
+  (`334f8ed4b`) — local Linux `Sprite::Render` already handles 2D
+  sprites with texture re-resolution our upstream note lacks, and
+  upstream's 3D/`_4` quad submits have no Linux execution cases even
+  upstream; `Node::Destroy` SetParent-first reorder (`b8ac54d9f`) —
+  local teardown already exits cleanly (§58/§59) with the
+  quad-ownership guard already present.
+- Ported (scripts, stub→ported headers): `Trigger_Root_Menu`
+  (upstream `eae2c0977`), `master_control_object_fade_ctrl`
+  (upstream `7d5a805b3`, incl. the `Scene::Update` 0x3FC fade bridge
+  adapted to the local script pump), `Controller_input`
+  (`6bd246372`), and `master_control_input_ctrl` member census
+  (`4de3f874d`/`510a198c5`; methods remain unported there, upstream
+  TODO unchanged). Supporting accessors ported: `ScriptThread`
+  `GetCurrentStackElement`/`HasCallStackRef`/`CallStackNodeAt`/
+  `SetSleepFlags`/`SetSleepUntil`/`CurrentLocalSlot`/
+  `DecrementStackSize` and `ClearNodePairIfTaggedForUnload`
+  (@0x629490, `dd5c295`), `Scriptbaked::SetField60`. Local
+  adaptations: `(DataType*)tINTEGER` casts (Demo_Node/IntroMain
+  precedent).
+- Verification: clean configure + build (191 objects);
+  `tod_native --script-selftest` PASS (399 scripts, 0 size
+  mismatches); `tod_smoke`/`tod_native` dummy-driver smokes reach
+  window/init (timeout 124 as in CI recipe); `timer_smoke`,
+  `audio_smoke`, `test_naz_extract.py` pass; `tod_native --engine`
+  (dummy driver) reaches `Game init complete!` and clean teardown.
+  `gfx_smoke` segfaults in EGL context creation under
+  `offscreen` in this environment (links none of today's edits;
+  CI marks it continue-on-error). No REA evidence IDs this round —
+  objdump on the unpacked EXE was used for the two binary claims
+  above (REA startup timed out at the default 330 s deadline;
+  `REA_GHIDRA_STARTUP_TIMEOUT_MS=900000` is the recorded remedy).

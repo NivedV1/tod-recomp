@@ -615,10 +615,15 @@ void GfxInternal::_41F950()
     for (unsigned int i = 0; i < m_RenderBufferTotal; ++i)
     {
         FrameBuffer* buffer = m_RenderLayers[i]._f10;
-        while (buffer)
+        //  Port-side cycle cap (upstream 3518d7643; ExecuteRenderBuffer
+        //  chainGuard precedent): a malformed double-submit can self-loop
+        //  a layer list; never spin forever here.
+        unsigned int chainGuard = 0;
+        while (buffer && chainGuard < 100000)
         {
             buffer->m_Flags.m_FlagBits._5 = false;
             buffer = buffer->field_58;
+            ++chainGuard;
         }
         m_RenderLayers[i]._f10 = nullptr;
     }
@@ -1342,6 +1347,10 @@ FrameBuffer* GfxInternal::_41F8F0(FrameBuffer* buffer, unsigned int index)
     if (!m_RenderLayers || index >= m_RenderBufferTotal)
         return nullptr;
     FrameBuffer* previous = m_RenderLayers[index]._f10;
+    //  Port-side self-loop guard (upstream 3518d7643): resubmitting the
+    //  current head would link it to itself and spin _41F950 forever.
+    if (previous == buffer)
+        return nullptr;
     m_RenderLayers[index]._f10 = buffer;
     return previous;
 }
