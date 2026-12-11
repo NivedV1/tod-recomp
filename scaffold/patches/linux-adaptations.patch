@@ -55996,10 +55996,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..d2df486 100644
+index 075ea3c..c920337 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,3053 @@
+@@ -1,16 +1,3075 @@
 +#include "ListType.h"
 +
 +// master_mission_ctrl script class.
@@ -56037,6 +56037,12 @@ index 075ea3c..d2df486 100644
 +    {
 +        if (!node || !node->m_Parameters)
 +            return nullptr;
++#ifdef PLATFORM_LINUX
++        if (std::getenv("TOD_MISSION_TRACE") && byteOffset >= 0x100)
++            std::fprintf(stderr, "[mission-trace] ParamNodeBig node=%p params=%p off=0x%x word=%u\n",
++                         (void*)node, (void*)node->m_Parameters, byteOffset,
++                         node->m_Parameters[byteOffset / 4]);
++#endif
 +        return (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
 +    }
 +
@@ -57282,7 +57288,23 @@ index 075ea3c..d2df486 100644
 +        };
 +        auto cacheNode = [&](const int off) -> Node* { return CacheParamNode(off); };
 +        auto cacheChain = [&](const int first, const int second) -> Node* {
-+            return ParamNode(CacheParamNode(first), second);
++            Node* const holder = CacheParamNode(first);
++            bool known = false;
++            if (holder && g_AssetManager)
++                for (int b = 0; b < 6 && !known; ++b)
++                    for (Entity* e : g_AssetManager->m_NodesList[b])
++                        if (e == holder) { known = true; break; }
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 78A7C0 cacheChain first=0x%x holder=%p known=%d params=%p cacheNode=%p\n",
++                             first, (void*)holder, known ? 1 : 0,
++                             (void*)(holder ? holder->m_Parameters : nullptr),
++                             (void*)CacheScriptNode);
++            //  Port guard: a stale cache slot can hold a freed node's
++            //  address (reused by unrelated allocations); ParamNode
++            //  would deref its dangling params. Treat unknown as null.
++            if (!known)
++                return nullptr;
++            return ParamNode(holder, second);
 +        };
 +        auto commonChain = [&](const int first, const int second) -> Node* {
 +            return ParamNode(ParamNode(CommonScriptNode, first), second);

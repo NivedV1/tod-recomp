@@ -7501,3 +7501,21 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   objdump on the unpacked EXE was used for the two binary claims
   above (REA startup timed out at the default 330 s deadline;
   `REA_GHIDRA_STARTUP_TIMEOUT_MS=900000` is the recorded remedy).
+
+## 276. Chain reaches 7478E0 segD; crash in 78A7C0 re-entry (M6, 2026-12-11)
+
+- With the slot-size fix (§275), `Proc_7478E0` passes segment C
+  (`params[0x44]==0` skips the trigger) and segD sends execute
+  (−0x30, −9, −27). The −27 dispatch runs `Proc_78A540` to its
+  sleep segment, then `RunRestAndReset` re-entry lands in
+  `Proc_78A7C0`, crashing in a `ParamNode` chain call
+  (`cacheChain`/`commonChain`): holders are live (`known=1`,
+  params valid for the traced calls), fault is on a subsequent
+  `ParamNode` with an undersized/foreign params buffer
+  (last-good trace: node=0x669c5670 off=0x260 word=1023; crash on
+  the next call). Next probe: print node identity for the
+  crashing call (name/type via guarded reads) to identify the
+  bogus holder.
+- `cacheChain` gained a liveness guard (unknown holder → null)
+  as a defensive measure; the traced holders were in fact live,
+  so the guard alone does not fix this crash.
