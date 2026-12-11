@@ -7589,3 +7589,36 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   Mission block (slot 2) enqueue source still unlocated
   (78D3F0 walkB / 78A7C0 Cache260->14 sends are candidates;
   Cache[0x260]=TIME_CTRL whose [0x14]/[0x0C] words are 0).
+
+## 281. s6test elem deref + setloadedblock fires (M6, 2026-12-11)
+
+- `ListElementNode` returns the raw first word; for
+  list(s_BlockLoad) elements that word is a buffer POINTER (op9
+  Clone), so s6test's elem was a buffer reinterpreted as a Node
+  (garbage name, HasPropertyId false). Fixed s6test + queueContains
+  to dereference buffer[0] (bufferNode). Cache[0x140] value is 2
+  (PROPERTY_BLOCK_ID slot holds prop id 2); MAINMAP folder
+  (database_Map_ID(Folder)) HasPropertyId(2)=true →
+  `setloadedblock(0, MAINMAP)` fires → BLOCK LOAD (1) MAINMAP
+  via the script-marked slot (not just the default working set).
+
+## 282. BLOCK LOAD (3) mission folder via bridge 0x273 (M6, 2026-12-11)
+
+- Static parse (AB20 method, exact segment walk): MissionCtrl
+  authored run in overdose.main (segment @0x5420C0, node
+  0x10030E) has 20 props, NO Include_in_load_list (0xB3A) record —
+  runtime-populated by an unlocated sender (likely fragment
+  bytecode; no [reg+0xA8] appends in 78D3F0/78A7C0/HUD native
+  ranges; retail award_info ctor @0x647C80 has exactly 6 members,
+  so walkB prop reads are out-of-range there too).
+- Bridge extension (env-gated TOD_MISSION_REQUEST, documented
+  deviation): after SelectMission(0), also send 0x273 to LoadCtrl
+  with the entry's mission folder (award node name minus
+  "_award" → FindNode). Result: queueLen=2, s6test marks slot 2,
+  **`BLOCK LOAD: (3) MM010_ErnestoCruz`** (ID=3, PROGRESS 100%).
+  Folder tree: Maps/MAINMAP_*(1), SUBMAP##_*(2),
+  Missions/MainMissions/MM###_*(3) incl. MM092_EscapeJungle.
+- Remaining: MM092 entry index + selection, player spawn /
+  scene-switch link after folder load (78A7C0 Cache-chain sends
+  still nil-target), HUD 0x406 thread gating, fragment bytecode
+  senders (0x208, Include_in_load_list filler).
