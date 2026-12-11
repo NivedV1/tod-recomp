@@ -1247,10 +1247,10 @@ index f93a9ef..20a2b0f 100644
  class Entity;
  
 diff --git a/TOD1/AuxQuadTree.cpp b/TOD1/AuxQuadTree.cpp
-index 93797bb..f1a4c53 100644
+index 93797bb..e2b36ee 100644
 --- a/TOD1/AuxQuadTree.cpp
 +++ b/TOD1/AuxQuadTree.cpp
-@@ -2,6 +2,147 @@
+@@ -2,6 +2,159 @@
  #include "CollisionList.h"
  #include "Camera.h"
  #include "Node.h"
@@ -1259,9 +1259,21 @@ index 93797bb..f1a4c53 100644
 +#include "ModelAsset.h"
 +#include <cstddef>
 +#include <cmath>
++#include <unordered_set>
 +
 +namespace
 +{
++    //  Port-side live registry (upstream b8ac54d9f): aux quad nodes are
++    //  freed in node-destroy order, which is not spatial-parent-first;
++    //  teardown walks (dtor unlink, _8A3320 refresh, GetForNode) must
++    //  never dereference a freed parent/sibling. Native maintains
++    //  equivalent invariants through its destroy order.
++    std::unordered_set<AuxQuadTree*> LiveQuadNodes;
++    bool IsLiveQuad(const AuxQuadTree* node)
++    {
++        return node && LiveQuadNodes.count(const_cast<AuxQuadTree*>(node)) != 0;
++    }
++
 +    //  A single probe-contact record, linked from ProbeContactNode::_f10.  Its layout is
 +    //  recovered from the native walkers AuxQuadTree::Contacts (@8A0CA0),
 +    //  AuxQuadTree::GetRealNode (@8A0F40) and the shared record finder @8A1210.
@@ -1398,18 +1410,22 @@ index 93797bb..f1a4c53 100644
  
  AuxQuadTree::AuxQuadTree(Node* owner)
  {
-@@ -28,9 +169,39 @@ AuxQuadTree::AuxQuadTree(Node* owner)
+@@ -26,11 +179,43 @@ AuxQuadTree::AuxQuadTree(Node* owner)
+     _3 = true;
+     field_30 = 0;
      field_18 = 0;
++    LiveQuadNodes.insert(this);
  }
  
 -#pragma message(TODO_IMPLEMENTATION)
  AuxQuadTree::~AuxQuadTree()
  {
++    LiveQuadNodes.erase(this);
 +    //  Detach from the parent's child list; the native body is reached through a
 +    //  SecuROM thunk at @8A2470, but the list-maintenance code is QuadTreeNode::UpdateSiblings
 +    //  @89F540, which is exactly this walk over Parent (0x4), FirstSibling (0xc) and
 +    //  NextSibling (0x8).
-+    if (field_4)
++    if (field_4 && IsLiveQuad(field_4))
 +    {
 +        if (field_4->m_FirstSibling == this)
 +        {
@@ -1439,7 +1455,15 @@ index 93797bb..f1a4c53 100644
      MESSAGE_CLASS_DESTROYED(AuxQuadTree);
  }
  
-@@ -53,7 +224,10 @@ void AuxQuadTree::UpdateLodDistance()
+@@ -46,14 +231,17 @@ void AuxQuadTree::UpdateLodDistance()
+ {
+     AuxQuadTree* n = this;
+ 
+-    while (!n->m_Owner->m_Collision)
++    while (n && IsLiveQuad(n) && (!n->m_Owner || !n->m_Owner->m_Collision))
+     {
+         n = n->field_4;
+         if (!n)
              break;
      }
  
@@ -1451,7 +1475,7 @@ index 93797bb..f1a4c53 100644
      {
          field_4D = field_4D & 0xF8 | 8;
          m_Lod = false;
-@@ -116,32 +290,150 @@ void AuxQuadTree::SetIsUsed(const bool use)
+@@ -116,32 +304,155 @@ void AuxQuadTree::SetIsUsed(const bool use)
      Enabled = use;
  }
  
@@ -1466,13 +1490,18 @@ index 93797bb..f1a4c53 100644
 +    //  The native body does NOT recurse into m_FirstSibling: the recursive wrapper is a
 +    //  separate function @8A3680 (not ported).
 +
++    //  Port-side guard (upstream b8ac54d9f): during teardown the owner
++    //  may already be gone while its aux-tree node remains.
++    if (!IsLiveQuad(this) || !m_Owner)
++        return;
++
 +    //  Native: OR byte [owner + 0x14], 0x40 (bit 6 of EntityId == _3 bit 3).
 +    m_Owner->m_Id._3 |= 8;
 +
 +    //  Native loads the 32-bit dword at CollisionInfo+0x78 and passes (d << 1) >> 17,
 +    //  which equals d >> 16 -- i.e. the signed 16-bit m_GlobalIndex at +0x7a, not the
 +    //  m_GlobalIndex-adjacent field_78 at +0x78.
-+    if (m_Owner->m_Collision)
++    if (m_Owner->m_Collision && Scene::SceneInstance)
 +        Scene::SceneInstance->_894810(m_Owner->m_Collision->m_GlobalIndex, 1);
 +
 +    const Vector4f boundsBefore = m_Bounds;
@@ -1610,7 +1639,7 @@ index 93797bb..f1a4c53 100644
      return nullptr;
  }
  
-@@ -151,28 +443,91 @@ Node* AuxQuadTree::GetContactNode(const int index) const
+@@ -151,28 +462,91 @@ Node* AuxQuadTree::GetContactNode(const int index) const
      return AuxQuadTree::GetForNode(node)->m_Owner;
  }
  
@@ -1710,7 +1739,35 @@ index 93797bb..f1a4c53 100644
  }
  
  AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
-@@ -219,4 +574,4 @@ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
+@@ -180,12 +554,17 @@ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
+     if (node->m_QuadTree)
+     {
+         AuxQuadTree* qdtr = node->m_QuadTree;
+-        while (!qdtr->m_Owner->m_Collision)
++        //  Port-side guards (upstream b8ac54d9f): during teardown owners
++        //  are cleared while tree nodes remain, and the field_4 chain
++        //  can cycle in the fragment tree.
++        for (int guard = 0; qdtr && IsLiveQuad(qdtr) && (!qdtr->m_Owner || !qdtr->m_Owner->m_Collision) && guard < 100000; ++guard)
+         {
+             qdtr = qdtr->field_4;
+             if (!qdtr)
+                 return node->m_QuadTree;
+         }
++        if (!qdtr || !qdtr->m_Owner)
++            return node->m_QuadTree;
+ 
+         return qdtr;
+     }
+@@ -204,7 +583,7 @@ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
+             AuxQuadTree* qdtr = nd->m_QuadTree;
+             if (qdtr)
+             {
+-                while (!qdtr->m_Owner->m_Collision)
++                for (int guard = 0; qdtr && IsLiveQuad(qdtr) && (!qdtr->m_Owner || !qdtr->m_Owner->m_Collision) && guard < 100000; ++guard)
+                 {
+                     qdtr = qdtr->field_4;
+                     if (!qdtr)
+@@ -219,4 +598,4 @@ AuxQuadTree* AuxQuadTree::GetForNode(Node* node)
      }
  
      return nullptr;
@@ -2015,7 +2072,7 @@ index f2c7f87..71cc65b 100644
  ASSERT_CLASS_SIZE(BinkWrapper, 0x39C);
 \ No newline at end of file
 diff --git a/TOD1/BuiltinType.cpp b/TOD1/BuiltinType.cpp
-index a24bca1..51f77db 100644
+index a24bca1..b59ac23 100644
 --- a/TOD1/BuiltinType.cpp
 +++ b/TOD1/BuiltinType.cpp
 @@ -17,6 +17,12 @@
@@ -2103,7 +2160,30 @@ index a24bca1..51f77db 100644
  }
  
  void BuiltinType::SetSelectedSoundrenderer(int* arg)
-@@ -490,7 +551,7 @@ void BuiltinType::StartCleanupDashboard(int* arg)
+@@ -435,9 +496,20 @@ void BuiltinType::SetSessionVariableString(int* arg)
+     g_KapowEngine->m_SessionVariables->SetParamValue((const char*)arg[0], (const char*)arg[1]);
+ }
+ 
+-void BuiltinType::GetSessionVariableTruth(char* arg)
++//  Purpose: "get_session_variable_truth(string):truth" builtin
++//  (@485350): args are {out, name}; named session variable's truth
++//  value into out, or 0 when unset. Native dereferences the session
++//  store unchecked; the null guards are port-side (the store is
++//  allocated by KapowEngineClass::Init). (upstream 38c13a19d;
++//  objdump @485350: store = [g_KapowEngine+0x28], IsVariableSet @410080,
++//  GetParamValueBool @410900 zero-extended into *out.)
++void BuiltinType::GetSessionVariableTruth(int* arg)
+ {
+-    *arg = g_KapowEngine->m_SessionVariables->IsVariableSet((const char*)arg[1]) ? g_KapowEngine->m_SessionVariables->GetParamValueBool((const char*)arg[1]) : *arg = false;
++    ConfigVariables* session = g_KapowEngine ? g_KapowEngine->m_SessionVariables : nullptr;
++    const char* name = arg ? (const char*)(uintptr_t)arg[1] : nullptr;
++    *arg = (session && name && session->IsVariableSet(name))
++               ? session->GetParamValueBool(name)
++               : 0;
+ }
+ 
+ void BuiltinType::SetSessionVariableTruth(int* arg)
+@@ -490,7 +562,7 @@ void BuiltinType::StartCleanupDashboard(int* arg)
  
  void BuiltinType::SetScreenResolution(int* arg)
  {
@@ -2112,6 +2192,19 @@ index a24bca1..51f77db 100644
      g_AssetManager->DestroySceneNodesFrameBuffers(0);
  }
  
+diff --git a/TOD1/BuiltinType.h b/TOD1/BuiltinType.h
+index 4c22d70..0c88e99 100644
+--- a/TOD1/BuiltinType.h
++++ b/TOD1/BuiltinType.h
+@@ -140,7 +140,7 @@ public:
+     void GetConfigTruth(int*); // @485310
+     void GetSessionVariableString(int*); // @4857F0
+     void SetSessionVariableString(int*); // @485390
+-    void GetSessionVariableTruth(char*); // @485350
++    void GetSessionVariableTruth(int*); // @485350
+     void SetSessionVariableTruth(int*); // @4853B0
+     void SetCurrentCountryCode(char*); // @487E10
+     void GetCurrentCountryCode(char*); // @4882F0
 diff --git a/TOD1/Bullet.cpp b/TOD1/Bullet.cpp
 index 0b5f971..1a676a2 100644
 --- a/TOD1/Bullet.cpp
@@ -6616,10 +6709,24 @@ index c387d21..d955531 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/FrameBuffer.cpp b/TOD1/FrameBuffer.cpp
-index 12b85d2..28dcbae 100644
+index 12b85d2..677d10a 100644
 --- a/TOD1/FrameBuffer.cpp
 +++ b/TOD1/FrameBuffer.cpp
-@@ -71,6 +71,9 @@ void FrameBuffer::_431510()
+@@ -48,6 +48,13 @@ FrameBuffer::~FrameBuffer()
+ 
+ void FrameBuffer::_436040(const int a1, const float a2)
+ {
++    //  Port-side guard (upstream 3518d7643; native callers check flag _5
++    //  before submitting): relinking an already-submitted buffer makes
++    //  field_58 point at itself and spins GfxInternal::_41F950 forever.
++    //  Flag _5 is cleared by CmdCall/_41F950 after presentation, so
++    //  legitimate per-frame resubmission is unaffected.
++    if (m_Flags.m_FlagBits._5)
++        return;
+     field_54 = a2;
+     field_58 = g_GfxInternal->_41F8F0(this, a1);
+     m_Flags.m_FlagBits._5 = 1;
+@@ -71,6 +78,9 @@ void FrameBuffer::_431510()
  
  void FrameBuffer::UpdateMatrixAtIndex(const DirectX::XMMATRIX& mat, const unsigned int index)
  {
@@ -6648,6 +6755,44 @@ index f32e103..d289254 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
+diff --git a/TOD1/GfxInternal.cpp b/TOD1/GfxInternal.cpp
+index 1b4153c..4a7a584 100644
+--- a/TOD1/GfxInternal.cpp
++++ b/TOD1/GfxInternal.cpp
+@@ -237,7 +237,10 @@ void GfxInternal::_41F950()
+     for (size_t i = 0; i < m_RenderBufferTotal; ++i)
+     {
+         FrameBuffer* fb = m_RenderLayers[i]._f10;
+-        while (fb)
++        //  Port-side cycle cap (upstream 3518d7643): a malformed
++        //  double-submit can self-loop a layer list; never spin forever.
++        unsigned int _chainGuard = 0;
++        while (fb && _chainGuard < 100000)
+         {
+             fb->m_Flags.m_FlagBits._5 = false;
+ 
+@@ -245,6 +248,7 @@ void GfxInternal::_41F950()
+             fb = fb->field_58;
+ 
+             fb_ = nullptr;
++            ++_chainGuard;
+         }
+ 
+         m_RenderLayers[i]._f10 = nullptr;
+@@ -282,6 +286,13 @@ void GfxInternal::ExecuteRenderBuffer(int a1, int a2, int a3)
+ FrameBuffer* GfxInternal::_41F8F0(FrameBuffer* fb, unsigned int index)
+ {
+     FrameBuffer* ret = (FrameBuffer*)m_RenderLayers[index]._f10;
++    //  Port-side self-loop guard (upstream 3518d7643): resubmitting the
++    //  current head would link it to itself (field_58 = fb) and spin the
++    //  _41F950 cleanup forever. Native callers avoid this via the _5 flag;
++    //  the swap is a no-op in that case, so return nullptr (list unchanged,
++    //  fb.next cleared by the caller assignment).
++    if (ret == fb)
++        return nullptr;
+     m_RenderLayers[index]._f10 = fb;
+ 
+     return ret;
 diff --git a/TOD1/GfxInternal.h b/TOD1/GfxInternal.h
 index 53908e0..48e79b7 100644
 --- a/TOD1/GfxInternal.h
@@ -8788,7 +8933,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..041abbc 100644
+index dd6b912..4654c21 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9135,7 +9280,23 @@ index dd6b912..041abbc 100644
  
  namespace Script
  {
-@@ -307,6 +623,7 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -164,6 +480,15 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+     else
+         m_ConfigurationVariables = new ConfigVariables(0);
+ 
++    //  Session variables: native allocates the (initially empty)
++    //  store at engine init (g_KapowEngine+0x28, read by the
++    //  @485350 session truth builtin); the port left it null, so
++    //  the first session poll crashed. Empty ConfigVariables(0)
++    //  matches the configuration-variables fallback above.
++    //  (upstream 38c13a19d)
++    if (!m_SessionVariables)
++        m_SessionVariables = new ConfigVariables(0);
++
+     ConfigVariables* profileVariables = nullptr;
+     if (FileBuffer::FindFileEverywhere(CONFIG_PROFILEFILE, 0))
+         profileVariables = new ConfigVariables(CONFIG_PROFILEFILE, 0);
+@@ -307,6 +632,7 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (FileBuffer::IsFileValid("/uk_sounds.zip") || FileBuffer::IsFileValid("/uk_sounds.naz"))
          Script::LanguageStringsOffset = 0;
  
@@ -9143,7 +9304,26 @@ index dd6b912..041abbc 100644
      if (m_ConfigurationVariables->IsVariableSet("language_mode"))
      {
          String countrycodestr;
-@@ -563,6 +880,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -498,6 +824,18 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+         m_ConfigurationVariables->GetParamValueVector2f(VirtualHudSize, "virtual_hud_screensize", ',');
+         VirtualHud::VirtualHudInstance.SetVirtualHudScreenSize(VirtualHudSize.x, VirtualHudSize.y, 1.0, 1.0);
+     }
++    else
++    {
++        //  Native device creation initializes VirtualHud unconditionally
++        //  (upstream b8ac54d9f); without it HUD conversions collapse to
++        //  (0,0) on Linux. Mirror it from the configured screen size.
++        if (ScreenSize.x > 0 && ScreenSize.y > 0)
++        {
++            const float aspect = (float)ScreenSize.x / (float)ScreenSize.y;
++            VirtualHud::VirtualHudInstance.SetVirtualHudScreenSize((float)ScreenSize.x, (float)ScreenSize.y, aspect, 1.0f);
++            VirtualHud::VirtualHudInstance.SetHudProperties(Vector2f((float)ScreenSize.x, (float)ScreenSize.y), aspect, 1.0f);
++        }
++    }
+ 
+     if (m_ConfigurationVariables->IsVariableSet("screen_safe_area"))
+         VirtualHud::VirtualHudInstance.SetSafeArea(m_ConfigurationVariables->GetParamValueFloat("screen_safe_area"));
+@@ -563,6 +901,20 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
          SceneSet = OpenScene(scenefile.m_Str);
      }
  
@@ -9164,7 +9344,7 @@ index dd6b912..041abbc 100644
      if (!SceneSet)
          if (!(SceneSet = OpenScene("/data/Overdose_THE_GAME/OverdoseIntro.scene")))
              tScene->CreateNode();
-@@ -632,6 +963,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -632,6 +984,14 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (m_ShouldStartGame)
          Scene::SceneInstance->Start();
  
@@ -9179,7 +9359,7 @@ index dd6b912..041abbc 100644
      if (m_ConfigurationVariables->IsVariableSet("ps2_play_ctrl") &&
          m_ConfigurationVariables->GetParamValueBool("ps2_play_ctrl"))
          Script::Ps2PlayCtrl = true;
-@@ -665,6 +1004,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -665,6 +1025,123 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
      if (profileVariables)
          delete profileVariables;
  
@@ -9303,7 +9483,7 @@ index dd6b912..041abbc 100644
  #ifdef INCLUDE_FIXES
      debug("Game init complete! Took %i ms\n", clock() - timeStart);
  #endif
-@@ -673,6 +1129,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
+@@ -673,6 +1150,13 @@ void KapowEngineClass::Init(LPSTR, int, const char* configFileName, signed int i
  void KapowEngineClass::InitEntitiesDatabase()
  {
      Entity::Register();
@@ -9317,7 +9497,7 @@ index dd6b912..041abbc 100644
      GetProperty("block_id:integer", true);
      Node::Register();
      NodeSpatial::Register();
-@@ -739,7 +1202,45 @@ void KapowEngineClass::InitEntitiesDatabase()
+@@ -739,7 +1223,45 @@ void KapowEngineClass::InitEntitiesDatabase()
      MemoryCards::Register();
      LoadScreenNode::Register();
  
@@ -9363,7 +9543,7 @@ index dd6b912..041abbc 100644
      m_CommandsBuiltinChecksum = GetGlobalCommandListChecksum();
      m_TypesBuiltinChecksum = DataType::GetTypesListChecksum();
  
-@@ -783,12 +1284,23 @@ bool KapowEngineClass::OpenScene(const char* scene)
+@@ -783,12 +1305,23 @@ bool KapowEngineClass::OpenScene(const char* scene)
      Scene::SceneInstance->InstantiateAllChildren();
      Scene::SceneInstance->FinishCreation("Scene instantiate all completed.");
  
@@ -9388,7 +9568,7 @@ index dd6b912..041abbc 100644
  }
  
  void KapowEngineClass::ReloadScripts()
-@@ -862,7 +1374,120 @@ bool KapowEngineClass::UpdateGame()
+@@ -862,7 +1395,120 @@ bool KapowEngineClass::UpdateGame()
      Scene::SceneInstance->Update();
      g_GfxInternal->SetClearFlagsForBufferIndex(3, 0);
  
@@ -9509,7 +9689,7 @@ index dd6b912..041abbc 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1495,44 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1516,44 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9554,7 +9734,7 @@ index dd6b912..041abbc 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1550,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1571,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9570,7 +9750,7 @@ index dd6b912..041abbc 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1575,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1596,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9578,7 +9758,7 @@ index dd6b912..041abbc 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1583,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1604,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9587,7 +9767,7 @@ index dd6b912..041abbc 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2084,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2105,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -13107,7 +13287,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..e0213fd 100644
+index 5cb12f7..c37d67b 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -14629,13 +14809,21 @@ index 5cb12f7..e0213fd 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2860,36 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2860,44 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
 -    if (!m_ScriptEntity->Script || !m_ScriptEntity->Script->_48A7E0(this, scriptId, args))
 -    {
 -        EntityType::ScriptInfo* scriptinfo = m_ScriptEntity->IsBaseEntity ? m_ScriptEntity->Parent->ScriptsList[scriptId] : m_ScriptEntity->ScriptsList[scriptId];
++    //  Port-side invalid-target guard (upstream 38c13a19d): script sends
++    //  whose target Node slot still holds a serialized id/small int
++    //  (template nodes in the start walk; observed 0x10/0x60/0x90/0x102195)
++    //  crash on the m_ScriptEntity deref below. Real node objects live in
++    //  the process heap far above 16MB and 4-aligned; native holds
++    //  resolved pointers in these slots.
++    if ((uintptr_t)this < 0x1000000 || ((uintptr_t)this & 3) != 0)
++        return;
 +    // The port can create nodes itself (e.g. block folders mounted without
 +    // authored data); such a node has no script entity, and every dispatch
 +    // below needs one. Shipped nodes always carry one.
@@ -14669,7 +14857,7 @@ index 5cb12f7..e0213fd 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2902,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2910,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -14738,7 +14926,7 @@ index 5cb12f7..e0213fd 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +3015,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +3023,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -14746,7 +14934,7 @@ index 5cb12f7..e0213fd 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +3029,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +3037,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -14755,7 +14943,7 @@ index 5cb12f7..e0213fd 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3205,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3213,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -16284,7 +16472,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..bcfc7f9 100644
+index 97ad82f..a3bf8ed 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -16322,7 +16510,7 @@ index 97ad82f..bcfc7f9 100644
  
      g_AssetManager->m_BlocksUnloaded = false;
  
-@@ -241,9 +248,329 @@ void Scene::Destroy()
+@@ -241,9 +248,350 @@ void Scene::Destroy()
      }
  }
  
@@ -16540,6 +16728,27 @@ index 97ad82f..bcfc7f9 100644
 +    if (SceneInstance)
 +        NodeTick::Run(SceneInstance->m_FirstChild, 0, nodeUpdateCount);
 +
++    //  Fade-update bridge (upstream 7d5a805b3; see
++    //  master_control_object_fade_ctrl State_74EB30): natively a VM
++    //  scriptlet sends method 0x3FC to the ObjectFadeCtrl node (Cache
++    //  params+0x254 -> +0x60) every frame to advance the registered
++    //  fades, including the UberBlackScreen fade-out dispatched by
++    //  init_cache Case16. No plaintext sender exists in the image, so
++    //  dispatch it here while that node is live; remove once the VM
++    //  sender is ported. State_74EB30 is a no-op pass over empty lists,
++    //  so an idle dispatch costs one scan.
++    if (CacheScriptNode && CacheScriptNode->m_Parameters)
++    {
++        Node* const masterControl = (Node*)(uintptr_t)CacheScriptNode->m_Parameters[0x254 / sizeof(uint32_t)];
++        Node* const fadeNode = (masterControl && (uintptr_t)masterControl >= 0x1000000 &&
++                                ((uintptr_t)masterControl & 3) == 0 && masterControl->m_Parameters)
++                               ? (Node*)(uintptr_t)masterControl->m_Parameters[0x60 / sizeof(uint32_t)]
++                               : nullptr;
++        if (fadeNode && (uintptr_t)fadeNode >= 0x1000000 && ((uintptr_t)fadeNode & 3) == 0 &&
++            fadeNode->m_ScriptEntity && fadeNode->m_ScriptEntity->Script)
++            fadeNode->TriggerGlobalScript(0x3fc, nullptr);
++    }
++
 +    // PORT-SIDE FIX (not recovered from the EXE): the binary's per-frame
 +    // script driver lives in SecuROM-obfuscated code and is not
 +    // reconstructed (PORT_NOTES sections 88-94). This ticks every script
@@ -16653,7 +16862,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  void Scene::Render()
-@@ -280,11 +607,102 @@ void Scene::Render()
+@@ -280,11 +628,102 @@ void Scene::Render()
  
      g_GfxInternal->SetClearFlagsForBufferIndex(2, 27);
  
@@ -16688,9 +16897,7 @@ index 97ad82f..bcfc7f9 100644
 +            m_ActiveCamera->m_Fov, 1.f,
 +            m_ActiveCamera->m_NearClip, m_ActiveCamera->m_FarClip, 2);
 +#endif
- 
--    DirectX::XMMATRIX cameraMatrix;
--    m_ActiveCamera->GetMatrix(cameraMatrix);
++
 +#ifdef PLATFORM_LINUX
 +        if (std::getenv("TOD_CAM_DEBUG"))
 +        {
@@ -16752,7 +16959,9 @@ index 97ad82f..bcfc7f9 100644
 +                }
 +            }
 +        };
-+
+ 
+-    DirectX::XMMATRIX cameraMatrix;
+-    m_ActiveCamera->GetMatrix(cameraMatrix);
 +        int renderVisits = 0;
 +        NodeRenderPass::Run(m_FirstChild, renderVisits);
 +    }
@@ -16760,7 +16969,7 @@ index 97ad82f..bcfc7f9 100644
  
      if (!g_LoadScreenInfo->m_Enabled)
      {
-@@ -292,10 +710,12 @@ void Scene::Render()
+@@ -292,10 +731,12 @@ void Scene::Render()
          {
              if (DynamicSurroundGeometry::_A3E0DC)
                  DynamicSurroundGeometry::_8FA270(DynamicSurroundGeometry::_A3E0DC); //  TODO: convert to object method once complete.
@@ -16775,7 +16984,7 @@ index 97ad82f..bcfc7f9 100644
      }
  
      for (uint32_t i = 30; i; i--)
-@@ -304,23 +724,28 @@ void Scene::Render()
+@@ -304,23 +745,28 @@ void Scene::Render()
      if (m_CollisionListList.size())
      {
          void* scratchpadMemory = MemoryManager::AllocatorsList[SCRATCHPAD]->AllocateAligned(ALIGN_4BYTES(4 * m_CollisionListList.size() + 127), 64, __FILE__, __LINE__);
@@ -16809,7 +17018,7 @@ index 97ad82f..bcfc7f9 100644
      if (!MainQuadTree)
      {
          LogDump::LogA("quadtrees and renderlists not allocated\n");
-@@ -433,11 +858,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
+@@ -433,11 +879,11 @@ void Scene::LoadSavePointSummary(unsigned int memcardind, unsigned int slotind,
      m_SaveLoadState = STATE_DONE;
  }
  
@@ -16823,7 +17032,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  void Scene::ClearNodesLists()
-@@ -457,9 +882,60 @@ void Scene::ClearNodesLists()
+@@ -457,9 +903,60 @@ void Scene::ClearNodesLists()
      NodesList.clear();
  }
  
@@ -16885,7 +17094,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  Folder_* Scene::GetLoadedBlockByIndex(const unsigned int index) const
-@@ -662,33 +1138,63 @@ void Scene::InstantiateAssetsToLists()
+@@ -662,33 +1159,63 @@ void Scene::InstantiateAssetsToLists()
  
  void Scene::AddCollisionList(CollisionInfo* list)
  {
@@ -16965,7 +17174,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  float Scene::GetTimeMultiplier() const
-@@ -741,14 +1247,8 @@ float Scene::GetWindSize() const
+@@ -741,14 +1268,8 @@ float Scene::GetWindSize() const
  
  void Scene::_894810(const int index, const bool enabled)
  {
@@ -16982,7 +17191,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  const int Scene::GetPlaymode() const
-@@ -819,10 +1319,125 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -819,10 +1340,125 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -17109,7 +17318,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1450,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1471,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -17122,7 +17331,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1490,11 @@ void Scene::Reset()
+@@ -873,7 +1511,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -17135,7 +17344,7 @@ index 97ad82f..bcfc7f9 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -979,6 +1600,11 @@ void Scene::Start()
+@@ -979,6 +1621,11 @@ void Scene::Start()
      NewFrameNumber = NULL;
  
      const int startCommandId = GetCommandByName("start");
@@ -17147,7 +17356,7 @@ index 97ad82f..bcfc7f9 100644
      if (startCommandId >= 0)
          TriggerScriptForAllChildren(startCommandId, this, nullptr);
  
-@@ -1101,7 +1727,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1748,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -17158,7 +17367,7 @@ index 97ad82f..bcfc7f9 100644
              }
          }
      }
-@@ -1172,20 +1800,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1821,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -17187,7 +17396,7 @@ index 97ad82f..bcfc7f9 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1846,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1867,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -17240,7 +17449,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1899,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1920,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -17428,7 +17637,7 @@ index 97ad82f..bcfc7f9 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2144,4 @@ void Scene::Register()
+@@ -1311,4 +2165,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -19616,7 +19825,7 @@ index e2b4fec..653dbfb 100644
 \ No newline at end of file
 +}
 diff --git a/TOD1/ScriptDatabase.h b/TOD1/ScriptDatabase.h
-index bc9fc0a..1fe34e8 100644
+index bc9fc0a..e69739d 100644
 --- a/TOD1/ScriptDatabase.h
 +++ b/TOD1/ScriptDatabase.h
 @@ -20,7 +20,7 @@
@@ -19636,7 +19845,18 @@ index bc9fc0a..1fe34e8 100644
  class ScriptThread;
  
  //  NOTE: this is here, because both ScriptThread nad Entity classes are dependant on this header.
-@@ -196,6 +197,12 @@ public:
+@@ -166,6 +167,10 @@ protected:
+ public:
+     Scriptbaked(const char* const scriptName, const char* const parentName, bool a3, bool a4); // @48A530
+ 
++    //  Port-side accessor (upstream pattern): set the field_60 entry
++    //  handler from Create() factories that return a bare Scriptbaked.
++    void                        SetField60(void (*handler)(ScriptThread*)) { field_60 = handler; }
++
+     void                        AddMember(const int fieldId, char* defaultValue, const int); // @48AF10
+     void                        AddMethod(short id, void (*methodHandler)(ScriptThread*), void (*stateHandler)(ScriptThread*, void*)); // @48A690
+     void                        AddLocal(void (*procPtr)(ScriptThread*), DataType* localType);  //  @48A700 //  NOTE: upon entering the 'procPtr' the stack must be adjusted accordingly to the number of 'localtype' variables 'added'.
+@@ -196,6 +201,12 @@ public:
  
      EntityType*                 AssignScriptToEntity(EntityType * parent); // @48A3F0
  
@@ -19649,7 +19869,7 @@ index bc9fc0a..1fe34e8 100644
      static Scriptbaked*         GetGlobalScriptByName(const char* name); // @48C590
      static Scriptbaked*         GetGlobalScriptById(const unsigned int id); // @48C580
      static int                  GetScriptIdByName(const char* const name); // @48C910
-@@ -230,6 +237,7 @@ extern int GetPropertyIdByName(const char* const propertyname); // @8732C0
+@@ -230,6 +241,7 @@ extern int GetPropertyIdByName(const char* const propertyname); // @8732C0
  extern int GetCommandByName_Impl(const char* const commandname); // @872360
  extern int GetCommandByName(const char* const commandname); // @872410
  extern short GetProperty(const char* const propertyname, bool existingProperty); // @8736B0
@@ -19658,7 +19878,7 @@ index bc9fc0a..1fe34e8 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..17e03a7 100644
+index 3deffde..b5d0190 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,28 +2,71 @@
@@ -20268,7 +20488,28 @@ index 3deffde..17e03a7 100644
                  } while (paramInd < params.size());
              }
          }
-@@ -575,4 +760,14 @@ IScriptThread::~IScriptThread()
+@@ -567,6 +752,20 @@ int ScriptThread::GetCurrentThreadIndex()
+     return CurrentThread;
+ }
+ 
++void ScriptThread::ClearNodePairIfTaggedForUnload(ScriptThread*, uint32_t pair[2])
++{
++    //  Native @629490: edi = pair (second stack arg), esi = pair[1];
++    //  the thread argument (first stack arg) is never read. Null pair
++    //  guard is port-side (native dereferences pair unchecked).
++    //  (upstream dd5c295)
++    if (!pair)
++        return;
++    Node* node = (Node*)(uintptr_t)pair[1];
++    if (node && node->GetIsTaggedForUnload())
++        node = nullptr;
++    pair[0] = (uint32_t)(uintptr_t)node;
++}
++
+ IScriptThread::~IScriptThread()
+ {
+     MESSAGE_CLASS_DESTROYED(IScriptThread);
+@@ -575,4 +774,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -20286,7 +20527,7 @@ index 3deffde..17e03a7 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..d4ae71d 100644
+index eb29e05..c6f574e 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -20369,7 +20610,7 @@ index eb29e05..d4ae71d 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,96 @@ public:
+@@ -113,10 +109,120 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -20417,6 +20658,30 @@ index eb29e05..d4ae71d 100644
 +        return ParameterSlotAt(localOffset, index);
 +    }
 +    bool                        HasSavedCallStack() const { return m_CallStackRef != nullptr; }
++    //  Port-side accessors for compiled script handlers (upstream
++    //  dd5c295/eae2c0977 pattern; native handlers read/write these
++    //  fields directly at their offsets: +0x3C saved ref, +0x40 current
++    //  element, +0x2C sleep deadline). Adapted to local field names
++    //  (m_SleepDeadlineMs == upstream m_SleepUntil, +0x2C).
++    CallStackElement*           GetCurrentStackElement() { return m_CurrentStackElement; }
++    const bool                  HasCallStackRef() const { return m_CallStackRef != nullptr; }
++    Node*                       CallStackNodeAt(const int index) const
++    {
++        return (index >= 0 && index < (int)m_CallStack.size()) ? m_CallStack[index].m_NodePtr : nullptr;
++    }
++    void                        SetSleepFlags(const bool sleeping, const bool sleepRealTime)
++    {
++        m_ThreadFlags.Sleeping = sleeping;
++        m_ThreadFlags.SleepRealTime = sleepRealTime;
++    }
++    void                        SetSleepUntil(const int deadlineMs) { m_SleepDeadlineMs = deadlineMs; }
++    //  Upstream alias used by ported script headers: local slot `index`
++    //  of the current frame (== LocalSlot(index) above).
++    int&                        CurrentLocalSlot(const int index = 0)
++    {
++        return ParameterSlotAt((unsigned int)CurrentFrameLocalOffset(), (unsigned int)index);
++    }
++    void                        DecrementStackSize() { --m_ThreadFlags.StackSize; }
 +    // Diagnostics only.
 +    static int                  LiveThreadCount();
 +    static unsigned long        TotalThreadsCreated();
@@ -20466,7 +20731,7 @@ index eb29e05..d4ae71d 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -128,10 +210,14 @@ public:
+@@ -128,23 +234,35 @@ public:
      int                         WriteScriptInformation(int* outInformation) const;  //  @48CF00
      int                         PopFromStackAndSetCurrent(const int stackIndex);  //  @48E8F0
      void                        RunRestAndReset();  //  @48EDA0
@@ -20481,7 +20746,17 @@ index eb29e05..d4ae71d 100644
      void                        _48E8A0();  //  @48E8A0
  
  public:
-@@ -144,7 +230,10 @@ public:
+     static void                 ResetCallStack();  //  @48CE30
+     static bool                 IsThreadExists(const ScriptThread* scriptthread);
+     static int                  GetCurrentThreadIndex();    //  @48CC40
++    //  Native @629490 script-pair helper (upstream dd5c295 pattern):
++    //  the thread argument is ignored; pair[0] is set to the Node* in
++    //  pair[1], or to null when that node is tagged for unload
++    //  (Node::GetIsTaggedForUnload @88D490). pair[1] is untouched.
++    static void                 ClearNodePairIfTaggedForUnload(ScriptThread* thread, uint32_t pair[2]); //  @629490
+ 
+     static int                  CurrentThread;  //  @A3B758
+     static ScriptThread*        Threads[100];   //  @A3B5C8
      static bool                 WarnDelayedException;   //  @A3B770
      static int                  CallStackIndex;    //  @A3B76C
      static NodeScriptDataInfo   ScriptDataCache[6];    //  @A3B774
@@ -22382,7 +22657,7 @@ index 0df6dfb..8b0396b 100644
      else
          volumeModifier = VolumeGroupsList[2];
 diff --git a/TOD1/Sprite.cpp b/TOD1/Sprite.cpp
-index 17d947a..399e7cd 100644
+index 17d947a..bad12a9 100644
 --- a/TOD1/Sprite.cpp
 +++ b/TOD1/Sprite.cpp
 @@ -1,4 +1,6 @@
@@ -22439,7 +22714,7 @@ index 17d947a..399e7cd 100644
      m_Texture = AssetLoader(texture);
      m_Id._3 = 1;
  }
-@@ -110,12 +131,12 @@ void Sprite::SetBlendMode(const eBlendMode blendmode)
+@@ -110,15 +131,15 @@ void Sprite::SetBlendMode(const eBlendMode blendmode)
  
  const float Sprite::GetOpacity() const
  {
@@ -22453,7 +22728,11 @@ index 17d947a..399e7cd 100644
 +    const float currentOpacity = (float)(unsigned char)m_Opacity * (1.f / 255.f);
      StoreProperty(13, &currentOpacity, tNUMBER);
  
-     m_Opacity = (char)(opacity * 255.f);
+-    m_Opacity = (char)(opacity * 255.f);
++    m_Opacity = (unsigned char)(opacity * 255.f);
+     m_Id._3 = 1;
+ }
+ 
 @@ -578,6 +599,14 @@ void Sprite::SetTextureFromSprite(int* args)
          return;
  
@@ -22675,10 +22954,10 @@ index 17d947a..399e7cd 100644
 +#endif
 \ No newline at end of file
 diff --git a/TOD1/Sprite.h b/TOD1/Sprite.h
-index 1772852..ebaad52 100644
+index 1772852..1f757b2 100644
 --- a/TOD1/Sprite.h
 +++ b/TOD1/Sprite.h
-@@ -75,6 +75,12 @@ protected:
+@@ -75,9 +75,15 @@ protected:
      float               m_SpriteSize_X;
      float               m_SpriteSize_Y;
      AssetLoader         m_Texture;
@@ -22690,7 +22969,11 @@ index 1772852..ebaad52 100644
 +    char               *m_TextureName;
      float               m_Angle;
      FrameBuffer        *m_FrameBuffer;
-     char                m_Opacity;
+-    char                m_Opacity;
++    unsigned char       m_Opacity; // native reads it zero-extended (& 0xff @664C57), so 255 is full opacity, not -1 (upstream 7d5a805b3)
+     char                m_ConstSizeNear;
+     char                m_ConstSizeFar;
+     char                m_ConstSizeFarShrink;
 @@ -107,17 +113,27 @@ protected:
              unsigned    _30 : 1;
          };
@@ -25667,7 +25950,7 @@ index 17f9623..ed329db 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/VirtualHud.cpp b/TOD1/VirtualHud.cpp
-index d3053f3..9f579a8 100644
+index d3053f3..a73960a 100644
 --- a/TOD1/VirtualHud.cpp
 +++ b/TOD1/VirtualHud.cpp
 @@ -1,5 +1,11 @@
@@ -25682,7 +25965,19 @@ index d3053f3..9f579a8 100644
  
  VirtualHud VirtualHud::VirtualHudInstance = {};
  
-@@ -90,15 +96,14 @@ Vector4f& VirtualHud::LimitCoordsToScreen(Vector4f& outvec, const Vector4f& inve
+@@ -11,6 +17,11 @@ VirtualHud::VirtualHud()
+     m_VirtualHudScreensizeHeight = 480.f;
+     m_ScreenWidth = 640.f;
+     m_ScreenHeight = 480.f;
++    //  Derived halves/scales were left zero without this (the Dx9
++    //  device-init setters recalculate later; on Linux nothing did,
++    //  collapsing every _420280 conversion to (0,0)).
++    //  (upstream b8ac54d9f)
++    CalculateDimensions();
+ }
+ 
+ void VirtualHud::SetVirtualHudScreenSize(const float width, const float height, const float a3, const float a4)
+@@ -90,15 +101,14 @@ Vector4f& VirtualHud::LimitCoordsToScreen(Vector4f& outvec, const Vector4f& inve
      float py = m_ScreenHeightHalf + (field_30 * (invec.y - m_VirtualHudScreensizeHalfHeight));
      float hsc = (field_8 * m_VirtualHudScreensizeHeight) * 0.0016666667f;
  
@@ -25702,6 +25997,28 @@ index d3053f3..9f579a8 100644
      return outvec;
  }
  
+diff --git a/TOD1/VirtualHud.h b/TOD1/VirtualHud.h
+index 13a42f9..eeafed8 100644
+--- a/TOD1/VirtualHud.h
++++ b/TOD1/VirtualHud.h
+@@ -44,6 +44,17 @@ public:
+     void SetHudProperties(const Vector2f res, const float ratio, const float safearea); // @420D90
+     void SetSafeArea(const float area); // @420DD0
+     Vector4f& LimitCoordsToScreen(Vector4f& outvec, const Vector4f& invec) const; // @420DF0 // NOTE: or simply 3d coords to 2d coords, but doesn't seems to be it.
++    //  Port-side (upstream b8ac54d9f): true once a nonzero virtual size
++    //  and screen size have been set (native device creation always
++    //  initializes both; the Linux backend never did, leaving
++    //  conversions at zero/NaN).
++    bool IsInitialized() const { return m_VirtualHudScreensizeWidth > 0 && m_ScreenWidth > 0 && m_ScreenWidthHalf > 0 && field_2C != 0; }
++    void InitializeFromScreen(const float width, const float height)
++    {
++        const float aspect = height > 0 ? width / height : 1.0f;
++        SetVirtualHudScreenSize(width, height, aspect, 1.0f);
++        SetHudProperties(Vector2f(width, height), aspect, 1.0f);
++    }
+ 
+     static VirtualHud VirtualHudInstance; // @A08810
+ };
 diff --git a/TOD1/scripts/AA_chain_gun.h b/TOD1/scripts/AA_chain_gun.h
 index afa5025..5d36922 100644
 --- a/TOD1/scripts/AA_chain_gun.h
@@ -25885,18 +26202,101 @@ index 6d572a7..40418bb 100644
  		//	TODO: add members and methods to Combo_Score_Field_Ctrl.
  		
 diff --git a/TOD1/scripts/Controller_input.h b/TOD1/scripts/Controller_input.h
-index bb28874..d0fac00 100644
+index bb28874..71e6bf0 100644
 --- a/TOD1/scripts/Controller_input.h
 +++ b/TOD1/scripts/Controller_input.h
-@@ -3,7 +3,7 @@ class Controller_input : public Scriptbaked
+@@ -1,16 +1,84 @@
+ class Controller_input : public Scriptbaked
+ {
  public:
++	//  Purpose: direct script send (@0x869E60 thunk): forwards to the
++	//  target node's script _48A7E0(node, scriptId, args); null
++	//  guards are port-side (bird_root SendScript precedent).
++	static void SendScript(Node* node, int scriptId, void* args)
++	{
++		if (node && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->_48A7E0(node, scriptId, args);
++	}
++
++	//  Purpose: park thread handler for the Controller_input script
++	//  (controller input routing; its paired state forwards input
++	//  activation to the cache-chain node). Handler @0x6321D0
++	//  (field_60; thread handler for method 0x521; REA observed
++	//  FUN_006321d0): no AdjustStackSize on state 0, states 1/2 pop
++	//  via @48E8F0(2), no decrement on pops, park epilogue.
++	static void Handler_6321D0(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Purpose: paired state for method 0x521 (@0x632240, objdump):
++	//  sends -38 (0xFFFFFFDA, null args) via @869E60 to the
++	//  CacheScriptNode params[0x254] node, then tail-decreases.
++	static void State_632240(ScriptThread* thread, void*)
++	{
++		Node* target = (Node*)(uintptr_t)CacheScriptNode->m_Parameters[0x254 / sizeof(uint32_t)];
++		SendScript(target, -38, nullptr);
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("Controller_input", "Node", false, false);
+-		
+-		//	TODO: add members and methods to Controller_input.
+-		
 +		Scriptbaked* inst = new Scriptbaked("Controller_input", "Node", false, false);
- 		
- 		//	TODO: add members and methods to Controller_input.
- 		
++
++		//  *(inst+0x60) = FUN_006321D0 (REA @0x632260, observed).
++		inst->SetField60(&Handler_6321D0);
++
++		//  No members in @0x632260 (observed).
++
++		//  Method registration in @0x632260 (observed): 0x521 (thread
++		//  @6321D0, state @632240).
++		inst->AddMethod(0x521, &Handler_6321D0, &State_632240);
++
++		//  Local registration in @0x632260 (observed): (@6321D0, null).
++		inst->AddLocal(&Handler_6321D0, nullptr);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-Controller_input::Create();
+\ No newline at end of file
++Controller_input::Create();
 diff --git a/TOD1/scripts/Conveyor_root.h b/TOD1/scripts/Conveyor_root.h
 index fec06a6..b1e3696 100644
 --- a/TOD1/scripts/Conveyor_root.h
@@ -26812,7 +27212,7 @@ index 8473e1d..f746b78 100644
  		//	TODO: add members and methods to HUD_health_trigger_watch.
  		
 diff --git a/TOD1/scripts/HUD_intermission.h b/TOD1/scripts/HUD_intermission.h
-index da95044..597dece 100644
+index da95044..1e17370 100644
 --- a/TOD1/scripts/HUD_intermission.h
 +++ b/TOD1/scripts/HUD_intermission.h
 @@ -1,16 +1,6322 @@
@@ -27290,7 +27690,7 @@ index da95044..597dece 100644
 +                {
 +                    int sessArgs[2] = { 0, (int)(uintptr_t)"session_no_autosave" }; // @0x9C150C
 +                    if (tBuiltin)
-+                        tBuiltin->GetSessionVariableTruth((char*)sessArgs); // 485350 @0x6C9350
++                        tBuiltin->GetSessionVariableTruth(sessArgs); // 485350 @0x6C9350 (int* {out,name} convention, upstream 38c13a19d)
 +                    if (sessArgs[0] == 1)
 +                        skip = true; // je @0x6C94DF
 +                }
@@ -38951,18 +39351,892 @@ index b3e3745..669f9a4 100644
  		//	TODO: add members and methods to Trigger_Root.
  		
 diff --git a/TOD1/scripts/Trigger_Root_Menu.h b/TOD1/scripts/Trigger_Root_Menu.h
-index b9c3b8c..0e4fc68 100644
+index b9c3b8c..dcc8395 100644
 --- a/TOD1/scripts/Trigger_Root_Menu.h
 +++ b/TOD1/scripts/Trigger_Root_Menu.h
-@@ -3,7 +3,7 @@ class Trigger_Root_Menu : public Scriptbaked
+@@ -1,16 +1,875 @@
++// Trigger_Root_Menu script class (main-menu root triggers in
++// Overdose.scene). Native ctor @0x7FF830: Scriptbaked ctor
++// 0x48A530 ("Trigger_Root_Menu", "Node", 0, 1), field_60 =
++// 0x7FE2B0, 31 AddMember calls (ids/defaults below, native
++// order), 5 AddMethod calls (push order state, thread, id:
++// 0x13A/0x13C/0x212/0x213 on thread 0x7FE2B0, 0x214 on thread
++// 0x7FE3B0) and 3 AddLocal calls (0x7FE2B0/null, 0x7FE3B0/null,
++//  0x7FE900/tINTEGER), then CalculateSize via 0x48AA60.
++// The two thread handlers are byte-identical park bodies
++// (shared ParkHandler). These nodes are the menu's value
++// mirrors: Helper_7FE420 polls Cache params+0x398 properties by
++// mode into params+0x4C, Helper_7FECB0 resolves a command word
++// (params+0x60) through Cache params+0x608..0x6D0 or poll
++// properties into params+0x64 and then indexes the Cache
++// +0x3B4/+0x3B8 lists, and thread Handler_7FE900 dispatches
++// menu commands 0x20E-0x211 to the params+0x08 node.
+ class Trigger_Root_Menu : public Scriptbaked
+ {
  public:
++	//  Purpose: read one parameters word (byte offset) of a node;
++	//  zero when the node or its parameters are missing (port
++	//  guard; native dereferences directly).
++	static uint32_t ParamWord(Node* node, int byteOffset)
++	{
++		return (node && node->m_Parameters)
++			? node->m_Parameters[byteOffset / sizeof(uint32_t)]
++			: 0;
++	}
++
++	//  Purpose: read a Node* stored at a node's parameters
++	//  byteOffset; nullptr when the slot holds no plausible node
++	//  pointer (template slots can still hold serialized ids;
++	//  Node::TriggerGlobalScript guard precedent).
++	static Node* ParamNode(Node* node, int byteOffset)
++	{
++		Node* result = (Node*)(uintptr_t)ParamWord(node, byteOffset);
++		if (!result || (uintptr_t)result < 0x1000000 || ((uintptr_t)result & 3) != 0)
++			return nullptr;
++		return result;
++	}
++
++	//  Purpose: poll one entity property word (@0x869E80 thunk):
++	//  Script->GetEntityPropertyValue(node, id, &out); out zeroed
++	//  first (camera_basic_ai PollWord_869E80 precedent).
++	static void PollWord_869E80(Node* node, uint32_t propertyIndex, uint32_t& out)
++	{
++		out = 0;
++		if (node && (uintptr_t)node >= 0x1000000 && ((uintptr_t)node & 3) == 0 &&
++		    node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->GetEntityPropertyValue(node, propertyIndex, (int*)&out);
++	}
++
++	//  Purpose: AddScriptProperty (@0x869EA0) with null guards;
++	//  stores one dword property on the target node.
++	static void AddProp869EA0(Node* node, uint32_t propertyIndex, int value)
++	{
++		if (node && (uintptr_t)node >= 0x1000000 && ((uintptr_t)node & 3) == 0 &&
++		    node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->AddScriptProperty(propertyIndex, (const uint32_t*)&value);
++	}
++
++	//  Purpose: direct script send (@0x869E60 thunk): forwards to
++	//  the target node's script _48A7E0(node, scriptId, args).
++	static void SendScript869E60(Node* node, int scriptId, void* args)
++	{
++		if (node && (uintptr_t)node >= 0x1000000 && ((uintptr_t)node & 3) == 0 &&
++		    node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->_48A7E0(node, scriptId, args);
++	}
++
++	//  Purpose: TriggerGlobalScript (@0x86A340) on a node; the
++	//  Node-side invalid-target guard applies (see Node.cpp).
++	static void Trig86A340(Node* node, int scriptId, void* args)
++	{
++		if (node)
++			node->TriggerGlobalScript(scriptId, args);
++	}
++
++	//  Purpose: element count of a list(integer) handle through
++	//  the given list type global (PerformOperation 5; the
++	//  master_mission_ctrl MissionListCount convention).
++	static int ListCount(DataType* listType, uint32_t listWord)
++	{
++		if (!listType || !listWord)
++			return 0;
++		int count = 0;
++		uint32_t word = listWord;
++		int* pp[2] = { &count, (int*)&word };
++		listType->PerformOperation(5, pp);
++		return count;
++	}
++
++	//  Purpose: element word at index of a list handle through
++	//  the given list type global (PerformOperation 10).
++	static uint32_t ListIndexWord(DataType* listType, uint32_t listWord, int index)
++	{
++		uint32_t out = 0;
++		if (!listType || !listWord)
++			return out;
++		int idx = index;
++		uint32_t word = listWord;
++		int* pp[3] = { (int*)&out, &idx, (int*)&word };
++		listType->PerformOperation(10, pp);
++		return out;
++	}
++
++	//  Purpose: shared park body of thread handlers @0x7FE2B0
++	//  (field_60) and @0x7FE3B0 (byte-identical, objdump):
++	//  state 0 falls through, states 1/2 pop-wait via @48E8F0(2)
++	//  (-1 pops the callstack, 1 returns), any other state pops;
++	//  park epilogue state=1, sleep flags, scene-time read,
++	//  sleep-until -1 (HUD_menues Handler_6D8360 shape).
++	static void ParkHandler(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Purpose: thread handler @0x7FE2B0 (field_60; thread
++	//  handler for methods 0x13A/0x13C/0x212/0x213). Body in
++	//  ParkHandler above.
++	static void Handler_7FE2B0(ScriptThread* thread)
++	{
++		ParkHandler(thread);
++	}
++
++	//  Purpose: thread handler @0x7FE3B0 (thread handler for
++	//  method 0x214 and the State_0x13A install target; native
++	//  body byte-identical to @0x7FE2B0). Body in ParkHandler.
++	static void Handler_7FE3B0(ScriptThread* thread)
++	{
++		ParkHandler(thread);
++	}
++
++	//  Purpose: mirror helper @0x7FE420 (called by State_0x213
++	//  and Helper_7FF5F0): read the mode word at params+0x20 and
++	//  mirror one Cache params+0x398 property into params+0x4C
++	//  (_86B4B0(0x11) journalled). Modes 1/0x14 copy the poll
++	//  word (props 1/8), modes 2/3/4/5/6 copy booleanised polls
++	//  (props 2/3/4/5/6), mode 0 copies prop 0, mode 0x17 stores
++	//  prop 7 inverted, mode 0x18 stores the sound-renderer
++	//  value (@485040) into Cache-node prop 0xF then mirrors it,
++	//  float modes 0xE/0xF/0x10/0x11/0x12/0x15 convert props
++	//  0xA/0xB/0xC/0xD/0xE/9 via (int)(f*10+0.5) (mode 0x15 also
++	//  -10); modes -1/0x16 and unlisted modes do nothing.
++	//  Constants @0x9B3BA8 = 10.0f, @0x9B37C8 = 0.5f (verified
++	//  from the image).
++	static void Helper_7FE420(ScriptThread*)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters)
++			return;
++		uint32_t* const parameters = node->m_Parameters;
++		const int32_t mode = (int32_t)parameters[0x20 / sizeof(uint32_t)];
++		Node* const cache398 = ParamNode(CacheScriptNode, 0x398);
++		uint32_t out = 0;
++
++		auto direct = [&](const uint32_t prop) {
++			PollWord_869E80(cache398, prop, out);
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] = out;
++		};
++		auto boolean = [&](const uint32_t prop) {
++			PollWord_869E80(cache398, prop, out);
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] = (out == 0) ? 1 : 0;
++		};
++		auto scaled = [&](const uint32_t prop, const bool minusTen) {
++			PollWord_869E80(cache398, prop, out);
++			float f = *(const float*)&out;
++			f = f * 10.0f + 0.5f;
++			if (minusTen)
++				f -= 10.0f;
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] = (uint32_t)(int)f;
++		};
++
++		switch (mode)
++		{
++		case -1:
++		case 0x16:
++			return;
++		case 0:
++			direct(0);
++			return;
++		case 1:
++			direct(1);
++			return;
++		case 2:
++			boolean(2);
++			return;
++		case 3:
++			direct(1);
++			return;
++		case 6:
++			boolean(2);
++			return;
++		case 8:
++			boolean(3);
++			return;
++		case 0xa:
++			boolean(5);
++			return;
++		case 0xc:
++			boolean(6);
++			return;
++		case 0xe:
++			PollWord_869E80(cache398, 0xa, out);
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] = (uint32_t)(int)(*(const float*)&out);
++			return;
++		case 0xf:
++			scaled(0xb, false);
++			return;
++		case 0x10:
++			scaled(0xc, false);
++			return;
++		case 0x11:
++			scaled(0xd, false);
++			return;
++		case 0x12:
++			scaled(0xe, false);
++			return;
++		case 0x13:
++			boolean(4);
++			return;
++		case 0x14:
++			direct(8);
++			return;
++		case 0x15:
++			scaled(9, true);
++			return;
++		case 0x17:
++			PollWord_869E80(cache398, 7, out);
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] = (out != 0) ? 0 : 1;
++			return;
++		case 0x18:
++			{
++				const int renderer = tBuiltin->GetSoundRenderer(); //  @485040
++				AddProp869EA0(cache398, 0xf, renderer);
++				direct(0xf);
++			}
++			return;
++		default:
++			return;
++		}
++	}
++
++	//  Purpose: command resolver @0x7FECB0 (called by State_0x212
++	//  with buf holding the caller's arg word, and by
++	//  Helper_7FF5F0 with a zeroed buf): the command word at
++	//  params+0x60 selects a Cache-slot/property pair (table
++	//  below from the native switch); when *buf != 0 the value
++	//  comes from the Cache slot, else it is polled from the
++	//  Cache params+0x398 node property. The value is stored at
++	//  params+0x64 (_86B4B0(0x17)). Tail: journal 0xCE on Cache,
++	//  and when params+0x64 is within the Cache params+0x3B8
++	//  list (type Global[50] @0xA3B86C), journal 0xCD, read the
++	//  element, journal 0xCE, then find that element's index in
++	//  the Cache params+0x3B4 list (type Global[218] @0xA3BB0C,
++	//  PerformOperation 7 index(x) semantics modelled directly)
++	//  and store it at params+0x6C (_86B4B0(0x19)). Unlisted
++	//  commands (0x20-0x27, 0x2D, 0x33, ...) skip the value
++	//  store and go straight to the tail.
++	static void Helper_7FECB0(ScriptThread*, int* buf)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !CacheScriptNode || !CacheScriptNode->m_Parameters)
++			return;
++		uint32_t* const parameters = node->m_Parameters;
++		uint32_t* const cacheParams = CacheScriptNode->m_Parameters;
++		const int32_t command = (int32_t)parameters[0x60 / sizeof(uint32_t)];
++
++		struct CaseRow { int32_t command; uint32_t cacheOffset; uint32_t prop; };
++		static const CaseRow rows[] = {
++			{0x00, 0x608, 0x10}, {0x01, 0x60c, 0x11}, {0x02, 0x610, 0x12},
++			{0x03, 0x614, 0x13}, {0x04, 0x618, 0x14}, {0x05, 0x61c, 0x15},
++			{0x06, 0x620, 0x16}, {0x07, 0x624, 0x17}, {0x08, 0x628, 0x18},
++			{0x09, 0x62c, 0x19}, {0x0a, 0x630, 0x1a}, {0x0b, 0x634, 0x1b},
++			{0x0c, 0x638, 0x1c}, {0x0d, 0x63c, 0x1d}, {0x0e, 0x640, 0x1e},
++			{0x0f, 0x644, 0x1f}, {0x10, 0x648, 0x20}, {0x11, 0x64c, 0x21},
++			{0x12, 0x650, 0x22}, {0x13, 0x654, 0x23}, {0x14, 0x658, 0x24},
++			{0x15, 0x65c, 0x25}, {0x34, 0x660, 0x26}, {0x16, 0x664, 0x27},
++			{0x17, 0x668, 0x28}, {0x18, 0x66c, 0x29}, {0x19, 0x670, 0x2a},
++			{0x1a, 0x674, 0x2b}, {0x1b, 0x678, 0x2c}, {0x1c, 0x67c, 0x2d},
++			{0x1d, 0x680, 0x2e}, {0x1e, 0x684, 0x2f}, {0x1f, 0x688, 0x30},
++			{0x28, 0x6ac, 0x39}, {0x29, 0x6b0, 0x3a}, {0x30, 0x6b4, 0x3b},
++			{0x2a, 0x6b8, 0x3c}, {0x2b, 0x6bc, 0x3d}, {0x2c, 0x6c4, 0x3e},
++			{0x31, 0x6c8, 0x3f}, {0x2e, 0x6cc, 0x40}, {0x2f, 0x6d0, 0x41},
++			{0x32, 0x6c0, 0x42},
++		};
++		for (const CaseRow& row : rows)
++		{
++			if (row.command != command)
++				continue;
++			uint32_t value;
++			if (buf && buf[0] != 0)
++			{
++				value = cacheParams[row.cacheOffset / sizeof(uint32_t)];
++			}
++			else
++			{
++				Node* const cache398 = ParamNode(CacheScriptNode, 0x398);
++				PollWord_869E80(cache398, row.prop, value);
++			}
++			node->_86B4B0(0x17);
++			parameters[0x64 / sizeof(uint32_t)] = value;
++			break;
++		}
++
++		//  Tail: index the Cache +0x3B8 list element into the
++		//  Cache +0x3B4 list (native raw list indexing through
++		//  the Global[50]/Global[218] types; modelled with the
++		//  PerformOperation 5/10/7 conventions).
++		DataType* const list50 = (DataType*)GlobalScriptsArray[50];
++		DataType* const list218 = (DataType*)GlobalScriptsArray[218];
++		const uint32_t list3b8 = cacheParams[0x3b8 / sizeof(uint32_t)];
++		CacheScriptNode->_86B4B0(0xce);
++		const int count = ListCount(list50, list3b8);
++		if ((int32_t)parameters[0x64 / sizeof(uint32_t)] >= count)
++			return;
++		CacheScriptNode->_86B4B0(0xcd);
++		const uint32_t elem = ListIndexWord(list50, list3b8, (int)parameters[0x64 / sizeof(uint32_t)]);
++		CacheScriptNode->_86B4B0(0xce);
++		const uint32_t list3b4 = cacheParams[0x3b4 / sizeof(uint32_t)];
++		int foundIndex = -1;
++		if (list218 && list3b4)
++		{
++			const int count218 = ListCount(list218, list3b4);
++			for (int i = 0; i < count218; ++i)
++			{
++				if (ListIndexWord(list218, list3b4, i) == elem)
++				{
++					foundIndex = i;
++					break;
++				}
++			}
++		}
++		node->_86B4B0(0x19);
++		parameters[0x6c / sizeof(uint32_t)] = (uint32_t)foundIndex;
++	}
++
++	//  Purpose: cursor clamp @0x7FE7E0 (called by thread
++	//  Handler_7FE900 state 0 case 5 with buf={poll of prop
++	//  0x54}): mode 0 decrements params+0x4C (floor 0), mode 1
++	//  increments it (ceiling params+0x44 when params+0x48 set,
++	//  else list(Global[216] at params+0x58) count-1), mode 2
++	//  and others do nothing. Non-clamped moves also send -19
++	//  ({90, 0.5f}) to the Cache params+0x254 -> +0x3C node.
++	//  _86B4B0(0x11) journals the cursor stores, 0x14 the count.
++	static void Helper_7FE7E0(ScriptThread*, int* buf)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !buf)
++			return;
++		uint32_t* const parameters = node->m_Parameters;
++		const int mode = buf[0];
++		if (mode == 2)
++			return;
++
++		auto sendCursor = [&]() {
++			Node* const cache254 = ParamNode(CacheScriptNode, 0x254);
++			Node* const target = ParamNode(cache254, 0x3c);
++			uint32_t sendBuf[2] = { 0x5a, 0 };
++			*(float*)&sendBuf[1] = 0.5f; //  @0x9B37C8
++			SendScript869E60(target, -19, sendBuf);
++		};
++
++		if (mode == 0)
++		{
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] -= 1;
++			if ((int32_t)parameters[0x4c / sizeof(uint32_t)] >= 0)
++			{
++				sendCursor();
++				return;
++			}
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] = 0;
++			return;
++		}
++		if (mode != 1)
++			return;
++
++		node->_86B4B0(0x11);
++		parameters[0x4c / sizeof(uint32_t)] += 1;
++		const uint32_t cursor = parameters[0x4c / sizeof(uint32_t)];
++		if (parameters[0x48 / sizeof(uint32_t)] == 0)
++		{
++			node->_86B4B0(0x14);
++			DataType* const list216 = (DataType*)GlobalScriptsArray[216];
++			const int limit = ListCount(list216, parameters[0x58 / sizeof(uint32_t)]) - 1;
++			if ((int32_t)cursor <= limit)
++			{
++				sendCursor();
++				return;
++			}
++			node->_86B4B0(0x14);
++			node->_86B4B0(0x11);
++			parameters[0x4c / sizeof(uint32_t)] = (uint32_t)limit;
++			return;
++		}
++		if ((int32_t)cursor <= (int32_t)parameters[0x44 / sizeof(uint32_t)])
++		{
++			sendCursor();
++			return;
++		}
++		node->_86B4B0(0x11);
++		parameters[0x4c / sizeof(uint32_t)] = parameters[0x44 / sizeof(uint32_t)];
++	}
++
++	//  Purpose: start helper @0x7FF5F0 (called by State_0x13A):
++	//  store the frame sender into params+0x08 (_86B4B0(0);
++	//  native chain [[node+0x40]+0x40]+0x40, modelled as the
++	//  previous callstack element's node, falling back to the
++	//  current element's node), rebuild the params+0x58
++	//  list(Global[216]) from the positive params+0x1C/+0x24/
++	//  +0x2C/+0x34/+0x3C words (_86B4B0(0x14) journalled, op3
++	//  clear then op9 pushes), then branch on params+0x5C:
++	//  ==1 resolves Helper_7FECB0 with a zeroed buffer, else
++	//  refreshes the mirror via Helper_7FE420 and copies
++	//  params+0x4C to params+0x50 (_86B4B0(0x12), *out = 1).
++	//  Bails to the caller when the thread gains a callstack ref.
++	static void Helper_7FF5F0(ScriptThread* thread, int* out)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !thread)
++			return;
++		uint32_t* const parameters = node->m_Parameters;
++
++		Node* sender = thread->GetCurrentStackElement()->m_NodePtr;
++		if (thread->CallStackDepth() >= 2)
++			sender = thread->CallStackNodeAt(thread->CallStackDepth() - 2);
++		node->_86B4B0(0);
++		parameters[0x08 / sizeof(uint32_t)] = (uint32_t)(uintptr_t)sender;
++
++		DataType* const list216 = (DataType*)GlobalScriptsArray[216];
++		uint32_t listWord = parameters[0x58 / sizeof(uint32_t)];
++		node->_86B4B0(0x14);
++		if (list216 && listWord)
++		{
++			int* pp[1] = { (int*)&listWord };
++			list216->PerformOperation(3, pp);
++		}
++		const int entryOffsets[5] = { 0x1c, 0x24, 0x2c, 0x34, 0x3c };
++		for (int i = 0; i < 5; ++i)
++		{
++			if ((int32_t)parameters[entryOffsets[i] / sizeof(uint32_t)] <= 0)
++				continue;
++			node->_86B4B0(0x14);
++			if (list216 && listWord)
++			{
++				const uint32_t entry = parameters[entryOffsets[i] / sizeof(uint32_t)];
++				int* pp[2] = { (int*)(intptr_t)entry, (int*)&listWord };
++				list216->PerformOperation(9, pp);
++			}
++		}
++
++		ScriptThread::CurrentScriptNode = node;
++		if (parameters[0x5c / sizeof(uint32_t)] == 1)
++		{
++			int buf[1] = { 0 };
++			Helper_7FECB0(thread, buf);
++			if (thread->HasCallStackRef())
++				return;
++		}
++		else
++		{
++			Helper_7FE420(thread);
++			if (thread->HasCallStackRef())
++				return;
++			node->_86B4B0(0x12);
++			parameters[0x50 / sizeof(uint32_t)] = parameters[0x4c / sizeof(uint32_t)];
++			if (out)
++				*out = 1;
++		}
++	}
++
++	//  Purpose: menu thread handler @0x7FE900 (installed by
++	//  State_0x214; tINTEGER local). State 0 adjusts the stack
++	//  by 1, writes 2 into local slot 0 for params+0x10 modes
++	//  0/2 (then installs), and dispatches on params+0x10:
++	//  1 sends -19 {95, 1.0f} to Cache+0x254->+0x3C then
++	//  TriggerGlobalScript(0x20E, params+0x74) to params+0x08;
++	//  3 sends 0x20F; 5 polls prop 0x54 into Helper_7FE7E0 then
++	//  sends 0x210 (cursor or list216 element) unless
++	//  params+0x18 is clear; 6 sends 0x211; 4/other installs.
++	//  States 1-8 are the gate continuations of those sends
++	//  (gates 1-8 via @48E8F0: -1 pop-exit, 1 return, else
++	//  install). Install re-stores Handler_7FE900 ->
++	//  Handler_7FE3B0 with GlobalScriptsArray[139] (@0xA3B9D0)
++	//  via @48CDF0, then gate 8 decides pop-exit vs return.
++	static void Handler_7FE900(ScriptThread* thread)
++	{
++		Node* const node = thread->GetCurrentStackElement()->m_NodePtr;
++		uint32_t* const parameters = node->m_Parameters;
++		const int state = (int)thread->GetCurrentStackElement()->m_Current;
++
++		enum GateResult { GATE_POP, GATE_RET, GATE_INSTALL };
++		auto gate = [&](const int gateIndex) -> GateResult {
++			const int result = thread->PopFromStackAndSetCurrent(gateIndex);
++			if (result == -1)
++				return GATE_POP;
++			if (result == 1)
++				return GATE_RET;
++			return GATE_INSTALL;
++		};
++		auto popExit = [&]() {
++			thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		auto install = [&]() -> bool /*true=handled (returned)*/ {
++			thread->StoreMethodInformation(&Handler_7FE900, -1, &Handler_7FE3B0,
++			                               node,
++			                               (Scriptbaked*)GlobalScriptsArray[139]);
++			if (!thread->HasCallStackRef())
++			{
++				popExit();
++				return true;
++			}
++			const int result = thread->PopFromStackAndSetCurrent(8);
++			if (result == 1)
++				return true;
++			popExit();
++			return true;
++		};
++		auto sharedGate = [&](const int gateIndex) -> bool {
++			if (!thread->HasCallStackRef())
++				return install();
++			switch (gate(gateIndex))
++			{
++			case GATE_POP:
++				popExit();
++				return true;
++			case GATE_RET:
++				return true;
++			default:
++				return install();
++			}
++		};
++
++		auto caseA_Send19 = [&]() {
++			Node* const cache254 = ParamNode(CacheScriptNode, 0x254);
++			Node* const target = ParamNode(cache254, 0x3c);
++			uint32_t sendBuf[2] = { 0x5f, 0 };
++			*(float*)&sendBuf[1] = 1.0f; //  @0x9B33EC
++			SendScript869E60(target, -19, sendBuf);
++		};
++		auto caseA_Tail = [&]() -> bool {
++			uint32_t argWord = parameters[0x74 / sizeof(uint32_t)];
++			Trig86A340(ParamNode(node, 0x08), 0x20e, &argWord);
++			return sharedGate(2);
++		};
++		auto caseC_Tail = [&]() -> bool {
++			//  Native @0x7FEA2C: params+0x48 clear selects the
++			//  list216 element send, else the cursor word send.
++			if (parameters[0x48 / sizeof(uint32_t)] == 0)
++			{
++				node->_86B4B0(0x14);
++				DataType* const list216 = (DataType*)GlobalScriptsArray[216];
++				uint32_t argWord = ListIndexWord(list216, parameters[0x58 / sizeof(uint32_t)],
++				                                 (int)parameters[0x4c / sizeof(uint32_t)]);
++				Trig86A340(ParamNode(node, 0x08), 0x210, &argWord);
++			}
++			else
++			{
++				uint32_t argWord = parameters[0x4c / sizeof(uint32_t)];
++				Trig86A340(ParamNode(node, 0x08), 0x210, &argWord);
++			}
++			return sharedGate(5);
++		};
++
++		switch (state)
++		{
++		case 0:
++			thread->AdjustStackSize(1);
++			if (parameters[0x18 / sizeof(uint32_t)] == 0)
++				return install(), void();
++			switch ((int32_t)parameters[0x10 / sizeof(uint32_t)])
++			{
++			case 0:
++			case 2:
++				thread->CurrentLocalSlot(0) = 2;
++				return install(), void();
++			case 1:
++				caseA_Send19();
++				if (thread->HasCallStackRef())
++				{
++					switch (gate(1))
++					{
++					case GATE_POP:
++						popExit();
++						return;
++					case GATE_RET:
++						return;
++					default:
++						break;
++					}
++				}
++				return caseA_Tail(), void();
++			case 3:
++				Trig86A340(ParamNode(node, 0x08), 0x20f, nullptr);
++				return sharedGate(3), void();
++			case 5:
++				{
++					uint32_t pollOut = 0;
++					PollWord_869E80(ParamNode(node, 0x08), 0x54, pollOut);
++					int buf[1] = { (int)pollOut };
++					ScriptThread::CurrentScriptNode = node;
++					Helper_7FE7E0(thread, buf);
++					if (thread->HasCallStackRef())
++					{
++						switch (gate(4))
++						{
++						case GATE_POP:
++							popExit();
++							return;
++						case GATE_RET:
++							return;
++						default:
++							break;
++						}
++					}
++				}
++				return caseC_Tail(), void();
++			case 6:
++				Trig86A340(ParamNode(node, 0x08), 0x211, nullptr);
++				if (!thread->HasCallStackRef())
++					return install(), void();
++				switch (gate(7))
++				{
++				case GATE_POP:
++					popExit();
++					return;
++				case GATE_RET:
++					return;
++				default:
++					return install(), void();
++				}
++			default:
++				return install(), void();
++			}
++		case 1:
++			if (thread->HasCallStackRef())
++			{
++				switch (gate(1))
++				{
++				case GATE_POP:
++					popExit();
++					return;
++				case GATE_RET:
++					return;
++				default:
++					break;
++				}
++			}
++			return caseA_Tail(), void();
++		case 2:
++			return sharedGate(2), void();
++		case 3:
++			return sharedGate(3), void();
++		case 4:
++			if (thread->HasCallStackRef())
++			{
++				switch (gate(4))
++				{
++				case GATE_POP:
++					popExit();
++					return;
++				case GATE_RET:
++					return;
++				default:
++					break;
++				}
++			}
++			return caseC_Tail(), void();
++		case 5:
++			return sharedGate(5), void();
++		case 6:
++			return sharedGate(6), void();
++		case 7:
++			if (!thread->HasCallStackRef())
++				return install(), void();
++			switch (gate(7))
++			{
++			case GATE_POP:
++				popExit();
++				return;
++			case GATE_RET:
++				return;
++			default:
++				return install(), void();
++			}
++		case 8:
++			if (!thread->HasCallStackRef())
++			{
++				popExit();
++				return;
++			}
++			{
++				const int result = thread->PopFromStackAndSetCurrent(8);
++				if (result == 1)
++					return;
++				popExit();
++				return;
++			}
++		default:
++			popExit();
++			return;
++		}
++	}
++
++	//  Purpose: paired state for method 0x13A (@0x7FF7C0,
++	//  objdump): runs Helper_7FF5F0 (start resolution above),
++	//  then StoreMethodInformation (@48CE10: field_4=0) pairing
++	//  Handler_7FE2B0 -> Handler_7FE3B0 on CurrentScriptNode
++	//  with GlobalScriptsArray[139]; tail decrease.
++	static void State_7FF7C0(ScriptThread* thread, void*)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		int tmp = 0;
++		Helper_7FF5F0(thread, &tmp);
++		thread->StoreMethodInformation(&Handler_7FE2B0, 0, &Handler_7FE3B0,
++		                               node,
++		                               (Scriptbaked*)GlobalScriptsArray[139]);
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x13C (@0x7FE320,
++	//  objdump): ClearNodePairIfTaggedForUnload (@0x629490)
++	//  under CommonScriptNode on params+0x70 (journal 0x1A),
++	//  then on params+0x08 (journal 0) when no callstack ref;
++	//  tail decrease.
++	static void State_7FE320(ScriptThread* thread, void*)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		uint32_t* const parameters = node->m_Parameters;
++
++		uint32_t pair70[2] = { 0, parameters[0x70 / sizeof(uint32_t)] };
++		ScriptThread::CurrentScriptNode = CommonScriptNode;
++		ScriptThread::ClearNodePairIfTaggedForUnload(thread, pair70);
++		node->_86B4B0(0x1a);
++		parameters[0x70 / sizeof(uint32_t)] = pair70[0];
++		if (thread->HasCallStackRef())
++		{
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++
++		uint32_t pair08[2] = { 0, parameters[0x08 / sizeof(uint32_t)] };
++		ScriptThread::CurrentScriptNode = CommonScriptNode;
++		ScriptThread::ClearNodePairIfTaggedForUnload(thread, pair08);
++		node->_86B4B0(0);
++		parameters[0x08 / sizeof(uint32_t)] = pair08[0];
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x212 (@0x7FF790,
++	//  objdump): runs Helper_7FECB0 with buf {arg0}; tail
++	//  decrease.
++	static void State_7FF790(ScriptThread* thread, void* args)
++	{
++		int buf[1] = { (int)ArgWord(args) };
++		Helper_7FECB0(thread, buf);
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x213 (@0x7FE7C0,
++	//  objdump): runs Helper_7FE420 (mirror refresh); tail
++	//  decrease.
++	static void State_7FE7C0(ScriptThread* thread, void*)
++	{
++		Helper_7FE420(thread);
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x214 (@0x7FF800,
++	//  objdump): StoreMethodInformation (@48CDF0: field_4=-1)
++	//  pairing Handler_7FE3B0 -> Handler_7FE900 on
++	//  CurrentScriptNode with GlobalScriptsArray[139]; tail
++	//  decrease.
++	static void State_7FF800(ScriptThread* thread, void*)
++	{
++		thread->StoreMethodInformation(&Handler_7FE3B0, -1, &Handler_7FE900,
++		                               ScriptThread::CurrentScriptNode,
++		                               (Scriptbaked*)GlobalScriptsArray[139]);
++		thread->DecreaseStateMessageCount();
++	}
++
++	static uint32_t ArgWord(void* args) { return args ? *(const uint32_t*)args : 0; }
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("Trigger_Root_Menu", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("Trigger_Root_Menu", "Node", false, false);
- 		
- 		//	TODO: add members and methods to Trigger_Root_Menu.
- 		
+-		
+-		//	TODO: add members and methods to Trigger_Root_Menu.
+-		
++		Scriptbaked* inst = new Scriptbaked("Trigger_Root_Menu", "Node", false, true);
++
++		//  *(inst+0x60) = 0x7FE2B0 (native ctor @0x7FF878).
++		inst->SetField60(&Handler_7FE2B0);
++
++		inst->AddMember(0x804, nullptr, 0);
++		inst->AddMember(0x36e, (char*)"1", 0);
++		inst->AddMember(0x5b7, (char*)"0", 0);
++		inst->AddMember(0x805, (char*)"0", 0);
++		inst->AddMember(0x806, (char*)"true", 0);
++		inst->AddMember(0x807, (char*)"0", 0);
++		inst->AddMember(0x808, (char*)"-1", 0);
++		inst->AddMember(0x809, (char*)"0", 0);
++		inst->AddMember(0x80a, (char*)"-1", 0);
++		inst->AddMember(0x80b, (char*)"0", 0);
++		inst->AddMember(0x80c, (char*)"-1", 0);
++		inst->AddMember(0x80d, (char*)"0", 0);
++		inst->AddMember(0x80e, (char*)"-1", 0);
++		inst->AddMember(0x80f, (char*)"0", 0);
++		inst->AddMember(0x810, (char*)"-1", 0);
++		inst->AddMember(0x811, (char*)"10", 0);
++		inst->AddMember(0x812, (char*)"false", 0);
++		inst->AddMember(0x813, (char*)"0", 0);
++		inst->AddMember(0x814, (char*)"0", 0);
++		inst->AddMember(0x815, (char*)"", 0);
++		inst->AddMember(0x816, nullptr, 0);
++		inst->AddMember(0x817, (char*)"false", 0);
++		inst->AddMember(0x818, nullptr, 0);
++		inst->AddMember(0x819, (char*)"0", 0);
++		inst->AddMember(0x81a, (char*)"0", 0);
++		inst->AddMember(0x81b, (char*)"0", 0);
++		inst->AddMember(0x81c, nullptr, 0);
++		inst->AddMember(0x7fe, nullptr, 0);
++		inst->AddMember(0x7c9, (char*)"false", 0);
++		inst->AddMember(0x81d, (char*)"false", 0);
++		inst->AddMember(0x81e, (char*)"false", 0);
++
++		inst->AddMethod(0x13a, &Handler_7FE2B0, &State_7FF7C0);
++		inst->AddMethod(0x13c, &Handler_7FE2B0, &State_7FE320);
++		inst->AddMethod(0x212, &Handler_7FE2B0, &State_7FF790);
++		inst->AddMethod(0x213, &Handler_7FE2B0, &State_7FE7C0);
++		inst->AddMethod(0x214, &Handler_7FE3B0, &State_7FF800);
++
++		inst->AddLocal(&Handler_7FE2B0, nullptr);
++		inst->AddLocal(&Handler_7FE3B0, nullptr);
++		inst->AddLocal(&Handler_7FE900, (DataType*)tINTEGER);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-Trigger_Root_Menu::Create();
+\ No newline at end of file
++Trigger_Root_Menu::Create();
 diff --git a/TOD1/scripts/Trigger_Root_ZAP.h b/TOD1/scripts/Trigger_Root_ZAP.h
 index 2b016af..d7c660f 100644
 --- a/TOD1/scripts/Trigger_Root_ZAP.h
@@ -42065,10 +43339,10 @@ index 2af7dcf..cbc730d 100644
 \ No newline at end of file
 +init_IntroCommon::Create();
 diff --git a/TOD1/scripts/init_cache.h b/TOD1/scripts/init_cache.h
-index c9ef5cc..a21cc04 100644
+index c9ef5cc..8c822d4 100644
 --- a/TOD1/scripts/init_cache.h
 +++ b/TOD1/scripts/init_cache.h
-@@ -1,16 +1,1589 @@
+@@ -1,16 +1,2161 @@
 +// init_cache script class.
 +//
 +// Constructor 0x721BC0 (disassembly 0x721bc0-0x721d69) recovered from the
@@ -42292,6 +43566,576 @@ index c9ef5cc..a21cc04 100644
 +            params[off / 4] = (uint32_t)args[0];
 +    }
 +
++    // FUN_00717820 (native 0x717820), called from FUN_00719070's tail as
++    // FUN_00717820(thread, 0) (call @0x71C20C). Entry is a SecuROM thunk:
++    // jmp [0x12B02FC] -> .securom stub @0x1315360 -> dispatcher 0xCB86D0.
++    // The in-place region 0x717830-0x71902F that follows the thunk is
++    // scrambled (interleaved junk that does not decode linearly: coherent
++    // stretches such as the 0x717853 string-construction fragment are
++    // punctuated by jmp/call targets into unrelated CRT code), so no
++    // resolved body could be recovered statically in this session. Bounded
++    // negative evidence: a byte scan of both .text sections for
++    // [reg+0x450] (mod=10, disp32=0x450) found no site in this region; its
++    // only cache-list hits are 0x71DA4B/0x71DAE9 inside FUN_0071CC80 (see
++    // FUN_0071E280's tail). DEVIATION: whole helper stubbed (traced no-op);
++    // if the body runs in retail it does so through the VM dispatcher.
++    static void FUN_00717820(ScriptThread* t, void*)
++    {
++        TodScriptStub(t, "init_cache", 0x717820, false);
++    }
++
++    // FUN_0071E280 (native 0x71E280-0x720C73, next proc 0x720C80), tail-called
++    // from FUN_00720C80 as FUN_0071E280(thread, 0) (call @0x72178E). Fully
++    // ported from objdump. Structure (all marks on CacheScriptNode;
++    // [0xA3B58C]=Cache, [0xA3B590]=Common, [0xA3B8A8]=list(entity) =
++    // GlobalScriptsArray[65], [0xA3BAD0]=GlobalScriptsArray[203]):
++    //   entry: zeroed 9-word scratch struct, list(entity)->ReturnNew
++    //     (0x4C8A50) into it (scratch word 0 = fresh list header); every
++    //     saved-callstack checkpoint (cmp [thread+0x3C],0 / jne 0x720C5D)
++    //     exits through the epilogue that Delete()s the scratch via
++    //     0x8718D0 -- ported via the bail() gate (Delete runs on all exits).
++    //   groups of FUN_0070F360 pre-size (clear + push count zeros) /
++    //     FUN_0070F150 tree-fill / direct PerformOperation(0xB) finds on
++    //     SoundDict (cache[0x344]), TextureDict (cache[0x34C]) and
++    //     ModelDict (cache[0x368]) under marks 0xD6-0x140, each segment
++    //     followed by its native checkpoint where the listing has one
++    //     (none inside loop bodies' op9s, none between the G27 list-copy
++    //     op11s, none after op3 clears).
++    //   two counted loops (marks 0xE3/0xE2, lists cache[0x40C]/[0x408]):
++    //     type[203] op3-clear, then per iteration FUN_0070F360 on the
++    //     scratch list and type[203] op9 pushing the scratch header.
++    //   one fixed loop (mark 0x123, list cache[0x50C]): List65 op3-clear,
++    //     then op9 pushes of the counter 0..4.
++    //   direct cache stores: only params[0x830/0x834/0x838] (Marco_squeels
++    //     finds under marks 0x1EC/0x1ED/0x1EE). NO access to cache[0x450]
++    //     anywhere in 0x71E280-0x720C73 (no [reg+0x450] encoding; every
++    //     pair operand is a slot named below). The 0x450 filler is the
++    //     tail callee FUN_0071CC80 (see the tail stub note).
++    // DEVIATIONS (traced no-ops, callees not ported): FUN_0070F320 (8 pair
++    //   calls), FUN_00713FA0 (2 pair calls), FUN_0071CC80 (tail call).
++    static void FUN_0071E280(ScriptThread* t, void*)
++    {
++        Node* const cache = CacheScriptNode;
++        if (!cache || !cache->m_Parameters)
++            return;
++        uint32_t* const params = cache->m_Parameters;
++        uint32_t* const commonParams =
++            (CommonScriptNode && CommonScriptNode->m_Parameters)
++                ? CommonScriptNode->m_Parameters : nullptr;
++
++        auto cacheParam = [&](uint32_t off) -> uint32_t { return params[off / 4]; };
++        auto commonParam = [&](uint32_t off) -> uint32_t {
++            return commonParams ? commonParams[off / 4] : 0;
++        };
++        Node* const soundDict = (Node*)(uintptr_t)cacheParam(0x344);
++        Node* const textureDict = (Node*)(uintptr_t)cacheParam(0x34c);
++        Node* const modelDict = (Node*)(uintptr_t)cacheParam(0x368);
++        DataType* const listType65 = GlobalScriptsArray[65]
++            ? (DataType*)GlobalScriptsArray[65] : nullptr;
++        DataType* const type203 = GlobalScriptsArray[203]
++            ? (DataType*)GlobalScriptsArray[203] : nullptr;
++
++        // Entry scratch list: native zeroes a 9-word local then calls
++        // ReturnNew (0x4C8A50) on list(entity); scratch[0] is the header.
++        uint32_t scratchListStorage[9] = {};
++        if (listType65)
++            listType65->ReturnNew(scratchListStorage);
++        const uint32_t scratchList = scratchListStorage[0];
++
++        // Saved-callstack gate (cmp [thread+0x3C],0): on bail the native
++        // exits through the 0x720C5D epilogue, which Delete()s the scratch.
++        auto bail = [&]() -> bool {
++            if (!t->HasSavedCallStack())
++                return false;
++            if (listType65)
++                listType65->Delete((char*)scratchListStorage);
++            return true;
++        };
++
++        auto pair360 = [&](uint32_t id, uint32_t cacheOff, uint32_t commonOff) {
++            const uint32_t pair[2] = { params[cacheOff / 4], commonParam(commonOff) };
++            cache->_86B4B0(id);
++            FUN_0070F360(pair);
++        };
++        auto pair150 = [&](uint32_t id, uint32_t cacheOff, Node* node) {
++            const uint32_t pair[2] = { params[cacheOff / 4], (uint32_t)(uintptr_t)node };
++            cache->_86B4B0(id);
++            FUN_0070F150(t, pair);
++        };
++        auto op11 = [&](uint32_t index, Node* found, uint32_t listValue) {
++            uint32_t op[3] = { index, (uint32_t)(uintptr_t)found, listValue };
++            if (listType65)
++                listType65->PerformOperation(0xb, op);
++        };
++        auto op11ListWord = [&](uint32_t index, uint32_t value, uint32_t listValue) {
++            uint32_t op[3] = { index, value, listValue };
++            if (listType65)
++                listType65->PerformOperation(0xb, op);
++        };
++
++        // G1 (0x71E280-0x71E772): mark 0xD6, list cache[0x3D8].
++        pair360(0xd6, 0x3d8, 0x220);
++        if (bail()) return;
++        Node* const charactersNode = FindNodeOn(soundDict, "Characters");
++        Node* const defNode = FindNodeOn(charactersNode, "Default");
++        if (bail()) return;
++        pair150(0xd6, 0x3d8, defNode);
++        if (bail()) return;
++        Node* const movementNode = FindNodeOn(defNode, "Movement");
++        if (bail()) return;
++        cache->_86B4B0(0xd6);
++        op11(3, FindNodeOn(movementNode, "FreeFall"), cacheParam(0x3d8));
++        if (bail()) return;
++        {
++            Node* const playerNode = FindNodeOn(FindNodeOn(soundDict, "Characters"), "Player");
++            if (bail()) return;
++            pair150(0xd6, 0x3d8, playerNode);
++            if (bail()) return;
++        }
++        Node* const enemyNode = FindNodeOn(FindNodeOn(soundDict, "Characters"), "Enemy");
++        if (bail()) return;
++        pair150(0xd6, 0x3d8, enemyNode);
++        if (bail()) return;
++        Node* const doorsNode = FindNodeOn(soundDict, "Doors");
++        if (bail()) return;
++        pair150(0xd6, 0x3d8, doorsNode);
++        if (bail()) return;
++        Node* const miscNode = FindNodeOn(soundDict, "Misc");
++        if (bail()) return;
++        pair150(0xd6, 0x3d8, miscNode);
++        if (bail()) return;
++        Node* const goodiesNode = FindNodeOn(soundDict, "Goodies");
++        if (bail()) return;
++        pair150(0xd6, 0x3d8, goodiesNode);
++        if (bail()) return;
++        Node* const streamedNode = FindNodeOn(soundDict, "StreamedPowerMoves");
++        if (bail()) return;
++        pair150(0xd6, 0x3d8, streamedNode);
++        if (bail()) return;
++
++        // G2 (0x71E772-0x71E85C): mark 0xDF, list cache[0x3FC].
++        pair360(0xdf, 0x3fc, 0x228);
++        if (bail()) return;
++        {
++            Node* const impactNode = FindNodeOn(FindNodeOn(soundDict, "Weapons"), "Impact");
++            if (bail()) return;
++            pair150(0xdf, 0x3fc, impactNode);
++            if (bail()) return;
++        }
++
++        // G3 (0x71E85D-0x71E947): mark 0xE1, list cache[0x404].
++        pair360(0xe1, 0x404, 0x23c);
++        if (bail()) return;
++        {
++            Node* const vehDefault = FindNodeOn(FindNodeOn(soundDict, "Vehicles"), "default");
++            if (bail()) return;
++            pair150(0xe1, 0x404, vehDefault);
++            if (bail()) return;
++        }
++
++        // G4 (0x71E948-0x71EAA4): mark 0xE3, list cache[0x40C], loop over
++        // Common[0x16C] (0x71E974 dec/js-skip, 0x71EA0B jle back-edge).
++        cache->_86B4B0(0xe3);
++        {
++            uint32_t op3[1] = { cacheParam(0x40c) };
++            if (type203)
++                type203->PerformOperation(3, op3);
++        }
++        for (uint32_t counter = 0; counter < commonParam(0x16c); ++counter)
++        {
++            const uint32_t pair[2] = { scratchList, commonParam(0x24c) };
++            FUN_0070F360(pair);
++            if (bail()) return;
++            cache->_86B4B0(0xe3);
++            uint32_t op9[2] = { scratchList, cacheParam(0x40c) };
++            if (type203)
++                type203->PerformOperation(9, op9);
++        }
++        {
++            Node* const normalNode = FindNodeOn(FindNodeOn(soundDict, "Weapons"), "Normal");
++            if (bail()) return;
++            const uint32_t pair[2] = { cacheParam(0x40c), (uint32_t)(uintptr_t)normalNode };
++            cache->_86B4B0(0xe3);
++            TodScriptStub(t, "init_cache", 0x713fa0, false); // DEVIATION: FUN_00713FA0 pair {cache[0x40C], Normal}
++            (void)pair;
++            if (bail()) return;
++        }
++
++        // G5 (0x71EAA5-0x71ED3F): mark 0xE0, list cache[0x400].
++        pair360(0xe0, 0x400, 0x238);
++        if (bail()) return;
++        Node* const musicNode = FindNodeOn(soundDict, "Music");
++        if (bail()) return;
++        cache->_86B4B0(0xe0);
++        op11(0, FindNodeOn(musicNode, "ComboMusic1"), cacheParam(0x400));
++        if (bail()) return;
++        cache->_86B4B0(0xe0);
++        op11(1, FindNodeOn(musicNode, "ComboMusic2"), cacheParam(0x400));
++        if (bail()) return;
++        cache->_86B4B0(0xe0);
++        op11(2, FindNodeOn(musicNode, "ComboMusic3"), cacheParam(0x400));
++        if (bail()) return;
++        cache->_86B4B0(0xe0);
++        op11(3, FindNodeOn(musicNode, "ComboMusic4"), cacheParam(0x400));
++        if (bail()) return;
++        cache->_86B4B0(0xe0);
++        op11(4, FindNodeOn(musicNode, "ComboFinish"), cacheParam(0x400));
++        if (bail()) return;
++
++        // G6 (0x71ED40-0x71EF98): mark 0xE2, list cache[0x408], loop over
++        // Common[0x244] (0x71ED6C dec/js, 0x71EE0A jle back-edge).
++        cache->_86B4B0(0xe2);
++        {
++            uint32_t op3[1] = { cacheParam(0x408) };
++            if (type203)
++                type203->PerformOperation(3, op3);
++        }
++        for (uint32_t counter = 0; counter < commonParam(0x244); ++counter)
++        {
++            const uint32_t pair[2] = { scratchList, commonParam(0x248) };
++            FUN_0070F360(pair);
++            if (bail()) return;
++            cache->_86B4B0(0xe2);
++            uint32_t op9[2] = { scratchList, cacheParam(0x408) };
++            if (type203)
++                type203->PerformOperation(9, op9);
++        }
++        {
++            Node* const objectsNode = FindNodeOn(soundDict, "Objects");
++            if (bail()) return;
++            const uint32_t pair[2] = { cacheParam(0x408), (uint32_t)(uintptr_t)objectsNode };
++            cache->_86B4B0(0xe2);
++            TodScriptStub(t, "init_cache", 0x713fa0, false); // DEVIATION: FUN_00713FA0 pair {cache[0x408], Objects}
++            (void)pair;
++            if (bail()) return;
++        }
++        Node* const marcoNode = FindNodeOn(soundDict, "Marco_squeels");
++        if (bail()) return;
++        StoreCacheFind(marcoNode, cache, params, "uk_mm020_900_pu_022_mar", 0x1ec, 0x830);
++        if (bail()) return;
++        StoreCacheFind(marcoNode, cache, params, "uk_mm020_900_pu_023_mar", 0x1ed, 0x834);
++        if (bail()) return;
++        StoreCacheFind(marcoNode, cache, params, "uk_mm020_900_pu_026_mar", 0x1ee, 0x838);
++        if (bail()) return;
++
++        // G7 (0x71EF99-0x71F071): mark 0xFF, list cache[0x47C].
++        pair360(0xff, 0x47c, 0x22c);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(soundDict, "PowerTaunts");
++            if (bail()) return;
++            pair150(0xff, 0x47c, node);
++            if (bail()) return;
++        }
++
++        // G8-G15 (0x71F072-0x71F45E): FUN_0070F320 pairs (stubbed, see header).
++        {
++            Node* const node = FindNodeOn(soundDict, "SubMissionTaunts");
++            if (bail()) return;
++            cache->_86B4B0(0xfe);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x478], SubMissionTaunts}
++            if (bail()) return;
++        }
++        {
++            Node* const node = FindNodeOn(soundDict, "EnemyFrenzying");
++            if (bail()) return;
++            cache->_86B4B0(0x100);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x480], EnemyFrenzying}
++            if (bail()) return;
++        }
++        {
++            Node* const node = FindNodeOn(soundDict, "Passenger_StealCar");
++            if (bail()) return;
++            cache->_86B4B0(0x112);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4C8], Passenger_StealCar}
++            if (bail()) return;
++        }
++        {
++            Node* const node = FindNodeOn(soundDict, "Passenger_Damaged");
++            if (bail()) return;
++            cache->_86B4B0(0x113);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4CC], Passenger_Damaged}
++            if (bail()) return;
++        }
++        {
++            Node* const node = FindNodeOn(soundDict, "Passenger_Panic");
++            if (bail()) return;
++            cache->_86B4B0(0x114);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4D0], Passenger_Panic}
++            if (bail()) return;
++        }
++        {
++            Node* const node = FindNodeOn(soundDict, "Enemy_Man_Dying");
++            if (bail()) return;
++            cache->_86B4B0(0x110);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4C0], Enemy_Man_Dying}
++            if (bail()) return;
++        }
++        {
++            Node* const node = FindNodeOn(soundDict, "Enemy_Woman_Dying");
++            if (bail()) return;
++            cache->_86B4B0(0x111);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4C4], Enemy_Woman_Dying}
++            if (bail()) return;
++        }
++        {
++            Node* const node = FindNodeOn(soundDict, "Traffic_Horns");
++            if (bail()) return;
++            cache->_86B4B0(0x115);
++            TodScriptStub(t, "init_cache", 0x70f320, false); // pair {cache[0x4D4], Traffic_Horns}
++            if (bail()) return;
++        }
++
++        // G16 (0x71F45E-0x71F63C): mark 0xE4, list cache[0x410].
++        pair360(0xe4, 0x410, 0x250);
++        if (bail()) return;
++        Node* const shellNode = FindNodeOn(soundDict, "Weapons");
++        if (bail()) return;
++        Node* const shellHits = FindNodeOn(shellNode, "Shell");
++        if (bail()) return;
++        cache->_86B4B0(0xe4);
++        op11(0, FindNodeOn(shellHits, "Bounce"), cacheParam(0x410));
++        if (bail()) return;
++        cache->_86B4B0(0xe4);
++        op11(1, FindNodeOn(shellHits, "Explode_Default"), cacheParam(0x410));
++        if (bail()) return;
++        cache->_86B4B0(0xe4);
++        op11(2, FindNodeOn(shellHits, "Explode_Molotov"), cacheParam(0x410));
++        if (bail()) return;
++
++        // G17 (0x71F63C-0x71F711): mark 0x122, list cache[0x508].
++        pair360(0x122, 0x508, 0x224);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(soundDict, "Ram_Unique_Combo_Moves");
++            if (bail()) return;
++            pair150(0x122, 0x508, node);
++            if (bail()) return;
++        }
++
++        // G18 (0x71F711-0x71F965): mark 0x123, list cache[0x50C].
++        Node* const ramGenericNode = FindNodeOn(soundDict, "Ram_Generic_Combo_Moves");
++        if (bail()) return;
++        cache->_86B4B0(0x123);
++        {
++            uint32_t op3[1] = { cacheParam(0x50c) };
++            if (listType65)
++                listType65->PerformOperation(3, op3);
++        }
++        for (uint32_t counter = 0;; ++counter)
++        {
++            cache->_86B4B0(0x123);
++            uint32_t op9[2] = { counter, cacheParam(0x50c) };
++            if (listType65)
++                listType65->PerformOperation(9, op9);
++            if (counter >= 4)
++                break;
++        }
++        cache->_86B4B0(0x123);
++        op11(0, FindNodeOn(ramGenericNode, "Cool"), cacheParam(0x50c));
++        if (bail()) return;
++        cache->_86B4B0(0x123);
++        op11(2, FindNodeOn(ramGenericNode, "Super"), cacheParam(0x50c));
++        if (bail()) return;
++        cache->_86B4B0(0x123);
++        op11(3, FindNodeOn(ramGenericNode, "Spicy"), cacheParam(0x50c));
++        if (bail()) return;
++        cache->_86B4B0(0x123);
++        op11(4, FindNodeOn(ramGenericNode, "Hot"), cacheParam(0x50c));
++        if (bail()) return;
++
++        // G19-G21 (0x71F965-0x71FA6E): pre-sizes 0x570/0x574/0x56C.
++        pair360(0x13c, 0x570, 0x16c);
++        if (bail()) return;
++        pair360(0x13d, 0x574, 0x170);
++        if (bail()) return;
++        pair360(0x13b, 0x56c, 0x16c);
++        if (bail()) return;
++        Node* const weaponSpritesNode = FindNodeOn(textureDict, "Weapon Sprites");
++        if (bail()) return;
++        pair150(0x13b, 0x56c, weaponSpritesNode);
++        if (bail()) return;
++
++        // G22 (mark 0x13C, cache[0x570]) / G23 (mark 0x13D, cache[0x574]).
++        cache->_86B4B0(0x13c);
++        op11(0, FindNodeOn(weaponSpritesNode, "Gun_Light_Double"), cacheParam(0x570));
++        if (bail()) return;
++        cache->_86B4B0(0x13c);
++        op11(1, FindNodeOn(weaponSpritesNode, "Gun_Heavy_Double"), cacheParam(0x570));
++        if (bail()) return;
++        cache->_86B4B0(0x13c);
++        op11(3, FindNodeOn(weaponSpritesNode, "Rifle_Light_Double"), cacheParam(0x570));
++        if (bail()) return;
++        cache->_86B4B0(0x13c);
++        op11(4, FindNodeOn(weaponSpritesNode, "Shotgun_Combat_Double"), cacheParam(0x570));
++        if (bail()) return;
++        cache->_86B4B0(0x13c);
++        op11(5, FindNodeOn(weaponSpritesNode, "Shotgun_SawedOff_Double"), cacheParam(0x570));
++        if (bail()) return;
++        cache->_86B4B0(0x13c);
++        op11(6, FindNodeOn(weaponSpritesNode, "Sub_Automatic_Light_Double"), cacheParam(0x570));
++        if (bail()) return;
++        cache->_86B4B0(0x13d);
++        op11(0, FindNodeOn(weaponSpritesNode, "Melee_Machete"), cacheParam(0x574));
++        if (bail()) return;
++        cache->_86B4B0(0x13d);
++        op11(1, FindNodeOn(weaponSpritesNode, "Melee_Bat"), cacheParam(0x574));
++        if (bail()) return;
++        cache->_86B4B0(0x13d);
++        op11(2, FindNodeOn(weaponSpritesNode, "Melee_Rake"), cacheParam(0x574));
++        if (bail()) return;
++        cache->_86B4B0(0x13d);
++        op11(3, FindNodeOn(weaponSpritesNode, "Melee_Iron_Bar"), cacheParam(0x574));
++        if (bail()) return;
++        cache->_86B4B0(0x13d);
++        op11(4, FindNodeOn(weaponSpritesNode, "Melee_Shovel"), cacheParam(0x574));
++        if (bail()) return;
++
++        // G24 (mark 0x13E, cache[0x578]).
++        pair360(0x13e, 0x578, 0x17c);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(textureDict, "Ammo Sprites");
++            if (bail()) return;
++            pair150(0x13e, 0x578, node);
++            if (bail()) return;
++        }
++
++        // G25/G26 (marks 0x140/0x13F, lists cache[0x580]/[0x57C]).
++        pair360(0x140, 0x580, 0x1a4);
++        if (bail()) return;
++        pair360(0x13f, 0x57c, 0x1a0);
++        if (bail()) return;
++        Node* const goodiesTexNode = FindNodeOn(textureDict, "Goodies");
++        if (bail()) return;
++        pair150(0x13f, 0x57c, goodiesTexNode);
++        if (bail()) return;
++
++        // G27 (0x72012A-0x720628): mark 0x140 op11s into cache[0x580].
++        // Index 0 takes the PowerUp_NoAction find; indices 1..11 copy the
++        // word at data57C + mult*elemSize (native addressing
++        // 0x7201CE-0x720625; mult table below, elemSize = [List65+0x24]),
++        // each preceded by marks 0x140 then 0x13F and with NO checkpoint
++        // between them (only the index-0 op11 is checkpointed, @0x720183).
++        cache->_86B4B0(0x140);
++        op11(0, FindNodeOn(goodiesTexNode, "PowerUp_NoAction"), cacheParam(0x580));
++        if (bail()) return;
++        {
++            static const uint32_t mults[11] = { 32, 36, 40, 44, 28, 48, 52, 56, 60, 64, 68 };
++            const uint32_t list57c = cacheParam(0x57c);
++            const uint32_t holder = list57c ? *(const uint32_t*)(uintptr_t)(list57c + 4) : 0;
++            const uint32_t data = holder ? *(const uint32_t*)(uintptr_t)(holder + 4) : 0;
++            const uint32_t elemSize = listType65
++                ? ((ListType*)listType65)->GetListElementSize() : 0;
++            for (uint32_t index = 1; index <= 11; ++index)
++            {
++                cache->_86B4B0(0x140);
++                cache->_86B4B0(0x13f);
++                const uint32_t value = data
++                    ? *(const uint32_t*)(uintptr_t)(data + mults[index - 1] * elemSize) : 0;
++                op11ListWord(index, value, cacheParam(0x580));
++            }
++        }
++
++        // G28 (mark 0xD8, list cache[0x3E0], count literal 11 @0x72064B).
++        {
++            const uint32_t pair[2] = { cacheParam(0x3e0), 11 };
++            cache->_86B4B0(0xd8);
++            FUN_0070F360(pair);
++        }
++        if (bail()) return;
++        {
++            Node* const numbersNode = FindNodeOn(FindNodeOn(textureDict, "HUDTextures"), "Numbers");
++            if (bail()) return;
++            pair150(0xd8, 0x3e0, numbersNode);
++            if (bail()) return;
++        }
++
++        // G29 (mark 0xE8, list cache[0x420]): ModelDict Characters finds,
++        // skipped wholesale when the Characters node is null
++        // (0x72078D test/je 0x7208B5; the native tests a stale slot when
++        // cache[0x368] itself is null -- port keeps nullptr here).
++        pair360(0xe8, 0x420, 0x2d4);
++        if (bail()) return;
++        {
++            Node* const charsModelNode = FindNodeOn(modelDict, "Characters");
++            if (modelDict && bail()) return;
++            if (charsModelNode)
++            {
++                cache->_86B4B0(0xe8);
++                op11(0x17, FindNodeOn(charsModelNode, "civil"), cacheParam(0x420));
++                if (bail()) return;
++                cache->_86B4B0(0xe8);
++                op11(0x14, FindNodeOn(charsModelNode, "ram"), cacheParam(0x420));
++                if (bail()) return;
++                cache->_86B4B0(0xe8);
++                op11(0x19, FindNodeOn(charsModelNode, "default_character"), cacheParam(0x420));
++                if (bail()) return;
++            }
++        }
++
++        // G30-G32 (marks 0xEC/0xE9/0xEA): ModelDict pair150 groups.
++        pair360(0xec, 0x430, 0x1a0);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(modelDict, "Goodies");
++            if (bail()) return;
++            pair150(0xec, 0x430, node);
++            if (bail()) return;
++        }
++        pair360(0xe9, 0x424, 0x16c);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(modelDict, "ShooterWeapons");
++            if (bail()) return;
++            pair150(0xe9, 0x424, node);
++            if (bail()) return;
++        }
++        pair360(0xea, 0x428, 0x170);
++        if (bail()) return;
++        {
++            Node* const node = FindNodeOn(modelDict, "MeleeWeapons");
++            if (bail()) return;
++            pair150(0xea, 0x428, node);
++            if (bail()) return;
++        }
++
++        // G33 (mark 0xEB, list cache[0x42C]): WeaponFlashes finds, skipped
++        // when the WeaponFlashes node is null (0x720B90 test/je 0x720C4C).
++        pair360(0xeb, 0x42c, 0x180);
++        if (bail()) return;
++        {
++            Node* flashesNode = nullptr;
++            if (modelDict)
++            {
++                flashesNode = FindNodeOn(modelDict, "WeaponFlashes");
++                if (bail()) return;
++            }
++            if (flashesNode)
++            {
++                cache->_86B4B0(0xeb);
++                op11(0, FindNodeOn(flashesNode, "HAND_GUN_FLASH"), cacheParam(0x42c));
++                if (bail()) return;
++                cache->_86B4B0(0xeb);
++                op11(1, FindNodeOn(flashesNode, "AUTO_LONG_FLASH"), cacheParam(0x42c));
++                if (bail()) return;
++            }
++        }
++
++        // Tail @0x720C55: FUN_0071CC80(thread, 0) -- DEVIATION: callee not
++        // ported (traced no-op). This is the cache[0x450] filler: inside
++        // FUN_0071CC80 (0x71CC80-0x71E280) the list at cacheParams[0x450]
++        // is FUN_0070F360-pre-sized under mark 0xF4 with Common[0x2C4]
++        // (loads @0x71DA4B) and then populated by a property-0xB43 op11
++        // loop over a node found on cache[0x368] (loads @0x71DAE9).
++        TodScriptStub(t, "init_cache", 0x71cc80, false);
++
++        // Epilogue @0x720C5D: Delete (0x8718D0) the scratch list value
++        // (bail() already ran it on checkpoint exits).
++        if (listType65)
++            listType65->Delete((char*)scratchListStorage);
++    }
++
 +    // FUN_00719070 (native 0x719070), called from state 4 as
 +    // FUN_00719070(thread, &scene) where scene = CurrentScriptNode->GetScene().
 +    //
@@ -42318,7 +44162,8 @@ index c9ef5cc..a21cc04 100644
 +    //   0x71bfb1: FUN_00711390(thread, 0) (stubbed).
 +    //   0x71bfd1-0x71c138: TextSlots PC chains + id 0xa/[0xa8]=2 + "PC" find.
 +    //   0x71c13e-0x71c1da: FUN_0070F360/FUN_0070F150 pairs under id 0xcc.
-+    //   0x71c1dc-0x71c211: id 0x14a, params[0x5a8]=0, FUN_00717820 (stubbed).
++    //   0x71c1dc-0x71c211: id 0x14a, params[0x5a8]=0, FUN_00717820 (ported
++    //     as a traced stub: SecuROM thunk body unresolved).
 +    static void FUN_00719070(ScriptThread* t, Scene** scenePtr)
 +    {
 +        Scene* const scene = scenePtr ? *scenePtr : nullptr;
@@ -42829,11 +44674,12 @@ index c9ef5cc..a21cc04 100644
 +        }
 +        if (t->HasSavedCallStack()) return;
 +        // 0x71c1dc-0x71c211: _86B4B0(0x14a); params[0x5a8] = 0;
-+        // FUN_00717820(thread, 0) — helper not ported: stubbed. No checkpoint
-+        // follows in the native (epilogue at 0x71c214).
++        // FUN_00717820(thread, 0) (SecuROM thunk @0x717820, body unresolved:
++        // traced stub inside). No checkpoint follows in the native
++        // (epilogue at 0x71c214).
 +        cache->_86B4B0(0x14a);
 +        params[0x5a8 / 4] = 0;
-+        TodScriptStub(t, "init_cache", 0x717820, false);
++        FUN_00717820(t, nullptr);
 +    }
 +
 +    // FUN_00720C80 (native 0x720C80-0x72179d), called from state 7 as
@@ -42854,8 +44700,8 @@ index c9ef5cc..a21cc04 100644
 +    //   StructureDict/Vehicledict finds on CurrentScriptNode->GetScene()
 +    //     feeding FUN_0070F150 pairs 0xda/0xdb (listValues cacheParams
 +    //     [0x3e8]/[0x3ec]);
-+    //   tail call FUN_0071E280(thread, 0) at 0x72178e — helper not ported:
-+    //     stubbed.
++    //   tail call FUN_0071E280(thread, 0) at 0x72178e (ported above; its own
++    //     FUN_0071CC80 tail remains a traced stub).
 +    static void FUN_00720C80(ScriptThread* t, void*)
 +    {
 +        Node* const cache = CacheScriptNode;
@@ -43021,8 +44867,8 @@ index c9ef5cc..a21cc04 100644
 +        pair150(0xdd, 0x3f4, 0x358);
 +        if (t->HasSavedCallStack()) return;
 +
-+        // 0x721785: FUN_0071E280(thread, 0) — helper not ported: stubbed.
-+        TodScriptStub(t, "init_cache", 0x71e280, false);
++        // 0x721785: FUN_0071E280(thread, 0) (ported above).
++        FUN_0071E280(t, nullptr);
 +    }
 +
 +    // Native 0x721820 (jump table 0x721B50, 14 states). Decoded entries:
@@ -45003,17 +46849,106 @@ index 9cb3c5b..9af2f77 100644
  		//	TODO: add members and methods to master_control_gamelog_ctrl.
  		
 diff --git a/TOD1/scripts/master_control_input_ctrl.h b/TOD1/scripts/master_control_input_ctrl.h
-index c49d221..0d29dab 100644
+index c49d221..a17cb82 100644
 --- a/TOD1/scripts/master_control_input_ctrl.h
 +++ b/TOD1/scripts/master_control_input_ctrl.h
-@@ -3,7 +3,7 @@ class master_control_input_ctrl : public Scriptbaked
+@@ -3,9 +3,95 @@ class master_control_input_ctrl : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("master_control_input_ctrl", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("master_control_input_ctrl", "Node", false, false);
++		Scriptbaked* inst = new Scriptbaked("master_control_input_ctrl", "Node", false, true);
  		
- 		//	TODO: add members and methods to master_control_input_ctrl.
+-		//	TODO: add members and methods to master_control_input_ctrl.
++		inst->AddMember(0x945, nullptr, 0);
++		inst->AddMember(0x8be, nullptr, 0);
++		inst->AddMember(0x8d2, nullptr, 0);
++		inst->AddMember(0xc81, nullptr, 0);
++		inst->AddMember(0xc82, nullptr, 0);
++		inst->AddMember(0xc83, nullptr, 0);
++		inst->AddMember(0xc84, nullptr, 0);
++		inst->AddMember(0xc85, nullptr, 0);
++		inst->AddMember(0xc86, nullptr, 0);
++		inst->AddMember(0xc88, nullptr, 0);
++		inst->AddMember(0xc89, nullptr, 0);
++		inst->AddMember(0xd15, nullptr, 0);
++		inst->AddMember(0xd16, nullptr, 0);
++		inst->AddMember(0xd17, nullptr, 0);
++		inst->AddMember(0xd18, nullptr, 0);
++		inst->AddMember(0xd19, nullptr, 0);
++		inst->AddMember(0xd1a, nullptr, 0);
++		inst->AddMember(0xc8a, nullptr, 0);
++		inst->AddMember(0xc8b, nullptr, 0);
++		inst->AddMember(0xc8c, nullptr, 0);
++		inst->AddMember(0xc8d, nullptr, 0);
++		inst->AddMember(0xd1b, nullptr, 0);
++		inst->AddMember(0xd1c, nullptr, 0);
++		inst->AddMember(0xc8e, nullptr, 0);
++		inst->AddMember(0xc8f, nullptr, 0);
++		inst->AddMember(0xc90, nullptr, 0);
++		inst->AddMember(0xc91, nullptr, 0);
++		inst->AddMember(0xd1d, nullptr, 0);
++		inst->AddMember(0xd1e, nullptr, 0);
++		inst->AddMember(0xd1f, nullptr, 0);
++		inst->AddMember(0xd20, nullptr, 0);
++		inst->AddMember(0x947, nullptr, 0);
++		inst->AddMember(0xc94, nullptr, 0);
++		inst->AddMember(0xd21, nullptr, 0);
++		inst->AddMember(0xd22, nullptr, 0);
++		inst->AddMember(0xc92, nullptr, 0);
++		inst->AddMember(0xc93, nullptr, 0);
++		inst->AddMember(0xd23, nullptr, 0);
++		inst->AddMember(0xd24, nullptr, 0);
++		inst->AddMember(0xd25, nullptr, 0);
++		inst->AddMember(0xd26, nullptr, 0);
++		inst->AddMember(0xd27, nullptr, 0);
++		inst->AddMember(0xd28, nullptr, 0);
++		inst->AddMember(0xc4e, nullptr, 0);
++		inst->AddMember(0xc4f, nullptr, 0);
++		inst->AddMember(0xd29, nullptr, 0);
++		inst->AddMember(0xd2a, nullptr, 0);
++		inst->AddMember(0xd2b, nullptr, 0);
++		inst->AddMember(0xd2c, nullptr, 0);
++		inst->AddMember(0xd2d, nullptr, 0);
++		inst->AddMember(0xd2e, nullptr, 0);
++		inst->AddMember(0xd2f, nullptr, 0);
++		inst->AddMember(0xd30, nullptr, 0);
++		inst->AddMember(0xc9d, nullptr, 0);
++		inst->AddMember(0xd31, nullptr, 0);
++		inst->AddMember(0xd32, nullptr, 0);
++		inst->AddMember(0xd33, nullptr, 0);
++		inst->AddMember(0xd34, nullptr, 0);
++		inst->AddMember(0xd35, nullptr, 0);
++		inst->AddMember(0xd36, nullptr, 0);
++		inst->AddMember(0xd37, nullptr, 0);
++		inst->AddMember(0xd38, nullptr, 0);
++		inst->AddMember(0xd39, nullptr, 0);
++		inst->AddMember(0xd3a, nullptr, 0);
++		inst->AddMember(0xd3b, (char*)"false", 0);
++		inst->AddMember(0xd3c, (char*)"false", 0);
++		inst->AddMember(0xd3d, nullptr, 0);
++		inst->AddMember(0xd3e, nullptr, 0);
++		inst->AddMember(0xd3f, nullptr, 0);
++		inst->AddMember(0xd40, (char*)"false", 0);
++		inst->AddMember(0xd41, (char*)"false", 0);
++		inst->AddMember(0xd42, nullptr, 0);
++		inst->AddMember(0x946, nullptr, 0);
++		inst->AddMember(0xd43, (char*)"false", 0);
++		inst->AddMember(0xd44, (char*)"false", 0);
++		inst->AddMember(0xd45, (char*)"false", 0);
++		inst->AddMember(0x8bf, nullptr, 0);
++		inst->AddMember(0xd46, nullptr, 0);
++		inst->AddMember(0xd47, nullptr, 0);
++		inst->AddMember(0xd48, nullptr, 0);
++		inst->AddMember(0xd49, nullptr, 0);
++		inst->AddMember(0xd4a, nullptr, 0);
++		inst->AddMember(0x8bd, nullptr, 0);
++		inst->AddMember(0xd4b, (char*)"false", 0);
++		inst->AddMember(0xd4c, nullptr, 0);
++		inst->AddMember(0x674, (char*)"false", 0);
++		//	TODO: unported 16 method handler(s) and 42 local(s) and field_60 handler (binary-only function addresses).
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
 index a2a5375..4f2b01b 100644
@@ -47902,18 +49837,1016 @@ index 03597d7..8bff92c 100644
 \ No newline at end of file
 +master_control_mouse_input_ctrl::Create();
 diff --git a/TOD1/scripts/master_control_object_fade_ctrl.h b/TOD1/scripts/master_control_object_fade_ctrl.h
-index c00dc44..9a32dc7 100644
+index c00dc44..2e67445 100644
 --- a/TOD1/scripts/master_control_object_fade_ctrl.h
 +++ b/TOD1/scripts/master_control_object_fade_ctrl.h
-@@ -3,7 +3,7 @@ class master_control_object_fade_ctrl : public Scriptbaked
+@@ -1,16 +1,999 @@
++// master_control_object_fade_ctrl script class.
++//
++// Native ctor 0x74EB50 in the unpacked EXE (objdump: the
++// "master_control_object_fade_ctrl" string at 0x9C6C2C is pushed at
++// 0x74EB7B and Scriptbaked ctor 0x48A530 is called at 0x74EB82 with
++// ("master_control_object_fade_ctrl" @0x9C6C2C, "Node" @0x9BDE64, 0,
++// 1), i.e. ("master_control_object_fade_ctrl", "Node", false, true)
++// as below; field_60 is stored at 0x74EB9B:
++// movl $0x74D9C0,0x60(%esi)). Then 5 AddMember calls (0x48AF10;
++// order/defaults verified against the ctor push triples and
++// unchanged: 0xF6 default "false" (@0x9B36E4), 0xCDC/0xCDD/0xCDE/
++// 0xB29 null), 6 AddMethod calls (0x48A690; push order per triple is
++// state, thread, id -- port AddMethod(id, thread, state)) and 3
++// AddLocal calls (0x48A700; push order is type, proc). Local types
++// are the DataType* globals the ctor loads: [0xA3CEB8]=tINTEGER,
++// [0xA3B7F4]=GlobalScriptsArray[20] ("s_fadeentity",
++// ScriptDatabase.cpp).
++//
++// Dispatched from init_cache Handler_713440 Case16 via
++// DispatchNeg869E60(MasterControl params[0x60], -7, args): negative
++// ids map to method-list index -2-id (ScriptDatabase.cpp _48A7E0),
++// so index 5 (id 0x3FD, thread Proc_74DA80, state State_74DFD0) is
++// the priority state. It calls the SecuROM-entry helper 0x74D790
++// and is ported below (FadeStateScan + Helper_74D790).
++//
++// Ported below: Proc_74D9C0 (field_60) and Proc_74DA80 (park
++// handlers with s_fadeentity struct-local init/cleanup) and
++// State_74E8D0 with its helper Helper_74D960. Every other body is
++// an env-gated (TOD_SCRIPT_TRACE) stub preserving native
++// registration order and dispatch shape -- state bodies run the
++// native DecreaseStateMessageCount (0x48CD50) tail -- so a
++// dispatched method deterministically unwinds instead of executing
++// unported gameplay logic. Each stub comment carries its native
++// bounds and callee census. Stubbed native addresses are kept in
++// the function names for follow-up ports. Native code dereferences
++// the current node and params unchecked; null guards here are
++// port-side.
++
+ class master_control_object_fade_ctrl : public Scriptbaked
+ {
  public:
++	static void Trace(const char* label)
++	{
++		static int logged = 0;
++		static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++		if (enabled && logged < 400)
++		{
++			++logged;
++			LogDump::LogA((char*)label);
++		}
++	}
++
++	static uint32_t ParamWord(Node* node, int byteOffset)
++	{
++		return (node && node->m_Parameters) ? node->m_Parameters[byteOffset / 4] : 0;
++	}
++
++	// Script-local modelling of the native StructType ops on the
++	// s_fadeentity locals (GlobalScriptsArray[20]): ReturnNew
++	// (0x87AE70, allocate Size dwords zeroed, store into the slot)
++	// and Delete (0x87AE10, per-field Delete then free -- the slot
++	// is NOT nulled), as in master_control's WaitingStructNew/Delete.
++	// s_fadeentity = entity,number,number,number (4 plain dwords,
++	// ScriptDatabase.cpp: Object/StartOpacity/paPerSec/DelayTimer),
++	// so per-field ReturnNew on a zeroed buffer is a no-op and
++	// zero-init is exact. Buffers are new[]'d here and delete[]'d in
++	// Delete (native uses the game allocator; not script-observable).
++	static uint32_t* FadeStructNew(int& slot)
++	{
++		DataType* const type = (DataType*)GlobalScriptsArray[20];
++		const unsigned int size = type ? type->Size : 0;
++		uint32_t* const buf = new uint32_t[size]();
++		slot = (int)(uintptr_t)buf;
++		return buf;
++	}
++	static void FadeStructDelete(int& slot)
++	{
++		uint32_t* const buf = (uint32_t*)(uintptr_t)(uint32_t)slot;
++		delete[] buf;
++	}
++
++	// Native 0x74D9C0 (field_60; thread handler for methods
++	// 0x13A/0x13C, AddLocal x2: slot0 tINTEGER, slot1 s_fadeentity),
++	// 0x74D9C0-0x74DA76 ret, int3 pad to 0x74DA80; no jump table
++	// (cmp/dec chain on [thread+0x40]+8 state; edi = stack base +
++	// CurrentLocalOffset*4 throughout).
++	// state 0: AdjustStackSize(2) (0x48E6A0); StructType ReturnNew
++	//   (0x87AE70) on slot 1; then park.
++	// states 1/2: saved-callstack gate index 2 (0x48E8F0);
++	//   -1 -> pop tail, 1 -> return, else park.
++	// any other state: pop tail. Pop tail @0x74DA01: struct Delete
++	//   (0x87AE10) on slot 1, StackSize -= 2 ([thread+0x34] addw $-2,
++	//   matching the state-0 Adjust(2)), then PopFromCallstack
++	//   (0x48E470 tail jmp). Park @0x74DA45: state=1, clear
++	//   SleepRealTime/set Sleeping, deadline -1 at [thread+0x2c]
++	//   (native also calls GetSceneTime 0x48CD00 when bit 25 was
++	//   clear and discards the result; omitted here, as in
++	//   master_control Proc_72BCE0).
++	static void Proc_74D9C0(ScriptThread* t)
++	{
++		Trace("[master_control_object_fade_ctrl] thread 0x74D9C0\n");
++		const int state = t->CurrentStackState();
++		auto popTail = [&]() {
++			FadeStructDelete(t->CurrentLocalSlot(1));
++			t->DecrementStackSize();
++			t->DecrementStackSize();
++			t->PopFromCallstack();
++		};
++		if (state == 0)
++		{
++			t->AdjustStackSize(2);
++			FadeStructNew(t->CurrentLocalSlot(1));
++		}
++		else if (state == 1 || state == 2)
++		{
++			if (t->HasSavedCallStack())
++			{
++				const int result = t->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++		}
++		else
++		{
++			popTail();
++			return;
++		}
++		t->SetCurrentStackState(1);
++		t->MarkSleepingNoFrameWait();
++	}
++
++	// Native 0x74DA80 (thread handler for methods
++	// 0x281/0x283/0x3FC/0x3FD, AddLocal x1: slot0 s_fadeentity),
++	// 0x74DA80-0x74DB30 ret, int3 pad to 0x74DB40; no jump table
++	// (cmp/dec chain; edi = stack base + CurrentLocalOffset*4).
++	// state 0: AdjustStackSize(1) (0x48E6A0); StructType ReturnNew
++	//   (0x87AE70) on slot 0; then park.
++	// states 1/2: saved-callstack gate index 2 (0x48E8F0);
++	//   -1 -> pop tail, 1 -> return, else park.
++	// any other state: pop tail. Pop tail @0x74DAC1: struct Delete
++	//   (0x87AE10) on slot 0, StackSize -= 1 ([thread+0x34] decw,
++	//   matching the state-0 Adjust(1)), then PopFromCallstack
++	//   (0x48E470 tail jmp). Park @0x74DAFF: state=1, clear
++	//   SleepRealTime/set Sleeping, deadline -1 (GetSceneTime
++	//   discarded as in Proc_74D9C0).
++	static void Proc_74DA80(ScriptThread* t)
++	{
++		Trace("[master_control_object_fade_ctrl] thread 0x74DA80\n");
++		const int state = t->CurrentStackState();
++		auto popTail = [&]() {
++			FadeStructDelete(t->CurrentLocalSlot(0));
++			t->DecrementStackSize();
++			t->PopFromCallstack();
++		};
++		if (state == 0)
++		{
++			t->AdjustStackSize(1);
++			FadeStructNew(t->CurrentLocalSlot(0));
++		}
++		else if (state == 1 || state == 2)
++		{
++			if (t->HasSavedCallStack())
++			{
++				const int result = t->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++		}
++		else
++		{
++			popTail();
++			return;
++		}
++		t->SetCurrentStackState(1);
++		t->MarkSleepingNoFrameWait();
++	}
++
++	// Native 0x74D960 (script-local helper called only from
++	// State_74E8D0 with (thread, &out); the thread argument is never
++	// read), 0x74D960-0x74D9BD ret, int3 pad to 0x74D9C0. Callees:
++	// _86B4B0 (0x86B4B0) x2, vtable+0x44 PerformOperation(3) x2 on
++	// GlobalScriptsArray[182] list(s_fadeentity). Logic:
++	// CurrentScriptNode _86B4B0(1); PerformOperation(3) clear on a
++	// copy of the params[0x08] word; _86B4B0(2); PerformOperation(3)
++	// clear on a copy of the params[0x0C] word; *out = 1
++	// unconditionally. The native passes stack copies of the words
++	// (list contents freed through the copy, slots unchanged);
++	// mirrored with the repo PerformOperation pointer-array
++	// adaptation as in master_control Helper_72B530.
++	static void Helper_74D960(ScriptThread*, uint32_t* out)
++	{
++		if (!out)
++			return;
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (node)
++		{
++			node->_86B4B0(1);
++			DataType* const listType = (DataType*)GlobalScriptsArray[182];
++			uint32_t word = ParamWord(node, 0x8);
++			if (listType && word)
++			{
++				int* pp[1] = { (int*)&word };
++				listType->PerformOperation(3, pp);
++			}
++			node->_86B4B0(2);
++			word = ParamWord(node, 0xc);
++			if (listType && word)
++			{
++				int* pp[1] = { (int*)&word };
++				listType->PerformOperation(3, pp);
++			}
++		}
++		*out = 1;
++	}
++
++	// Native 0x74E8D0 (method id 0x13A, thread Proc_74D9C0),
++	// 0x74E8D0-0x74E90F (tail jmp 0x48CD50), int3 pad to 0x74E920.
++	// Callees: Helper_74D960 above, StoreMethodInformation via the
++	// 0x48CE10 phase-0 wrapper, Decrease tail. Logic: helper
++	// (thread, &out); out != 0 (the helper always sets 1) ->
++	// Store(Proc_74D9C0, 0, Proc_74DA80, CurrentScriptNode
++	// ([0xA3B75C]), [0xA3BA08]); then the tail. [0xA3BA08] is
++	// GlobalScriptsArray[153] (a real script pointer,
++	// GetGlobalScriptById(141) in ScriptDatabase.cpp), so it is
++	// preserved rather than nulled, as in master_control
++	// State_72EDE0.
++	static void State_74E8D0(ScriptThread* t, void*)
++	{
++		Trace("[master_control_object_fade_ctrl] state 0x74E8D0\n");
++		uint32_t out = 0;
++		Helper_74D960(t, &out);
++		if (out != 0)
++			t->StoreMethodInformation(&Proc_74D9C0, 0, &Proc_74DA80,
++			                          ScriptThread::CurrentScriptNode,
++			                          (Scriptbaked*)GlobalScriptsArray[153]);
++		if (t)
++			t->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: element count of a list(s_fadeentity) handle
++	//  (PerformOperation 5 on GlobalScriptsArray[182];
++	//  master_mission_ctrl MissionListCount convention).
++	static int FadeListCount(uint32_t listWord)
++	{
++		DataType* const listType = (DataType*)GlobalScriptsArray[182];
++		if (!listType || !listWord)
++			return 0;
++		int count = 0;
++		uint32_t word = listWord;
++		int* pp[2] = { &count, (int*)&word };
++		listType->PerformOperation(5, pp);
++		return count;
++	}
++
++	//  Purpose: clone the s_fadeentity element at index into
++	//  outWords[4] (PerformOperation 10 on Global[182]).
++	static void FadeListIndexWords(uint32_t listWord, int index, uint32_t* outWords)
++	{
++		DataType* const listType = (DataType*)GlobalScriptsArray[182];
++		if (!listType || !listWord || !outWords)
++			return;
++		int idx = index;
++		uint32_t word = listWord;
++		int* pp[3] = { (int*)outWords, &idx, (int*)&word };
++		listType->PerformOperation(10, pp);
++	}
++
++	//  Purpose: replace the slot-0 s_fadeentity local with a
++	//  fresh copy of srcWords (native Clone 0x87AD80 into a temp,
++	//  Delete 0x87AE10 on the slot, slot = clone word).
++	static void FadeStructAssignClone(int& slot, const uint32_t* srcWords)
++	{
++		FadeStructDelete(slot);
++		uint32_t* const buf = new uint32_t[4]();
++		for (int i = 0; i < 4; ++i)
++			buf[i] = srcWords[i];
++		slot = (int)(uintptr_t)buf;
++	}
++
++	//  Purpose: push one s_fadeentity (plain dwords) onto a
++	//  list(s_fadeentity) handle: op9 placeholder push of the
++	//  clone's word 0, then op11 assign of all four words at
++	//  count-1 (BlockLoadListPushClone model in load_ctrl,
++	//  whose op11 step is repo-only).
++	static void FadeListPushStruct(uint32_t listWord, const uint32_t* srcWords)
++	{
++		DataType* const listType = (DataType*)GlobalScriptsArray[182];
++		if (!listType || !listWord || !srcWords)
++			return;
++		uint32_t clone[4];
++		for (int i = 0; i < 4; ++i)
++			clone[i] = srcWords[i];
++		uint32_t word = listWord;
++		int* pp[2] = { (int*)(intptr_t)clone[0], (int*)&word };
++		listType->PerformOperation(9, pp);
++		const int idx = FadeListCount(listWord) - 1;
++		if (idx >= 0)
++		{
++			int* pp11[3] = { &idx, (int*)clone, (int*)&word };
++			listType->PerformOperation(11, pp11);
++		}
++	}
++
++	//  Purpose: poll one float property (@0x86A6A0
++	//  GetScriptEntityPropertyValue) on a node; 0 when the node
++	//  is missing/invalid (port guard).
++	static float PollPropFloat(Node* node, int propertyId)
++	{
++		float out = 0.0f;
++		if (node && (uintptr_t)node >= 0x1000000 && ((uintptr_t)node & 3) == 0)
++			node->GetScriptEntityPropertyValue(propertyId, (uint8_t*)&out);
++		return out;
++	}
++
++	//  Purpose: true when word holds a plausible live Node*
++	//  (heap range + alignment; serialized ids on template
++	//  slots are rejected, Node::TriggerGlobalScript precedent).
++	static bool IsPlausibleNode(uint32_t word)
++	{
++		return word >= 0x1000000 && (word & 3) == 0;
++	}
++
++	//  Purpose: first-child chain walk shared by the fade
++	//  registration helpers (native @0x74D723 / @0x74D8F4):
++	//  iterate [entity+0x44] (first child) then [node+0x34]
++	//  (next sibling) links -- modelled with the repo
++	//  m_FirstChild/m_NextSibling members -- recursively
++	//  calling helper(thread, {linkWord, buf[1], buf[2]}) with
++	//  CurrentScriptNode = this node restored per call; bails
++	//  when the thread gains a callstack ref.
++	static bool FadeChainWalk(ScriptThread* thread, Node* entity, uint32_t* buf,
++	                          void (*helper)(ScriptThread*, uint32_t*))
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		for (Node* link = entity ? entity->m_FirstChild : nullptr; link; link = link->m_NextSibling)
++		{
++			uint32_t linkBuf[3] = { (uint32_t)(uintptr_t)link, buf[1], buf[2] };
++			ScriptThread::CurrentScriptNode = node;
++			helper(thread, linkBuf);
++			if (thread->HasCallStackRef())
++				return true;
++		}
++		return false;
++	}
++
++	//  Purpose: fade registration helper @0x74D590 (called by
++	//  State_74DB40 with buf {entity, rate}): when the entity
++	//  has Cache params+0xFC property id (@0x86A130), build an
++	//  s_fadeentity {entity, currentOpacity(prop 0x28),
++	//  opacity/rate, unused}, zero the entity opacity (setter
++	//  @0x86A6C0), clear its Disable bit via the @0x62E110 VM
++	//  helper under CommonScriptNode unless Common+0x88 set,
++	//  journal 1, and push the struct onto params+0x08 list.
++	//  The UberBlackScreen entity (== Cache params+0x314) also
++	//  journals 0x1F2 on Cache, sets Cache params+0x848 = 1 and
++	//  TriggerScript(0x53, 0xAB, {0}) on the Cache+0x254->+0x30->
++	//  +0x10 node, bailing on a callstack ref; otherwise journal
++	//  0 and params+0x04 = 1. Always finishes with the
++	//  first-child chain walk (FadeChainWalk).
++	static void Helper_74D590(ScriptThread* thread, uint32_t* buf)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !buf)
++			return;
++		uint32_t* const parameters = node->m_Parameters;
++
++		int tempSlot = 0;
++		uint32_t* const temp = FadeStructNew(tempSlot);
++		auto cleanup = [&]() { FadeStructDelete(tempSlot); };
++
++		Node* const entity = (Node*)(uintptr_t)buf[0];
++		if (!IsPlausibleNode(buf[0]))
++		{
++			cleanup();
++			return;
++		}
++
++		int ga[2] = { 0, CacheScriptNode ? ParamWord(CacheScriptNode, 0xfc) : 0 };
++		entity->HasPropertyId(ga);
++		if (ga[0] != 0)
++		{
++			temp[0] = buf[0];
++			{ const float f = PollPropFloat(entity, 0x28); temp[1] = *(const uint32_t*)&f; }
++			{
++				const float opacity = PollPropFloat(entity, 0x28);
++				const float rate = *(const float*)&buf[1];
++				{ const float q = opacity / rate; temp[2] = *(const uint32_t*)&q; }
++			}
++			{
++				const float zero = 0.0f;
++				entity->CallPropertySetter(0x28, &zero);
++			}
++			//  @0x62E110 VM pair helper, inlined as in
++			//  character_physic_ctrl::Helper_62E110.
++			ScriptThread::CurrentScriptNode = CommonScriptNode;
++			if (CommonScriptNode && ParamWord(CommonScriptNode, 0x88) == 0)
++				entity->SetFlags((int)(entity->m_Flags.m_Flags & 0xFFE));
++			if (thread->HasCallStackRef())
++			{
++				cleanup();
++				return;
++			}
++
++			node->_86B4B0(1);
++			FadeListPushStruct(parameters[0x08 / sizeof(uint32_t)], temp);
++
++			const uint32_t uberWord = CacheScriptNode ? ParamWord(CacheScriptNode, 0x314) : 0;
++			if (temp[0] == uberWord && CacheScriptNode && CacheScriptNode->m_Parameters)
++			{
++				CacheScriptNode->_86B4B0(0x1f2);
++				CacheScriptNode->m_Parameters[0x848 / sizeof(uint32_t)] = 1;
++				Node* const cache254 = (Node*)(uintptr_t)ParamWord(CacheScriptNode, 0x254);
++				Node* const mid = (cache254 && IsPlausibleNode(ParamWord(cache254, 0x30)))
++				                    ? (Node*)(uintptr_t)ParamWord(cache254, 0x30) : nullptr;
++				Node* const target = mid ? (Node*)(uintptr_t)ParamWord(mid, 0x10) : nullptr;
++				uint32_t trigBuf = 0;
++				if (target && IsPlausibleNode((uint32_t)(uintptr_t)target))
++					target->TriggerScript(0x53, 0xab, (const uint8_t*)&trigBuf);
++				if (thread->HasCallStackRef())
++				{
++					cleanup();
++					return;
++				}
++			}
++			else
++			{
++				node->_86B4B0(0);
++				parameters[0x04 / sizeof(uint32_t)] = 1;
++			}
++		}
++
++		FadeChainWalk(thread, entity, buf, &Helper_74D590);
++		cleanup();
++	}
++
++	//  Purpose: fade registration helper @0x74D790 (SecuROM thunk
++	//  entry; plaintext continuation @0x74D799 ported here;
++	//  called by State_74DD80/State_74DFD0 with buf {entity,
++	//  seconds, delay}): when the entity has Cache params+0xFC
++	//  property id, build {entity, currentOpacity(prop 0x28),
++	//  -(opacity/seconds), delay} and push onto params+0x0C
++	//  list (_86B4B0(2) journalled). The UberBlackScreen entity
++	//  (== Cache params+0x314) also journals 0x1F2 on Cache,
++	//  sets Cache params+0x848 = 1 and TriggerScript(0x53,
++	//  0xAB, {0}) on Cache+0x254->+0x30->+0x10, bailing on a
++	//  callstack ref; otherwise journal 0 and params+0x04 = 1.
++	//  Always finishes with the first-child chain walk.
++	static void Helper_74D790(ScriptThread* thread, uint32_t* buf)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !buf)
++			return;
++		uint32_t* const parameters = node->m_Parameters;
++
++		int tempSlot = 0;
++		uint32_t* const temp = FadeStructNew(tempSlot);
++		auto cleanup = [&]() { FadeStructDelete(tempSlot); };
++
++		Node* const entity = (Node*)(uintptr_t)buf[0];
++		if (!IsPlausibleNode(buf[0]))
++		{
++			cleanup();
++			return;
++		}
++
++		int ga[2] = { 0, CacheScriptNode ? ParamWord(CacheScriptNode, 0xfc) : 0 };
++		entity->HasPropertyId(ga);
++		if (ga[0] != 0)
++		{
++			temp[0] = buf[0];
++			{ const float f = PollPropFloat(entity, 0x28); temp[1] = *(const uint32_t*)&f; }
++			temp[3] = buf[2];
++			{
++				const float opacity = PollPropFloat(entity, 0x28);
++				const float seconds = *(const float*)&buf[1];
++				{ const float q = -(opacity / seconds); temp[2] = *(const uint32_t*)&q; }
++			}
++			node->_86B4B0(2);
++			FadeListPushStruct(parameters[0x0c / sizeof(uint32_t)], temp);
++
++			const uint32_t uberWord = CacheScriptNode ? ParamWord(CacheScriptNode, 0x314) : 0;
++			if (temp[0] == uberWord && CacheScriptNode && CacheScriptNode->m_Parameters)
++			{
++				CacheScriptNode->_86B4B0(0x1f2);
++				CacheScriptNode->m_Parameters[0x848 / sizeof(uint32_t)] = 1;
++				Node* const cache254 = (Node*)(uintptr_t)ParamWord(CacheScriptNode, 0x254);
++				Node* const mid = (cache254 && IsPlausibleNode(ParamWord(cache254, 0x30)))
++				                    ? (Node*)(uintptr_t)ParamWord(cache254, 0x30) : nullptr;
++				Node* const target = mid ? (Node*)(uintptr_t)ParamWord(mid, 0x10) : nullptr;
++				uint32_t trigBuf = 0;
++				if (target && IsPlausibleNode((uint32_t)(uintptr_t)target))
++					target->TriggerScript(0x53, 0xab, (const uint8_t*)&trigBuf);
++				if (thread->HasCallStackRef())
++				{
++					cleanup();
++					return;
++				}
++			}
++			else
++			{
++				node->_86B4B0(0);
++				parameters[0x04 / sizeof(uint32_t)] = 1;
++			}
++		}
++
++		FadeChainWalk(thread, entity, buf, &Helper_74D790);
++		cleanup();
++	}
++
++	//  Purpose: shared body of the three fade states
++	//  (@0x74DB40/@0x74DD80/@0x74DFD0, objdump-verified
++	//  identical template): journal 3, params+0x10 = 1, journal
++	//  4, params+0x14 = 0, journal firstLoopMarker; scan the
++	//  first list (params+firstListOff) cloning each element
++	//  into local slot 0 -- on a word-0 match with args[0],
++	//  journal the loop marker again and erase the element
++	//  (PerformOperation 4, Global[182]) -- then when
++	//  params+0x10 is still 1, journal 4, params+0x14 = 0,
++	//  journal secondLoopMarker, and scan the second list the
++	//  same way except a match journals 3 and clears
++	//  params+0x10 instead of erasing. Returns true when the
++	//  entity was found in the second list (params+0x10 clear).
++	static bool FadeStateScan(ScriptThread* thread, Node* node, const uint32_t* args,
++	                          const int firstListOff, const uint32_t firstMarker,
++	                          const int secondListOff, const uint32_t secondMarker)
++	{
++		uint32_t* const parameters = node->m_Parameters;
++		node->_86B4B0(3);
++		parameters[0x10 / sizeof(uint32_t)] = 1;
++		node->_86B4B0(4);
++		parameters[0x14 / sizeof(uint32_t)] = 0;
++		node->_86B4B0(firstMarker);
++
++		auto scanList = [&](const int listOff, const uint32_t marker, const bool eraseOnFound) -> bool /*found*/ {
++			DataType* const listType = (DataType*)GlobalScriptsArray[182];
++			const uint32_t listWord = parameters[listOff / sizeof(uint32_t)];
++			while ((int32_t)parameters[0x14 / sizeof(uint32_t)] <= FadeListCount(listWord) - 1)
++			{
++				node->_86B4B0(marker);
++				uint32_t elem[4] = {};
++				FadeListIndexWords(listWord, (int)parameters[0x14 / sizeof(uint32_t)], elem);
++				FadeStructAssignClone(thread->CurrentLocalSlot(0), elem);
++				if (elem[0] == args[0])
++				{
++					if (eraseOnFound)
++					{
++						node->_86B4B0(marker);
++						if (listType && listWord)
++						{
++							int idx = (int)parameters[0x14 / sizeof(uint32_t)];
++							uint32_t word = listWord;
++							int* pp[2] = { &idx, (int*)&word };
++							listType->PerformOperation(4, pp);
++						}
++					}
++					else
++					{
++						node->_86B4B0(3);
++						parameters[0x10 / sizeof(uint32_t)] = 0;
++					}
++					return true;
++				}
++				node->_86B4B0(4);
++				parameters[0x14 / sizeof(uint32_t)] += 1;
++				node->_86B4B0(marker);
++			}
++			return false;
++		};
++
++		scanList(firstListOff, firstMarker, true);
++		if (parameters[0x10 / sizeof(uint32_t)] != 1)
++			return true;
++		node->_86B4B0(4);
++		parameters[0x14 / sizeof(uint32_t)] = 0;
++		node->_86B4B0(secondMarker);
++		scanList(secondListOff, secondMarker, false);
++		return parameters[0x10 / sizeof(uint32_t)] != 1;
++	}
++
++	// Native 0x74E920 (method id 0x13C, thread Proc_74D9C0),
++	// 0x74E920-0x74EB2B ret (DecreaseStateMessageCount call tail),
++	// int3 pad to 0x74EB30: SKIPPED. Callees: _86B4B0 x8, StructType
++	// Clone (0x87AD80) x2 / Delete (0x87AE10) x2 on the slot-1
++	// s_fadeentity local, GetIsTaggedForUnload (0x88D490) x2,
++	// vtable+0x44 PerformOperation x2, StoreMethodInformation via
++	// 0x48CE10 (Proc_74D9C0, 0, Proc_74DA80, node, [0xA3BA08]) @
++	// 0x74EB18. Needs the struct-clone/tagged-pair pass. Stub runs
++	// the native DecreaseStateMessageCount tail.
++	static void State_74E920(ScriptThread* t, void*)
++	{
++		Trace("[master_control_object_fade_ctrl] state 0x74E920 stub\n");
++		if (t)
++			t->DecreaseStateMessageCount();
++	}
++
++	// Native 0x74DB40 (method id 0x281, thread Proc_74DA80),
++	// 0x74DB40-0x74DD77 ret (DecreaseStateMessageCount call tail),
++	// int3 pad to 0x74DD80: PORTED (FadeStateScan + Helper_74D590 below). Callees: _86B4B0 x13, StructType
++	// Clone (0x87AD80) x2 / Delete (0x87AE10) x2, vtable+0x44
++	// PerformOperation x1, script-local helper 0x74D590 (thread,
++	// ..) (0x74D590-0x74D780 ret, pad 0x74D790; callees: ReturnNew
++	// 0x87AE70, HasPropertyId 0x86A130, polls 0x86A6A0 x2, setter
++	// 0x86A6C0, VM helper 0x62E110, _86B4B0 x3, TriggerScript
++	// 0x86A2B0, Delete 0x87AE10; self-recursive x1). Needs the
++	static void State_74DB40(ScriptThread* t, void* args)
++	{
++		Trace("[master_control_object_fade_ctrl] state 0x74DB40\n");
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !args)
++		{
++			if (t)
++				t->DecreaseStateMessageCount();
++			return;
++		}
++		const uint32_t* const argWords = (const uint32_t*)args;
++		//  First list params+0xC (marker 2, erase on found), then
++		//  params+0x08 (marker 1, found clears params+0x10);
++		//  not found anywhere -> Helper_74D590(thread, {arg0,
++		//  arg1 float}).
++		if (!FadeStateScan(t, node, argWords, 0x0c, 2, 0x08, 1))
++		{
++			uint32_t buf[3] = { argWords[0], argWords[1], 0 };
++			ScriptThread::CurrentScriptNode = node;
++			Helper_74D590(t, buf);
++		}
++		t->DecreaseStateMessageCount();
++	}
++
++	// Native 0x74DD80 (method id 0x283, thread Proc_74DA80),
++	// 0x74DD80-0x74DFC0 ret (DecreaseStateMessageCount call tail),
++	// int3 pad to 0x74DFD0: PORTED (FadeStateScan + Helper_74D790 below). Same template as State_74DB40
++	// (_86B4B0 x13, Clone/Delete x2, PerformOperation x1) but calls
++	// helper 0x74D790 whose entry is sub $0x24,%esp; jmp
++	// *[0x12AEC54] -- a .securom VM thunk with plaintext
++	// continuation @0x74D799 (0x74D799-0x74D95C ret, pad 0x74D960).
++	static void State_74DD80(ScriptThread* t, void* args)
++	{
++		Trace("[master_control_object_fade_ctrl] state 0x74DD80\n");
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !args)
++		{
++			if (t)
++				t->DecreaseStateMessageCount();
++			return;
++		}
++		const uint32_t* const argWords = (const uint32_t*)args;
++		//  First list params+0x08 (marker 1, erase on found), then
++		//  params+0x0C (marker 2, found clears params+0x10);
++		//  not found anywhere -> Helper_74D790(thread, {arg0,
++		//  arg1 float, 0.0f}).
++		if (!FadeStateScan(t, node, argWords, 0x08, 1, 0x0c, 2))
++		{
++			uint32_t buf[3] = { argWords[0], argWords[1], 0 };
++			ScriptThread::CurrentScriptNode = node;
++			Helper_74D790(t, buf);
++		}
++		t->DecreaseStateMessageCount();
++	}
++
++	// Native 0x74EB30 (method id 0x3FC, thread Proc_74DA80),
++	// 0x74EB30-0x74EB43 (tail jmp 0x48CD50), int3 pad to ctor
++	// 0x74EB50: PORTED below (Helper_74E220 animator; wrapper
++	// calls it and tails to DecreaseStateMessageCount).
++	//  Purpose: set the opacity property 0x28 on an entity
++	//  (CallPropertySetter @0x86A6C0; port-side plausible-node
++	//  guard, native dereferences unchecked).
++	static void SetProp28(Node* entity, float value)
++	{
++		if (entity && IsPlausibleNode((uint32_t)(uintptr_t)entity))
++			entity->CallPropertySetter(0x28, &value);
++	}
++
++	//  Purpose: fade animator @0x74E220 (called by State_74EB30,
++	//  method 0x3FC): advance both fade lists by
++	//  Scene::RealTimePassed (@0xA3DCC0). The shared index
++	//  counter is never reset between phases (native quirk,
++	//  preserved). Phase 1 (list params+0x08, journal 1):
++	//  entries whose StartOpacity exceeds current opacity step
++	//  by paPerSec*dt, clamped to StartOpacity (setter 0x28).
++	//  Phase 1b: entries now exactly at StartOpacity (or NaN)
++	//  are skipped (idx++); others -- the UberBlackScreen
++	//  entity first restored to opacity 1.0 (@0x9B33EC),
++	//  Cache+0x1F2 journalled, Cache params+0x848 cleared and
++	//  TriggerScript(0x53, 0xAB, {1}) fired -- are erased.
++	//  Phase 2 (list params+0x0C, journal 2): entries with
++	//  DelayTimer > 0 count it down (op11 write-back, clamped
++	//  at 0); expired entries step opacity by paPerSec*dt,
++	//  floored at 0 (samples re-polled per branch as native).
++	//  Phase 3: entries whose opacity reached exactly 0.0
++	//  (@0x9B3490) or NaN are skipped; others get the uber
++	//  treatment, Helper_62E140 Disable-bit set under Common,
++	//  and are erased. When both lists drain empty, journal 0
++	//  and params+0x04 = 0. Bails to cleanup on a callstack ref
++	//  after the uber TriggerScript / 62E140 calls.
++	static void Helper_74E220(ScriptThread* thread)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !thread)
++			return;
++		uint32_t* const parameters = node->m_Parameters;
++		DataType* const listType = (DataType*)GlobalScriptsArray[182];
++
++		int tempSlot = 0;
++		uint32_t* temp = FadeStructNew(tempSlot);
++		auto tempF = [&]() -> float* { return (float*)temp; };
++		auto assignClone = [&](uint32_t listWord, int idx) {
++			uint32_t elem[4] = {};
++			FadeListIndexWords(listWord, idx, elem);
++			FadeStructAssignClone(tempSlot, elem);
++			temp = (uint32_t*)(uintptr_t)(uint32_t)tempSlot;
++		};
++		auto entityOf = [&]() -> Node* { return (Node*)(uintptr_t)temp[0]; };
++		auto eraseIdx = [&](uint32_t listWord, int idx) {
++			if (listType && listWord)
++			{
++				int eraseIndex = idx;
++				uint32_t word = listWord;
++				int* pp[2] = { &eraseIndex, (int*)&word };
++				listType->PerformOperation(4, pp);
++			}
++		};
++		const float dt = Scene::RealTimePassed;
++		int idx = 0;
++
++		node->_86B4B0(1);
++		//  Phase 1: step fade-in entries toward StartOpacity.
++		while (idx <= FadeListCount(parameters[0x08 / sizeof(uint32_t)]) - 1)
++		{
++			node->_86B4B0(1);
++			assignClone(parameters[0x08 / sizeof(uint32_t)], idx);
++			Node* const entity = entityOf();
++			const float cur1 = PollPropFloat(entity, 0x28);
++			if (!(tempF()[1] > cur1))
++			{
++				idx += 1;
++				node->_86B4B0(1);
++				continue;
++			}
++			const float cur2 = PollPropFloat(entity, 0x28);
++			float setVal = cur2 + tempF()[2] * dt;
++			if (tempF()[1] > setVal)
++			{
++				const float cur3 = PollPropFloat(entity, 0x28);
++				setVal = cur3 + tempF()[2] * dt;
++			}
++			else
++			{
++				setVal = tempF()[1];
++			}
++			SetProp28(entity, setVal);
++			idx += 1;
++			node->_86B4B0(1);
++		}
++		//  Phase 1b: erase entries that reached StartOpacity.
++		node->_86B4B0(1);
++		while (idx < FadeListCount(parameters[0x08 / sizeof(uint32_t)]))
++		{
++			node->_86B4B0(1);
++			assignClone(parameters[0x08 / sizeof(uint32_t)], idx);
++			Node* const entity = entityOf();
++			const float cur = PollPropFloat(entity, 0x28);
++			if (cur == tempF()[1] || !(cur == cur) || !(tempF()[1] == tempF()[1]))
++			{
++				idx += 1;
++				node->_86B4B0(1);
++				continue;
++			}
++			node->_86B4B0(1);
++			{
++				uint32_t again[4] = {};
++				FadeListIndexWords(parameters[0x08 / sizeof(uint32_t)], idx, again);
++				const uint32_t uberWord = CacheScriptNode ? ParamWord(CacheScriptNode, 0x314) : 0;
++				if (again[0] == uberWord && CacheScriptNode && CacheScriptNode->m_Parameters)
++				{
++					SetProp28(entity, 1.0f); //  @0x9B33EC
++					CacheScriptNode->_86B4B0(0x1f2);
++					CacheScriptNode->m_Parameters[0x848 / sizeof(uint32_t)] = 0;
++					Node* const cache254 = (Node*)(uintptr_t)ParamWord(CacheScriptNode, 0x254);
++					Node* const mid = (cache254 && IsPlausibleNode(ParamWord(cache254, 0x30)))
++					                    ? (Node*)(uintptr_t)ParamWord(cache254, 0x30) : nullptr;
++					Node* const target = mid ? (Node*)(uintptr_t)ParamWord(mid, 0x10) : nullptr;
++					uint32_t trigBuf = 1;
++					if (target && IsPlausibleNode((uint32_t)(uintptr_t)target))
++						target->TriggerScript(0x53, 0xab, (const uint8_t*)&trigBuf);
++					if (thread->HasCallStackRef())
++					{
++						FadeStructDelete(tempSlot);
++						return;
++					}
++				}
++			}
++			node->_86B4B0(1);
++			eraseIdx(parameters[0x08 / sizeof(uint32_t)], idx);
++			node->_86B4B0(1);
++		}
++		//  Phase 2: delay countdown, then step fade-out entries.
++		node->_86B4B0(2);
++		while (idx <= FadeListCount(parameters[0x0c / sizeof(uint32_t)]) - 1)
++		{
++			node->_86B4B0(2);
++			assignClone(parameters[0x0c / sizeof(uint32_t)], idx);
++			Node* const entity = entityOf();
++			const float cur = PollPropFloat(entity, 0x28);
++			if (cur > 0.0f)
++			{
++				if (tempF()[3] > 0.0f)
++				{
++					tempF()[3] -= dt;
++					if (tempF()[3] < 0.0f)
++						temp[3] = 0;
++					node->_86B4B0(2);
++					if (listType)
++					{
++						uint32_t word = parameters[0x0c / sizeof(uint32_t)];
++						int* pp[3] = { &idx, (int*)temp, (int*)&word };
++						listType->PerformOperation(11, pp);
++					}
++				}
++				else
++				{
++					const float cur2 = PollPropFloat(entity, 0x28);
++					float setVal = tempF()[2] * dt + cur2;
++					if (setVal > 0.0f)
++					{
++						const float cur3 = PollPropFloat(entity, 0x28);
++						setVal = cur3 + tempF()[2] * dt;
++					}
++					else
++					{
++						setVal = 0.0f;
++					}
++					SetProp28(entity, setVal);
++				}
++			}
++			idx += 1;
++			node->_86B4B0(2);
++		}
++		//  Phase 3: erase entries whose opacity reached 0.
++		node->_86B4B0(2);
++		while (idx < FadeListCount(parameters[0x0c / sizeof(uint32_t)]))
++		{
++			node->_86B4B0(2);
++			assignClone(parameters[0x0c / sizeof(uint32_t)], idx);
++			Node* const entity = entityOf();
++			const float cur = PollPropFloat(entity, 0x28);
++			if (cur == 0.0f || !(cur == cur))
++			{
++				idx += 1;
++				node->_86B4B0(2);
++				continue;
++			}
++			node->_86B4B0(2);
++			{
++				uint32_t again[4] = {};
++				FadeListIndexWords(parameters[0x0c / sizeof(uint32_t)], idx, again);
++				const uint32_t uberWord = CacheScriptNode ? ParamWord(CacheScriptNode, 0x314) : 0;
++				if (again[0] == uberWord && CacheScriptNode && CacheScriptNode->m_Parameters)
++				{
++					CacheScriptNode->_86B4B0(0x1f2);
++					CacheScriptNode->m_Parameters[0x848 / sizeof(uint32_t)] = 0;
++					Node* const cache254 = (Node*)(uintptr_t)ParamWord(CacheScriptNode, 0x254);
++					Node* const mid = (cache254 && IsPlausibleNode(ParamWord(cache254, 0x30)))
++					                    ? (Node*)(uintptr_t)ParamWord(cache254, 0x30) : nullptr;
++					Node* const target = mid ? (Node*)(uintptr_t)ParamWord(mid, 0x10) : nullptr;
++					uint32_t trigBuf = 1;
++					if (target && IsPlausibleNode((uint32_t)(uintptr_t)target))
++						target->TriggerScript(0x53, 0xab, (const uint8_t*)&trigBuf);
++					if (thread->HasCallStackRef())
++					{
++						FadeStructDelete(tempSlot);
++						return;
++					}
++				}
++			}
++			//  Helper_62E140 (@0x62E140) under CommonScriptNode:
++			//  set the Disable bit unless target == Common+0x84
++			//  or Common+0x88 != 0 (bird_root Helper_62E140).
++			ScriptThread::CurrentScriptNode = CommonScriptNode;
++			if (entity && IsPlausibleNode((uint32_t)(uintptr_t)entity) &&
++			    (uint32_t)(uintptr_t)entity != ParamWord(CommonScriptNode, 0x84) &&
++			    ParamWord(CommonScriptNode, 0x88) == 0)
++				entity->SetFlags((int)((entity->m_Flags.m_Flags & 0xFFE) | 1));
++			if (thread->HasCallStackRef())
++			{
++				ScriptThread::CurrentScriptNode = node;
++				FadeStructDelete(tempSlot);
++				return;
++			}
++			ScriptThread::CurrentScriptNode = node;
++			node->_86B4B0(2);
++			eraseIdx(parameters[0x0c / sizeof(uint32_t)], idx);
++			node->_86B4B0(2);
++		}
++		//  Both lists drained: clear the busy flag.
++		node->_86B4B0(1);
++		node->_86B4B0(2);
++		if (FadeListCount(parameters[0x08 / sizeof(uint32_t)]) == 0 &&
++		    FadeListCount(parameters[0x0c / sizeof(uint32_t)]) == 0)
++		{
++			node->_86B4B0(0);
++			parameters[0x04 / sizeof(uint32_t)] = 0;
++		}
++		FadeStructDelete(tempSlot);
++	}
++
++	//  Purpose: paired state for method 0x3FC (@0x74EB30,
++	//  piggybacked on the fade animator above): run
++	//  Helper_74E220; tail decrease. Native sender is
++	//  SecuROM/VM-virtualized (no plaintext send site in the
++	//  image); see the Scene::Update bridge note.
++	static void State_74EB30(ScriptThread* t, void*)
++	{
++		Trace("[master_control_object_fade_ctrl] state 0x74EB30\n");
++		Helper_74E220(t);
++		if (t)
++			t->DecreaseStateMessageCount();
++	}
++
++	// Native 0x74DFD0 (method id 0x3FD, thread Proc_74DA80; index 5,
++	// the -7 dispatch target from init_cache Case16, args
++	// {uberBlackScreen, 0.5f, 0.3f, uberBlackScreen} to MasterControl
++	// params[0x60]), 0x74DFD0-0x74E212 ret (DecreaseStateMessageCount
++	// call tail), int3 pad to 0x74E220: PORTED (FadeStateScan + Helper_74D790 below). Same template as
++	// State_74DD80 (_86B4B0 x13, Clone/Delete x2, PerformOperation
++	// x1) calling SecuROM-entry helper 0x74D790 (continuation @0x74D799).
++	static void State_74DFD0(ScriptThread* t, void* args)
++	{
++		Trace("[master_control_object_fade_ctrl] state 0x74DFD0\n");
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!node || !node->m_Parameters || !args)
++		{
++			if (t)
++				t->DecreaseStateMessageCount();
++			return;
++		}
++		const uint32_t* const argWords = (const uint32_t*)args;
++		//  The init_cache Case16 fade-in target (dispatch -7):
++		//  first list params+0x08 (marker 1, erase on found),
++		//  then params+0x0C (marker 2, found clears
++		//  params+0x10); not found anywhere ->
++		//  Helper_74D790(thread, {arg0, arg1 float, arg2 float}),
++		//  registering the UberBlackScreen fade-out
++		//  (-(opacity/seconds) per second after delay).
++		if (!FadeStateScan(t, node, argWords, 0x08, 1, 0x0c, 2))
++		{
++			uint32_t buf[3] = { argWords[0], argWords[1], argWords[2] };
++			ScriptThread::CurrentScriptNode = node;
++			Helper_74D790(t, buf);
++		}
++		t->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("master_control_object_fade_ctrl", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("master_control_object_fade_ctrl", "Node", false, false);
- 		
- 		//	TODO: add members and methods to master_control_object_fade_ctrl.
- 		
+-		
+-		//	TODO: add members and methods to master_control_object_fade_ctrl.
+-		
++		Scriptbaked* inst = new Scriptbaked("master_control_object_fade_ctrl", "Node", false, true);
++
++		//  *(inst+0x60) = 0x74D9C0 at 0x74EB9B in native ctor 0x74EB50.
++		inst->SetField60(&Proc_74D9C0);
++
++		inst->AddMember(0xf6, (char*)"false", 0);
++		inst->AddMember(0xcdc, nullptr, 0);
++		inst->AddMember(0xcdd, nullptr, 0);
++		inst->AddMember(0xcde, nullptr, 0);
++		inst->AddMember(0xb29, nullptr, 0);
++		//	Registrations extracted from native ctor 0x74EB50
++		//	(field_60 0x74D9C0 above; 6 methods and 3 locals below in
++		//	native order). Proc_74D9C0/Proc_74DA80 are ported above
++		//	with State_74E8D0; the remaining paired states are stubs
++		//	(see their census comments) preserving registration
++		//	indices and dispatch shape. Index 5 (0x3FD/74DFD0) is the
++		//	-7 dispatch target from init_cache.
++		inst->AddMethod(0x13a, &Proc_74D9C0, &State_74E8D0);
++		inst->AddMethod(0x13c, &Proc_74D9C0, &State_74E920);
++		inst->AddMethod(0x281, &Proc_74DA80, &State_74DB40);
++		inst->AddMethod(0x283, &Proc_74DA80, &State_74DD80);
++		inst->AddMethod(0x3fc, &Proc_74DA80, &State_74EB30);
++		inst->AddMethod(0x3fd, &Proc_74DA80, &State_74DFD0);
++
++		inst->AddLocal(&Proc_74D9C0, (DataType*)tINTEGER);
++		inst->AddLocal(&Proc_74D9C0, (DataType*)GlobalScriptsArray[20]);
++		inst->AddLocal(&Proc_74DA80, (DataType*)GlobalScriptsArray[20]);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-master_control_object_fade_ctrl::Create();
+\ No newline at end of file
++master_control_object_fade_ctrl::Create();
 diff --git a/TOD1/scripts/master_control_particle_damage_ctrl.h b/TOD1/scripts/master_control_particle_damage_ctrl.h
 index 0c57345..55ea0cc 100644
 --- a/TOD1/scripts/master_control_particle_damage_ctrl.h

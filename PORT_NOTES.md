@@ -7160,3 +7160,26 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   setter-path applications — static `.main` parse queued, AB9),
   so entry node fields stay null and `78D3F0` exits via
   `finalBlock` before any `0x273` folder trigger.
+
+## 265. Authored verdicts: cache/mission lists absent; targets are registrations (M6, 2026-12-11)
+
+- Static parse of `overdose.main` (blocks.naz entry 498, 14,311,720 B;
+  AB9): `cache` node `0x10000A` has **no gid-1179 record**
+  (`DB_MISSIONDICT_LIST`, cache word 276/+0x450) — authored empty,
+  registration default `nullptr`. `InterMission_HUD` node `0x100113`
+  has no gid-4122 (`MouseCurrentOverEntity`, +0x394) and no gid-3774
+  (`IsPcPlatform`, +0x398) records — both default 0, confirming
+  §260 runtime reads are retail-authentic. `MissionCtrl` node
+  `0x10030E` has no gid-2001 (`Mission_List`, +0x1C) record —
+  script-populated by `FUN_0078C720` as ported.
+- Member→word mapping cross-validated (cache 540 words; six HUD
+  mappings from §237 reproduced). `+0x398` = `IsPcPlatform:truth`
+  default `"false"`; its only `.text` sites are AddMember
+  registrations (@0x6D7A09 in the HUD ctor) — no native setter
+  call exists, so `FUN_6CC920`'s gate stays shut in retail too.
+- Gid 1179 in `.text`: AddMember @0x4AC9A1 (cache type ctor) and a
+  method-1179 AddMethod @0x6DB082 — registrations, not appends.
+  The runtime filler of `cache[0x450]` is therefore one of the
+  stubbed init_cache helpers (`FUN_00717820` @0x71C1DC tail,
+  `FUN_0071E280` @0x72178E tail) or a pair-fill in `FUN_00720C80`;
+  AB10 ports the two helpers and reports every cache-slot write.
