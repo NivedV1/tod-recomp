@@ -9018,7 +9018,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..756046f 100644
+index dd6b912..f89c0c4 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9774,7 +9774,7 @@ index dd6b912..756046f 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1516,119 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1516,141 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9835,7 +9835,11 @@ index dd6b912..756046f 100644
 +                    //  walk follows the invalid chain itself, and only a
 +                    //  final [0x5C]==0 reaches Proc_78D0E0's retrig2EDb
 +                    //  path that installs Proc_78D3F0 (§270).
-+                    int mrArgs[2] = { 0, 0 };
++                    //  TOD_MISSION_INDEX overrides for diagnosis (§283).
++                    int missionIndex = 0;
++                    if (const char* const idxEnv = std::getenv("TOD_MISSION_INDEX"))
++                        missionIndex = std::atoi(idxEnv);
++                    int mrArgs[2] = { missionIndex, 0 };
 +                    (void)firstValid;
 +                    std::fprintf(stderr, "[mission-request] bridge SelectMission(0x208) on '%s' type='%s' script=%p frag='%s' firstValid=%d\n",
 +                                 missionCtrl->m_Name ? missionCtrl->m_Name : "(null)",
@@ -9843,6 +9847,24 @@ index dd6b912..756046f 100644
 +                                 (void*)missionCtrl->m_ScriptEntity->Script, fragName, firstValid);
 +                    if (std::getenv("TOD_MISSION_TRACE"))
 +                    {
++                        if (listValue)
++                        {
++                            const uint32_t* const holder3 =
++                                (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
++                            const uint32_t* const data3 =
++                                holder3 ? (const uint32_t*)(uintptr_t)holder3[1] : nullptr;
++                            const int length3 = (int)((const uint32_t*)(uintptr_t)listValue)[0x08 / 4];
++                            const int count3 = length3 / 17;
++                            for (int i = 0; i < count3; ++i)
++                            {
++                                Node* const aw = data3 ? (Node*)(uintptr_t)data3[i * 17 + 4] : nullptr;
++                                std::fprintf(stderr, "[mission-request] mission[%d] valid=%u name=%d type=%d award='%s'\n",
++                                             i, data3 ? data3[i * 17 + 0] : 0,
++                                             data3 ? (int)data3[i * 17 + 7] : -9,
++                                             data3 ? (int)data3[i * 17 + 2] : -9,
++                                             aw && aw->m_Name ? aw->m_Name : "?");
++                            }
++                        }
 +                        auto dumpFolders = [&](const auto& self, Node* n) -> void {
 +                            for (; n; n = n->m_NextSibling)
 +                            {
@@ -9867,7 +9889,7 @@ index dd6b912..756046f 100644
 +                            (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
 +                        const uint32_t* const data2 =
 +                            holder2 ? (const uint32_t*)(uintptr_t)holder2[1] : nullptr;
-+                        Node* const awardNode = data2 ? (Node*)(uintptr_t)data2[0x10 / 4] : nullptr;
++                        Node* const awardNode = data2 ? (Node*)(uintptr_t)data2[missionIndex * 17 + 0x10 / 4] : nullptr;
 +                        if (awardNode && awardNode->m_Name)
 +                        {
 +                            char folderName[128] = {};
@@ -9894,7 +9916,7 @@ index dd6b912..756046f 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1646,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1668,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9910,7 +9932,7 @@ index dd6b912..756046f 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1671,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1693,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9918,7 +9940,7 @@ index dd6b912..756046f 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1679,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1701,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9927,7 +9949,7 @@ index dd6b912..756046f 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2180,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2202,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -9952,7 +9974,7 @@ index bb71c14..1f2d4a1 100644
  
  void Light_Properties::SetPosition(const Vector3f& position)
 diff --git a/TOD1/ListType.cpp b/TOD1/ListType.cpp
-index 604757f..6e5b1ab 100644
+index 604757f..e0889ba 100644
 --- a/TOD1/ListType.cpp
 +++ b/TOD1/ListType.cpp
 @@ -1,4 +1,9 @@
@@ -10330,7 +10352,7 @@ index 604757f..6e5b1ab 100644
  {
      return false;
  }
-@@ -89,12 +384,140 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
+@@ -89,12 +384,178 @@ void ListType::ParseOperationString(const char* const operation, int* outopid, D
  }
  
  #pragma message(TODO_IMPLEMENTATION)
@@ -10340,6 +10362,44 @@ index 604757f..6e5b1ab 100644
  {
 +    switch (operationId)
 +    {
++    case 4:
++    {
++        // Native 0x871485: params = {index, list} (VALUES). Delete the
++        // element at index (complex types), memmove the tail left by
++        // one element, length -= elementSize, trim (FUN_008BD820,
++        // skipped here as in case 3). Port callers that passed
++        // pointers-to-values ({&index,&list}) were wrong vs native;
++        // fixed at the call sites (§284).
++        if (!params)
++            return;
++        int* const p = (int*)params;
++        const int elementSize = (int)m_ListElementSize;
++        if (elementSize <= 0)
++            return;
++        const int index = p[0];
++        ScriptListHeader* const list = (ScriptListHeader*)(uintptr_t)p[1];
++        if (!IsValidListHeader(list))
++        {
++            LogUntrackedListPointer(list);
++            return;
++        }
++        const int length = ClampedListLength(list);
++        const int count = length / elementSize;
++        if (index < 0 || index >= count)
++            return;
++        int* const data = (int*)(uintptr_t)list->m_Holder[1];
++        if (!data || !IsRegisteredListAllocation(data))
++            return;
++        char* const element = (char*)data + (size_t)index * elementSize * 4;
++        if (m_ComplexType)
++            m_ListElementsType->Delete(element);
++        const int tailWords = length - (index + 1) * elementSize;
++        if (tailWords > 0)
++            std::memmove(element, element + (size_t)elementSize * 4,
++                         (size_t)tailWords * sizeof(int));
++        list->m_Length = length - elementSize;
++        break;
++    }
 +    case 3:
 +    {
 +        // Native 0x87143B: delete every element (complex types), then
@@ -13447,20 +13507,21 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..c9f57c3 100644
+index 5cb12f7..0ccdb6e 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
-@@ -1,4 +1,9 @@
+@@ -1,4 +1,10 @@
  #include "Node.h"
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <unordered_set>
  #include "Fragment.h"
  #include "AssetManager.h"
  #include "LogDump.h"
-@@ -46,11 +51,38 @@ void NodeMatrix::GetMatrixForNode(DirectX::XMMATRIX& outMat)
+@@ -46,11 +52,38 @@ void NodeMatrix::GetMatrixForNode(DirectX::XMMATRIX& outMat)
      GetMatrix(outMat);
  }
  
@@ -13500,7 +13561,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void NodeMatrix::GetMatrix(DirectX::XMMATRIX& outMat) const
-@@ -71,31 +103,57 @@ void NodeMatrix::SetTransformationFromMatrix(const DirectX::XMMATRIX& mat)
+@@ -71,31 +104,57 @@ void NodeMatrix::SetTransformationFromMatrix(const DirectX::XMMATRIX& mat)
  
  void Node::Destroy()
  {
@@ -13561,7 +13622,7 @@ index 5cb12f7..c9f57c3 100644
          m_GlobalIdInSceneList = -1;
      }
  
-@@ -108,7 +166,11 @@ void Node::_484CC0(int)
+@@ -108,7 +167,11 @@ void Node::_484CC0(int)
      m_Id._3 = 1;
  }
  
@@ -13574,7 +13635,7 @@ index 5cb12f7..c9f57c3 100644
  Node* Node::FindNode(const char* nodeName)
  {
      if (!nodeName || !nodeName[0])
-@@ -116,13 +178,71 @@ Node* Node::FindNode(const char* nodeName)
+@@ -116,13 +179,71 @@ Node* Node::FindNode(const char* nodeName)
  
      if (g_AssetManager->m_FastFindNodeVector.size())
      {
@@ -13596,7 +13657,7 @@ index 5cb12f7..c9f57c3 100644
 +            Node* const node = ffindNode->m_Node;
 +            if (!node)
 +                continue;
-+
+ 
 +            //  Only nodes below (or equal to) this node are considered.
 +            Node* ancestor = node;
 +            while (ancestor && ancestor != this)
@@ -13631,7 +13692,7 @@ index 5cb12f7..c9f57c3 100644
 +                    LogDump::LogA("FindNode: duplicate node name '%s' under '%s'\n", nodeName, m_Name ? m_Name : "");
 +            }
 +        }
- 
++
 +        if (foundNode)
 +            return foundNode;
 +        // Port fallback: the fast vector can be stale/empty for this
@@ -13648,7 +13709,7 @@ index 5cb12f7..c9f57c3 100644
                  return this;
          }
          else
-@@ -139,48 +259,46 @@ Node* Node::FindNode(const char* nodeName)
+@@ -139,48 +260,46 @@ Node* Node::FindNode(const char* nodeName)
  
          return FindNodeSlowRecursive(nodeName);
      }
@@ -13686,14 +13747,14 @@ index 5cb12f7..c9f57c3 100644
 -        Node* result = nullptr;
 -        if (ffindNode != g_AssetManager->m_FastFindNodeVector.end())
 +        if (child->m_Name)
-+        {
+         {
+-            do
 +            if (strlen(child->m_Name) == strlen(nodeName) &&
 +                String::EqualIgnoreCase(child->m_Name, nodeName, strlen(nodeName)))
 +                return child;
 +        }
 +        else
-         {
--            do
++        {
 +            Model* modelEntity = (Model*)EntityType::IsParentOf(tModel, child);
 +            if (modelEntity && modelEntity->m_ModelRes.m_AssetPtr)
              {
@@ -13727,7 +13788,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const propertyValue, const DataType* propertyType)
-@@ -191,7 +309,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+@@ -191,7 +310,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
      if (m_Flags.Volatile || m_Flags._29)
          return;
  
@@ -13736,7 +13797,7 @@ index 5cb12f7..c9f57c3 100644
      if (!dataBuffer)
          return;
  
-@@ -203,7 +321,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
+@@ -203,7 +322,7 @@ void Node::StorePropertyData(const uint32_t propertyIndex, const uint32_t* const
      int32_t* nextDataPtr = dataBuffer + 1;
  
      const uint32_t bytesCopied = propertyType->CopyNoAllocate((const char*)propertyValue, (char*)nextDataPtr);
@@ -13745,7 +13806,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outPropertyValue) const
-@@ -211,19 +329,250 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
+@@ -211,19 +330,250 @@ void Node::GetScriptEntityPropertyValue(const int propertyId, uint8_t* outProper
      m_ScriptEntity->GetPropertyValue(this, m_Parameters, propertyId, outPropertyValue);
  }
  
@@ -14000,7 +14061,7 @@ index 5cb12f7..c9f57c3 100644
  #ifdef INCLUDE_FIXES
      //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
      ((Entity*)(this + (int)scriptInfo->_f4)->*(scriptInfo->ScriptPtr))((void*)scriptParams);
-@@ -244,7 +593,7 @@ void Node::SaveScriptData() const
+@@ -244,7 +594,7 @@ void Node::SaveScriptData() const
      if (m_Flags._29 || m_Flags.Volatile)
          return;
  
@@ -14009,7 +14070,7 @@ index 5cb12f7..c9f57c3 100644
      if (!dataBuffer)
          return;
  
-@@ -267,7 +616,7 @@ void Node::SaveScriptData() const
+@@ -267,7 +617,7 @@ void Node::SaveScriptData() const
          dataBuffer++;
      }
  
@@ -14018,7 +14079,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -278,7 +627,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+@@ -278,7 +628,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
      if (m_Flags._29 || m_Flags.Volatile)
          return;
  
@@ -14027,7 +14088,7 @@ index 5cb12f7..c9f57c3 100644
      if (!dataBuffer)
          return;
  
-@@ -293,7 +642,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
+@@ -293,7 +643,7 @@ void Node::SaveScriptPropertyData(const uint32_t propertyIndex, const uint32_t*
      const auto propertyDataSize = propertyType->CopyNoAllocate((char*)param, (char*)dataBuffer);
      dataBuffer += propertyDataSize;
  
@@ -14036,7 +14097,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::_86BB80(const uint32_t propertyIndex, const uint32_t* param) const
-@@ -327,9 +676,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -327,9 +677,9 @@ void Node::ConvertFromWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
      outPos =
      {
@@ -14049,7 +14110,7 @@ index 5cb12f7..c9f57c3 100644
          (inPos.a)
      };
  }
-@@ -340,16 +689,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -340,16 +690,16 @@ void Node::SetWorldOrient(const Orientation& orientation)
      m_Parent->GetWorldMatrix(mat);
  
      DirectX::XMVECTOR rotVector = DirectX::XMQuaternionRotationMatrix(mat);
@@ -14073,7 +14134,7 @@ index 5cb12f7..c9f57c3 100644
      };
  
      SetOrient(finalRotationVector);
-@@ -357,22 +706,40 @@ void Node::SetWorldOrient(const Orientation& orientation)
+@@ -357,22 +707,40 @@ void Node::SetWorldOrient(const Orientation& orientation)
  
  void Node::_86B4B0(const uint32_t propertyId)
  {
@@ -14122,7 +14183,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval, const int a4) const
-@@ -390,7 +757,7 @@ void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval
+@@ -390,7 +758,7 @@ void Node::_86A930(const int size, const uint32_t* value, uint32_t* const outval
  
  void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const outval, const int a4) const
  {
@@ -14131,7 +14192,7 @@ index 5cb12f7..c9f57c3 100644
      if (buffptr)
      {
          DataType* propertyType = m_ScriptEntity->Script->m_PropertiesList[propertyId].m_Info->m_PropertyType;
-@@ -398,7 +765,7 @@ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const
+@@ -398,7 +766,7 @@ void Node::_86AA10(const int propertyId, const uint32_t* value, uint32_t* const
  
          buffptr++[0] = (m_Id.Id << 8) | (m_Id.BlockId - 1) & 0xF000 | ((short)propertyId + (short)entityType->LocalPropertiesList.size() + (short)entityType->TotalLocalProperties) & 0xFFF;
          const int propertynewsize = propertyType->CopyNoAllocate((const char*)value, (char*)(++buffptr));
@@ -14140,7 +14201,7 @@ index 5cb12f7..c9f57c3 100644
      }
  
      *outval |= a4;
-@@ -470,9 +837,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
+@@ -470,9 +838,9 @@ void Node::ConvertToWorldSpace(Vector4f& outPos, const Vector4f& inPos)
  
          outPos =
          {
@@ -14153,7 +14214,7 @@ index 5cb12f7..c9f57c3 100644
              inPos.a
          };
      }
-@@ -597,12 +964,26 @@ void Node::SetChildrenPositionToSame()
+@@ -597,12 +965,26 @@ void Node::SetChildrenPositionToSame()
      }
  }
  
@@ -14182,7 +14243,7 @@ index 5cb12f7..c9f57c3 100644
      }
      else
      {
-@@ -693,10 +1074,17 @@ void Node::SetName(const char* const name)
+@@ -693,10 +1075,17 @@ void Node::SetName(const char* const name)
      if (m_Name)
          delete[] m_Name;
  
@@ -14200,7 +14261,7 @@ index 5cb12f7..c9f57c3 100644
      strcpy(m_Name, name);
  }
  
-@@ -764,7 +1152,7 @@ void Node::UpdateModelFadeThreshold()
+@@ -764,7 +1153,7 @@ void Node::UpdateModelFadeThreshold()
      if (m_Flags.FRR)
          return;
  
@@ -14209,7 +14270,93 @@ index 5cb12f7..c9f57c3 100644
      {
          m_QuadTree->m_SlowFade = true;
          m_QuadTree->m_FadeThreshold = 11;
-@@ -993,9 +1381,44 @@ void Node::MoveLocal(const Vector4f& pos)
+@@ -838,46 +1227,56 @@ const bool Node::GetIsTaggedForUnload() const
+ 
+ Folder_* Node::FindParentFolder() const
+ {
++    //  Port bug (§284): the script-chain walk used this->m_ScriptEntity
++    //  on every outer iteration and never broke the inner loop after
++    //  ascending, dereferencing a null script pointer for nodes whose
++    //  chain never reaches tFolder (e.g. ram_taunts under a mission
++    //  folder during the 0x144 broadcast). Native @88D430 is a SecuROM
++    //  thunk; logic reconstructed from the port's own correct pattern
++    //  at Node.cpp:2045 (GetBlockID-ish helper).
+     Node* node = (Node*)this;
+-    while (true)
++    while (node)
+     {
+-        if (!node)
++        //  Port guard (§284): parent chains through freshly loaded
++        //  mission fragments can contain unregistered/stale pointers
++        //  (ram-taunts 0x144 sweep over Cache[0x474] elements);
++        //  native dereferences unchecked. Unknown node => no folder.
++        //  Snapshot set rebuilt when the registered count changes.
+         {
+-            node = node->m_Parent;
+-            if (!node)
+-                return nullptr;
+-
+-            continue;
+-        }
+-
+-        EntityType* folderscript = m_ScriptEntity;
+-        if (!folderscript)
+-        {
+-            node = node->m_Parent;
+-            if (!node)
+-                return nullptr;
+-
+-            continue;
+-        }
+-
+-        while (folderscript != tFolder)
+-        {
+-            folderscript = folderscript->Parent;
+-            if (!folderscript)
++            static std::unordered_set<Node*> snapshot;
++            static size_t snapshotCount = static_cast<size_t>(-1);
++            size_t total = 0;
++            if (g_AssetManager)
++                for (int b = 0; b < 6; ++b)
++                    total += g_AssetManager->m_NodesList[b].size();
++            if (total != snapshotCount)
+             {
+-                node = node->m_Parent;
+-                if (!node)
+-                    return nullptr;
++                snapshot.clear();
++                if (g_AssetManager)
++                    for (int b = 0; b < 6; ++b)
++                        for (Entity* e : g_AssetManager->m_NodesList[b])
++                            snapshot.insert((Node*)e);
++                snapshotCount = total;
+             }
++            if (!snapshot.count(node))
++                return nullptr;
+         }
++        EntityType* folderscript = node->m_ScriptEntity;
++        if (std::getenv("TOD_FIND_FOLDER_TRACE"))
++            std::fprintf(stderr, "[find-folder] node=%p name='%s' script=%p type='%s'\n",
++                         (void*)node, node->m_Name ? node->m_Name : "?",
++                         (void*)folderscript,
++                         folderscript ? folderscript->TypeName.m_Str : "(null)");
++        while (folderscript && folderscript != tFolder)
++            folderscript = folderscript->Parent;
+ 
+-        if (!node->m_Parent || ((Folder_*)node)->GetBlockId() > 0)
++        if (folderscript == tFolder &&
++            (!node->m_Parent || ((Folder_*)node)->GetBlockId() > 0))
+             return (Folder_*)node;
+ 
+         node = node->m_Parent;
+-        if (!node)
+-            return nullptr;
+     }
++    return nullptr;
+ }
+ 
+ const int Node::GetUniqueId0() const
+@@ -993,9 +1392,44 @@ void Node::MoveLocal(const Vector4f& pos)
      MoveLocal_Impl(pos);
  }
  
@@ -14255,7 +14402,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::GetBlockIdBelow(int* outBlockId) const
-@@ -1088,6 +1511,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
+@@ -1088,6 +1522,7 @@ void Node::SetPosFast_Impl(const Vector4f& pos)
      }
  
      m_Position->m_Position = pos;
@@ -14263,7 +14410,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::PurgeNames(const int dummy)
-@@ -1299,9 +1723,17 @@ void Node::ResolveObject(int* args) const
+@@ -1299,9 +1734,17 @@ void Node::ResolveObject(int* args) const
      ResolveObject_Impl(this, args[0]);
  }
  
@@ -14282,7 +14429,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::GetContactMaterialID(int* args) const
-@@ -1385,8 +1817,11 @@ void Node::SetContactFilter(int* args) const
+@@ -1385,8 +1828,11 @@ void Node::SetContactFilter(int* args) const
  
  void Node::SetWorldPos(int* args)
  {
@@ -14295,7 +14442,7 @@ index 5cb12f7..c9f57c3 100644
      SetPos(pos);
  }
  
-@@ -1396,7 +1831,11 @@ void Node::GetWorldOrient(int* args) const
+@@ -1396,7 +1842,11 @@ void Node::GetWorldOrient(int* args) const
      GetWorldMatrix(mat);
      DirectX::XMVECTOR quat = DirectX::XMQuaternionRotationMatrix(mat);
  
@@ -14308,7 +14455,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::ConvertDirectionFromWorldSpace(int* args) const
-@@ -1421,60 +1860,75 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
+@@ -1421,60 +1871,75 @@ void Node::ConvertDirectionToWorldSpace(int* args) const
  
  void Node::CallPropertySetter(const unsigned short propertyId, const void* data)
  {
@@ -14425,7 +14572,7 @@ index 5cb12f7..c9f57c3 100644
      if (!m_ScriptEntity || m_Flags._29 || m_Flags.Volatile)
          return;
  
-@@ -1564,23 +2018,27 @@ void Node::RotateZ_Impl(const float orientZ)
+@@ -1564,23 +2029,27 @@ void Node::RotateZ_Impl(const float orientZ)
      SetOrient(newOrientation);
  }
  
@@ -14467,7 +14614,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::GetBlockIDBelow(int* args) const
-@@ -1655,24 +2113,36 @@ void Node::GetContactFlags(int* args) const
+@@ -1655,24 +2124,36 @@ void Node::GetContactFlags(int* args) const
          args[0] = m_QuadTree->GetContactFlags(args[2]);
  }
  
@@ -14507,7 +14654,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) const
-@@ -1686,9 +2156,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1686,9 +2167,9 @@ void Node::GetLocalSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      DirectX::XMMATRIX mat;
      m_Position->GetMatrix(mat);
  
@@ -14520,7 +14667,7 @@ index 5cb12f7..c9f57c3 100644
      const float a = 0.f;
  
      outDir = { x, y, z, a };
-@@ -1706,9 +2176,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
+@@ -1706,9 +2187,9 @@ void Node::GetWorldSpaceDirection(Vector4f& outDir, const Vector4f& inOffset) co
      m_Position->GetMatrix(matOriginal);
      DirectX::XMMATRIX mat = DirectX::XMMatrixTranspose(matOriginal);
  
@@ -14533,7 +14680,7 @@ index 5cb12f7..c9f57c3 100644
      const float a = inOffset.a;
      outDir = { x, y, z, a };
  }
-@@ -1718,57 +2188,13 @@ void Node::_88D230(const int a1)
+@@ -1718,57 +2199,13 @@ void Node::_88D230(const int a1)
  {
  }
  
@@ -14596,7 +14743,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::SetFlags(int flags)
-@@ -1792,8 +2218,12 @@ void Node::SetFlags(int flags)
+@@ -1792,8 +2229,12 @@ void Node::SetFlags(int flags)
      *(unsigned short*)&m_Flags ^= (flags ^ *(unsigned short*)&m_Flags) & 0xFFF;
      _88E6A0(this);
  
@@ -14611,7 +14758,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::Instantiate()
-@@ -1876,22 +2306,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
+@@ -1876,22 +2317,24 @@ Vector4f* Node::GetBounds(Vector4f& outBounds)
      return &outBounds;
  }
  
@@ -14644,7 +14791,7 @@ index 5cb12f7..c9f57c3 100644
  
      m_NodePosition = new NodePosition();
  
-@@ -1902,10 +2334,12 @@ Node::Node(unsigned char allocationBitmask)
+@@ -1902,10 +2345,12 @@ Node::Node(unsigned char allocationBitmask)
          m_QuadTree = new AuxQuadTree(this);
  
      if (allocationBitmask & NODE_MASK_FRAGMENT)
@@ -14659,7 +14806,7 @@ index 5cb12f7..c9f57c3 100644
      m_GlobalIdInSceneList = -1;
  }
  
-@@ -1934,6 +2368,11 @@ void Node::SaveScriptThreadData()
+@@ -1934,6 +2379,11 @@ void Node::SaveScriptThreadData()
      if (!Scene::RewindBuffer2DataPtr)
          return;
  
@@ -14671,7 +14818,7 @@ index 5cb12f7..c9f57c3 100644
      *Scene::RewindBuffer2DataPtr++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
      if (m_ScriptData && m_ScriptData->m_ScriptThread)
      {
-@@ -1962,7 +2401,7 @@ void Node::StoreScriptData()
+@@ -1962,7 +2412,7 @@ void Node::StoreScriptData()
  
      if (!m_PropertiesSlots[0])
      {
@@ -14680,7 +14827,7 @@ index 5cb12f7..c9f57c3 100644
          if (entityDataBuffer)
          {
              *entityDataBuffer++ = (m_Id.Id << 15) | ((m_Id.BlockId & 0x7000) - 1) & 0xF000;
-@@ -1972,15 +2411,36 @@ void Node::StoreScriptData()
+@@ -1972,15 +2422,36 @@ void Node::StoreScriptData()
                  entityDataBuffer += m_ScriptData->m_ScriptThread->WriteScriptInformation(entityDataBuffer);
              }
  
@@ -14718,7 +14865,7 @@ index 5cb12f7..c9f57c3 100644
      const int blockinglistid = m_GlobalIdInBlockigList;
      if (blockinglistid >= 0)
      {
-@@ -2000,7 +2460,7 @@ void Node::GetWorldPos(Vector4f& pos) const
+@@ -2000,7 +2471,7 @@ void Node::GetWorldPos(Vector4f& pos) const
      DirectX::XMMATRIX mat;
      GetWorldMatrix(mat);
  
@@ -14727,7 +14874,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::StoreProperty(const int index, const void* param, DataType* type)
-@@ -2015,7 +2475,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
+@@ -2015,7 +2486,6 @@ void Node::StoreProperty(const int index, const void* param, DataType* type)
          _869F80(index, param, *type);
  }
  
@@ -14735,7 +14882,7 @@ index 5cb12f7..c9f57c3 100644
  void Node::SetOrient(const Orientation& orient)
  {
      if (!m_Position)
-@@ -2023,6 +2482,10 @@ void Node::SetOrient(const Orientation& orient)
+@@ -2023,6 +2493,10 @@ void Node::SetOrient(const Orientation& orient)
  
      if (m_Position->m_Owner != this)
          return;
@@ -14746,7 +14893,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  Vector4f* Node::GetPos(Vector4f& outVec)
-@@ -2046,9 +2509,10 @@ Node* Node::GetParent() const
+@@ -2046,9 +2520,10 @@ Node* Node::GetParent() const
      return m_Parent;
  }
  
@@ -14758,7 +14905,7 @@ index 5cb12f7..c9f57c3 100644
      if (m_Parent == parent)
          return;
  
-@@ -2070,8 +2534,73 @@ void Node::SetParent(const Node* parent)
+@@ -2070,8 +2545,73 @@ void Node::SetParent(const Node* parent)
              _pa->SetParent(nullptr);
      }
  
@@ -14834,7 +14981,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::DestroyAddon()
-@@ -2087,7 +2616,6 @@ void Node::DestroyAddon()
+@@ -2087,7 +2627,6 @@ void Node::DestroyAddon()
              node_->DestroyAddon();
  }
  
@@ -14842,7 +14989,7 @@ index 5cb12f7..c9f57c3 100644
  void Node::SetPos(const Vector4f& newpos)
  {
      if (!m_Position)
-@@ -2096,9 +2624,9 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2096,9 +2635,9 @@ void Node::SetPos(const Vector4f& newpos)
      if (m_Position->m_Owner != this)
          return;
  
@@ -14855,7 +15002,7 @@ index 5cb12f7..c9f57c3 100644
          Script::_A11C90 == 1.f)
          return;
  
-@@ -2159,6 +2687,7 @@ void Node::SetPos(const Vector4f& newpos)
+@@ -2159,6 +2698,7 @@ void Node::SetPos(const Vector4f& newpos)
      }
  
      m_Position->m_Position = newpos;
@@ -14863,7 +15010,7 @@ index 5cb12f7..c9f57c3 100644
      _484CC0(0);
  
      //if (m_QuadTree)
-@@ -2191,7 +2720,22 @@ const char* Node::GetFragment() const
+@@ -2191,7 +2731,22 @@ const char* Node::GetFragment() const
          return m_Fragment->m_Name;
  
      if (m_Fragment->m_FragmentRes)
@@ -14887,7 +15034,7 @@ index 5cb12f7..c9f57c3 100644
  
      return nullptr;
  }
-@@ -2205,9 +2749,65 @@ void Node::CalculateLod(unsigned int a1)
+@@ -2205,9 +2760,65 @@ void Node::CalculateLod(unsigned int a1)
              chld->CalculateLod(a1);
  }
  
@@ -14954,7 +15101,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  AuxQuadTree* Node::GetEntityQuadTreeOrParentQuadTree() const
-@@ -2246,12 +2846,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2246,12 +2857,12 @@ void Node::_869EC0(const unsigned int paramind, const void* paramptr, DataType&
  
  void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType& paramtype)
  {
@@ -14969,7 +15116,7 @@ index 5cb12f7..c9f57c3 100644
      }
  
      m_PropertiesSlots[paramind / 8] |= 1 << (paramind & 7);
-@@ -2260,9 +2860,44 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
+@@ -2260,9 +2871,44 @@ void Node::_869F80(const unsigned int paramind, const void* paramptr, DataType&
  #pragma message(TODO_IMPLEMENTATION)
  void Node::TriggerGlobalScript(int scriptId, void* args)
  {
@@ -15017,7 +15164,7 @@ index 5cb12f7..c9f57c3 100644
          if (scriptinfo)
  #ifdef INCLUDE_FIXES
              //  TODO: THIS IS VERY UGLY! I don't think original code had something like this!
-@@ -2275,11 +2910,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
+@@ -2275,11 +2921,67 @@ void Node::TriggerGlobalScript(int scriptId, void* args)
                  scriptinfo->ScriptPtr((void*)(this + (int)scriptinfo->_f4), args);
  #endif
      }
@@ -15086,7 +15233,7 @@ index 5cb12f7..c9f57c3 100644
  }
  
  void Node::InstantiateAllChildren()
-@@ -2332,6 +3023,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2332,6 +3034,7 @@ void Node::SetFragment(const char* const fragmentpath)
      }
  
      delete m_Fragment;
@@ -15094,7 +15241,7 @@ index 5cb12f7..c9f57c3 100644
  
      if (!fragmentpath)
          return;
-@@ -2345,7 +3037,7 @@ void Node::SetFragment(const char* const fragmentpath)
+@@ -2345,7 +3048,7 @@ void Node::SetFragment(const char* const fragmentpath)
      _891E70(respath, fullfragmpath);
  
      const size_t tstscrpathlen = strlen("/data/scripts/testing/fragments");
@@ -15103,7 +15250,7 @@ index 5cb12f7..c9f57c3 100644
      {
          fullfragmpath = "/data/scripts/fragments";
          fullfragmpath.Append(&respath.m_Str[tstscrpathlen]);
-@@ -2521,13 +3213,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
+@@ -2521,13 +3224,16 @@ void NodePosition::CopyPositionToMatrix(DirectX::XMMATRIX* outMat)
      outMat->r[0] = tempMat.r[3];
  }
  
@@ -43729,10 +43876,10 @@ index 077cdf1..15a6849 100644
  		//	TODO: add members and methods to database_player_status.
  		
 diff --git a/TOD1/scripts/database_ram_taunts.h b/TOD1/scripts/database_ram_taunts.h
-index a9e9069..ef5f298 100644
+index a9e9069..6890c86 100644
 --- a/TOD1/scripts/database_ram_taunts.h
 +++ b/TOD1/scripts/database_ram_taunts.h
-@@ -1,11 +1,161 @@
+@@ -1,11 +1,174 @@
  class database_ram_taunts : public Scriptbaked
  {
  public:
@@ -43796,45 +43943,58 @@ index a9e9069..ef5f298 100644
 +	//  Ends DecreaseStateMessageCount (regular call).
 +	static void State_6505B0(ScriptThread* thread, void*)
 +	{
++		//  §284: the Cache[0x474] list is a ScriptListHeader list
++		//  (list(Entity)), NOT a std::vector<char>* — the previous
++		//  vector reinterpretation read garbage element pointers and
++		//  crashed in FindParentFolder. Header model: +0x00 allocator,
++		//  +0x04 holder (holder[1] = data), +0x08 length in dwords.
++		//  Op 4 params are VALUES {index, list} (native @0x871485).
 +		DataType* list65 = (DataType*)GlobalScriptsArray[65];
-+		const int elemSize = list65 ? *(int*)((char*)list65 + 0x24) : 0;
++		int elemSize = list65 ? *(int*)((char*)list65 + 0x24) : 0;
++		if (elemSize <= 0 || elemSize > 64)
++			elemSize = 1;
++
++		auto listData = [&]() -> uint32_t* {
++			const uint32_t lw = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
++			if (lw < 0x1000000)
++				return nullptr;
++			const uint32_t* const holder =
++				(const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)lw)[1];
++			return holder ? (uint32_t*)(uintptr_t)holder[1] : nullptr;
++		};
++		auto listLen = [&]() -> int {
++			const uint32_t lw = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
++			return lw >= 0x1000000
++				? (int)((const uint32_t*)(uintptr_t)lw)[2] : 0;
++		};
 +
 +		CacheScriptNode->_86B4B0(0xFD);
-+		uint32_t listWord = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
-+		int index = (listWord >= 0x1000000 && elemSize != 0)
-+			? (int)(((const std::vector<char>*)(uintptr_t)listWord)->size()
-+			        / ((size_t)elemSize * 4)) - 1
-+			: -1;
++		int index = elemSize ? listLen() / elemSize - 1 : -1;
 +		thread->CurrentLocalSlot(0) = index;
 +		while (index >= 0)
 +		{
 +			CacheScriptNode->_86B4B0(0xFD);
-+			listWord = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
++			const uint32_t listWord = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
 +			Node* element = nullptr;
-+			if (listWord >= 0x1000000 && elemSize != 0 && index >= 0)
++			if (uint32_t* const data = listData())
 +			{
-+				auto* list = (std::vector<char>*)(uintptr_t)listWord;
-+				const size_t stride = (size_t)elemSize * 4;
-+				if (((size_t)index + 1) * stride <= list->size())
-+					element = *(Node**)(list->data() + (size_t)index * stride);
++				if (index * elemSize < listLen() / 1)
++					element = (Node*)(uintptr_t)data[(size_t)index * elemSize];
 +			}
-+			bool keep = false;
++			bool erase = false;
 +			if (element)
 +			{
 +				CacheScriptNode->_86B4B0(0xFD);
-+				keep = element->GetIsTaggedForUnload();
++				erase = element->GetIsTaggedForUnload();
 +			}
-+			if (keep)
++			else
++				erase = true;
++			if (erase)
 +			{
 +				CacheScriptNode->_86B4B0(0xFD);
-+				int* pp[2] = {&index, (int*)&listWord};
-+				list65->PerformOperation(4, pp);
-+			}
-+			else if (!element)
-+		{
-+				CacheScriptNode->_86B4B0(0xFD);
-+				int* pp[2] = {&index, (int*)&listWord};
-+				list65->PerformOperation(4, pp);
++				int pp[2] = { index, (int)listWord };
++				if (list65)
++					list65->PerformOperation(4, pp);
 +			}
 +			index = thread->CurrentLocalSlot(0) - 1;
 +			thread->CurrentLocalSlot(0) = index;
@@ -49324,10 +49484,10 @@ index c49d221..a17cb82 100644
  		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..830cc28 100644
+index a2a5375..8a4d8e0 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,2658 @@
+@@ -1,16 +1,2676 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -49494,6 +49654,24 @@ index a2a5375..830cc28 100644
 +            for (Node* child = node ? node->m_FirstChild : nullptr; child; )
 +            {
 +                Node* const next = child->m_NextSibling;
++                //  Port guard (§284): MM092 fragment tree contains child
++                //  links to unregistered/garbage pointers (cross-fragment
++                //  parents not yet linked); native dereferences unchecked.
++                //  Skip unknown children instead of crashing the walk.
++                bool known = false;
++                if (g_AssetManager)
++                    for (int b = 0; b < 6 && !known; ++b)
++                        for (Entity* e : g_AssetManager->m_NodesList[b])
++                            if (e == child) { known = true; break; }
++                if (!known && g_AssetManager)
++                {
++                    if (MissionTraceOn())
++                        std::fprintf(stderr, "[mission-trace] broadcast%X skip unknown child=%p under='%s'\n",
++                                     scriptId, (void*)child,
++                                     node && node->m_Name ? node->m_Name : "?");
++                    child = next;
++                    continue;
++                }
 +                ScriptThread::CurrentScriptNode = savedScriptNode;
 +                child->TriggerGlobalScript(scriptId, nullptr);
 +                if (t->HasSavedCallStack())
@@ -52342,10 +52520,10 @@ index 03597d7..8bff92c 100644
 \ No newline at end of file
 +master_control_mouse_input_ctrl::Create();
 diff --git a/TOD1/scripts/master_control_object_fade_ctrl.h b/TOD1/scripts/master_control_object_fade_ctrl.h
-index c00dc44..2e67445 100644
+index c00dc44..cb4b81c 100644
 --- a/TOD1/scripts/master_control_object_fade_ctrl.h
 +++ b/TOD1/scripts/master_control_object_fade_ctrl.h
-@@ -1,16 +1,999 @@
+@@ -1,16 +1,996 @@
 +// master_control_object_fade_ctrl script class.
 +//
 +// Native ctor 0x74EB50 in the unpacked EXE (objdump: the
@@ -52906,8 +53084,7 @@ index c00dc44..2e67445 100644
 +						if (listType && listWord)
 +						{
 +							int idx = (int)parameters[0x14 / sizeof(uint32_t)];
-+							uint32_t word = listWord;
-+							int* pp[2] = { &idx, (int*)&word };
++							int pp[2] = { idx, (int)listWord };  // native op4: values (§284)
 +							listType->PerformOperation(4, pp);
 +						}
 +					}
@@ -53071,9 +53248,7 @@ index c00dc44..2e67445 100644
 +		auto eraseIdx = [&](uint32_t listWord, int idx) {
 +			if (listType && listWord)
 +			{
-+				int eraseIndex = idx;
-+				uint32_t word = listWord;
-+				int* pp[2] = { &eraseIndex, (int*)&word };
++				int pp[2] = { idx, (int)listWord };  // native op4: values (§284)
 +				listType->PerformOperation(4, pp);
 +			}
 +		};

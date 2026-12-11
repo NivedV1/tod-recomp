@@ -7622,3 +7622,39 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   scene-switch link after folder load (78A7C0 Cache-chain sends
   still nil-target), HUD 0x406 thread gating, fragment bytecode
   senders (0x208, Include_in_load_list filler).
+
+## 283. MM092 index + bridge folder derivation (M6, 2026-12-11)
+
+- Mission_List dump: MM092_EscapeJungle_award = index 24
+  (MM010=0, MM013=1, IM00=2, …). SelectMission ignores the passed
+  index for entry choice (walk settles on MM010 internally;
+  idx5C=0 in trace even with TOD_MISSION_INDEX=24), so the bridge
+  folder derivation uses the env index only for the 0x273 folder
+  enqueue: `BLOCK LOAD: (3) MM092_EscapeJungle` ✓.
+
+## 284. FindParentFolder fix + ListType op4 + ram-taunts model (M6, 2026-12-11)
+
+- Crash chain on MM092's 0x144 broadcast: database_ram_taunts
+  State_6505B0 reinterpreted the Cache[0x474] ScriptListHeader as
+  std::vector<char>* (garbage elements → crash in
+  GetIsTaggedForUnload → FindParentFolder). Rewritten to the
+  header model (holder[1] data, +8 dword length).
+- ListType::PerformOperation case 4 implemented (native
+  @0x871485: params are VALUES {index, list}; delete element,
+  memmove tail, length -= elemSize). Callers in ram_taunts and
+  master_control_object_fade_ctrl passed pointer-to-values —
+  fixed to values. (enemy_speaks Helper_644DE0 still uses
+  pointer convention for ops 5/10/4 — currently dead/no-op,
+  flagged for the same treatment.)
+- Node::FindParentFolder port bugs fixed: script walk used
+  this->m_ScriptEntity every iteration and never broke the inner
+  loop after ascending (null deref). Rewritten from the port's
+  own correct pattern (Node.cpp:2045); Native @88D430 is a
+  SecuROM thunk (REA ev_1549b02dff…). Added a registered-node
+  snapshot guard (port-side; native unchecked).
+- Probe 60 (TOD_MISSION_INDEX=24): full chain clean —
+  BLOCK LOAD (1) MAINMAP_Map02 + (3) MM092_EscapeJungle, walk
+  broadcasts, 7478E0 epilogue, tailClear, no corruption.
+  Post-load: chain goes quiet (78A540/78A7C0 did not run this
+  time — segB gate path); player spawn / scene switch is the
+  next frontier.
