@@ -7143,6 +7143,20 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   `ListElemAt` (element address) at all queue/clone sites,
   mission-list drain uses type-290 stride (17). Same inline-struct
   model as the mission list (§264).
+- Correction (probe-driven): blockload elements are buffer
+  *pointers* in 2-word slots (op9 clones into a fresh buffer and
+  stores its pointer), so dequeue/bufferNode sites use
+  `ListWordAt` (buffer ptr) — only the mission-list drain
+  (inline 17-word structs) uses `ListElemAt`.
+  `ListElementNode` no longer dereferences its word (it read
+  vtables as nodes and crashed trace prints).
+- Chain status: `746C40` enqueue (queueLen=1) → `748840` dequeue
+  (hudTail, queue scan) → `74A8F0` final-link (exit
+  updateloadedblocks, tail −9/−26 sends) → push `Proc_7478E0` →
+  crash in its `0x11F` send: `params[0x44]` (set by `p58Path`'s
+  `elem65(0x38, …)`) holds a garbage node pointer. `GetLoadedBlock`
+  and `Entity::HasPropertyId` gained bounds/null guards (native
+  dereferences unchecked; port data can go OOB on these paths).
 - Correction to the clone-source model (probe-driven): blockload
   elements are buffer *pointers* in 2-word slots (op9 clones into
   a fresh buffer and stores its pointer), so dequeue/bufferNode

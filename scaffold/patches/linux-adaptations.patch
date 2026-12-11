@@ -49268,10 +49268,10 @@ index c49d221..a17cb82 100644
  		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..c85465b 100644
+index a2a5375..cf371f4 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,2563 @@
+@@ -1,16 +1,2577 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -50039,7 +50039,21 @@ index a2a5375..c85465b 100644
 +                if ((int)params[0x58 / 4] == -1)
 +                    goto tail74A6B6;
 +                node->_86B4B0(0xb);
++                if (MissionTraceOn())
++                {
++                    const uint32_t p38 = params[0x38 / 4];
++                    const uint32_t* const holder =
++                        p38 ? (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)p38)[0x04 / 4] : nullptr;
++                    std::fprintf(stderr, "[mission-trace] 748840 p58Path p38=0x%x holder=%p holderWords=[0x%x 0x%x len=%d] p44=0x%x p58=%d\n",
++                                 p38, (void*)holder,
++                                 holder ? holder[0] : 0, holder ? holder[1] : 0,
++                                 p38 ? (int)((const uint32_t*)(uintptr_t)p38)[0x08 / 4] : -1,
++                                 params[0x44 / 4], (int)params[0x58 / 4]);
++                }
 +                Node* elem = elem65(0x38, (int)params[0x58 / 4]);
++                if (MissionTraceOn())
++                    std::fprintf(stderr, "[mission-trace] 748840 p58Path elem65(0x38,%d)=%p\n",
++                                 (int)params[0x58 / 4], (void*)elem);
 +                if (!elem)
 +                    goto tail74A6B6;
 +                node->_86B4B0(0xb);
