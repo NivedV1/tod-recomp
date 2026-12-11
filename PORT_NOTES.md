@@ -7172,6 +7172,23 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   and `Entity::HasPropertyId` gained bounds/null guards (native
   dereferences unchecked; port data can go OOB on these paths).
 
+## 274. Queue stride settled; stale params[0x44] crash localized (M6, 2026-12-11)
+
+- Blockload elements are buffer *pointers* in 2-word slots (types
+  trace: 83 elemSize=2, 95 size=2): dequeue clone source is the
+  buffer pointer (`ListWordAt`), `bufferNode` derefs to field0.
+  An intermediate `ListElemAt` change was reverted outside the
+  mission-list drain (inline 17-word structs, where it is correct).
+- `Proc_7478E0` crash pinpointed: `params[0x44]` holds the
+  Rand_loadscreen_list *header* (word 17), set at instantiation,
+  because `p58Path`'s elem65(0x38) found Mission_loadscreen_list
+  empty (header exists, len 0) and tail-rand is skipped when
+  `params[0x44] != 0`. Author trace: LoadCtrl loadscreen-list
+  properties (gids 3084/3319/3320/3321) are **never applied** at
+  instantiation — lists stay empty. Their filler (fragment
+  list-property application or a script fill) is the next hunt;
+  static parse of the LoadCtrl record in `overdose.main` queued.
+
 ## 266. Op9 queue framing fixed; bridge reaches 78D3F0 (M6, 2026-12-11)
 
 - Same op9 framing bug in `master_control_load_ctrl.h`: all four

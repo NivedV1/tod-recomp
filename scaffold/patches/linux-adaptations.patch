@@ -13404,7 +13404,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..dbb237f 100644
+index 5cb12f7..c9f57c3 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -14354,7 +14354,7 @@ index 5cb12f7..dbb237f 100644
      }
 +
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strcmp(m_Name, "MasterControl") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strcmp(m_Name, "MasterControl") == 0 || strcmp(m_Name, "LoadCtrl") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD propId=%d mapped=%d data0=0x%x data1=0x%x\n",
 +                     (int)propertyId, mapped,
 +                     data ? *(const uint32_t*)data : 0,
@@ -14373,7 +14373,7 @@ index 5cb12f7..dbb237f 100644
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
  {
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strcmp(m_Name, "MasterControl") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strcmp(m_Name, "MasterControl") == 0 || strcmp(m_Name, "LoadCtrl") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD _86B560 propIdx=%u param0=0x%x sender='%s'\n",
 +                     propertyIndex, param ? param[0] : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -18212,7 +18212,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..a991948 100644
+index e2b4fec..d2ce44c 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -19817,7 +19817,7 @@ index e2b4fec..a991948 100644
  {
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_TRACE_AUTHOR") && callerNode && callerNode->m_Name &&
-+        (strcmp(callerNode->m_Name, "InterMission_HUD") == 0 || strcmp(callerNode->m_Name, "cache") == 0 || strcmp(callerNode->m_Name, "MasterControl") == 0 || strncmp(callerNode->m_Name, "MM0", 3) == 0 || strncmp(callerNode->m_Name, "IM0", 3) == 0))
++        (strcmp(callerNode->m_Name, "InterMission_HUD") == 0 || strcmp(callerNode->m_Name, "cache") == 0 || strcmp(callerNode->m_Name, "MasterControl") == 0 || strcmp(callerNode->m_Name, "LoadCtrl") == 0 || strncmp(callerNode->m_Name, "MM0", 3) == 0 || strncmp(callerNode->m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD AddPropByRef id=%d data0=0x%x sender='%s'\n",
 +                     propertyInd, data ? *(const uint32_t*)data : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -49268,10 +49268,10 @@ index c49d221..a17cb82 100644
  		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..cf371f4 100644
+index a2a5375..4779d2a 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,2577 @@
+@@ -1,16 +1,2585 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -49627,7 +49627,11 @@ index a2a5375..cf371f4 100644
 +        };
 +        auto elem65 = [&](const int listOffset, const int index) -> Node* {
 +            const uint32_t listValue = params[listOffset / 4];
-+            return ListElementNode(listValue, index, elemSize65());
++            Node* const result = ListElementNode(listValue, index, elemSize65());
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 748840 elem65 off=0x%x idx=%d list=0x%x -> %p\n",
++                             listOffset, index, listValue, (void*)result);
++            return result;
 +        };
 +        int pendingBase = 0; // gate quad base for inline fallthroughs
 +        auto stores60 = [&](Node* elem) {
@@ -50044,11 +50048,15 @@ index a2a5375..cf371f4 100644
 +                    const uint32_t p38 = params[0x38 / 4];
 +                    const uint32_t* const holder =
 +                        p38 ? (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)p38)[0x04 / 4] : nullptr;
-+                    std::fprintf(stderr, "[mission-trace] 748840 p58Path p38=0x%x holder=%p holderWords=[0x%x 0x%x len=%d] p44=0x%x p58=%d\n",
++                    const uint32_t p34 = params[0x34 / 4];
++                    const uint32_t p40 = params[0x40 / 4];
++                    std::fprintf(stderr, "[mission-trace] 748840 p58Path p38=0x%x holder=%p holderWords=[0x%x 0x%x len=%d] p44=0x%x p58=%d p34=0x%x(len=%d) p40=0x%x(len=%d)\n",
 +                                 p38, (void*)holder,
 +                                 holder ? holder[0] : 0, holder ? holder[1] : 0,
 +                                 p38 ? (int)((const uint32_t*)(uintptr_t)p38)[0x08 / 4] : -1,
-+                                 params[0x44 / 4], (int)params[0x58 / 4]);
++                                 params[0x44 / 4], (int)params[0x58 / 4],
++                                 p34, p34 ? (int)((const uint32_t*)(uintptr_t)p34)[0x08 / 4] : -1,
++                                 p40, p40 ? (int)((const uint32_t*)(uintptr_t)p40)[0x08 / 4] : -1);
 +                }
 +                Node* elem = elem65(0x38, (int)params[0x58 / 4]);
 +                if (MissionTraceOn())
