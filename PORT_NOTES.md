@@ -7108,6 +7108,23 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   the `0x3ED` assign path. Headless button pulses produced no
   arg=8 in either population.
 
+## 270. AB12/AB14/AB16 landed; bridge reaches 78D3F0 s0 (M6, 2026-12-11)
+
+- AB12: `FUN_0070F220` (cache 0x460/0x464/0x468 fills), `FUN_0070F320`
+  (0x510/0x514 + E280 eight), `FUN_0071C230` (0x414/0x418/0x46C/0x540;
+  `FUN_00716050` stubbed at the scrambled boundary).
+- AB14: `Helper_78C2F0` + `Helper_788740` ported (VM wake `0x501050`
+  traced no-op; `FUN_0062E140` real). Runtime: copies nil→params
+  (Cache268 C4/D0 authored-absent, §269), trig1EE targets nil
+  (HUD slots authored-absent) — retail-identical.
+- AB16: `Combo_Ctrl` 55-member registration harvested (binary-
+  verified vs ctor @0x626D92; ctor arg4 fixed false→true).
+- Bridge corrected to `SelectMission({0,0})`: with `[0x5C]==0` the
+  `78D0E0` retrig2EDb path fires → `State_790120` → `Proc_78D3F0`
+  entry with valid entry node (`MM010_ErnestoCruz_award`). It then
+  exits before any `0x273` (walkA/walkB silent-fail candidates);
+  flow traces inside `78D3F0` are the next probe.
+
 ## 266. Op9 queue framing fixed; bridge reaches 78D3F0 (M6, 2026-12-11)
 
 - Same op9 framing bug in `master_control_load_ctrl.h`: all four
@@ -7171,6 +7188,24 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   MasterControl[0x5C] (AB15 static parse), the wake source for
   the parked `78D0E0` thread, and `Cache268` (Combo_Ctrl)
   [0xC4]/[0xD0] slot sources.
+
+## 269. AB15 verdicts: all five slots authored-absent (M6, 2026-12-11)
+
+- Static parse of `overdose.main` (AB15, exact segment closure):
+  HUD `MissionHUD` gid2326 (+0x20) and `ObjectiveHUD` gid1967
+  (+0x24) absent; MasterControl `SaveCtrl` gid2263 (+0x5C) absent;
+  Combo_Ctrl `LargestComboMultiplier` gid2898 (+0xC4) and
+  `BestMoveResult` gid2899 (+0xD0) absent. Registration defaults
+  (null/0) match runtime — retail-identical.
+- `.text` immediates for those gids (2326/1967/2263) are only
+  AddMember registrations (HUD ctor @0x6FB578, master_control ctor
+  @0x72EFD8) — no native runtime setters exist; fillers, if any,
+  are init_cache direct params writes or fragment bytecode.
+- `database_mission_award_info` nodes carry B43 (Mission index)
+  authored in fragment records (application trace: sequential
+  0,1,2,… via AddPropertyByReference). Port registration now
+  appends `AddMember(0xB43)` (finding 267) so reads resolve.
+  Combo_Ctrl registration harvest queued (AB16).
 
 ## 263. Proc_78D0E0 ported; -13 chain clarified (M6, 2026-12-11)
 

@@ -8950,7 +8950,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..cc495a2 100644
+index dd6b912..0443088 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9706,7 +9706,7 @@ index dd6b912..cc495a2 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1516,71 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1516,76 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9763,7 +9763,12 @@ index dd6b912..cc495a2 100644
 +                            }
 +                        }
 +                    }
-+                    int mrArgs[2] = { firstValid, 0 };
++                    //  Pass dict index 0 (not firstValid): SelectMission's
++                    //  walk follows the invalid chain itself, and only a
++                    //  final [0x5C]==0 reaches Proc_78D0E0's retrig2EDb
++                    //  path that installs Proc_78D3F0 (§270).
++                    int mrArgs[2] = { 0, 0 };
++                    (void)firstValid;
 +                    std::fprintf(stderr, "[mission-request] bridge SelectMission(0x208) on '%s' type='%s' script=%p frag='%s' firstValid=%d\n",
 +                                 missionCtrl->m_Name ? missionCtrl->m_Name : "(null)",
 +                                 missionCtrl->m_ScriptEntity->TypeName.m_Str,
@@ -9778,7 +9783,7 @@ index dd6b912..cc495a2 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1598,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1603,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9794,7 +9799,7 @@ index dd6b912..cc495a2 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1623,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1628,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9802,7 +9807,7 @@ index dd6b912..cc495a2 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1631,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1636,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9811,7 +9816,7 @@ index dd6b912..cc495a2 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2132,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2137,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -26219,17 +26224,75 @@ index 7b0817b..c3647f6 100644
  		//	TODO: add members and methods to CollisionWarning.
  		
 diff --git a/TOD1/scripts/Combo_Ctrl.h b/TOD1/scripts/Combo_Ctrl.h
-index 57e2fb6..3ac0c38 100644
+index 57e2fb6..dbe1261 100644
 --- a/TOD1/scripts/Combo_Ctrl.h
 +++ b/TOD1/scripts/Combo_Ctrl.h
-@@ -3,7 +3,7 @@ class Combo_Ctrl : public Scriptbaked
+@@ -3,9 +3,64 @@ class Combo_Ctrl : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("Combo_Ctrl", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("Combo_Ctrl", "Node", false, false);
++		Scriptbaked* inst = new Scriptbaked("Combo_Ctrl", "Node", false, true);
  		
- 		//	TODO: add members and methods to Combo_Ctrl.
+-		//	TODO: add members and methods to Combo_Ctrl.
++		inst->AddMember(0x862, nullptr, 0);
++		inst->AddMember(0x10a6, nullptr, 0);
++		inst->AddMember(0x8ad, nullptr, 0);
++		inst->AddMember(0x8b1, nullptr, 0);
++		inst->AddMember(0x5bd, nullptr, 0);
++		inst->AddMember(0x10c6, nullptr, 0);
++		inst->AddMember(0x14cf, nullptr, 0);
++		inst->AddMember(0xb3e, nullptr, 0);
++		inst->AddMember(0x14d7, nullptr, 0);
++		inst->AddMember(0xb48, nullptr, 0);
++		inst->AddMember(0x14d8, nullptr, 0);
++		inst->AddMember(0xb49, nullptr, 0);
++		inst->AddMember(0xb54, nullptr, 0);
++		inst->AddMember(0x14d4, nullptr, 0);
++		inst->AddMember(0x14d2, nullptr, 0);
++		inst->AddMember(0x14d1, nullptr, 0);
++		inst->AddMember(0x11a1, nullptr, 0);
++		inst->AddMember(0x14d3, nullptr, 0);
++		inst->AddMember(0x7dd, nullptr, 0);
++		inst->AddMember(0x14d6, nullptr, 0);
++		inst->AddMember(0x14d5, nullptr, 0);
++		inst->AddMember(0x14d9, nullptr, 0);
++		inst->AddMember(0x14da, nullptr, 0);
++		inst->AddMember(0x14db, nullptr, 0);
++		inst->AddMember(0x14dc, nullptr, 0);
++		inst->AddMember(0x14dd, nullptr, 0);
++		inst->AddMember(0x14de, nullptr, 0);
++		inst->AddMember(0x14df, nullptr, 0);
++		inst->AddMember(0x14e0, nullptr, 0);
++		inst->AddMember(0x14e1, nullptr, 0);
++		inst->AddMember(0xeeb, nullptr, 0);
++		inst->AddMember(0x14e2, nullptr, 0);
++		inst->AddMember(0x14e3, nullptr, 0);
++		inst->AddMember(0x14e4, nullptr, 0);
++		inst->AddMember(0x14d0, nullptr, 0);
++		inst->AddMember(0xbcf, nullptr, 0);
++		inst->AddMember(0x14e5, nullptr, 0);
++		inst->AddMember(0x14e6, nullptr, 0);
++		inst->AddMember(0x14e7, nullptr, 0);
++		inst->AddMember(0x14e8, nullptr, 0);
++		inst->AddMember(0x14e9, nullptr, 0);
++		inst->AddMember(0xb52, nullptr, 0);
++		inst->AddMember(0x14ea, nullptr, 0);
++		inst->AddMember(0x14eb, nullptr, 0);
++		inst->AddMember(0xb53, nullptr, 0);
++		inst->AddMember(0x14ec, nullptr, 0);
++		inst->AddMember(0x14ed, nullptr, 0);
++		inst->AddMember(0x11a2, nullptr, 0);
++		inst->AddMember(0x14ee, nullptr, 0);
++		inst->AddMember(0x14ef, (char*)"2", 0);
++		inst->AddMember(0x14f0, (char*)"3", 0);
++		inst->AddMember(0x14f1, (char*)"4", 0);
++		inst->AddMember(0x14f2, (char*)"5", 0);
++		inst->AddMember(0x14f3, nullptr, 0);
++		inst->AddMember(0x14f4, (char*)"false", 0);
++		//	TODO: unported 20 method handler(s) and 15 local(s) and field_60 handler (binary-only function addresses).
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/Combo_Input_Ctrl.h b/TOD1/scripts/Combo_Input_Ctrl.h
 index 858c98a..f798423 100644
