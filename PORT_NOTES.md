@@ -7189,6 +7189,27 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   list-property application or a script fill) is the next hunt;
   static parse of the LoadCtrl record in `overdose.main` queued.
 
+## 275. Slot-size fix verified; chain reaches 7478E0 segD (M6, 2026-12-11)
+
+- Native slot sizing: struct-typed members occupy **1 word**
+  (buffer pointer; `GetTypeSize_Impl` returns 1 for TYPE_STRUCT).
+  Port `CalculateSize` used `StructType::Size` (total struct
+  dwords), shifting every later member. LoadCtrl params were off
+  by one word from `Current_s_BlockLoad` (idx9) onward: port
+  word17 (Rand list header) sat where native expects
+  CurrentloadScreen (word17). Fixed `CalculateSize` to size
+  struct members as 1 (other types unchanged: vector 3,
+  quaternion 4, else `Size`).
+- AB19: ported `Proc_78A540` (was spinning in `RunRestAndReset`
+  via stub WaitOneFrame). Bridge probe now flows:
+  `7478E0` entry (p44=0 ✓ slot fix) → segD sends (−0x30, −9,
+  −27) → `78A540` states 0→5 sleep → crash on
+  `RunRestAndReset` re-entry inside `Proc_78A7C0`'s
+  `cacheChain(0x260, 0x0C)` (`ParamNode` on garbage holder).
+  Next: trace the re-entry frame provenance (saved-method
+  promotion after the sleep segment) + CacheParamNode(0x260)
+  holder validity at that point.
+
 ## 266. Op9 queue framing fixed; bridge reaches 78D3F0 (M6, 2026-12-11)
 
 - Same op9 framing bug in `master_control_load_ctrl.h`: all four
