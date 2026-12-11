@@ -7190,13 +7190,40 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   any `0x273` — `walkA` reads prop 0xA=1 but cache[0x460] (maps)
   is empty. Root cause: `HasPropertyId(2719 Specific_ID)` fails on
   Folder nodes — native Folder::Register (@87E810) also registers
-  only `block_id`; per-type members arrive via database.bin entity
-  records merged at load, which the port's `ReadDatabaseFile`
-  (names only) never does. Same systemic gap as B43 (worked around
-  by append) and SettingsSaveNode prop≥16 (guarded). Proper fix
-  queued: parse database.bin entity section + merge mappings
-  (AB17). A by-name RegisterProperty for Specific_ID was tried and
-  reverted: it creates a wrong gid (database loads after
+  only `block_id`. AB17 refuted the database-merge theory:
+  `database.bin` has NO entity section (EOF-exact 2-section walk;
+  native reader @48C400 is a SecuROM thunk with no merge call in
+  the post-call flow). Per-type members come from compiled
+  `Scriptbaked::Create()` ctors (399 ctors / 7265 AddMember sites
+  scanned in `.text`). walkA's Folder children carry attached
+  `database_Map_ID` / `database_SubMap_ID` scripts (both register
+  `0xA9F Specific_ID`); port headers for those (and 10 sibling
+  Folder-parent scripts) are zero-member stubs — harvest queued
+  (AB18). A by-name RegisterProperty for Specific_ID on Folder was
+  tried and reverted: it creates a wrong gid (database loads after
+  registrations) and desyncs fragment apply.
+  copies Cache268[C4/D0]→params[0x20]/[0x24] both nil) →
+  `Helper_788740` cascade → trig1EEa/b targets **nil** (HUD
+  params[0x20]/[0x24] empty), Cache398 prop4=1 → trig−9 target
+  **nil** (MasterControl params[0x5C] empty) → sleep park. No
+  `Proc_78D3F0` entry, no `0x273`, no `BLOCK LOAD (3)` yet.
+- Follow-up probe with bridge args `{0,0}`: retrig2EDb fires,
+  `State_790120` installs `Proc_78D3F0`, entry node =
+  `MM010_ErnestoCruz_award`; flow exits via `finalBlock` before
+  any `0x273` — `walkA` reads prop 0xA=1 but cache[0x460] (maps)
+  is empty. Root cause: `HasPropertyId(2719 Specific_ID)` fails on
+  Folder nodes — native Folder::Register (@87E810) also registers
+  only `block_id`. AB17 refuted the database-merge theory:
+  `database.bin` has NO entity section (EOF-exact 2-section walk;
+  native reader @48C400 is a SecuROM thunk with no merge call in
+  the post-call flow). Per-type members come from compiled
+  `Scriptbaked::Create()` ctors (399 ctors / 7265 AddMember sites
+  scanned in `.text`). walkA's Folder children carry attached
+  `database_Map_ID` / `database_SubMap_ID` scripts (both register
+  `0xA9F Specific_ID`); port headers for those (and 10 sibling
+  Folder-parent scripts) are zero-member stubs — harvest queued
+  (AB18). A by-name RegisterProperty for Specific_ID on Folder was
+  tried and reverted: it creates a wrong gid (database loads after
   registrations) and desyncs fragment apply.
 - Remaining: authored slots HUD[0x20]/[0x24] and
   MasterControl[0x5C] (AB15 static parse), the wake source for
@@ -7220,6 +7247,29 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   0,1,2,… via AddPropertyByReference). Port registration now
   appends `AddMember(0xB43)` (finding 267) so reads resolve.
   Combo_Ctrl registration harvest queued (AB16).
+
+## 271. trig273 fires; target slot MasterControl[0x4C] nil (M6, 2026-12-11)
+
+- AB12/AB14/AB16 landed (FUN_0070F220/70F320/71C230 fills,
+  Helper_78C2F0/788740, Combo_Ctrl 55-member registration
+  binary-verified). AB17 refuted the database-merge theory:
+  `database.bin` has no entity section; members come from compiled
+  `Create()` ctors (399 ctors / 7265 AddMember sites scanned).
+  walkA children carry attached `database_Map_ID` /
+  `database_SubMap_ID` scripts (both register `0xA9F Specific_ID`);
+  AB18 harvested those + 10 sibling Folder-parent registrations.
+- Bridge probe: populate (bound 81) → SelectMission(0) walk stays
+  at 0 (entry0 valid after B43 fix) → retrig2EDb → `State_790120`
+  → `Proc_78D3F0` → dispatch → `walkA` prop0xA=1, cache[0x460]
+  elem[1] nonzero (maps filled) → **`trig273` fires** with the
+  Map01 folder element. But its target `Cache254[0x4C]`
+  (MasterControl params word 19) is nil, so the send is skipped.
+- Bounded hunts for the [0x4C] filler: no `[reg+0x4C]` stores in
+  init_cache range; the one master_control-range store
+  (@0x735D37) is a vector-component copy in another handler.
+  MasterControl[0x4C] is authored in `MasterControl.fragment`
+  (separate fragment asset; AB15 parse covered Overdose.main
+  only) — application trace for that fragment is the next probe.
 
 ## 263. Proc_78D0E0 ported; -13 chain clarified (M6, 2026-12-11)
 

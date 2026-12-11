@@ -38330,18 +38330,385 @@ index 96dc89a..519b93a 100644
  		//	TODO: add members and methods to Pathtype.
  		
 diff --git a/TOD1/scripts/Pedestriansystem.h b/TOD1/scripts/Pedestriansystem.h
-index db2e21c..ab3a6e0 100644
+index db2e21c..cfe490d 100644
 --- a/TOD1/scripts/Pedestriansystem.h
 +++ b/TOD1/scripts/Pedestriansystem.h
-@@ -3,7 +3,7 @@ class Pedestriansystem : public Scriptbaked
+@@ -1,16 +1,368 @@
+ class Pedestriansystem : public Scriptbaked
+ {
  public:
++	//  Purpose: direct script send (@0x869E60 thunk): forwards to
++	//  the target node's script _48A7E0(node, scriptId, args)
++	//  (bird_root SendScript precedent). Null guards are port-side.
++	static void SendScript(Node* node, int scriptId, void* args)
++	{
++		if (node && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->_48A7E0(node, scriptId, args);
++	}
++
++	//  Purpose: node word at a byte offset in a node's parameter
++	//  block (params+0x28C of the Cache node here), as a Node*.
++	//  Null guards are port-side (native dereferences unchecked).
++	static Node* ParamNode(Node* node, int byteOffset)
++	{
++		return (node && node->m_Parameters)
++			? (Node*)(uintptr_t)node->m_Parameters[byteOffset / sizeof(uint32_t)]
++			: nullptr;
++	}
++
++	//  Purpose: Cache node's params+0x28C dispatch target used by
++	//  the 0x144 sweep and the 0x13B walker below ([Cache+0x18]+0x28C
++	//  in the native bodies).
++	static Node* Cache28CNode()
++	{
++		return ParamNode(CacheScriptNode, 0x28C);
++	}
++
++	//  Purpose: model native ReleaseMemory (@0x4778D0, cdecl
++	//  (ptr, 0, 0)) freeing the owned tSTRING slot copy when the
++	//  thread handler pops its frame (master_mission_ctrl
++	//  ReleaseStringWord_4778D0 precedent; the slot is zeroed
++	//  port-side, native leaves the dead frame word untouched).
++	static void ReleaseStringWord(uint32_t& word)
++	{
++		if (word)
++		{
++			delete[] (char*)(uintptr_t)word;
++			word = 0;
++		}
++	}
++
++	//  Purpose: raw list(entity) storage reads for the params+0x04
++	//  list consumed by State_795B40 (camera_sound_ctrl RawList*
++	//  precedent): buffer = [[storage+4]+4], count =
++	//  [storage+8] / elemSizeDwords (GlobalScriptsArray[65] +0x24),
++	//  element word at buffer + elemSizeDwords*idx*4.
++	static int EntityListElemSizeDwords()
++	{
++		DataType* const type = (DataType*)GlobalScriptsArray[65];
++		return type ? *(const int*)((const char*)type + 0x24) : 0;
++	}
++
++	static int EntityListCount(uint32_t storageWord)
++	{
++		const int elemSize = EntityListElemSizeDwords();
++		if (!storageWord || storageWord < 0x1000000 || elemSize == 0)
++			return 0;
++		const auto* list = (const std::vector<char>*)(uintptr_t)storageWord;
++		return (int)(list->size() / ((size_t)elemSize * 4));
++	}
++
++	static uint32_t EntityListElemWord(uint32_t storageWord, int index)
++	{
++		const int elemSize = EntityListElemSizeDwords();
++		if (!storageWord || storageWord < 0x1000000 || elemSize == 0 || index < 0)
++			return 0;
++		auto* list = (std::vector<char>*)(uintptr_t)storageWord;
++		const size_t stride = (size_t)elemSize * 4;
++		if (((size_t)index + 1) * stride > list->size())
++			return 0;
++		return *(const uint32_t*)(list->data() + (size_t)index * stride);
++	}
++
++	//  Purpose: empty list(entity) (GlobalScriptsArray[65])
++	//  ReturnNew (@0x4C8A50) / Delete (@0x8718D0) modelling for
++	//  Helper_795CD0's stack list (camera_sound_ctrl
++	//  EntityListReturnNew/DeleteWord precedent).
++	static void EntityListReturnNew(uint32_t& word)
++	{
++		DataType* const listType = (DataType*)GlobalScriptsArray[65];
++		if (listType)
++			listType->ReturnNew(&word);
++	}
++
++	static void EntityListDeleteWord(uint32_t& word)
++	{
++		DataType* const listType = (DataType*)GlobalScriptsArray[65];
++		if (listType)
++			listType->Delete((char*)&word);
++	}
++
++	//  Purpose: thread handler @0x795A80 (field_60; 4 locals:
++	//  tINTEGER, tEntity, tSTRING, tINTEGER): state 0 reserves the
++	//  4 slots and zeroes slot0, then parks; states 1/2 gate
++	//  pop(2); the pop tail releases the owned slot2 string, gives
++	//  back the 4 slots and pops the callstack. Park epilogue
++	//  writes state 1, Sleeping set / SleepRealTime clear, scene
++	//  time read, deadline -1 (global_prop_list Handler_688F40
++	//  precedent).
++	//  Port adaptation (finding 250): CurrentStackState /
++	//  SetCurrentStackState, HasSavedCallStack and
++	//  MarkSleepingNoFrameWait replace the upstream direct
++	//  m_Current / HasCallStackRef / SetSleepFlags+SetSleepUntil.
++	static void Handler_795A80(ScriptThread* thread)
++	{
++		if (!thread || !thread->GetCurrentStackElement())
++			return;
++		switch (thread->CurrentStackState())
++		{
++		case 0:
++			thread->AdjustStackSize(4);
++			thread->CurrentLocalSlot(0) = 0;
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					ReleaseStringWord((uint32_t&)thread->CurrentLocalSlot(2));
++					for (int i = 0; i < 4; ++i)
++						thread->DecrementStackSize();
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			ReleaseStringWord((uint32_t&)thread->CurrentLocalSlot(2));
++			for (int i = 0; i < 4; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->SetCurrentStackState(1);
++		thread->MarkSleepingNoFrameWait();
++		thread->GetSceneTime();
++	}
++
++	//  Purpose: script-local walker @0x795CD0 (called by the 0x13B
++	//  state with a null second argument): builds a temporary
++	//  list(entity), walks the current node's first-child chain,
++	//  and for each entered node sets user-type bit 1 when clear
++	//  (GetUserType @48F390 / SetUserType @48F3A0), enables the aux
++	//  quad-tree (SetShouldUseAuxQuadTree @88C890), journals 0,
++	//  collects the node in the list and sends -8 with the node
++	//  name word to the Cache params+0x28C node; when the chain
++	//  ends it sends -9 there instead. Native advances through
++	//  holder structs via @0x629A10 under a temporary Common-node
++	//  thread swap; that step is modelled here as the plain
++	//  first-child/next-sibling walk (documented skeleton).
++	//  Null guards are port-side.
++	static void Helper_795CD0(ScriptThread* thread, int)
++	{
++		Node* const cacheNode = Cache28CNode();
++		uint32_t listWord = 0;
++		EntityListReturnNew(listWord);
++
++		Node* const root = thread ? thread->CurrentCallStackNode() : nullptr;
++		Node* child = root ? root->m_FirstChild : nullptr;
++		if (!cacheNode || !root)
++		{
++			SendScript(cacheNode, -9, nullptr);
++			EntityListDeleteWord(listWord);
++			return;
++		}
++
++		bool aborted = false;
++		for (Node* node = child; node; node = (Node*)node->GetNextSibling())
++		{
++			const int userType = node->GetUserType();
++			if ((userType & 2) == 0)
++				node->SetUserType(userType + 2);
++			node->SetShouldUseAuxQuadTree(true);
++			if (ScriptThread::CurrentScriptNode)
++				ScriptThread::CurrentScriptNode->_86B4B0(0);
++
++			const int value = (int)(uintptr_t)node;
++			if (listWord)
++			{
++				DataType* const listType = (DataType*)GlobalScriptsArray[65];
++				if (listType)
++				{
++					int* pp[2] = {(int*)(intptr_t)value, (int*)&listWord};
++					listType->PerformOperation(9, pp);
++				}
++			}
++
++			uint32_t nameWord = (uint32_t)(uintptr_t)node->GetName();
++			SendScript(cacheNode, -8, &nameWord);
++
++			if (thread && thread->HasSavedCallStack())
++			{
++				aborted = true;
++				break;
++			}
++		}
++		if (!aborted)
++			SendScript(cacheNode, -9, nullptr);
++
++		EntityListDeleteWord(listWord);
++	}
++
++	//  Purpose: paired state for method 0x13B (@0x795E90, objdump):
++	//  runs the pedestrian subtree walker Helper_795CD0, then the
++	//  DecreaseStateMessageCount tail.
++	static void State_795E90(ScriptThread* thread, void*)
++	{
++		Helper_795CD0(thread, 0);
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x13C (@0x795B30, objdump):
++	//  DecreaseStateMessageCount only (native is the tail-jmp stub).
++	static void State_795B30(ScriptThread* thread, void*)
++	{
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x144 (@0x795B40, objdump):
++	//  sweeps the params+0x04 entity list: slot3 walks from -1,
++	//  each element is copied to slot1 and sent -10 to the Cache
++	//  params+0x28C node, journalling 0 per element; a set saved
++	//  callstack ref bails to the Decrease tail. On completion the
++	//  params list is cleared via list operation 3 with the repo
++	//  pointer-array convention (bd807ca). Ends with
++	//  DecreaseStateMessageCount. Null guards are port-side.
++	static void State_795B40(ScriptThread* thread, void*)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (node && node->m_Parameters && thread)
++		{
++			uint32_t* const params = node->m_Parameters;
++			thread->CurrentLocalSlot(3) = -1;
++			node->_86B4B0(0);
++			++thread->CurrentLocalSlot(3);
++
++			while (thread->CurrentLocalSlot(3) < EntityListCount(params[0x04 / sizeof(uint32_t)]))
++			{
++				const uint32_t elem = EntityListElemWord(params[0x04 / sizeof(uint32_t)], thread->CurrentLocalSlot(3));
++				thread->CurrentLocalSlot(1) = (int)elem;
++				uint32_t elemWord = elem;
++				SendScript(Cache28CNode(), -10, &elemWord);
++
++				if (thread->HasSavedCallStack())
++				{
++					thread->DecreaseStateMessageCount();
++					return;
++				}
++
++				node->_86B4B0(0);
++				++thread->CurrentLocalSlot(3);
++			}
++
++			node->_86B4B0(0);
++			uint32_t listWord = params[0x04 / sizeof(uint32_t)];
++			DataType* const listType = (DataType*)GlobalScriptsArray[65];
++			if (listType && listWord)
++			{
++				int* pp[1] = {(int*)&listWord};
++				listType->PerformOperation(3, pp);
++				params[0x04 / sizeof(uint32_t)] = listWord;
++			}
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: script-local handler @0x795C50 (tINTEGER local,
++	//  installed by the 0x161 state): state 0 reserves 1 slot and
++	//  parks; states 1/2 gate pop(2); the pop tail gives back the
++	//  slot and pops the callstack.
++	static void Local_795C50(ScriptThread* thread)
++	{
++		if (!thread || !thread->GetCurrentStackElement())
++			return;
++		switch (thread->CurrentStackState())
++		{
++		case 0:
++			thread->AdjustStackSize(1);
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->DecrementStackSize();
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->DecrementStackSize();
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->SetCurrentStackState(1);
++		thread->MarkSleepingNoFrameWait();
++		thread->GetSceneTime();
++	}
++
++	//  Purpose: paired state for method 0x161 (@0x795EB0, objdump):
++	//  when the Cache params+0x28C node exists, installs the
++	//  Handler_795A80 -> Local_795C50 transition pair (@0x48CE10,
++	//  field_4=0) on the current node with dummy
++	//  GlobalScriptsArray[386] ([0xA3BDAC]); ends with
++	//  DecreaseStateMessageCount. Null guards are port-side.
++	static void State_795EB0(ScriptThread* thread, void*)
++	{
++		if (Cache28CNode())
++		{
++			thread->StoreMethodInformation(&Handler_795A80, 0, &Local_795C50,
++			                               ScriptThread::CurrentScriptNode,
++			                               (Scriptbaked*)GlobalScriptsArray[386]);
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("Pedestriansystem", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("Pedestriansystem", "Folder", false, false);
- 		
- 		//	TODO: add members and methods to Pedestriansystem.
- 		
+-		
+-		//	TODO: add members and methods to Pedestriansystem.
+-		
++		Scriptbaked* inst = new Scriptbaked("Pedestriansystem", "Folder", false, true);
++
++		inst->AddMember(0xb00, nullptr, 0);
++		//  *(inst+0x60) = @0x795A80 (objdump @0x795F38).
++		inst->SetField60(&Handler_795A80);
++
++		//  Method registrations in Create @0x795F3F-0x795F97
++		//  (objdump): 0x13B (thread @795A80, state @795E90), 0x13C
++		//  (@795A80/@795B30), 0x144 (@795A80/@795B40), 0x161
++		//  (@795A80/@795EB0).
++		inst->AddMethod(0x13b, &Handler_795A80, &State_795E90);
++		inst->AddMethod(0x13c, &Handler_795A80, &State_795B30);
++		inst->AddMethod(0x144, &Handler_795A80, &State_795B40);
++		inst->AddMethod(0x161, &Handler_795A80, &State_795EB0);
++
++		//  Local registrations in Create (objdump): (@795A80,
++		//  tINTEGER [0xA3CEB8]), (@795A80, tEntity [0xA3CEE0]),
++		//  (@795A80, tSTRING [0xA3CEB0]), (@795A80, tINTEGER),
++		//  (@795C50, tINTEGER).
++		inst->AddLocal(&Handler_795A80, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_795A80, tEntity);
++		inst->AddLocal(&Handler_795A80, tSTRING);
++		inst->AddLocal(&Handler_795A80, (DataType*)tINTEGER);
++		inst->AddLocal(&Local_795C50, (DataType*)tINTEGER);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-Pedestriansystem::Create();
+\ No newline at end of file
++Pedestriansystem::Create();
 diff --git a/TOD1/scripts/Rotater.h b/TOD1/scripts/Rotater.h
 index 3340a6a..15fb9f6 100644
 --- a/TOD1/scripts/Rotater.h
@@ -41979,17 +42346,21 @@ index 5f10b31..87e20b8 100644
  		//	TODO: add members and methods to database_LoadSprite_ID.
  		
 diff --git a/TOD1/scripts/database_Map_ID.h b/TOD1/scripts/database_Map_ID.h
-index d81259f..d6f0179 100644
+index d81259f..cb5dfee 100644
 --- a/TOD1/scripts/database_Map_ID.h
 +++ b/TOD1/scripts/database_Map_ID.h
-@@ -3,7 +3,7 @@ class database_Map_ID : public Scriptbaked
+@@ -3,9 +3,10 @@ class database_Map_ID : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_Map_ID", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_Map_ID", "Node", false, false);
  		
- 		//	TODO: add members and methods to database_Map_ID.
+-		//	TODO: add members and methods to database_Map_ID.
++		inst->AddMember(0xa9f, (char*)"0", 0);
++		inst->AddMember(0x147b, nullptr, 0);
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/database_Mission_ID.h b/TOD1/scripts/database_Mission_ID.h
 index 2e21f20..e7cb434 100644
@@ -42070,17 +42441,22 @@ index b6381be..547e728 100644
  		//	TODO: add members and methods to database_Structure_ID.
  		
 diff --git a/TOD1/scripts/database_SubMap_ID.h b/TOD1/scripts/database_SubMap_ID.h
-index f19ac6d..216a0a9 100644
+index f19ac6d..42bc332 100644
 --- a/TOD1/scripts/database_SubMap_ID.h
 +++ b/TOD1/scripts/database_SubMap_ID.h
-@@ -3,7 +3,7 @@ class database_SubMap_ID : public Scriptbaked
+@@ -3,9 +3,11 @@ class database_SubMap_ID : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_SubMap_ID", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_SubMap_ID", "Node", false, false);
  		
- 		//	TODO: add members and methods to database_SubMap_ID.
+-		//	TODO: add members and methods to database_SubMap_ID.
++		inst->AddMember(0xa9f, (char*)"0", 0);
++		inst->AddMember(0x1398, (char*)"true", 0);
++		inst->AddMember(0xd0d, (char*)"-170.000000", 0);
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/database_SubMap_LoadScreen.h b/TOD1/scripts/database_SubMap_LoadScreen.h
 index 82e1910..5faee3a 100644
@@ -42161,17 +42537,25 @@ index bbee683..97ca96e 100644
  		//	TODO: add members and methods to database_animslot_crossblend.
  		
 diff --git a/TOD1/scripts/database_camera_type.h b/TOD1/scripts/database_camera_type.h
-index 361af28..0018e15 100644
+index 361af28..9e950c4 100644
 --- a/TOD1/scripts/database_camera_type.h
 +++ b/TOD1/scripts/database_camera_type.h
-@@ -3,7 +3,7 @@ class database_camera_type : public Scriptbaked
+@@ -3,9 +3,14 @@ class database_camera_type : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_camera_type", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_camera_type", "Folder", false, false);
  		
- 		//	TODO: add members and methods to database_camera_type.
+-		//	TODO: add members and methods to database_camera_type.
++		inst->AddMember(0x7b3, (char*)"0.080000", 0);
++		inst->AddMember(0x7b4, (char*)"8.500000", 0);
++		inst->AddMember(0x7b5, (char*)"0.200000", 0);
++		inst->AddMember(0x7b6, (char*)"0.300000", 0);
++		inst->AddMember(0x7b7, (char*)"0.000000", 0);
++		inst->AddMember(0x7b8, (char*)"0.500000", 0);
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/database_character_type.h b/TOD1/scripts/database_character_type.h
 index b97fe84..68ff8ba 100644
@@ -42317,18 +42701,427 @@ index b7a0308..10d3869 100644
  		//	TODO: add members and methods to database_dual_skill_index.
  		
 diff --git a/TOD1/scripts/database_enemy_speaks.h b/TOD1/scripts/database_enemy_speaks.h
-index b279c4d..239cd1e 100644
+index b279c4d..0ac5984 100644
 --- a/TOD1/scripts/database_enemy_speaks.h
 +++ b/TOD1/scripts/database_enemy_speaks.h
-@@ -3,7 +3,7 @@ class database_enemy_speaks : public Scriptbaked
+@@ -1,11 +1,408 @@
+ class database_enemy_speaks : public Scriptbaked
+ {
  public:
++	//  Purpose: park thread handler for the database_enemy_speaks
++	//  data script (Folder record of enemy speech lists; its paired
++	//  states rebuild the Cache record's speech lists per enemy
++	//  category). Handler @0x644CE0 (field_60; thread handler for
++	//  methods 0x13B/0x13C; objdump): state 0 AdjustStackSize(3)
++	//  @48E6A0, then ReturnNew (@4C8A50, ListType::ReturnNew) on the
++	//  three list(entity) locals (type GlobalScriptsArray[65] at
++	//  [0xA3B8A8]) at slots contents+LocalOffset*4 .. +8, then the
++	//  park epilogue. States 1/2 gate pop(2) @48E8F0 when
++	//  [thread+0x3C] is set: -1 -> cleanup, 1 -> plain return,
++	//  otherwise park; all other states go straight to cleanup.
++	//  Cleanup @0x644D25 Deletes (@8718D0) the three locals,
++	//  subtracts 3 from the stack size word ([thread+0x34] addw
++	//  $-3), and tail-calls PopFromCallstack @48E470. Park epilogue
++	//  @0x644DA1: state=1, Sleeping set / SleepRealTime cleared,
++	//  GetSceneTime @48CD00 (bit25 clear after the mask), sleep
++	//  until -1.
++	//  Port adaptation (finding 250): CurrentStackState /
++	//  SetCurrentStackState, HasSavedCallStack and
++	//  MarkSleepingNoFrameWait replace the upstream direct
++	//  m_Current / HasCallStackRef / SetSleepFlags+SetSleepUntil.
++	static void Handler_644CE0(ScriptThread* thread)
++	{
++		DataType* const list65 = (DataType*)GlobalScriptsArray[65];
++
++		switch (thread->CurrentStackState())
++		{
++		case 0:
++			thread->AdjustStackSize(3);
++			if (list65)
++			{
++				for (int i = 0; i < 3; ++i)
++					list65->ReturnNew(&thread->CurrentLocalSlot(i));
++			}
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++					goto CLEANUP;
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			goto CLEANUP;
++		}
++
++		thread->SetCurrentStackState(1);
++		thread->MarkSleepingNoFrameWait();
++		thread->GetSceneTime();
++		return;
++
++	CLEANUP:
++		if (list65)
++		{
++			for (int i = 0; i < 3; ++i)
++				list65->Delete((char*)&thread->CurrentLocalSlot(i));
++		}
++		thread->DecrementStackSize();
++		thread->DecrementStackSize();
++		thread->DecrementStackSize();
++		thread->PopFromCallstack();
++	}
++
++	//  Purpose: script-local list filter (@0x644DE0, cdecl
++	//  (thread, pair); sole caller State_644FD0): clones the
++	//  list(entity) value in pair[1] (type GlobalScriptsArray[65]),
++	//  erases elements tagged for unload, installs the filtered
++	//  clone in pair[0] (deleting the list originally in pair[0]),
++	//  and deletes the pre-clone working list. The thread argument
++	//  is never read. Native walks the clone backwards from
++	//  count-1 (count = [working+8] / [list65+0x24] read from
++	//  pair[1]), calling Node::GetIsTaggedForUnload (@88D490) on
++	//  each non-null element word ([[working+4]+4] buffer,
++	//  elemSize*index*4 stride) and erasing via
++	//  PerformOperation(4) (vtable+0x44) when tagged; null elements
++	//  are kept. The port uses repo ops 5/10/4 on the working
++	//  handle instead (repo list storage is a std::vector<char>*,
++	//  not the native raw layout; cf.
++	//  ScriptThread::FilterListPairEraseTaggedForUnload).
++	//  Null pair/type guards are port-side (native dereferences
++	//  both unchecked).
++	static void Helper_644DE0(ScriptThread*, uint32_t pair[2])
++	{
++		if (!pair)
++			return;
++		DataType* const list65 = (DataType*)GlobalScriptsArray[65];
++		if (!list65)
++			return;
++
++		uint32_t tmp[2] = {0, 0};
++		list65->ReturnNew(&tmp[0]); //  @4C8A50 empty temp
++		uint32_t working = pair[1];
++		list65->Clone((const int*)&working, (int*)&working); //  @8717D0
++		list65->Delete((char*)&tmp[0]); //  @8718D0 delete the empty temp
++
++		int count = 0;
++		if (working)
++		{
++			int* sizeParams[2] = {&count, (int*)&working};
++			list65->PerformOperation(5, sizeParams); //  size
++		}
++		for (int index = count - 1; index >= 0; --index)
++		{
++			uint32_t elementWord = 0;
++			Node* element = nullptr;
++			if (working)
++			{
++				int elemIndex = index;
++				int* getParams[3] = {(int*)&elementWord, &elemIndex, (int*)&working};
++				list65->PerformOperation(10, getParams); //  [](integer)
++				element = (Node*)(uintptr_t)elementWord;
++			}
++			if (element && element->GetIsTaggedForUnload() && working)
++			{
++				int eraseIndex = index;
++				int* eraseParams[2] = {&eraseIndex, (int*)&working};
++				list65->PerformOperation(4, eraseParams); //  erase(integer)
++			}
++		}
++
++		const uint32_t staleWorking = working;
++		list65->Clone((const int*)&working, (int*)&working);
++		list65->Delete((char*)pair);
++		pair[0] = working;
++		list65->Delete((char*)&staleWorking);
++	}
++
++	//  Purpose: script-local list builder (@0x644EF0; entry is a
++	//  sub $0x14 + jmp *[0x12AEE90] SecuROM thunk with the
++	//  plaintext body at @0x644EF9, ported directly here; sole
++	//  caller State_645620): clones the Cache list(entity) value
++	//  in pair[2], pushes every node on the first-child chain of
++	//  the found node in pair[1] (m_FirstChild at node+0x44, then
++	//  m_NextSibling at node+0x34) onto the clone via
++	//  PerformOperation(9), then installs a further clone in
++	//  pair[0] (deleting the list originally in pair[0]) and
++	//  deletes the pre-clone working list. The thread argument is
++	//  never read. Per ListType::PerformOperation case 9 the
++	//  element source is the params array itself, so slot 0 holds
++	//  the element word inline and slot 1 is &working (repo
++	//  pointer-slot convention for the handle). A null found node
++	//  or a null first child pushes nothing. Null pair/type guards
++	//  are port-side (native dereferences both unchecked).
++	static void Helper_644EF0(ScriptThread*, uint32_t pair[3])
++	{
++		if (!pair)
++			return;
++		DataType* const list65 = (DataType*)GlobalScriptsArray[65];
++		if (!list65)
++			return;
++
++		uint32_t tmp[2] = {0, 0};
++		list65->ReturnNew(&tmp[0]); //  @4C8A50 empty temp
++		uint32_t working = pair[2];
++		list65->Clone((const int*)&working, (int*)&working); //  @8717D0
++		list65->Delete((char*)&tmp[0]); //  @8718D0 delete the empty temp
++
++		Node* const foundNode = (Node*)(uintptr_t)pair[1];
++		if (foundNode)
++		{
++			for (Node* child = foundNode->m_FirstChild; child; child = child->m_NextSibling)
++			{
++				if (working)
++				{
++					int* pushParams[2] = {(int*)(uintptr_t)child, (int*)&working};
++					list65->PerformOperation(9, pushParams); //  push_back(entity)
++				}
++			}
++		}
++
++		const uint32_t staleWorking = working;
++		list65->Clone((const int*)&working, (int*)&working);
++		list65->Delete((char*)pair);
++		pair[0] = working;
++		list65->Delete((char*)&staleWorking);
++	}
++
++	//  Purpose: paired state for method 0x13C (@0x644FD0, objdump):
++	//  refreshes three Cache speech lists selected by this node's
++	//  params+0x04 (0: params+0x48C/+0x484/+0x488, journals
++	//  0x103/0x101/0x102; 1 and 2: +0x498/+0x490/+0x494,
++	//  0x106/0x104/0x105; 3: +0x4A4/+0x49C/+0x4A0,
++	//  0x109/0x107/0x108; 4: +0x4B0/+0x4A8/+0x4AC,
++	//  0x10C/0x10A/0x10B; 5: +0x4BC/+0x4B4/+0x4B8,
++	//  0x10F/0x10D/0x10E; anything else goes straight to the
++	//  Decrease tail): per list, Cache->_86B4B0(journal) with the
++	//  Cache list word taken before journaling, Helper_644DE0
++	//  filters a clone of it (pair {0, cacheWord}) under the entry
++	//  CurrentScriptNode, Scriptbaked::AddProperty (@489EA0 on
++	//  GlobalScriptsArray[240] at [0xA3BB64], the
++	//  GetGlobalScriptById(1) script) stores the filtered list
++	//  into the Cache slot, and the list65 copy in the out word is
++	//  deleted (ListType::Delete @8718D0). A set [thread+0x3C]
++	//  saved-callstack word after blocks 1-2 bails to the
++	//  DecreaseStateMessageCount (@48CD50) epilogue; block 3 falls
++	//  through to it (native last blocks jump via the SecuROM
++	//  thunk at @0x6455D9 to the shared AddProperty/Delete
++	//  continuation @0x6455DF, same semantics). The per-case
++	//  sequences are perfectly regular, so this is ported as a
++	//  table loop. Null guards on the context/Cache chain and the
++	//  global script are port-side.
++	static void State_644FD0(ScriptThread* thread, void*)
++	{
++		Node* const context = ScriptThread::CurrentScriptNode;
++		DataType* const list65 = (DataType*)GlobalScriptsArray[65];
++		Scriptbaked* const script240 = (Scriptbaked*)GlobalScriptsArray[240];
++
++		int group = -1;
++		if (context && context->m_Parameters)
++		{
++			switch ((int)context->m_Parameters[0x04 / sizeof(uint32_t)])
++			{
++			case 0: group = 0; break;
++			case 1:
++			case 2: group = 1; break;
++			case 3: group = 2; break;
++			case 4: group = 3; break;
++			case 5: group = 4; break;
++			default: break;
++			}
++		}
++
++		if (group >= 0)
++		{
++			const int cacheOffsets[5][3] = {
++				{0x48C, 0x484, 0x488},
++				{0x498, 0x490, 0x494},
++				{0x4A4, 0x49C, 0x4A0},
++				{0x4B0, 0x4A8, 0x4AC},
++				{0x4BC, 0x4B4, 0x4B8},
++			};
++			const uint32_t journals[5][3] = {
++				{0x103, 0x101, 0x102},
++				{0x106, 0x104, 0x105},
++				{0x109, 0x107, 0x108},
++				{0x10C, 0x10A, 0x10B},
++				{0x10F, 0x10D, 0x10E},
++			};
++
++			for (int i = 0; i < 3; ++i)
++			{
++				const uint32_t journal = journals[group][i];
++				const int cacheOffset = cacheOffsets[group][i];
++
++				uint32_t cacheWord = 0;
++				if (CacheScriptNode && CacheScriptNode->m_Parameters)
++				{
++					cacheWord = CacheScriptNode->m_Parameters[cacheOffset / sizeof(uint32_t)];
++					CacheScriptNode->_86B4B0(journal);
++				}
++
++				uint32_t pair[2] = {0, cacheWord};
++				ScriptThread::CurrentScriptNode = context;
++				Helper_644DE0(thread, pair);
++
++				uint32_t outWord = pair[0];
++				if (script240 && CacheScriptNode)
++					script240->AddProperty(CacheScriptNode, journal, (const int*)&outWord);
++				if (list65)
++					list65->Delete((char*)&outWord);
++
++				if (i < 2 && thread && thread->HasSavedCallStack())
++					goto END;
++			}
++		}
++
++	END:
++		if (thread)
++			thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x13B (@0x645620, objdump):
++	//  rebuilds three Cache speech lists from this node's named
++	//  children (Spotting_Ram, Giving_Order, Answer at
++	//  0x9C0C98/0x9C0C88/0x9C0C80, in that order for every
++	//  category), selected by this node's params+0x04 with the
++	//  same Cache offset/journal table as State_644FD0 (anything
++	//  outside 0..5 goes straight to the Decrease tail): per list,
++	//  FindNode_Impl (@88EB60) on the entry CurrentScriptNode
++	//  resolves the child, Cache->_86B4B0(journal) is called with
++	//  the Cache list word taken before journaling,
++	//  Helper_644EF0 clones that list and appends the child's
++	//  first-child chain (pair {0, foundNode, cacheWord}) under
++	//  the entry CurrentScriptNode, Scriptbaked::AddProperty
++	//  (@489EA0 on GlobalScriptsArray[240]) stores the result into
++	//  the Cache slot, and the list65 copy in the out word is
++	//  deleted (ListType::Delete @8718D0). A set [thread+0x3C]
++	//  saved-callstack word after blocks 1-2 bails to the
++	//  DecreaseStateMessageCount (@48CD50) epilogue; block 3 falls
++	//  through to it (native last blocks jump via the SecuROM
++	//  stub at @0x4CF430/@0x645DC7 to the shared
++	//  AddProperty/Delete continuation @0x645DD0, same semantics).
++	//  The per-case sequences are perfectly regular, so this is
++	//  ported as a table loop. Null guards on the context/Cache
++	//  chain and the global script are port-side.
++	static void State_645620(ScriptThread* thread, void*)
++	{
++		Node* const context = ScriptThread::CurrentScriptNode;
++		DataType* const list65 = (DataType*)GlobalScriptsArray[65];
++		Scriptbaked* const script240 = (Scriptbaked*)GlobalScriptsArray[240];
++		const char* const childNames[3] = {"Spotting_Ram", "Giving_Order", "Answer"};
++
++		int group = -1;
++		if (context && context->m_Parameters)
++		{
++			switch ((int)context->m_Parameters[0x04 / sizeof(uint32_t)])
++			{
++			case 0: group = 0; break;
++			case 1:
++			case 2: group = 1; break;
++			case 3: group = 2; break;
++			case 4: group = 3; break;
++			case 5: group = 4; break;
++			default: break;
++			}
++		}
++
++		if (group >= 0)
++		{
++			const int cacheOffsets[5][3] = {
++				{0x48C, 0x484, 0x488},
++				{0x498, 0x490, 0x494},
++				{0x4A4, 0x49C, 0x4A0},
++				{0x4B0, 0x4A8, 0x4AC},
++				{0x4BC, 0x4B4, 0x4B8},
++			};
++			const uint32_t journals[5][3] = {
++				{0x103, 0x101, 0x102},
++				{0x106, 0x104, 0x105},
++				{0x109, 0x107, 0x108},
++				{0x10C, 0x10A, 0x10B},
++				{0x10F, 0x10D, 0x10E},
++			};
++
++			for (int i = 0; i < 3; ++i)
++			{
++				const uint32_t journal = journals[group][i];
++				const int cacheOffset = cacheOffsets[group][i];
++
++				Node* foundNode = nullptr;
++				if (context)
++				{
++					int args[3] = {0, (int)(uintptr_t)childNames[i], 0};
++					context->FindNode_Impl(args);
++					foundNode = (Node*)(uintptr_t)(uint32_t)args[0];
++				}
++
++				uint32_t cacheWord = 0;
++				if (CacheScriptNode && CacheScriptNode->m_Parameters)
++				{
++					cacheWord = CacheScriptNode->m_Parameters[cacheOffset / sizeof(uint32_t)];
++					CacheScriptNode->_86B4B0(journal);
++				}
++
++				uint32_t pair[3] = {0, (uint32_t)(uintptr_t)foundNode, cacheWord};
++				ScriptThread::CurrentScriptNode = context;
++				Helper_644EF0(thread, pair);
++
++				uint32_t outWord = pair[0];
++				if (script240 && CacheScriptNode)
++					script240->AddProperty(CacheScriptNode, journal, (const int*)&outWord);
++				if (list65)
++					list65->Delete((char*)&outWord);
++
++				if (i < 2 && thread && thread->HasSavedCallStack())
++					goto END;
++			}
++		}
++
++	END:
++		if (thread)
++			thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_enemy_speaks", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_enemy_speaks", "Folder", false, false);
  		
- 		//	TODO: add members and methods to database_enemy_speaks.
+-		//	TODO: add members and methods to database_enemy_speaks.
++		inst->AddMember(0x1485, (char*)"0", 0);
++		inst->AddMember(0x883, (char*)"6", 0);
++		inst->AddMember(0x134a, (char*)"3", 0);
++		//  *(inst+0x60) = @0x644CE0 (objdump @0x645E4B, observed).
++		inst->SetField60(&Handler_644CE0);
++
++		//  Method registrations in @0x645E8E/@0x645EA4 (observed):
++		//  0x13B (thread @644CE0, state @645620), 0x13C (thread
++		//  @644CE0, state @644FD0).
++		inst->AddMethod(0x13b, &Handler_644CE0, &State_645620);
++		inst->AddMethod(0x13c, &Handler_644CE0, &State_644FD0);
++
++		//  Local registrations in @0x645EB7/@0x645ECA/@0x645EDC
++		//  (observed): three times (@644CE0, type value from
++		//  [0xA3B8A8] = GlobalScriptsArray[65], list(entity)).
++		inst->AddLocal(&Handler_644CE0, (DataType*)GlobalScriptsArray[65]);
++		inst->AddLocal(&Handler_644CE0, (DataType*)GlobalScriptsArray[65]);
++		inst->AddLocal(&Handler_644CE0, (DataType*)GlobalScriptsArray[65]);
  		
+ 		inst->CalculateSize();
+ 		
+@@ -13,4 +410,4 @@ public:
+ 	};
+ };
+ 
+-database_enemy_speaks::Create();
+\ No newline at end of file
++database_enemy_speaks::Create();
 diff --git a/TOD1/scripts/database_facial_ID.h b/TOD1/scripts/database_facial_ID.h
 index 596f813..90652b2 100644
 --- a/TOD1/scripts/database_facial_ID.h
@@ -42456,17 +43249,21 @@ index c869d20..01aade2 100644
  		//	TODO: add members and methods to database_loadscreen.
  		
 diff --git a/TOD1/scripts/database_map_specific.h b/TOD1/scripts/database_map_specific.h
-index 16f1baf..072df72 100644
+index 16f1baf..3606831 100644
 --- a/TOD1/scripts/database_map_specific.h
 +++ b/TOD1/scripts/database_map_specific.h
-@@ -3,7 +3,7 @@ class database_map_specific : public Scriptbaked
+@@ -3,9 +3,10 @@ class database_map_specific : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_map_specific", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_map_specific", "Folder", false, false);
  		
- 		//	TODO: add members and methods to database_map_specific.
+-		//	TODO: add members and methods to database_map_specific.
++		inst->AddMember(0x1462, nullptr, 0);
++		//	TODO: unported 2 method handler(s) and 8 local(s) and field_60 handler (binary-only function addresses).
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/database_master_bullet_drop.h b/TOD1/scripts/database_master_bullet_drop.h
 index 2198b78..3268818 100644
@@ -42689,17 +43486,22 @@ index f434310..47f0919 100644
  		//	TODO: add members and methods to database_mission_objective.
  		
 diff --git a/TOD1/scripts/database_mission_specific.h b/TOD1/scripts/database_mission_specific.h
-index 3565d37..fb2c395 100644
+index 3565d37..d373809 100644
 --- a/TOD1/scripts/database_mission_specific.h
 +++ b/TOD1/scripts/database_mission_specific.h
-@@ -3,7 +3,7 @@ class database_mission_specific : public Scriptbaked
+@@ -3,9 +3,11 @@ class database_mission_specific : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_mission_specific", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_mission_specific", "Folder", false, false);
  		
- 		//	TODO: add members and methods to database_mission_specific.
+-		//	TODO: add members and methods to database_mission_specific.
++		inst->AddMember(0x1462, nullptr, 0);
++		inst->AddMember(0x1463, nullptr, 0);
++		//	TODO: unported 2 method handler(s) and 16 local(s) and field_60 handler (binary-only function addresses).
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/database_mod.h b/TOD1/scripts/database_mod.h
 index 2ce17bd..c9fc6c9 100644
@@ -42845,17 +43647,172 @@ index 077cdf1..15a6849 100644
  		//	TODO: add members and methods to database_player_status.
  		
 diff --git a/TOD1/scripts/database_ram_taunts.h b/TOD1/scripts/database_ram_taunts.h
-index a9e9069..88a7814 100644
+index a9e9069..ef5f298 100644
 --- a/TOD1/scripts/database_ram_taunts.h
 +++ b/TOD1/scripts/database_ram_taunts.h
-@@ -3,7 +3,7 @@ class database_ram_taunts : public Scriptbaked
+@@ -1,11 +1,161 @@
+ class database_ram_taunts : public Scriptbaked
+ {
  public:
++	//  Purpose: park thread handler for the database_ram_taunts data
++	//  script (Folder record of ram taunts; states walk the Cache
++	//  taunt list). Handler @0x650530 (field_60; thread handler for
++	//  methods 0x13B/0x144; objdump): AdjustStackSize(2) on state 0,
++	//  states 1/2 pop via @48E8F0(2), stack decremented by 2 on pops,
++	//  park epilogue.
++	//  Port adaptation (finding 250): CurrentStackState /
++	//  SetCurrentStackState, HasSavedCallStack and
++	//  MarkSleepingNoFrameWait replace the upstream direct
++	//  m_Current / HasCallStackRef / SetSleepFlags+SetSleepUntil.
++	static void Handler_650530(ScriptThread* thread)
++	{
++		switch (thread->CurrentStackState())
++		{
++		case 0:
++			thread->AdjustStackSize(2);
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->DecrementStackSize();
++					thread->DecrementStackSize();
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->DecrementStackSize();
++			thread->DecrementStackSize();
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->SetCurrentStackState(1);
++		thread->MarkSleepingNoFrameWait();
++		thread->GetSceneTime();
++	}
++
++	//  Purpose: paired state for method 0x144 (@0x6505B0, objdump):
++	//  prune pass over the Cache params[0x474] list (type
++	//  GlobalScriptsArray[65]): Cache->_86B4B0(0xFD); slot0 =
++	//  count-1 (signed idiv by elemSize); while slot0 >= 0:
++	//  Cache->_86B4B0(0xFD) per element, element fetch, when the
++	//  element is non-null and not tagged-for-unload
++	//  (@88D490 GetIsTaggedForUnload via @88D490 call) also
++	//  Cache->_86B4B0(0xFD), then PerformOperation(4) erase
++	//  {&slot0, &listWord} (@8712F0 case 4, ListType pointer-array
++	//  convention, gated on the handle word port-side); slot0--.
++	//  Ends DecreaseStateMessageCount (regular call).
++	static void State_6505B0(ScriptThread* thread, void*)
++	{
++		DataType* list65 = (DataType*)GlobalScriptsArray[65];
++		const int elemSize = list65 ? *(int*)((char*)list65 + 0x24) : 0;
++
++		CacheScriptNode->_86B4B0(0xFD);
++		uint32_t listWord = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
++		int index = (listWord >= 0x1000000 && elemSize != 0)
++			? (int)(((const std::vector<char>*)(uintptr_t)listWord)->size()
++			        / ((size_t)elemSize * 4)) - 1
++			: -1;
++		thread->CurrentLocalSlot(0) = index;
++		while (index >= 0)
++		{
++			CacheScriptNode->_86B4B0(0xFD);
++			listWord = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
++			Node* element = nullptr;
++			if (listWord >= 0x1000000 && elemSize != 0 && index >= 0)
++			{
++				auto* list = (std::vector<char>*)(uintptr_t)listWord;
++				const size_t stride = (size_t)elemSize * 4;
++				if (((size_t)index + 1) * stride <= list->size())
++					element = *(Node**)(list->data() + (size_t)index * stride);
++			}
++			bool keep = false;
++			if (element)
++			{
++				CacheScriptNode->_86B4B0(0xFD);
++				keep = element->GetIsTaggedForUnload();
++			}
++			if (keep)
++			{
++				CacheScriptNode->_86B4B0(0xFD);
++				int* pp[2] = {&index, (int*)&listWord};
++				list65->PerformOperation(4, pp);
++			}
++			else if (!element)
++		{
++				CacheScriptNode->_86B4B0(0xFD);
++				int* pp[2] = {&index, (int*)&listWord};
++				list65->PerformOperation(4, pp);
++			}
++			index = thread->CurrentLocalSlot(0) - 1;
++			thread->CurrentLocalSlot(0) = index;
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: paired state for method 0x13B (@0x6506D0, objdump):
++	//  slot1-cursor walk over this node's first-child chain:
++	//  Cache->_86B4B0(0xFD) per child, PerformOperation(9) push
++	//  {child, Cache params[0x474] list} onto list65 (pointer-array
++	//  convention, gated on the handle word port-side); slot1 =
++	//  m_NextSibling each step. Ends DecreaseStateMessageCount
++	//  (regular call).
++	static void State_6506D0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		DataType* list65 = (DataType*)GlobalScriptsArray[65];
++
++		Node* child = node->m_FirstChild;
++		thread->CurrentLocalSlot(1) = (int)(uintptr_t)child;
++		while (child)
++		{
++			CacheScriptNode->_86B4B0(0xFD);
++			uint32_t listWord = CacheScriptNode->m_Parameters[0x474 / sizeof(uint32_t)];
++			if (list65 && listWord)
++			{
++				int value = (int)(uintptr_t)child;
++				int* pp[2] = {(int*)(intptr_t)value, (int*)&listWord};
++				list65->PerformOperation(9, pp);
++			}
++			child = child->m_NextSibling;
++			thread->CurrentLocalSlot(1) = (int)(uintptr_t)child;
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_ram_taunts", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_ram_taunts", "Folder", false, false);
  		
- 		//	TODO: add members and methods to database_ram_taunts.
+-		//	TODO: add members and methods to database_ram_taunts.
++		inst->AddMember(0x883, (char*)"6", 0);
++		inst->AddMember(0x134a, (char*)"2", 0);
++		//  *(inst+0x60) = FUN_00650530 (objdump @0x650782, observed).
++		inst->SetField60(&Handler_650530);
++
++		//  Method registrations in @0x650782 (observed): 0x13B (thread
++		//  @650530, state @6506D0), 0x144 (thread @650530, state @6505B0).
++		inst->AddMethod(0x13b, &Handler_650530, &State_6506D0);
++		inst->AddMethod(0x144, &Handler_650530, &State_6505B0);
++
++		//  Local registrations in @0x650782 (observed): (@650530,
++		//  tINTEGER) (DAT_00A3CEB8), (@650530, tEntity)
++		//  (DAT_00A3CEE0).
++		inst->AddLocal(&Handler_650530, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_650530, tEntity);
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/database_road_folder.h b/TOD1/scripts/database_road_folder.h
 index fd0e533..52a2633 100644
@@ -43170,17 +44127,20 @@ index 49b8f32..b355181 100644
  		//	TODO: add members and methods to database_unique_combo_sub_move.
  		
 diff --git a/TOD1/scripts/database_vehicle_sound_folder.h b/TOD1/scripts/database_vehicle_sound_folder.h
-index 573ab8c..eae7ed6 100644
+index 573ab8c..5b5373c 100644
 --- a/TOD1/scripts/database_vehicle_sound_folder.h
 +++ b/TOD1/scripts/database_vehicle_sound_folder.h
-@@ -3,7 +3,7 @@ class database_vehicle_sound_folder : public Scriptbaked
+@@ -3,9 +3,9 @@ class database_vehicle_sound_folder : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("database_vehicle_sound_folder", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("database_vehicle_sound_folder", "Folder", false, false);
  		
- 		//	TODO: add members and methods to database_vehicle_sound_folder.
+-		//	TODO: add members and methods to database_vehicle_sound_folder.
++		inst->AddMember(0x11b9, (char*)"9.000000", 0);
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/database_vehicle_subtype.h b/TOD1/scripts/database_vehicle_subtype.h
 index 486e0d1..b8ffbcd 100644
@@ -43313,17 +44273,26 @@ index 4d6570d..00094b8 100644
  		//	TODO: add members and methods to default_cutscene.
  		
 diff --git a/TOD1/scripts/default_deathPosePlaceholders.h b/TOD1/scripts/default_deathPosePlaceholders.h
-index d2f0f31..4a54d6b 100644
+index d2f0f31..0808f0c 100644
 --- a/TOD1/scripts/default_deathPosePlaceholders.h
 +++ b/TOD1/scripts/default_deathPosePlaceholders.h
-@@ -3,7 +3,7 @@ class default_deathPosePlaceholders : public Scriptbaked
+@@ -3,9 +3,15 @@ class default_deathPosePlaceholders : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("default_deathPosePlaceholders", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("default_deathPosePlaceholders", "Folder", false, false);
  		
- 		//	TODO: add members and methods to default_deathPosePlaceholders.
+-		//	TODO: add members and methods to default_deathPosePlaceholders.
++		inst->AddMember(0x1286, nullptr, 0);
++		inst->AddMember(0x1287, nullptr, 0);
++		inst->AddMember(0x5cb, nullptr, 0);
++		inst->AddMember(0x127b, nullptr, 0);
++		inst->AddMember(0x84d, nullptr, 0);
++		inst->AddMember(0xb29, nullptr, 0);
++		//	TODO: unported 5 method handler(s) and 2 local(s) and field_60 handler (binary-only function addresses).
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/default_global_light.h b/TOD1/scripts/default_global_light.h
 index 31e58b2..c5d90c2 100644
@@ -43352,30 +44321,51 @@ index 53d0267..16538c6 100644
  		//	TODO: add members and methods to default_grenade.
  		
 diff --git a/TOD1/scripts/default_lightEmitters.h b/TOD1/scripts/default_lightEmitters.h
-index e29f57c..0ec8fa6 100644
+index e29f57c..6b64368 100644
 --- a/TOD1/scripts/default_lightEmitters.h
 +++ b/TOD1/scripts/default_lightEmitters.h
-@@ -3,7 +3,7 @@ class default_lightEmitters : public Scriptbaked
+@@ -3,9 +3,17 @@ class default_lightEmitters : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("default_lightEmitters", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("default_lightEmitters", "Folder", false, false);
  		
- 		//	TODO: add members and methods to default_lightEmitters.
+-		//	TODO: add members and methods to default_lightEmitters.
++		inst->AddMember(0x1277, nullptr, 0);
++		inst->AddMember(0x1278, nullptr, 0);
++		inst->AddMember(0x1279, nullptr, 0);
++		inst->AddMember(0x127a, nullptr, 0);
++		inst->AddMember(0x5cb, nullptr, 0);
++		inst->AddMember(0x127b, nullptr, 0);
++		inst->AddMember(0x84d, nullptr, 0);
++		inst->AddMember(0xb29, nullptr, 0);
++		//	TODO: unported 8 method handler(s) and 4 local(s) and field_60 handler (binary-only function addresses).
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/default_loopSoundEmitters.h b/TOD1/scripts/default_loopSoundEmitters.h
-index ab1fa8b..5f901d4 100644
+index ab1fa8b..be32127 100644
 --- a/TOD1/scripts/default_loopSoundEmitters.h
 +++ b/TOD1/scripts/default_loopSoundEmitters.h
-@@ -3,7 +3,7 @@ class default_loopSoundEmitters : public Scriptbaked
+@@ -3,9 +3,16 @@ class default_loopSoundEmitters : public Scriptbaked
  public:
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("default_loopSoundEmitters", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("default_loopSoundEmitters", "Folder", false, false);
++		Scriptbaked* inst = new Scriptbaked("default_loopSoundEmitters", "Folder", false, true);
  		
- 		//	TODO: add members and methods to default_loopSoundEmitters.
+-		//	TODO: add members and methods to default_loopSoundEmitters.
++		inst->AddMember(0x1270, nullptr, 0);
++		inst->AddMember(0x1271, nullptr, 0);
++		inst->AddMember(0x1272, nullptr, 0);
++		inst->AddMember(0x1273, nullptr, 0);
++		inst->AddMember(0x1274, (char*)"false", 0);
++		inst->AddMember(0x1275, (char*)"0", 0);
++		inst->AddMember(0x1276, (char*)"false", 0);
++		//	TODO: unported 4 method handler(s) and 5 local(s) and field_60 handler (binary-only function addresses).
+ 		
+ 		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/default_mission_sounds.h b/TOD1/scripts/default_mission_sounds.h
 index d19f4ef..3838562 100644
