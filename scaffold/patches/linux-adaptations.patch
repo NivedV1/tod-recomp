@@ -4713,7 +4713,7 @@ index 59f98ae..3cb7cdd 100644
      virtual void stub57() {};
      virtual void stub58() {};
 diff --git a/TOD1/Entity.cpp b/TOD1/Entity.cpp
-index 7c5750b..438491b 100644
+index 7c5750b..9fee4b6 100644
 --- a/TOD1/Entity.cpp
 +++ b/TOD1/Entity.cpp
 @@ -22,7 +22,19 @@ Entity::~Entity()
@@ -4751,6 +4751,19 @@ index 7c5750b..438491b 100644
  }
  
  int Entity::SaveScriptDataToFile_Impl(MemoryCards * memcard, int memcardindex, int savegameslot, const char* a4)
+@@ -189,7 +206,11 @@ void Entity::HasProperty(int* args) const
+ 
+ void Entity::HasPropertyId(int* args) const
+ {
+-    *args = m_ScriptEntity->HasPropertyId(args[1]);
++    //  Port guard (finding 272): native @86A130 dereferences
++    //  m_ScriptEntity unchecked; port folder nodes instantiated on
++    //  the direct/bridge paths can lack it (MAINMAP dequeue crash
++    //  in Proc_748840). Report no-property instead.
++    *args = (m_ScriptEntity && m_ScriptEntity->HasPropertyId(args[1])) ? 1 : 0;
+ }
+ 
+ void Entity::SaveScriptDataToFile(int* params)
 diff --git a/TOD1/Entity.h b/TOD1/Entity.h
 index 946134c..86eb039 100644
 --- a/TOD1/Entity.h
@@ -13391,7 +13404,7 @@ index 6ba2d75..1e0cf8b 100644
  }
 \ No newline at end of file
 diff --git a/TOD1/Node.cpp b/TOD1/Node.cpp
-index 5cb12f7..f90316f 100644
+index 5cb12f7..dbb237f 100644
 --- a/TOD1/Node.cpp
 +++ b/TOD1/Node.cpp
 @@ -1,4 +1,9 @@
@@ -14341,7 +14354,7 @@ index 5cb12f7..f90316f 100644
      }
 +
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strcmp(m_Name, "MasterControl") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD propId=%d mapped=%d data0=0x%x data1=0x%x\n",
 +                     (int)propertyId, mapped,
 +                     data ? *(const uint32_t*)data : 0,
@@ -14360,7 +14373,7 @@ index 5cb12f7..f90316f 100644
  void Node::_86B560(const uint32_t propertyIndex, const uint32_t* param) const
  {
 +#ifdef PLATFORM_LINUX
-+    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
++    if (std::getenv("TOD_TRACE_AUTHOR") && m_Name && (strcmp(m_Name, "InterMission_HUD") == 0 || strcmp(m_Name, "cache") == 0 || strcmp(m_Name, "MasterControl") == 0 || strncmp(m_Name, "MM0", 3) == 0 || strncmp(m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD _86B560 propIdx=%u param0=0x%x sender='%s'\n",
 +                     propertyIndex, param ? param[0] : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -16576,7 +16589,7 @@ index 82305fa..4cdec42 100644
      }
      void            PopMatrix(DirectX::XMMATRIX& mat); //  @431430
 diff --git a/TOD1/Scene.cpp b/TOD1/Scene.cpp
-index 97ad82f..a3bf8ed 100644
+index 97ad82f..a8325fd 100644
 --- a/TOD1/Scene.cpp
 +++ b/TOD1/Scene.cpp
 @@ -1,4 +1,7 @@
@@ -17295,7 +17308,20 @@ index 97ad82f..a3bf8ed 100644
  }
  
  const int Scene::GetPlaymode() const
-@@ -819,10 +1340,125 @@ void Scene::UpdateLoadedBlocks(int* args)
+@@ -806,7 +1327,11 @@ void Scene::ResetGame(const int* args)
+ 
+ void Scene::GetLoadedBlock(int* args)
+ {
+-    *args = (int)m_LoadedBlocks[args[1]];
++    //  Port guard: native @89A4F0 indexes m_LoadedBlocks[8] unchecked;
++    //  Proc_74A8F0 paths can pass a stale slot index in the port
++    //  (crash in dequeue/final-link). Return null instead (§272).
++    const int index = args ? args[1] : -1;
++    *args = (index >= 0 && index < 8) ? (int)m_LoadedBlocks[index] : 0;
+ }
+ 
+ void Scene::SetLoadedBlock(int* args)
+@@ -819,10 +1344,125 @@ void Scene::UpdateLoadedBlocks(int* args)
      UpdateLoadedBlocks_Impl(1, (Node*)args[0]);
  }
  
@@ -17422,7 +17448,7 @@ index 97ad82f..a3bf8ed 100644
  }
  
  void Scene::BuildFastFindNodeVector(int* args)
-@@ -835,9 +1471,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
+@@ -835,9 +1475,11 @@ void Scene::DeleteFastFindNodeVector(int* args)
      g_AssetManager->DeleteFastFindNodeVector();
  }
  
@@ -17435,7 +17461,7 @@ index 97ad82f..a3bf8ed 100644
  }
  
  void Scene::Reset()
-@@ -873,7 +1511,11 @@ void Scene::Reset()
+@@ -873,7 +1515,11 @@ void Scene::Reset()
      InstantiateAssetsToLists();
      ScriptThread::ResetCallStack();
      m_SharedProbe->Reset_Impl();
@@ -17448,7 +17474,7 @@ index 97ad82f..a3bf8ed 100644
      g_AssetManager->_8794B0(0);
      Scriptbaked::AssignCommonNodes();
      NextUpdateTime = 0;
-@@ -979,6 +1621,11 @@ void Scene::Start()
+@@ -979,6 +1625,11 @@ void Scene::Start()
      NewFrameNumber = NULL;
  
      const int startCommandId = GetCommandByName("start");
@@ -17460,7 +17486,7 @@ index 97ad82f..a3bf8ed 100644
      if (startCommandId >= 0)
          TriggerScriptForAllChildren(startCommandId, this, nullptr);
  
-@@ -1101,7 +1748,9 @@ void Scene::Load(const char* sceneName)
+@@ -1101,7 +1752,9 @@ void Scene::Load(const char* sceneName)
                      continue;
                  }
  
@@ -17471,7 +17497,7 @@ index 97ad82f..a3bf8ed 100644
              }
          }
      }
-@@ -1172,20 +1821,18 @@ void Scene::EnumSceneCamerasAndUpdate()
+@@ -1172,20 +1825,18 @@ void Scene::EnumSceneCamerasAndUpdate()
      for (Node* n = m_FirstChild; n; n = n->m_NextSibling)
      {
          EntityType* scent = n->m_ScriptEntity;
@@ -17500,7 +17526,7 @@ index 97ad82f..a3bf8ed 100644
              m_GameCamera = (Camera*)n;
      }
  
-@@ -1220,15 +1867,48 @@ void Scene::AllocateRewindBuffer()
+@@ -1220,15 +1871,48 @@ void Scene::AllocateRewindBuffer()
      m_RewindBuffer2->_f20 = NULL;
  }
  
@@ -17553,7 +17579,7 @@ index 97ad82f..a3bf8ed 100644
  }
  
  void Scene::FreeRewindBuffer()
-@@ -1240,12 +1920,186 @@ void Scene::FreeRewindBuffer()
+@@ -1240,12 +1924,186 @@ void Scene::FreeRewindBuffer()
  
          delete m_RewindBuffer1;
          delete m_RewindBuffer2;
@@ -17741,7 +17767,7 @@ index 97ad82f..a3bf8ed 100644
  }
  
  #pragma message(TODO_IMPLEMENTATION)
-@@ -1311,4 +2165,4 @@ void Scene::Register()
+@@ -1311,4 +2169,4 @@ void Scene::Register()
  Scene* Scene::Create(AllocatorIndex)
  {
      return new Scene();
@@ -18186,7 +18212,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..5a33a17 100644
+index e2b4fec..a991948 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,10 @@
@@ -19791,7 +19817,7 @@ index e2b4fec..5a33a17 100644
  {
 +#ifdef PLATFORM_LINUX
 +    if (std::getenv("TOD_TRACE_AUTHOR") && callerNode && callerNode->m_Name &&
-+        (strcmp(callerNode->m_Name, "InterMission_HUD") == 0 || strcmp(callerNode->m_Name, "cache") == 0 || strncmp(callerNode->m_Name, "MM0", 3) == 0 || strncmp(callerNode->m_Name, "IM0", 3) == 0))
++        (strcmp(callerNode->m_Name, "InterMission_HUD") == 0 || strcmp(callerNode->m_Name, "cache") == 0 || strcmp(callerNode->m_Name, "MasterControl") == 0 || strncmp(callerNode->m_Name, "MM0", 3) == 0 || strncmp(callerNode->m_Name, "IM0", 3) == 0))
 +        std::fprintf(stderr, "[author] HUD AddPropByRef id=%d data0=0x%x sender='%s'\n",
 +                     propertyInd, data ? *(const uint32_t*)data : 0,
 +                     ScriptThread::CurrentScriptNode && ScriptThread::CurrentScriptNode->m_Name
@@ -49242,10 +49268,10 @@ index c49d221..a17cb82 100644
  		inst->CalculateSize();
  		
 diff --git a/TOD1/scripts/master_control_load_ctrl.h b/TOD1/scripts/master_control_load_ctrl.h
-index a2a5375..4f2b01b 100644
+index a2a5375..c85465b 100644
 --- a/TOD1/scripts/master_control_load_ctrl.h
 +++ b/TOD1/scripts/master_control_load_ctrl.h
-@@ -1,16 +1,2526 @@
+@@ -1,16 +1,2563 @@
 +// master_control_load_ctrl script class.
 +//
 +// Constructor 0x74C2F0 in the unpacked EXE: Scriptbaked(
@@ -49300,8 +49326,13 @@ index a2a5375..4f2b01b 100644
 +    // holder[1] storage; element stride is the list type's Size.
 +    static int BlockLoadElementSize()
 +    {
++        //  Element stride in dwords ([type+0x24], native @87161A):
++        //  list(s_blockload) elements are inline structs, so this is
++        //  the struct size — NOT listType->Size (1 for list types).
++        //  Returning 1 made every dequeue/clone read the wrong words
++        //  and crash in StructType::Clone (§272).
 +        DataType* const listType = (DataType*)GlobalScriptsArray[83];
-+        return (listType && listType->Size) ? (int)listType->Size : 1;
++        return listType ? (int)((ListType*)listType)->GetListElementSize() : 1;
 +    }
 +    //  Op9 (append) reads the list pointer at params[elementSize]
 +    //  (native @871621). list(s_blockload) elements are inline
@@ -49340,6 +49371,22 @@ index a2a5375..4f2b01b 100644
 +            return 0;
 +        return data[index * elementSize];
 +    }
++    //  Element address for inline-struct lists (data + index*elemSize).
++    //  Used only for the mission-list drain (Loop D): s_mission_data
++    //  elements are inline, so appendBuffer needs the struct address.
++    //  Blockload queue elements are buffer POINTERS in 2-word slots —
++    //  those sites use ListWordAt + bufferNode deref (§272).
++    static uint32_t* ListElemAt(uint32_t listValue, int index, int elementSize)
++    {
++        if (!listValue || elementSize <= 0 || index < 0)
++            return nullptr;
++        const uint32_t* const holder =
++            (const uint32_t*)(uintptr_t)((const uint32_t*)(uintptr_t)listValue)[0x04 / 4];
++        if (!holder)
++            return nullptr;
++        uint32_t* const data = (uint32_t*)(uintptr_t)holder[1];
++        return data ? &data[index * elementSize] : nullptr;
++    }
 +    static int QueueLength(uint32_t* params, int byteOffset)
 +    {
 +        if (!params)
@@ -49349,8 +49396,12 @@ index a2a5375..4f2b01b 100644
 +    }
 +    static Node* ListElementNode(uint32_t listValue, int index, int elementSize)
 +    {
++        //  ListWordAt already returns the element's first word (node
++        //  pointer for pointer lists, field0 folder pointer for
++        //  inline-struct lists) — dereferencing it read the node's
++        //  vtable as a Node* and crashed trace prints (§272).
 +        const uint32_t word = ListWordAt(listValue, index, elementSize);
-+        return word ? *(Node**)(uintptr_t)word : nullptr;
++        return word ? (Node*)(uintptr_t)word : nullptr;
 +    }
 +    // Saved-callstack gate (0x48E8F0): -1 drops stackSlots and pops, 1 returns.
 +    static bool Gate(ScriptThread* t, int index, int stackSlots)
@@ -49850,8 +49901,7 @@ index a2a5375..4f2b01b 100644
 +                        if (tmp && GlobalScriptsArray[95])
 +                            ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
 +                        slot(1) = 0;
-+                        uint32_t elemWord = ListWordAt(params[0x0c / 4], idx, es);
-+                        int src = (int)elemWord;
++                        int src = (int)ListWordAt(params[0x0c / 4], idx, es);
 +                        if (GlobalScriptsArray[95])
 +                            ((StructType*)GlobalScriptsArray[95])->Clone(
 +                                (const int*)&src, &slot(1));
@@ -50490,6 +50540,10 @@ index a2a5375..4f2b01b 100644
 +                    Node* const elem = bufferNode(buf);
 +                    t->LocalSlotAt(localOffset, 0) = (int)buf;
 +                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
++                    if (MissionTraceOn())
++                        std::fprintf(stderr, "[mission-trace] 74A8F0 loopB i=%d buf=0x%x elem=%p blockId=%d\n",
++                                     i, buf, (void*)elem,
++                                     elem ? reinterpret_cast<Folder_*>(elem)->GetBlockId() : -99);
 +                    if (!elem || reinterpret_cast<Folder_*>(elem)->GetBlockId() != 2)
 +                        continue;
 +                    (void)getLoadedBlock(1);
@@ -50513,9 +50567,14 @@ index a2a5375..4f2b01b 100644
 +                    Node* const elem = bufferNode(buf);
 +                    t->LocalSlotAt(localOffset, 0) = (int)buf;
 +                    t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem;
++                    if (MissionTraceOn())
++                        std::fprintf(stderr, "[mission-trace] 74A8F0 loopC i=%d buf=0x%x elem=%p\n",
++                                     i, buf, (void*)elem);
 +                    if (!elem)
 +                        continue;
 +                    const int blockId = reinterpret_cast<Folder_*>(elem)->GetBlockId();
++                    if (MissionTraceOn())
++                        std::fprintf(stderr, "[mission-trace] 74A8F0 loopC i=%d blockId=%d\n", i, blockId);
 +                    if (blockId == 1 || blockId == 2)
 +                        continue;
 +                    const int filtered = elementSize > 0
@@ -50547,10 +50606,12 @@ index a2a5375..4f2b01b 100644
 +                    mission->_86B4B0(0x27);
 +                    const uint32_t missionList = mission->m_Parameters
 +                        ? mission->m_Parameters[0xa8 / 4] : 0;
-+                    const int missionLen = missionList && elementSize > 0
-+                        ? ListLength(missionList) / elementSize : 0;
++                    const int missionElemSize = GlobalScriptsArray[290]
++                        ? (int)((ListType*)GlobalScriptsArray[290])->GetListElementSize() : elementSize;
++                    const int missionLen = missionList && missionElemSize > 0
++                        ? ListLength(missionList) / missionElemSize : 0;
 +                    for (int i = 0; i < missionLen; ++i)
-+                        appendBuffer(ListWordAt(missionList, i, elementSize));
++                        appendBuffer((uint32_t)(uintptr_t)ListElemAt(missionList, i, missionElemSize));
 +                    if (missionList && GlobalScriptsArray[83])
 +                    {
 +                        int clearParams[1] = { (int)missionList };
@@ -50575,6 +50636,9 @@ index a2a5375..4f2b01b 100644
 +            if (elementSize <= 0 || index < 0 || index >= ListLength(listValue) / elementSize)
 +                break;
 +            Node* const elem = ListElementNode(listValue, index, elementSize);
++            if (MissionTraceOn())
++                std::fprintf(stderr, "[mission-trace] 74A8F0 s6test idx=%d elem=%p\n",
++                             index, (void*)elem);
 +            t->LocalSlotAt(localOffset, 3) = (int)(uintptr_t)elem; // [esi+0xC]
 +            if (elem)
 +            {
@@ -50671,10 +50735,9 @@ index a2a5375..4f2b01b 100644
 +            if (tmp && GlobalScriptsArray[95])
 +                ((StructType*)GlobalScriptsArray[95])->_87AE10(&tmp);
 +            t->LocalSlotAt(localOffset, 0) = 0;
-+            const uint32_t elemWord = ListWordAt(
++            int src = (int)ListWordAt(
 +                (uint32_t)t->LocalSlotAt(localOffset, 2),
 +                t->LocalSlotAt(localOffset, 7), elementSize);
-+            int src = (int)elemWord;
 +            if (GlobalScriptsArray[95])
 +                ((StructType*)GlobalScriptsArray[95])->Clone(
 +                    (const int*)&src, &t->LocalSlotAt(localOffset, 0));
@@ -55898,10 +55961,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..b2cfb80 100644
+index 075ea3c..de15772 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,2896 @@
+@@ -1,16 +1,2915 @@
 +#include "ListType.h"
 +
 +// master_mission_ctrl script class.
@@ -56057,7 +56120,14 @@ index 075ea3c..b2cfb80 100644
 +                             clv, hdr ? hdr[0] : 0, hdr ? hdr[1] : 0, hdr ? (int)hdr[2] : -1,
 +                             CacheScriptNode && CacheScriptNode->m_Name ? CacheScriptNode->m_Name : "(null)");
 +            }
-+            std::fprintf(stderr, "[mission-trace] 78C720 types 290='%s' elemSize=%u size=%d | 277='%s' size=%d | 65='%s' elemSize=%u\n",
++            std::fprintf(stderr, "[mission-trace] 78C720 types 83='%s' elemSize=%u size=%d | 95='%s' size=%d | 290='%s' elemSize=%u size=%d | 277='%s' size=%d | 65='%s' elemSize=%u\n",
++                         GlobalScriptsArray[83] && ((DataType*)GlobalScriptsArray[83])->TypeName.m_Str
++                             ? ((DataType*)GlobalScriptsArray[83])->TypeName.m_Str : "(null)",
++                         GlobalScriptsArray[83] ? ((ListType*)GlobalScriptsArray[83])->GetListElementSize() : 9999,
++                         GlobalScriptsArray[83] ? (int)((DataType*)GlobalScriptsArray[83])->Size : -1,
++                         GlobalScriptsArray[95] && ((DataType*)GlobalScriptsArray[95])->TypeName.m_Str
++                             ? ((DataType*)GlobalScriptsArray[95])->TypeName.m_Str : "(null)",
++                         GlobalScriptsArray[95] ? (int)((DataType*)GlobalScriptsArray[95])->Size : -1,
 +                         t290 && t290->TypeName.m_Str ? t290->TypeName.m_Str : "(null)",
 +                         t290 ? ((ListType*)t290)->GetListElementSize() : 9999,
 +                         t290 ? (int)t290->Size : -1,
@@ -57642,7 +57712,19 @@ index 075ea3c..b2cfb80 100644
 +            return value;
 +        };
 +        auto trig273 = [&](int element) {
-+            Node* const target = cache254Param(0x4c);
++            Node* target = cache254Param(0x4c);
++#ifdef PLATFORM_LINUX
++            //  Bridge fallback (env-gated): MasterControl params[0x4C]
++            //  (LoadCtrl slot) is nil in the port because the
++            //  MasterControl.fragment application that fills it has
++            //  not been traced yet (§271). Resolve the LoadCtrl child
++            //  directly so the downstream queue path can be proven.
++            if (!target && std::getenv("TOD_MISSION_REQUEST"))
++            {
++                if (Node* const master = CacheParamNode(0x254))
++                    target = master->FindNode("LoadCtrl");
++            }
++#endif
 +            if (MissionTraceOn())
 +                std::fprintf(stderr,
 +                             "[mission-trace] 78D3F0 trig273 elem=%p target254_4C=%p name='%s'\n",

@@ -7125,6 +7125,39 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   exits before any `0x273` (walkA/walkB silent-fail candidates);
   flow traces inside `78D3F0` are the next probe.
 
+## 272. trig273 fires; blockload queue stride fixed (M6, 2026-12-11)
+
+- With AB12 fills + B43 registration, `walkA` finds its map element
+  (`cache[0x460]` filled by `database_Map_ID` Specific_ID) and
+  `trig273` fires — but `Cache254[0x4C]` (LoadCtrl slot) is nil
+  (authored-absent in MasterControl.fragment application; filler
+  unlocated). Env-gated bridge fallback resolves LoadCtrl
+  directly, proving the queue path:
+  `746C40 enqueue resolved='MAINMAP_Map02_LosToros_Downtown'
+  blockId=1 queueLen=2`.
+- First real dequeue then segfaulted in `Proc_748840`
+  (`StructType::Clone`): `BlockLoadElementSize()` returned the
+  list type's `Size` (1) instead of its element stride, and
+  dequeue passed the element's first word (folder pointer) as the
+  clone source. Fixed: stride from `GetListElementSize()`, new
+  `ListElemAt` (element address) at all queue/clone sites,
+  mission-list drain uses type-290 stride (17). Same inline-struct
+  model as the mission list (§264).
+- Correction to the clone-source model (probe-driven): blockload
+  elements are buffer *pointers* in 2-word slots (op9 clones into
+  a fresh buffer and stores its pointer), so dequeue/bufferNode
+  sites use `ListWordAt` (buffer ptr) — only the mission-list
+  drain (inline 17-word structs) uses `ListElemAt`.
+  `ListElementNode` no longer dereferences its word (it read
+  vtables as nodes and crashed trace prints).
+- Chain status: `746C40` enqueue (queueLen=1) → `748840` dequeue
+  (hudTail, queue scan) → `74A8F0` final-link (exit
+  updateloadedblocks, tail −9/−26 sends) → push `Proc_7478E0` →
+  crash in its `0x11F` send: `params[0x44]` (set by `p58Path`'s
+  `elem65(0x38, …)`) holds a garbage node pointer. `GetLoadedBlock`
+  and `Entity::HasPropertyId` gained bounds/null guards (native
+  dereferences unchecked; port data can go OOB on these paths).
+
 ## 266. Op9 queue framing fixed; bridge reaches 78D3F0 (M6, 2026-12-11)
 
 - Same op9 framing bug in `master_control_load_ctrl.h`: all four
