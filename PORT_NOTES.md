@@ -7658,3 +7658,26 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   Post-load: chain goes quiet (78A540/78A7C0 did not run this
   time — segB gate path); player spawn / scene switch is the
   next frontier.
+
+## 285. Dispatch-frame clobber guard (M6, 2026-12-15)
+
+- AB21 trace: exitWalk broadcast 0x2BE reaches MissionCtrl →
+  State_78D010 stores pending (789900,0,788520) → RunRest/Tick
+  wake pops the parked Proc_78D3F0 frame on the Enqueue mismatch
+  (frames end [789900, 788520], confirmed by dladdr-offset
+  identification in probe 64) → -26/-27 sends no-frame-match.
+  Native Enqueue/RunRest mismatch semantics are SecuROM-VM opaque
+  (island @0x895E13 confirms the -1 return + Sleeping clear, but
+  retail walk order/suspend state evidently avoids the clobber).
+- Documented deviations: (a) RunRestAndReset breaks instead of
+  force-waking when the saved method awaits a non-top frame;
+  (b) State_78D010 only stores when the awaited Proc_789900 frame
+  is on top (new ScriptThread::TopFuncPtr accessor).
+- Probe 66: -26 dispatch stores successor → Proc_78A540 runs
+  (state0→sleep) → -27 → 78A540 state5 → Proc_78A7C0 completes
+  sends (-7 TimeCtrl, -5 DeathPosePlaceholders, -10
+  TrafficAdminCtrl; Cache260 holder = GameCamera) → 7478E0
+  epilogue → tailClear. Zero corruption. Remaining nil-target
+  sends: Cache258 child (s4→s11body skip), Cache260->[0x14/0x0C],
+  s5/s8 Cache254 sends — fills unlocated; player spawn /
+  scene switch after folder load is the next frontier.

@@ -18402,10 +18402,10 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..e1d9256 100644
+index e2b4fec..eb9f65e 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
-@@ -1,4 +1,10 @@
+@@ -1,4 +1,11 @@
  #include "ScriptDatabase.h"
 +#include <algorithm>
 +#include <cstdarg>
@@ -18413,10 +18413,11 @@ index e2b4fec..e1d9256 100644
 +#include <cstdlib>
 +#include <cstring>
 +#include <iterator>
++#include <dlfcn.h>
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -9,6 +15,14 @@
+@@ -9,6 +16,14 @@
  #include "Entity.h"
  #include "Scene.h"
  #include "ScriptThread.h"
@@ -18431,7 +18432,7 @@ index e2b4fec..e1d9256 100644
  
  //  NOTE: actual source path "/data_baked/tnt/production/_c++_/scriptresource.cpp".
  std::vector<GlobalProperty>  GlobalPropertiesList;
-@@ -18,6 +32,37 @@ std::map<String, unsigned int> GlobalCommandsMap;
+@@ -18,6 +33,37 @@ std::map<String, unsigned int> GlobalCommandsMap;
  std::vector<Scriptbaked*> Scriptbaked::ScriptsList;
  std::vector<Node*> Scriptbaked::SceneScriptEntitiesList;
  
@@ -18469,7 +18470,7 @@ index e2b4fec..e1d9256 100644
  unsigned int GlobalPropertyListChecksum;
  bool   GlobalPropertyListChecksumObtained;
  unsigned int GlobalCommandListChecksum;
-@@ -34,21 +79,31 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +80,31 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -18512,7 +18513,7 @@ index e2b4fec..e1d9256 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +113,30 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +114,30 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -18553,7 +18554,7 @@ index e2b4fec..e1d9256 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +151,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +152,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -19306,7 +19307,7 @@ index e2b4fec..e1d9256 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -99,14 +906,31 @@ int GetPropertyIdByName(const char* const propertyname)
+@@ -99,14 +907,31 @@ int GetPropertyIdByName(const char* const propertyname)
  
  int GetCommandByName_Impl(const char* const commandname)
  {
@@ -19346,7 +19347,7 @@ index e2b4fec..e1d9256 100644
  }
  
  int GetCommandByName(const char* const commandname)
-@@ -272,6 +1096,103 @@ bool FindScript(const char* const scriptname, String& zipname)
+@@ -272,6 +1097,103 @@ bool FindScript(const char* const scriptname, String& zipname)
      return false;
  }
  
@@ -19450,7 +19451,7 @@ index e2b4fec..e1d9256 100644
  #pragma message(TODO_IMPLEMENTATION)
  void LoadScripts()
  {
-@@ -740,7 +1661,7 @@ void LoadScripts()
+@@ -740,7 +1662,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -19459,7 +19460,7 @@ index e2b4fec..e1d9256 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1681,7 @@ void LoadScripts()
+@@ -760,7 +1682,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -19468,7 +19469,7 @@ index e2b4fec..e1d9256 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2510,28 @@ void LoadScripts()
+@@ -1589,13 +2511,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -19502,7 +19503,7 @@ index e2b4fec..e1d9256 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2587,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2588,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -19514,7 +19515,7 @@ index e2b4fec..e1d9256 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2602,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2603,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -19528,7 +19529,7 @@ index e2b4fec..e1d9256 100644
      }
  }
  
-@@ -1699,6 +2635,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2636,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -19542,7 +19543,7 @@ index e2b4fec..e1d9256 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2678,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2679,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -19551,7 +19552,7 @@ index e2b4fec..e1d9256 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1803,25 +2744,29 @@ void Scriptbaked::CalculateSize()
+@@ -1803,25 +2745,29 @@ void Scriptbaked::CalculateSize()
          for (unsigned int i = m_PropertiesList.size(); i > 0; --i)
          {
              m_PropertiesList[j].m_Offset = m_ScriptSize;
@@ -19594,7 +19595,7 @@ index e2b4fec..e1d9256 100644
      }
  }
  
-@@ -1834,6 +2779,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2780,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -19604,7 +19605,7 @@ index e2b4fec..e1d9256 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2795,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2796,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -19613,7 +19614,7 @@ index e2b4fec..e1d9256 100644
              return false;
      }
  
-@@ -1865,31 +2813,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2814,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -19660,7 +19661,7 @@ index e2b4fec..e1d9256 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -1942,6 +2887,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1942,6 +2888,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          bool handlerNotFound = false;
          do
          {
@@ -19675,7 +19676,7 @@ index e2b4fec..e1d9256 100644
              //v25 = v33;
              auto threadPropertyRef = propertyRef;
  
-@@ -2012,73 +2965,222 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2966,238 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      if (it == m_PropertiesValues.end())
          return false;
  
@@ -19761,14 +19762,30 @@ index e2b4fec..e1d9256 100644
 +                if (th)
 +                    for (size_t fi = 0; fi < frames && fi < 4; ++fi)
 +                        frameFuncs[fi] = (void*)th->m_CallStack[fi].m_FuncPtr;
++                auto symName = [](void* p) -> const char* {
++                    static char buf[4][160];
++                    static int slot = 0;
++                    if (!p)
++                        return "?";
++                    Dl_info info{};
++                    char* r = buf[slot];
++                    slot = (slot + 1) & 3;
++                    if (dladdr(p, &info) && info.dli_sname)
++                        std::snprintf(r, 160, "%s+%ld", info.dli_sname,
++                                      (long)((char*)p - (char*)info.dli_saddr));
++                    else
++                        std::snprintf(r, 160, "%p", p);
++                    return r;
++                };
 +                std::fprintf(stderr,
-+                    "[dispatch13a-48A7E0] id=%d node='%s' type='%s' why=%s result=%d thread=%p suspended=%d frames=%zu first=%d grouplen=%d groupHandler=%p frameFuncs=%p,%p,%p,%p\n",
++                    "[dispatch13a-48A7E0] id=%d node='%s' type='%s' why=%s result=%d thread=%p suspended=%d frames=%zu first=%d grouplen=%d groupHandler=%p(%s) frameFuncs=%p(%s),%p(%s),%p(%s),%p(%s)\n",
 +                    scriptId, node->m_Name ? node->m_Name : "",
 +                    node->m_ScriptEntity && node->m_ScriptEntity->TypeName.m_Str ? node->m_ScriptEntity->TypeName.m_Str : "(none)",
 +                    why, result ? 1 : 0, (void*)th, suspended ? 1 : 0, frames,
 +                    firstIdx == static_cast<size_t>(-1) ? -1 : static_cast<int>(firstIdx),
-+                    static_cast<int>(grouplen), groupHandler,
-+                    frameFuncs[0], frameFuncs[1], frameFuncs[2], frameFuncs[3]);
++                    static_cast<int>(grouplen), groupHandler, symName(groupHandler),
++                    frameFuncs[0], symName(frameFuncs[0]), frameFuncs[1], symName(frameFuncs[1]),
++                    frameFuncs[2], symName(frameFuncs[2]), frameFuncs[3], symName(frameFuncs[3]));
 +            }
 +        }
 +        return result;
@@ -19935,7 +19952,7 @@ index e2b4fec..e1d9256 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2088,7 +3190,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
+@@ -2088,7 +3207,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
          for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
              m_PropertiesList[i].m_Info->m_PropertyType->Delete((char*)&ent->m_Parameters[m_PropertiesList[i].m_Offset]);
  
@@ -19948,7 +19965,7 @@ index e2b4fec..e1d9256 100644
      }
  }
  
-@@ -2107,6 +3213,15 @@ const int Scriptbaked::GetPropertiesListSize() const
+@@ -2107,6 +3230,15 @@ const int Scriptbaked::GetPropertiesListSize() const
  
  void Scriptbaked::GetEntityPropertyValue(Entity* ent, const unsigned int propertyindex, int* outPropValue)
  {
@@ -19964,7 +19981,7 @@ index e2b4fec..e1d9256 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3237,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3254,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -19983,7 +20000,7 @@ index e2b4fec..e1d9256 100644
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3296,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3313,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -19998,7 +20015,7 @@ index e2b4fec..e1d9256 100644
      else
          return -1;
  }
-@@ -2185,6 +3314,15 @@ void Scriptbaked::AddLocal(void(*procPtr)(ScriptThread*), DataType* localType)
+@@ -2185,6 +3331,15 @@ void Scriptbaked::AddLocal(void(*procPtr)(ScriptThread*), DataType* localType)
  
  void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex, const int* const propertyValue)
  {
@@ -20014,7 +20031,7 @@ index e2b4fec..e1d9256 100644
      DataType* propertyType = m_PropertiesList[propertyIndex].m_Info->m_PropertyType;
      uint32_t* nodePropertyPtr = &scriptNode->m_Parameters[m_PropertiesList[propertyIndex].m_Offset];
      const uint32_t slot = scriptNode->m_Parameters[propertyIndex / 16];
-@@ -2207,10 +3345,23 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2207,10 +3362,23 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
@@ -20040,7 +20057,7 @@ index e2b4fec..e1d9256 100644
      }
      else
      {
-@@ -2266,7 +3417,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3434,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -20049,7 +20066,7 @@ index e2b4fec..e1d9256 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3493,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3510,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -20144,7 +20161,7 @@ index e2b4fec..e1d9256 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3560,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3577,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -20175,7 +20192,7 @@ index e2b4fec..e1d9256 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3647,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3664,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -20236,7 +20253,7 @@ index bc9fc0a..e69739d 100644
  
  extern void ReadDatabaseFile(const char* path); // @48C400
 diff --git a/TOD1/ScriptThread.cpp b/TOD1/ScriptThread.cpp
-index 3deffde..b5d0190 100644
+index 3deffde..e083b02 100644
 --- a/TOD1/ScriptThread.cpp
 +++ b/TOD1/ScriptThread.cpp
 @@ -2,28 +2,71 @@
@@ -20774,9 +20791,24 @@ index 3deffde..b5d0190 100644
      *outInformation++ = m_ThreadFlags.Priority;
      *outInformation++ = m_ThreadFlags.Suspended;
      dataOffset += 6;
-@@ -483,7 +649,8 @@ void ScriptThread::RunRestAndReset()
+@@ -482,8 +648,23 @@ void ScriptThread::RunRestAndReset()
+ {
      while (m_CallStackRef)
      {
++        //  §285 deviation: if the saved method awaits a frame that is
++        //  not currently on top, do not force-wake the thread (the
++        //  forced wake re-enters the top frame and its terminal gate
++        //  pops it on the Enqueue mismatch — destroying e.g. the
++        //  parked Proc_78D3F0 frame when a 0x2BE broadcast stores a
++        //  pending 788520 install on MissionCtrl). Leave the saved
++        //  record pending; a later dispatch whose gate matches the
++        //  awaited frame (or a Store overwriting it) resumes normally.
++        //  Native Enqueue/RunRest mismatch semantics are SecuROM-VM
++        //  opaque (@0x48E770 thunk); islands @0x895DFD confirm the
++        //  -1 return but not the wake behaviour around it.
++        if (!m_CallStack.empty() &&
++            m_CallStackRef->field_0 != m_CallStack.back().m_FuncPtr)
++            break;
          m_ThreadFlags.Sleeping = false;
 -        m_WaitForFrame = -1;
 +        // Native 0x48EDB4-0x48EDB9 resets +0x30 (frame wait), not the sleep deadline.
@@ -20784,7 +20816,7 @@ index 3deffde..b5d0190 100644
          RunActiveThreadFunction();
      }
  
-@@ -493,21 +660,37 @@ void ScriptThread::RunRestAndReset()
+@@ -493,21 +674,37 @@ void ScriptThread::RunRestAndReset()
          m_ThreadFlags.Suspended = true;
      }
  
@@ -20828,7 +20860,7 @@ index 3deffde..b5d0190 100644
          LatestScriptDataCacheIndex++;
      }
  }
-@@ -523,7 +706,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -523,7 +720,8 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
      while (true)
      {
          size_t paramInd = 0;
@@ -20838,7 +20870,7 @@ index 3deffde..b5d0190 100644
          if (m_CallStack[i].m_OnParameterOffset < 0)
          {
              m_CallStack[i].m_NodePtr->m_ScriptEntity->Script->GetMethodParams(m_CallStack[i].m_FuncPtr, params);
-@@ -538,6 +722,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
+@@ -538,6 +736,7 @@ const bool ScriptThread::IsReferenced(const bool fixDangling) const
                      }
  
                      argOffset += params[paramInd]->Size;
@@ -20846,7 +20878,7 @@ index 3deffde..b5d0190 100644
                  } while (paramInd < params.size());
              }
          }
-@@ -567,6 +752,20 @@ int ScriptThread::GetCurrentThreadIndex()
+@@ -567,6 +766,20 @@ int ScriptThread::GetCurrentThreadIndex()
      return CurrentThread;
  }
  
@@ -20867,7 +20899,7 @@ index 3deffde..b5d0190 100644
  IScriptThread::~IScriptThread()
  {
      MESSAGE_CLASS_DESTROYED(IScriptThread);
-@@ -575,4 +774,14 @@ IScriptThread::~IScriptThread()
+@@ -575,4 +788,14 @@ IScriptThread::~IScriptThread()
  int IScriptThread::CopyTo(void*)
  {
      return 0;
@@ -20885,7 +20917,7 @@ index 3deffde..b5d0190 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..c6f574e 100644
+index eb29e05..6ee5893 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -20968,7 +21000,7 @@ index eb29e05..c6f574e 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,120 @@ public:
+@@ -113,10 +109,121 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -21044,6 +21076,7 @@ index eb29e05..c6f574e 100644
 +    static int                  LiveThreadCount();
 +    static unsigned long        TotalThreadsCreated();
 +    int                         CallStackDepth() const { return (int)m_CallStack.size(); }
++    void                        (*TopFuncPtr() const)(ScriptThread*) { return m_CallStack.empty() ? nullptr : m_CallStack.back().m_FuncPtr; }
 +    // Env-gated diagnostic for a failed TriggerGlobalScript dispatch.
 +    void                        DumpDispatchFailure(int scriptId) const;
 +    int                         SavedCallStackField4() const { return m_CallStackRef ? m_CallStackRef->field_4 : -99; }
@@ -21089,7 +21122,7 @@ index eb29e05..c6f574e 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -128,23 +234,35 @@ public:
+@@ -128,23 +235,35 @@ public:
      int                         WriteScriptInformation(int* outInformation) const;  //  @48CF00
      int                         PopFromStackAndSetCurrent(const int stackIndex);  //  @48E8F0
      void                        RunRestAndReset();  //  @48EDA0
@@ -56287,10 +56320,10 @@ index 8cef96c..ce7e26c 100644
 \ No newline at end of file
 +master_game_time_ctrl::Create();
 diff --git a/TOD1/scripts/master_mission_ctrl.h b/TOD1/scripts/master_mission_ctrl.h
-index 075ea3c..cfd6976 100644
+index 075ea3c..cf091ca 100644
 --- a/TOD1/scripts/master_mission_ctrl.h
 +++ b/TOD1/scripts/master_mission_ctrl.h
-@@ -1,16 +1,3178 @@
+@@ -1,16 +1,3188 @@
 +#include "ListType.h"
 +
 +// master_mission_ctrl script class.
@@ -59056,7 +59089,17 @@ index 075ea3c..cfd6976 100644
 +        {
 +            ScriptThread::CurrentScriptNode = node;
 +            Helper_788740(t);
-+            if (!t->HasSavedCallStack())
++            //  §285 deviation: only store the pending 788520 install
++            //  when the awaited bottom frame is on top. Storing while
++            //  Proc_78D3F0 is parked on top (exitWalk 0x2BE broadcast
++            //  reaching MissionCtrl before the -26 send) lets the
++            //  port's RunRest/Tick wake path pop the 78D3F0 frame on
++            //  the Enqueue mismatch, after which -26/-27 can never
++            //  match. Native walk order/suspend state avoids this;
++            //  the store is only meaningful at the bottom frame.
++            const bool bottomOnTop = t->CallStackDepth() == 0 ||
++                t->TopFuncPtr() == &Proc_789900;
++            if (!t->HasSavedCallStack() && bottomOnTop)
 +                t->StoreMethodInformation(&Proc_789900, 0, &Proc_788520,
 +                                          node, nullptr);
 +        }
