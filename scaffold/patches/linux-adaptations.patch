@@ -9018,7 +9018,7 @@ index daab274..47fee18 100644
      virtual void ParseOperationString(const char* const operation, int* outopid, DataType** outoprestype, char*) const override; // @863F70
      virtual void PerformOperation(int operationId, void* params) const override; // @864200
 diff --git a/TOD1/KapowEngineClass.cpp b/TOD1/KapowEngineClass.cpp
-index dd6b912..f89c0c4 100644
+index dd6b912..2ac3eb3 100644
 --- a/TOD1/KapowEngineClass.cpp
 +++ b/TOD1/KapowEngineClass.cpp
 @@ -1,5 +1,11 @@
@@ -9774,7 +9774,7 @@ index dd6b912..f89c0c4 100644
      if (!g_LoadScreenInfo->m_Enabled)
      {
          Scene::SceneInstance->Render();
-@@ -870,6 +1516,141 @@ bool KapowEngineClass::UpdateGame()
+@@ -870,6 +1516,154 @@ bool KapowEngineClass::UpdateGame()
      }
  
      Scene::TotalFrames++;
@@ -9875,6 +9875,19 @@ index dd6b912..f89c0c4 100644
 +                            }
 +                        };
 +                        dumpFolders(dumpFolders, Scene::SceneInstance->m_FirstChild);
++                        if (Node* const player = Scene::SceneInstance->FindNode("PlayerCharacter"))
++                        {
++                            auto dumpTree = [&](const auto& self, Node* n, int depth) -> void {
++                                for (; n && depth <= 3; n = n->m_NextSibling)
++                                {
++                                    std::fprintf(stderr, "[mission-request] player-tree d=%d '%s' type='%s'\n",
++                                                 depth, n->m_Name ? n->m_Name : "?",
++                                                 n->m_ScriptEntity ? n->m_ScriptEntity->TypeName.m_Str : "?");
++                                    self(self, n->m_FirstChild, depth + 1);
++                                }
++                            };
++                            dumpTree(dumpTree, player, 0);
++                        }
 +                    }
 +                    missionCtrl->TriggerGlobalScript(0x208, mrArgs);
 +                    //  Bridge extension (§282): also enqueue the selected
@@ -9916,7 +9929,7 @@ index dd6b912..f89c0c4 100644
      Scene::SceneInstance->m_FrameTime = (unsigned int)(__rdtsc() - timeBeforeRender);
  #if defined VERBOSE_LOG && defined INCLUDE_FIXES
      LogDump::LogA("Scene render took %d ms\n", Scene::SceneInstance->m_FrameTime);
-@@ -887,11 +1668,10 @@ bool KapowEngineClass::UpdateGame()
+@@ -887,11 +1681,10 @@ bool KapowEngineClass::UpdateGame()
          g_StreamedSoundBuffers->SetListener3DPos(cameraPos);
          sceneCamera->GetWorldMatrix(cameraMat);
          cameraRotVec = DirectX::XMQuaternionRotationMatrix(cameraMat);
@@ -9932,7 +9945,7 @@ index dd6b912..f89c0c4 100644
  
          g_StreamedSoundBuffers->SetListener3DOrientation(cameraOrient);
          SoundSlot::UpdateSoundGroups(Scene::RealTimePassed);
-@@ -913,7 +1693,6 @@ bool KapowEngineClass::UpdateGame()
+@@ -913,7 +1706,6 @@ bool KapowEngineClass::UpdateGame()
  
      if (g_KapowEngine->m_SceneName.Empty())
      {
@@ -9940,7 +9953,7 @@ index dd6b912..f89c0c4 100644
          Scene::SceneInstance->Destroy();
          g_Progress->Enable();
          g_KapowEngine->OpenScene(g_KapowEngine->m_SceneName.m_Str);
-@@ -922,7 +1701,7 @@ bool KapowEngineClass::UpdateGame()
+@@ -922,7 +1714,7 @@ bool KapowEngineClass::UpdateGame()
          Scene::SceneInstance->Start();
      }
  
@@ -9949,7 +9962,7 @@ index dd6b912..f89c0c4 100644
  }
  
  void KapowEngineClass::_93CDA0(const char* const str)
-@@ -1423,4 +2202,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
+@@ -1423,4 +2215,4 @@ void ConfigCallback::UninitialiseGameCallback(int)
  #ifdef INCLUDE_FIXES
      LogDump::LogA("Uninitialise game callback called!\n");
  #endif
@@ -18402,7 +18415,7 @@ index 6270739..fdf71d4 100644
      static char         CompressedRewindData[2048]; // @A3CF48
  };
 diff --git a/TOD1/ScriptDatabase.cpp b/TOD1/ScriptDatabase.cpp
-index e2b4fec..eb9f65e 100644
+index e2b4fec..d527dfe 100644
 --- a/TOD1/ScriptDatabase.cpp
 +++ b/TOD1/ScriptDatabase.cpp
 @@ -1,4 +1,11 @@
@@ -18417,10 +18430,12 @@ index e2b4fec..eb9f65e 100644
  #include "LogDump.h"
  #include "Timer.h"
  #include "Globals.h"
-@@ -9,6 +16,14 @@
+@@ -9,6 +16,16 @@
  #include "Entity.h"
  #include "Scene.h"
  #include "ScriptThread.h"
++#include "Character.h"
++#include "AnimLayer.h"
 +// Must be at file scope: the script headers below are expanded inside
 +// LoadScripts(), where including a class definition would create a local class.
 +#include "BuiltinType.h"
@@ -18432,7 +18447,7 @@ index e2b4fec..eb9f65e 100644
  
  //  NOTE: actual source path "/data_baked/tnt/production/_c++_/scriptresource.cpp".
  std::vector<GlobalProperty>  GlobalPropertiesList;
-@@ -18,6 +33,37 @@ std::map<String, unsigned int> GlobalCommandsMap;
+@@ -18,6 +35,37 @@ std::map<String, unsigned int> GlobalCommandsMap;
  std::vector<Scriptbaked*> Scriptbaked::ScriptsList;
  std::vector<Node*> Scriptbaked::SceneScriptEntitiesList;
  
@@ -18470,7 +18485,7 @@ index e2b4fec..eb9f65e 100644
  unsigned int GlobalPropertyListChecksum;
  bool   GlobalPropertyListChecksumObtained;
  unsigned int GlobalCommandListChecksum;
-@@ -34,21 +80,31 @@ unsigned int GetGlobalPropertyListChecksum()
+@@ -34,21 +82,31 @@ unsigned int GetGlobalPropertyListChecksum()
      if (GlobalPropertyListChecksumObtained)
          return GlobalPropertyListChecksum;
  
@@ -18513,7 +18528,7 @@ index e2b4fec..eb9f65e 100644
      GlobalPropertyListChecksumObtained = true;
      return GlobalPropertyListChecksum;
  }
-@@ -58,19 +114,30 @@ unsigned int GetGlobalCommandListChecksum()
+@@ -58,19 +116,30 @@ unsigned int GetGlobalCommandListChecksum()
      if (GlobalCommandListChecksumObtained)
          return GlobalCommandListChecksum;
  
@@ -18554,7 +18569,7 @@ index e2b4fec..eb9f65e 100644
      GlobalCommandListChecksumObtained = true;
      return GlobalCommandListChecksum;
  }
-@@ -85,10 +152,751 @@ extern unsigned int GetGlobalCommandListSize()
+@@ -85,10 +154,751 @@ extern unsigned int GetGlobalCommandListSize()
      return GlobalCommandsList.size();
  }
  
@@ -19307,7 +19322,7 @@ index e2b4fec..eb9f65e 100644
  
      const std::map<String, unsigned int>::const_iterator& it = GlobalPropertiesMap.find(propname);
      if (it == GlobalPropertiesMap.cend())
-@@ -99,14 +907,31 @@ int GetPropertyIdByName(const char* const propertyname)
+@@ -99,14 +909,31 @@ int GetPropertyIdByName(const char* const propertyname)
  
  int GetCommandByName_Impl(const char* const commandname)
  {
@@ -19347,7 +19362,7 @@ index e2b4fec..eb9f65e 100644
  }
  
  int GetCommandByName(const char* const commandname)
-@@ -272,6 +1097,103 @@ bool FindScript(const char* const scriptname, String& zipname)
+@@ -272,6 +1099,103 @@ bool FindScript(const char* const scriptname, String& zipname)
      return false;
  }
  
@@ -19451,7 +19466,7 @@ index e2b4fec..eb9f65e 100644
  #pragma message(TODO_IMPLEMENTATION)
  void LoadScripts()
  {
-@@ -740,7 +1662,7 @@ void LoadScripts()
+@@ -740,7 +1664,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_BUILTIN_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -19460,7 +19475,7 @@ index e2b4fec..eb9f65e 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -760,7 +1682,7 @@ void LoadScripts()
+@@ -760,7 +1684,7 @@ void LoadScripts()
  
      if (GlobalPropertiesList.size() == SCRIPT_PROPERTIES_TOTAL)
  #ifdef INCLUDE_FIXES
@@ -19469,7 +19484,7 @@ index e2b4fec..eb9f65e 100644
  #else
          GlobalCommandsList.size(); // NOTE: why?
  #endif
-@@ -1589,13 +2511,28 @@ void LoadScripts()
+@@ -1589,13 +2513,28 @@ void LoadScripts()
  
  void GlobalProperty::GetNameAndType(String& outStr) const
  {
@@ -19503,7 +19518,7 @@ index e2b4fec..eb9f65e 100644
          outStr = buf;
          return;
      }
-@@ -1651,6 +2588,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
+@@ -1651,6 +2590,11 @@ void GlobalCommand::AddArgumentType(DataType* argtype)
  
  void GlobalCommand::GetReturnTypeString(String& outStr)
  {
@@ -19515,7 +19530,7 @@ index e2b4fec..eb9f65e 100644
      outStr = m_ArgumentsString;
  
      if (m_Arguments.m_ArgumentsList[0].m_ScriptType->Size)
-@@ -1661,12 +2603,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
+@@ -1661,12 +2605,7 @@ void GlobalCommand::GetReturnTypeString(String& outStr)
          strcat(buf, ":");
          strcat(buf, m_Arguments.m_ArgumentsList[0].m_ScriptType->TypeName.m_Str);
  
@@ -19529,7 +19544,7 @@ index e2b4fec..eb9f65e 100644
      }
  }
  
-@@ -1699,6 +2636,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1699,6 +2638,13 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *strchr(cmdname, ':') = NULL;
      }
  
@@ -19543,7 +19558,7 @@ index e2b4fec..eb9f65e 100644
      char* const brcktopenpos = strchr(cmdname, '(');
      const char* const brcktclospos = strrchr(cmdname, ')');
  
-@@ -1735,8 +2679,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
+@@ -1735,8 +2681,6 @@ GlobalCommand::GlobalCommand(const char* const commandname, const unsigned int c
          *brcktopenpos = NULL;
          m_CommandName = _strdup(cmdname);
      }
@@ -19552,7 +19567,7 @@ index e2b4fec..eb9f65e 100644
  }
  
  GlobalCommand::~GlobalCommand()
-@@ -1803,25 +2745,29 @@ void Scriptbaked::CalculateSize()
+@@ -1803,25 +2747,29 @@ void Scriptbaked::CalculateSize()
          for (unsigned int i = m_PropertiesList.size(); i > 0; --i)
          {
              m_PropertiesList[j].m_Offset = m_ScriptSize;
@@ -19595,7 +19610,7 @@ index e2b4fec..eb9f65e 100644
      }
  }
  
-@@ -1834,6 +2780,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1834,6 +2782,9 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
      //v8 = 0;
      //v33 = v7;
      //v32 = m_PropertyBlockId;
@@ -19605,7 +19620,7 @@ index e2b4fec..eb9f65e 100644
      if (!m_MethodsList[scriptId].m_PropertyBlockId)
          return false;
  
-@@ -1847,7 +2796,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1847,7 +2798,7 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //++v7;
          propertyRef++;
          //if (v8 >= propertyBlockId)
@@ -19614,7 +19629,7 @@ index e2b4fec..eb9f65e 100644
              return false;
      }
  
-@@ -1865,31 +2814,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1865,31 +2816,28 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          //scriptDataPtr = ScriptThread::ScriptDataCache._f0[ScriptThread::LatestScriptDataCacheIndex].m_ScriptData;
          //defragAllocatorPtr = ScriptThread::ScriptCacheInstance._f0[ScriptThread::LatestScriptDataCacheIndex--].Defragmentator;
          //ScriptThread::SetScriptNode(scriptDataPtr->m_ScriptThread, a2);
@@ -19661,7 +19676,7 @@ index e2b4fec..eb9f65e 100644
      }
  
      a2->SetScriptData(defragAllocatorPtr, scriptDataPtr);
-@@ -1942,6 +2888,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
+@@ -1942,6 +2890,14 @@ bool Scriptbaked::_48A1B0(Node* a2, const int32_t scriptId, uint8_t* args)
          bool handlerNotFound = false;
          do
          {
@@ -19676,7 +19691,7 @@ index e2b4fec..eb9f65e 100644
              //v25 = v33;
              auto threadPropertyRef = propertyRef;
  
-@@ -2012,73 +2966,238 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
+@@ -2012,73 +2968,238 @@ bool Scriptbaked::GetMappedPropertyValue(const uint32_t* const nodeParameters, c
      if (it == m_PropertiesValues.end())
          return false;
  
@@ -19952,7 +19967,7 @@ index e2b4fec..eb9f65e 100644
  }
  
  void Scriptbaked::ClearEntityProperties(Entity* ent)
-@@ -2088,7 +3207,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
+@@ -2088,7 +3209,11 @@ void Scriptbaked::ClearEntityProperties(Entity* ent)
          for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
              m_PropertiesList[i].m_Info->m_PropertyType->Delete((char*)&ent->m_Parameters[m_PropertiesList[i].m_Offset]);
  
@@ -19965,7 +19980,7 @@ index e2b4fec..eb9f65e 100644
      }
  }
  
-@@ -2107,6 +3230,15 @@ const int Scriptbaked::GetPropertiesListSize() const
+@@ -2107,6 +3232,15 @@ const int Scriptbaked::GetPropertiesListSize() const
  
  void Scriptbaked::GetEntityPropertyValue(Entity* ent, const unsigned int propertyindex, int* outPropValue)
  {
@@ -19981,7 +19996,7 @@ index e2b4fec..eb9f65e 100644
      unsigned int propertyvaluesize = m_PropertiesList[propertyindex].m_Info->m_PropertyType->Size;
      uint32_t* entpropertyvalue = &ent->m_Parameters[m_PropertiesList[propertyindex].m_Offset];
  
-@@ -2122,7 +3254,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
+@@ -2122,7 +3256,17 @@ bool Scriptbaked::HasPropertyId(const unsigned int propertyid) const
  
  void Scriptbaked::CopyScriptParameters(Entity* entity)
  {
@@ -20000,7 +20015,7 @@ index e2b4fec..eb9f65e 100644
  
      for (unsigned int i = 0; i < m_PropertiesList.size(); ++i)
          if (m_PropertiesList[i].m_DefaultValue)
-@@ -2171,9 +3313,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
+@@ -2171,9 +3315,13 @@ int Scriptbaked::GetParameterProcedureIndex(void(*procedure)(ScriptThread*)) con
  
  const int Scriptbaked::GetPropertyValueByIndex(const int index) const
  {
@@ -20015,7 +20030,7 @@ index e2b4fec..eb9f65e 100644
      else
          return -1;
  }
-@@ -2185,6 +3331,15 @@ void Scriptbaked::AddLocal(void(*procPtr)(ScriptThread*), DataType* localType)
+@@ -2185,6 +3333,15 @@ void Scriptbaked::AddLocal(void(*procPtr)(ScriptThread*), DataType* localType)
  
  void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex, const int* const propertyValue)
  {
@@ -20031,7 +20046,7 @@ index e2b4fec..eb9f65e 100644
      DataType* propertyType = m_PropertiesList[propertyIndex].m_Info->m_PropertyType;
      uint32_t* nodePropertyPtr = &scriptNode->m_Parameters[m_PropertiesList[propertyIndex].m_Offset];
      const uint32_t slot = scriptNode->m_Parameters[propertyIndex / 16];
-@@ -2207,10 +3362,23 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
+@@ -2207,10 +3364,23 @@ void Scriptbaked::AddProperty(Node* scriptNode, const unsigned int propertyIndex
  
  void Scriptbaked::AddPropertyByReference(Node* callerNode, const int propertyInd, const void* data)
  {
@@ -20057,7 +20072,7 @@ index e2b4fec..eb9f65e 100644
      }
      else
      {
-@@ -2266,7 +3434,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
+@@ -2266,7 +3436,7 @@ EntityType* Scriptbaked::AssignScriptToEntity(EntityType* parent)
      EntityType* parentent = parent;
      while (m_BaseEntity != parentent)
      {
@@ -20066,7 +20081,7 @@ index e2b4fec..eb9f65e 100644
          if (!parentent)
          {
              LogDump::LogA("'%s' do not descent from '%s', script '%s' cannot be used on a '%s'\n",
-@@ -2342,54 +3510,57 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2342,54 +3512,57 @@ void Scriptbaked::InstantiateGlobalScripts()
      if (!Scene::SceneInstance)
          return;
  
@@ -20161,7 +20176,7 @@ index e2b4fec..eb9f65e 100644
              if (newNode)
              {
                  EntityType* nnEnt = newNode->m_ScriptEntity;
-@@ -2406,12 +3577,28 @@ void Scriptbaked::InstantiateGlobalScripts()
+@@ -2406,12 +3579,28 @@ void Scriptbaked::InstantiateGlobalScripts()
                      }
                  }
  
@@ -20192,7 +20207,7 @@ index e2b4fec..eb9f65e 100644
      AssignCommonNodes();
  }
  
-@@ -2477,4 +3664,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
+@@ -2477,4 +3666,4 @@ GlobalCommand::Argument::Argument(String& argname, const DataType* argtype, unsi
      m_PropertyName = argname;
      m_ScriptType = (DataType*)argtype;
      m_TotalSizeBytes = argsize;
@@ -20917,7 +20932,7 @@ index 3deffde..e083b02 100644
 +}
 +#endif
 diff --git a/TOD1/ScriptThread.h b/TOD1/ScriptThread.h
-index eb29e05..6ee5893 100644
+index eb29e05..065f9fe 100644
 --- a/TOD1/ScriptThread.h
 +++ b/TOD1/ScriptThread.h
 @@ -60,52 +60,48 @@ class ScriptThread : public IScriptThread
@@ -21000,7 +21015,7 @@ index eb29e05..6ee5893 100644
  public:
      virtual                     ~ScriptThread(); // @48ED10
      virtual int                 CopyTo(void*) override;   //  @48F220
-@@ -113,10 +109,121 @@ public:
+@@ -113,10 +109,123 @@ public:
      ScriptThread(Node* node); // @48EC70
  
      void                        PopFromCallstack();  //  @48E470
@@ -21081,6 +21096,8 @@ index eb29e05..6ee5893 100644
 +    void                        DumpDispatchFailure(int scriptId) const;
 +    int                         SavedCallStackField4() const { return m_CallStackRef ? m_CallStackRef->field_4 : -99; }
 +    int                         FrameWaitValue() const { return m_FrameWaitUntil; }
++    void                        SetFrameWait(const int frame) { m_FrameWaitUntil = frame; }
++    bool                        IsSceneTimeSynced() const { return m_ThreadFlags.SceneTimeSynced != 0; }
 +    int                         SleepDeadlineValue() const { return m_SleepDeadlineMs; }
 +    int                         StackSizeValue() const { return m_ThreadFlags.StackSize; }
 +    int                         StackVectorSize() const { return (int)m_Stack.size(); }
@@ -21122,7 +21139,7 @@ index eb29e05..6ee5893 100644
      void                        SetSleepTime(const float sleepfor, const bool sleepRealTime);  //  @48F2E0
      const int                   GetSceneTime() const;    //  @48CD00
      void                        DecreaseStateMessageCount();    //  @48CD50
-@@ -128,23 +235,35 @@ public:
+@@ -128,23 +237,35 @@ public:
      int                         WriteScriptInformation(int* outInformation) const;  //  @48CF00
      int                         PopFromStackAndSetCurrent(const int stackIndex);  //  @48E8F0
      void                        RunRestAndReset();  //  @48EDA0
@@ -41815,18 +41832,294 @@ index 6a5d031..f8e679f 100644
  		//	TODO: add members and methods to camera_move_ctrl.
  		
 diff --git a/TOD1/scripts/camera_root.h b/TOD1/scripts/camera_root.h
-index 2cd51f4..86f68f4 100644
+index 2cd51f4..238d447 100644
 --- a/TOD1/scripts/camera_root.h
 +++ b/TOD1/scripts/camera_root.h
-@@ -3,7 +3,7 @@ class camera_root : public Scriptbaked
+@@ -1,16 +1,277 @@
+ class camera_root : public Scriptbaked
+ {
  public:
++	//  Entry/park thread handler @0x4B89A0 (field_60; also thread handler
++	//  for methods 0x13A/0x161/0x2A1; REA observed FUN_004b89a0): identical
++	//  shape to HUD_menues @6D8360 - states 1/2 pop via @48E8F0(2), default
++	//  pops the callstack, epilogue parks (state=1, Sleeping set,
++	//  scene-time sync, sleep-until -1). No AdjustStackSize on state 0.
++	//  Ported from upstream NivedV1/tod_tools camera_root.h
++	//  (66af8b023 lineage), adapted: (DataType*) casts for tNUMBER
++	//  (our NumberType is not publicly DataType-derived) and
++	//  LocalSlotAt-based slot access in Handler_4B8B60 (§286).
++	static void Handler_4B89A0(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Paired state handler for method 0x161 (@0x4B8B30, objdump):
++	//  if CurrentScriptNode params[0x18] (as Node*) is non-null, trigger
++	//  global script 0x11E on it (@86A340, args=null); tail-jump
++	//  DecreaseStateMessageCount @48CD50.
++	static void State_4B8B30(ScriptThread* thread, void*)
++	{
++		Node* target = (Node*)ScriptThread::CurrentScriptNode->m_Parameters[0x18 / sizeof(uint32_t)];
++		if (target)
++			target->TriggerGlobalScript(0x11E, nullptr);
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Delta-timer local proc @0x4B8B60 (REA observed FUN_004b8b60;
++	//  registered as local (tNUMBER)x4 and as the transition handler
++	//  stored by State_4B8CF0). Animates Camera::m_Fov (node+0xB4) toward
++	//  params[0x1C] target over params[0x20] duration, accumulating
++	//  Scene::RealTimePassed (@A3DCC0) into local slot 2, sleeping one
++	//  frame per step via thread+0x30 (NewFrameNumber/TotalFrames+1 by
++	//  SceneTimeSynced flag). Slots come from AdjustStackSize(4) on
++	//  state 0, mirroring the @735F0 wait-frame pattern.
++	static void Handler_4B8B60(ScriptThread* thread)
++	{
++		Node* node = thread->GetCurrentStackElement()->m_NodePtr;
++		uint32_t* parameters = node->m_Parameters;
++		//  Per-slot contents via this tree's LocalSlotAt (the port stack
++		//  models each native stack word as StackElement::field_0).
++		auto slotPtr = [&](const int i) -> float*
++		{
++			return (float*)&thread->LocalSlotAt(
++				(unsigned int)thread->CurrentFrameLocalOffset(), (unsigned int)i);
++		};
++		const float duration = *(float*)&parameters[0x20 / sizeof(uint32_t)];
++
++		if (thread->GetCurrentStackElement()->m_Current == 0)
++		{
++			thread->AdjustStackSize(4);
++			float* const s0 = slotPtr(0);
++			float* const s1 = slotPtr(1);
++			float* const s2 = slotPtr(2);
++			if (s0)
++				*s0 = ((Camera*)node)->m_Fov;
++			if (duration <= 0.0f)
++			{
++				if (s1)
++					*s1 = 0.0f;
++				if (s2)
++					*s2 = 0.0f;
++			}
++			else
++			{
++				if (s1)
++					*s1 = 1.0f / duration;
++				if (s2)
++					*s2 = 0.0f;
++			}
++		}
++		else
++		{
++			const int current = thread->GetCurrentStackElement()->m_Current;
++			if (current != 1 && current != 2)
++				goto LAB_4B8BEC;
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++					goto LAB_4B8BEC;
++				if (result == 1)
++					return;
++			}
++		}
++
++		{
++			float* const s1 = slotPtr(1);
++			float* const s2 = slotPtr(2);
++			float* const s3 = slotPtr(3);
++			const float target = *(float*)&parameters[0x1C / sizeof(uint32_t)];
++			if (s1 && s2 && s3 && *s2 <= duration && duration != *s2)
++			{
++				*s3 = *s1 * *s2;
++				node->StoreProperty(0xB, &((Camera*)node)->m_Fov, (DataType*)tNUMBER);
++				((Camera*)node)->m_Fov = *s3;
++				*s2 = Scene::RealTimePassed + *s2;
++				thread->GetCurrentStackElement()->m_Current = 1;
++				thread->SetFrameWait(thread->IsSceneTimeSynced()
++					? Scene::TotalFrames + 1
++					: Scene::NewFrameNumber + 1);
++				return;
++			}
++
++			node->StoreProperty(0xB, &((Camera*)node)->m_Fov, (DataType*)tNUMBER);
++			((Camera*)node)->m_Fov = target;
++		}
++
++	LAB_4B8BEC:
++		for (int i = 0; i < 4; ++i)
++			thread->DecrementStackSize();
++		thread->PopFromCallstack();
++	}
++
++	//  Paired state handler for method 0x2A1 (@0x4B8CF0, REA observed):
++	//  if args[0] != node m_Fov (node+0xB4), _86B4B0(6)/(7) then store
++	//  args into params+0x1C/+0x20 and StoreMethodInformation via the
++	//  @48CE10 wrapper (field_4=0) pairing thread @4B89A0 -> @4B8B60;
++	//  always ends with DecreaseStateMessageCount.
++	static void State_4B8CF0(ScriptThread* thread, void* args)
++	{
++		const float* values = (const float*)args;
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		if (values[0] != ((Camera*)node)->m_Fov)
++		{
++			node->_86B4B0(6);
++			*(float*)&parameters[0x1C / sizeof(uint32_t)] = values[0];
++			node->_86B4B0(7);
++			*(float*)&parameters[0x20 / sizeof(uint32_t)] = values[1];
++			thread->StoreMethodInformation(&Handler_4B89A0, 0, &Handler_4B8B60,
++			                               node,
++			                               Scriptbaked::GetGlobalScriptByName("camera_root"));
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Paired state handler for method 0x13A (@0x4B8A10, objdump):
++	//  _86B4B0(0), params+4 = 7, then four FindNode_Impl lookups by name
++	//  ("MoveCtrl", "AICtrl", "GfxCtrl", "CameraSoundEmitter"), each
++	//  followed by _86B4B0(id) and storing the found node into
++	//  params+0xC/+0x14/+0x10/+0x18, gated on thread+0x3C between steps;
++	//  finally SetCurrentCamera (native direct call: this = current
++	//  node, arg = &buffer with buffer[1] = current node stored by the
++	//  caller and the callee writing this into buffer[0]; the scene
++	//  game camera becomes the current node), SetFov(64.0f),
++	//  SetNearClip(0.125f) - the two float
++	//  immediates 0x42800000/0x3E000000 pushed at @4B8AFE/@4B8B0A - and
++	//  DecreaseStateMessageCount @48CD50 (regular call, not tail-jump).
++	static void State_4B8A10(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		int found[2] = {0, 0};
++
++		node->_86B4B0(0);
++		parameters[0x04 / sizeof(uint32_t)] = 7;
++
++		found[1] = (int)"MoveCtrl";
++		node->FindNode_Impl(found);
++		node->_86B4B0(2);
++		parameters[0x0C / sizeof(uint32_t)] = (uint32_t)found[0];
++
++		if (!thread->HasCallStackRef())
++		{
++			found[1] = (int)"AICtrl";
++			node->FindNode_Impl(found);
++			node->_86B4B0(4);
++			parameters[0x14 / sizeof(uint32_t)] = (uint32_t)found[0];
++
++			if (!thread->HasCallStackRef())
++			{
++				found[1] = (int)"GfxCtrl";
++				node->FindNode_Impl(found);
++				node->_86B4B0(3);
++				parameters[0x10 / sizeof(uint32_t)] = (uint32_t)found[0];
++
++				if (!thread->HasCallStackRef())
++				{
++					found[1] = (int)"CameraSoundEmitter";
++					node->FindNode_Impl(found);
++					node->_86B4B0(5);
++					parameters[0x18 / sizeof(uint32_t)] = (uint32_t)found[0];
++
++					if (!thread->HasCallStackRef())
++					{
++						int camArgs[2] = { (int)node, found[0] };
++						node->SetCurrentCamera((Camera**)camArgs);
++
++						if (!thread->HasCallStackRef())
++						{
++							((Camera*)node)->SetFov(64.0f);
++							((Camera*)node)->SetNearClip(0.125f);
++						}
++					}
++				}
++			}
++		}
++
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("camera_root", "Node", false, false);
-+		Scriptbaked* inst = new Scriptbaked("camera_root", "Camera", false, false);
- 		
- 		//	TODO: add members and methods to camera_root.
- 		
+-		
+-		//	TODO: add members and methods to camera_root.
+-		
++		Scriptbaked* inst = new Scriptbaked("camera_root", "Camera", false, true);
++
++		//  *(inst+0x60) = FUN_004B89A0 (REA @0x4B8D60, observed).
++		inst->SetField60(&Handler_4B89A0);
++
++		inst->AddMember(0x373, nullptr, 0);
++		inst->AddMember(0x36e, nullptr, 0);
++		inst->AddMember(0xf5, nullptr, 0);
++		inst->AddMember(0x1710, nullptr, 0);
++		inst->AddMember(0x372, nullptr, 0);
++		inst->AddMember(0x7d7, nullptr, 0);
++		inst->AddMember(0x1711, nullptr, 0);
++		inst->AddMember(0x1712, nullptr, 0);
++		inst->AddMember(0x1713, (char*)"1.000000", 0);
++		inst->AddMember(0x1714, (char*)"-0.300000", 0);
++		inst->AddMember(0x1715, (char*)"0.800000", 0);
++		inst->AddMember(0x1716, (char*)"1.000000", 0);
++		inst->AddMember(0x1717, (char*)"0.500000", 0);
++		inst->AddMember(0x1718, (char*)"0.960000", 0);
++
++		//  Method registrations in @0x4B8D60 (observed): 0x13A (thread
++		//  @4B89A0, state @4B8A10), 0x161 (thread @4B89A0, state @4B8B30),
++		//  0x2A1 (thread @4B89A0, state @4B8CF0). All three registered
++		//  (both halves ported):
++		inst->AddMethod(0x13a, &Handler_4B89A0, &State_4B8A10);
++		inst->AddMethod(0x161, &Handler_4B89A0, &State_4B8B30);
++		inst->AddMethod(0x2a1, &Handler_4B89A0, &State_4B8CF0);
++
++		//  Local registrations in @0x4B8D60 (observed): (@4B89A0, null) and
++		//  (@4B8B60, tNUMBER) x4.
++		inst->AddLocal(&Handler_4B89A0, nullptr);
++		inst->AddLocal(&Handler_4B8B60, (DataType*)tNUMBER);
++		inst->AddLocal(&Handler_4B8B60, (DataType*)tNUMBER);
++		inst->AddLocal(&Handler_4B8B60, (DataType*)tNUMBER);
++		inst->AddLocal(&Handler_4B8B60, (DataType*)tNUMBER);
++
+ 		inst->CalculateSize();
+-		
++
+ 		return inst;
+ 	};
+ };
+ 
+-camera_root::Create();
+\ No newline at end of file
++camera_root::Create();
 diff --git a/TOD1/scripts/camera_sound_ctrl.h b/TOD1/scripts/camera_sound_ctrl.h
 index 67dfe5a..9dedcf0 100644
 --- a/TOD1/scripts/camera_sound_ctrl.h
@@ -42153,18 +42446,483 @@ index 3630711..b970f12 100644
  		//	TODO: add members and methods to character_powerup_ctrl.
  		
 diff --git a/TOD1/scripts/character_root.h b/TOD1/scripts/character_root.h
-index 35d7214..ed77e70 100644
+index 35d7214..c3e1a38 100644
 --- a/TOD1/scripts/character_root.h
 +++ b/TOD1/scripts/character_root.h
-@@ -3,7 +3,7 @@ class character_root : public Scriptbaked
+@@ -1,11 +1,464 @@
++//  character_root -- AB22 minimal init slice.
++//  Ported by hand from NivedV1/TOD_tools linux-port commits
++//  66af8b023 (full character_root handler, states and helpers),
++//  1f3c941aa (register character_root thread handlers and
++//  methods) and 25993d0f8 (park handlers push a second entry
++//  so threads persist), into this tree's stub. Ported here:
++//  helpers Trace/IsRegisteredNode/ParamNode/ParamWord/
++//  SetParamWord/Helper_62E110/EntityListClear (op3 half),
++//  Helper_5C1560, thread Handler_5C3060, State_5C3670
++//  (method 0x13A) and its Create() registrations. Not ported:
++//  Handler_5C3DB0 and every other method/state.
++//  Adaptations vs upstream (this tree): EntityListClear and
++//  the two op9 pushes in State_5C3670 use the inline-word
++//  ListType::PerformOperation convention of this tree's
++//  ListType.cpp (params[0] = list word; cf. init_cache.h
++//  FUN_0070F360), not upstream's int** pp form;
++//  IsRegisteredNode null-guards g_AssetManager.
+ class character_root : public Scriptbaked
+ {
  public:
++	static void Trace(const char* label)
++	{
++		static int logged = 0;
++		static const bool enabled = std::getenv("TOD_SCRIPT_TRACE") != nullptr;
++		if (enabled && logged < 400)
++		{
++			++logged;
++			LogDump::LogA((char*)label);
++		}
++	}
++
++	static bool IsRegisteredNode(Node* node)
++	{
++		if (!node || !g_AssetManager)
++			return false;
++		for (int b = 0; b < 6; ++b)
++			for (Entity* e : g_AssetManager->m_NodesList[b])
++				if ((Node*)e == node)
++					return true;
++		return false;
++	}
++
++	static Node* ParamNode(Node* node, int byteOffset)
++	{
++		if (!node || !node->m_Parameters)
++			return nullptr;
++		Node* const result = (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
++		return IsRegisteredNode(result) ? result : nullptr;
++	}
++	static uint32_t ParamWord(Node* node, int byteOffset)
++	{
++		return (node && node->m_Parameters) ? node->m_Parameters[byteOffset / 4] : 0;
++	}
++	static void SetParamWord(Node* node, int byteOffset, const uint32_t value)
++	{
++		if (node && node->m_Parameters)
++			node->m_Parameters[byteOffset / 4] = value;
++	}
++
++	//  Native 0x62E110 helper (master_mission_ctrl precedent):
++	//  unless CommonScriptNode params[0x88] is set, clear the
++	//  target node's Disable bit via SetFlags(flags & 0xFFE).
++	static void Helper_62E110(ScriptThread*, int* targetSlot)
++	{
++		if (!CommonScriptNode || ParamWord(CommonScriptNode, 0x88) != 0)
++			return;
++		Node* const target = targetSlot ? (Node*)(uintptr_t)(uint32_t)*targetSlot : nullptr;
++		if (!target || !IsRegisteredNode(target))
++			return;
++		target->SetFlags((int)(target->m_Flags.m_Flags & 0xFFE));
++	}
++
++	//  list(entity) (Global[65]) op3 clear (upstream
++	//  EntityListClear, lines 120-129; adapted: this tree's
++	//  ListType::PerformOperation reads the list word inline
++	//  at params[0], cf. init_cache.h FUN_0070F360).
++	static void EntityListClear(const uint32_t listWord)
++	{
++		if (!listWord)
++			return;
++		DataType* const listType = (DataType*)GlobalScriptsArray[65];
++		if (!listType)
++			return;
++		uint32_t op3[1] = { listWord };
++		listType->PerformOperation(3, op3);
++	}
++
++	//  Purpose: main character thread handler @0x5C3060 (field_60;
++	//  thread handler for methods 0x13A/0x13C/0x161/0x1D7/0x1DA/
++	//  0x1E7/0x2C7/0x34A/0x42F). Objump @0x5C3060: state 0 adjusts
++	//  the stack by 3 (@48E6A0) and falls into the common park
++	//  tail (state=1, sleep flags, scene-time read, sleep-until
++	//  -1); states 1/2 gate pop(2) (@48E8F0): -1 pops the
++	//  callstack with stack-size -= 3, 1 returns; any other state
++	//  pops the same way. REA-verified 2026-12-13: this park
++	//  shape IS the complete native body (705 pseudocode
++	//  units, no further states); the PushToCallStack in
++	//  state 0 is the port-side persistence device (see
++	//  below) so the player character carries a live script
++	//  thread.
++	static void Handler_5C3060(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(3);
++			//  Persistence: _48A1B0 detaches a fresh thread whose
++			//  callstack holds only the field_60 entry
++			//  (RunRestAndReset on size<=1); native handlers push
++			//  sub-handler entries here. Park on a pushed second
++			//  entry for this handler so the thread stays live
++			//  for later method dispatch (existing-thread path
++			//  matches entries by handler pointer).
++			thread->PushToCallStack(&Handler_5C3060, 0, ScriptThread::CurrentScriptNode, nullptr);
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->DecrementStackSize();
++					thread->DecrementStackSize();
++					thread->DecrementStackSize();
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->DecrementStackSize();
++			thread->DecrementStackSize();
++			thread->DecrementStackSize();
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	// Native 0x5C1560-0x5C158D ret (helper called from
++	// State_5C3670 with ecx = this node and a float stack arg;
++	// objdump). Purpose: CollisionSphere::SetRadius shape
++	// (character_physic_ctrl SetRadius_571980 precedent):
++	// StoreProperty(10, &field50, tNUMBER), field50 = value,
++	// and when the quad-tree pointer at +0x30 is set,
++	// AuxQuadTree::Refresh (@0x8A2EE0) on it.
++	static void Helper_5C1560(Node* target, float value)
++	{
++		if (!target)
++			return;
++		float* field = reinterpret_cast<float*>(reinterpret_cast<char*>(target) + 0x50);
++		target->StoreProperty(10, field, (DataType*)tNUMBER);
++		*field = value;
++		if (target->m_QuadTree)
++			target->m_QuadTree->Refresh();
++	}
++
++	// Native 0x5C3670 (method id 0x13A, thread Handler_5C3060),
++	// 0x5C3670-0x5C3DAF ret (REA pseudocode + objdump).
++	// Purpose: wire the character's child controller nodes:
++	// Helper_62E110 enable of this node under Common
++	// (buf {this node}); saved bail; GetUserType (@0x48F390)
++	// | 0x100000 -> SetUserType on this node; then the
++	// FindNode_Impl chain on this node (each followed by a
++	// saved bail, marker on this node, store to params):
++	// "Animation"->0x50 (0x10), "GamePivot"->0x7C (0x1B),
++	// "MoveCtrl"->0x48 (0xE), "BoneCtrl"->0x5C (0x13),
++	// "TargetCtrl"->0x28 (6), "CameraCtrl"->0x60 (0x14),
++	// "ActionCtrl"->0x4C (0xF), "Navigator"->0x54 (0x11),
++	// "FaceCtrl"->0x9C (0x23), "AICtrl"->0x58 (0x12); when
++	// this node is the Common84 player node: marker(0x76)
++	// on Cache and Cache params[0x258] = Common84 node's
++	// params[0x58] word; "CombatCtrl"->0x64 (0x15),
++	// "PhysicCtrl"->0x68 (0x16), "WeaponCtrl"->0x6C (0x17),
++	// "SoundCtrl"->0x70 (0x18), "TriggerCtrl"->0x74 (0x19),
++	// "Probe"->0x78 (0x1A), "Shadow_BIP"->0x90 (0x20),
++	// "Shadow_Right_Calf"->0x94 (0x21),
++	// "Shadow_Left_Calf"->0x98 (0x22); marker(0),
++	// params[0x10]=0; marker(0x1D), params[0x84] = Cache268
++	// node's params[0x20] word; "GoodieCtrl"->0x88 (0x1E),
++	// "PowerUpCtrl"->0x8C (0x1F). Then marker(0x26) + op3
++	// clear of params[0xA8]; when params[0x50] != 0:
++	// marker(0x26), op9-push params[0x50] node into the
++	// params[0xA8] list, and walk its children
++	// (first-child +0x44, sibling +0x34): HasPropertyId(
++	// Cache[0x118]) hits get marker(0x26) + op9-push.
++	// Parent name == "Resources" (GetName @0x48C3E0 on
++	// [node+0x40], tSTRING op1 equality) -> marker(3),
++	// params[0x1C]=1. Helper_5C1560(this, 2.0f);
++	// SetFadeThreshold(0x3DF5C28F) x2 + SetShouldSlowFade(1)
++	// on this node, same trio on params[0x50] node;
++	// SetLodThreshold(0x3E3851EC) on both; marker(0x25),
++	// params[0xA4]=1.0f; marker(0x30), op3 clear of
++	// params[0xD8]. Player node only: SetIsBoneControl(1)
++	// on params[0x50] node, marker(0xC), params[0x40]=1,
++	// SetSpeedMultiplier(Cache[0x5A0] bits) on params[0x48]
++	// node; else SetSpeedMultiplier(Cache[0x5A4] bits) on
++	// params[0x48] node. Finally SetSpeedMultiplier(same
++	// word) on params[0x4C] node. Decrease tail.
++	static void State_5C3670(ScriptThread* t, void*)
++	{
++		Trace("[character_root] state 0x5C3670\n");
++		Node* const node = ScriptThread::CurrentScriptNode;
++		if (!t || !node || !node->m_Parameters)
++		{
++			if (t)
++				t->DecreaseStateMessageCount();
++			return;
++		}
++		auto bail = [&]() { return t->HasSavedCallStack(); };
++		{
++			int slot = (int)(uintptr_t)node;
++			ScriptThread::CurrentScriptNode = CommonScriptNode;
++			Helper_62E110(t, &slot);
++		}
++		auto findStore = [&](const char* name, const uint32_t marker, const int off) -> bool {
++			int fa[2] = { 0, (int)(uintptr_t)name };
++			node->FindNode_Impl(fa);
++			node->_86B4B0(marker);
++			SetParamWord(node, off, (uint32_t)fa[0]);
++			return !bail();
++		};
++		if (bail())
++			goto tail;
++		ScriptThread::CurrentScriptNode = node;
++		node->SetUserType(node->GetUserType() | 0x100000);
++		if (!findStore("Animation", 0x10, 0x50)) goto tail;
++		if (!findStore("GamePivot", 0x1b, 0x7c)) goto tail;
++		if (!findStore("MoveCtrl", 0xe, 0x48)) goto tail;
++		if (!findStore("BoneCtrl", 0x13, 0x5c)) goto tail;
++		if (!findStore("TargetCtrl", 6, 0x28)) goto tail;
++		if (!findStore("CameraCtrl", 0x14, 0x60)) goto tail;
++		if (!findStore("ActionCtrl", 0xf, 0x4c)) goto tail;
++		if (!findStore("Navigator", 0x11, 0x54)) goto tail;
++		if (!findStore("FaceCtrl", 0x23, 0x9c)) goto tail;
++		if (!findStore("AICtrl", 0x12, 0x58)) goto tail;
++		if (std::getenv("TOD_MISSION_TRACE"))
++			std::fprintf(stderr, "[character_root] 5C3670 node='%s' common84=%p p58=0x%x\n",
++			             node->m_Name ? node->m_Name : "?",
++			             (void*)(uintptr_t)ParamWord(CommonScriptNode, 0x84),
++			             ParamWord(node, 0x58));
++		if (node == (Node*)(uintptr_t)ParamWord(CommonScriptNode, 0x84))
++		{
++			if (CacheScriptNode)
++				CacheScriptNode->_86B4B0(0x76);
++			SetParamWord(CacheScriptNode, 0x258, ParamWord(ParamNode(CommonScriptNode, 0x84), 0x58));
++		}
++		if (!findStore("CombatCtrl", 0x15, 0x64)) goto tail;
++		if (!findStore("PhysicCtrl", 0x16, 0x68)) goto tail;
++		if (!findStore("WeaponCtrl", 0x17, 0x6c)) goto tail;
++		if (!findStore("SoundCtrl", 0x18, 0x70)) goto tail;
++		if (!findStore("TriggerCtrl", 0x19, 0x74)) goto tail;
++		if (!findStore("Probe", 0x1a, 0x78)) goto tail;
++		if (!findStore("Shadow_BIP", 0x20, 0x90)) goto tail;
++		if (!findStore("Shadow_Right_Calf", 0x21, 0x94)) goto tail;
++		if (!findStore("Shadow_Left_Calf", 0x22, 0x98)) goto tail;
++		node->_86B4B0(0);
++		SetParamWord(node, 0x10, 0);
++		{
++			const uint32_t word268 = ParamWord(ParamNode(CacheScriptNode, 0x268), 0x20);
++			node->_86B4B0(0x1d);
++			SetParamWord(node, 0x84, word268);
++		}
++		if (!findStore("GoodieCtrl", 0x1e, 0x88)) goto tail;
++		if (!findStore("PowerUpCtrl", 0x1f, 0x8c)) goto tail;
++		node->_86B4B0(0x26);
++		EntityListClear(ParamWord(node, 0xa8));
++		if (ParamWord(node, 0x50) != 0)
++		{
++			node->_86B4B0(0x26);
++			{
++				uint32_t op9[2] = { ParamWord(node, 0x50), ParamWord(node, 0xa8) };
++				DataType* const listType = (DataType*)GlobalScriptsArray[65];
++				if (listType && op9[1])
++					listType->PerformOperation(9, op9);
++			}
++			for (Node* child = ParamNode(node, 0x50) ? ParamNode(node, 0x50)->m_FirstChild : nullptr; child; child = child->m_NextSibling)
++			{
++				int ga[2] = { 0, (int)ParamWord(CacheScriptNode, 0x118) };
++				if (child->m_ScriptEntity)
++					child->HasPropertyId(ga);
++				if (ga[0] != 0)
++				{
++					node->_86B4B0(0x26);
++					uint32_t op9[2] = { (uint32_t)(uintptr_t)child, ParamWord(node, 0xa8) };
++					DataType* const listType = (DataType*)GlobalScriptsArray[65];
++					if (listType && op9[1])
++						listType->PerformOperation(9, op9);
++				}
++			}
++		}
++		{
++			const char* parentName = nullptr;
++			if (node->m_Parent && IsRegisteredNode(node->m_Parent))
++				parentName = node->m_Parent->GetName();
++			if (parentName && std::strcmp(parentName, "Resources") == 0)
++			{
++				node->_86B4B0(3);
++				SetParamWord(node, 0x1c, 1);
++			}
++		}
++		Helper_5C1560(node, 2.0f);
++		{
++			float fadeBits;
++			const uint32_t fadeWord = 0x3df5c28f;
++			std::memcpy(&fadeBits, &fadeWord, sizeof(fadeBits));
++			node->SetFadeThreshold(fadeBits);
++			node->SetFadeThreshold(fadeBits);
++			node->SetShouldSlowFade(true);
++			if (Node* const anim = ParamNode(node, 0x50))
++			{
++				anim->SetFadeThreshold(fadeBits);
++				anim->SetFadeThreshold(fadeBits);
++				anim->SetShouldSlowFade(true);
++			}
++			float lodBits;
++			const uint32_t lodWord = 0x3e3851ec;
++			std::memcpy(&lodBits, &lodWord, sizeof(lodBits));
++			node->SetLodThreshold(lodBits);
++			if (Node* const anim = ParamNode(node, 0x50))
++				anim->SetLodThreshold(lodBits);
++		}
++		node->_86B4B0(0x25);
++		{
++			const float one = 1.0f;
++			if (node->m_Parameters)
++				*reinterpret_cast<float*>(&node->m_Parameters[0xa4 / sizeof(uint32_t)]) = one;
++		}
++		node->_86B4B0(0x30);
++		EntityListClear(ParamWord(node, 0xd8));
++		{
++			uint32_t speedWord = 0;
++			if (node == (Node*)(uintptr_t)ParamWord(CommonScriptNode, 0x84))
++			{
++				if (Node* const anim = ParamNode(node, 0x50))
++					static_cast<Character*>(anim)->SetIsBoneControl(true);
++				node->_86B4B0(0xc);
++				SetParamWord(node, 0x40, 1);
++				speedWord = ParamWord(CacheScriptNode, 0x5a0);
++				if (Node* const moveCtrl = ParamNode(node, 0x48))
++				{
++					float f;
++					std::memcpy(&f, &speedWord, sizeof(f));
++					static_cast<AnimLayer*>(moveCtrl)->SetSpeedMultiplier(f);
++				}
++			}
++			else
++			{
++				speedWord = ParamWord(CacheScriptNode, 0x5a4);
++				if (Node* const moveCtrl = ParamNode(node, 0x48))
++				{
++					float f;
++					std::memcpy(&f, &speedWord, sizeof(f));
++					static_cast<AnimLayer*>(moveCtrl)->SetSpeedMultiplier(f);
++				}
++			}
++			if (Node* const actionCtrl = ParamNode(node, 0x4c))
++			{
++				float f;
++				std::memcpy(&f, &speedWord, sizeof(f));
++				static_cast<AnimLayer*>(actionCtrl)->SetSpeedMultiplier(f);
++			}
++		}
++	tail:
++		t->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("character_root", "Node", false, false);
 +		Scriptbaked* inst = new Scriptbaked("character_root", "NodeSpatial", false, false);
++		//  Ctor flags a3/a4 kept as in this tree's stub
++		//  (false, false). Upstream tip has (false, true): a4 was
++		//  set from the binary ctor census in 510a198. Reconcile
++		//  with the parent (a4 is m_Flags._1, currently unread).
  		
- 		//	TODO: add members and methods to character_root.
+-		//	TODO: add members and methods to character_root.
++		inst->AddMember(0x373, nullptr, 0);
++		inst->AddMember(0x36e, (char*)"6", 0);
++		inst->AddMember(0x2a8, nullptr, 0);
++		inst->AddMember(0x15c4, (char*)"false", 0);
++		inst->AddMember(0x282, (char*)"false", 0);
++		inst->AddMember(0x616, nullptr, 0);
++		inst->AddMember(0x625, nullptr, 0);
++		inst->AddMember(0xad9, nullptr, 0);
++		inst->AddMember(0x638, (char*)"0", 0);
++		inst->AddMember(0x15c5, (char*)"true", 0);
++		inst->AddMember(0x154f, nullptr, 0);
++		inst->AddMember(0x62a, (char*)"1", 0);
++		inst->AddMember(0x62b, (char*)"0", 0);
++		inst->AddMember(0x15c6, (char*)"0.000000", 0);
++		inst->AddMember(0xf5, nullptr, 0);
++		inst->AddMember(0x6c1, nullptr, 0);
++		inst->AddMember(0x69f, nullptr, 0);
++		inst->AddMember(0x62c, nullptr, 0);
++		inst->AddMember(0x372, nullptr, 0);
++		inst->AddMember(0xa27, nullptr, 0);
++		inst->AddMember(0x623, nullptr, 0);
++		inst->AddMember(0xad5, nullptr, 0);
++		inst->AddMember(0x698, nullptr, 0);
++		inst->AddMember(0x6be, nullptr, 0);
++		inst->AddMember(0x62d, nullptr, 0);
++		inst->AddMember(0x7ad, nullptr, 0);
++		inst->AddMember(0x9e2, nullptr, 0);
++		inst->AddMember(0xadb, nullptr, 0);
++		inst->AddMember(0x1306, nullptr, 0);
++		inst->AddMember(0x5bd, nullptr, 0);
++		inst->AddMember(0x6ac, nullptr, 0);
++		inst->AddMember(0x8d2, nullptr, 0);
++		inst->AddMember(0xad4, nullptr, 0);
++		inst->AddMember(0x15c7, nullptr, 0);
++		inst->AddMember(0x15c8, nullptr, 0);
++		inst->AddMember(0x6b7, nullptr, 0);
++		inst->AddMember(0x75c, nullptr, 0);
++		inst->AddMember(0xd50, nullptr, 0);
++		inst->AddMember(0x15c9, nullptr, 0);
++		inst->AddMember(0x2c2, nullptr, 0);
++		inst->AddMember(0x15ca, (char*)"100.000000", 0);
++		inst->AddMember(0x779, nullptr, 0);
++		inst->AddMember(0xae7, nullptr, 0);
++		inst->AddMember(0x15cb, nullptr, 0);
++		inst->AddMember(0xa3d, (char*)"-1", 0);
++		inst->AddMember(0x639, nullptr, 0);
++		inst->AddMember(0x15cc, (char*)"false", 0);
++		inst->AddMember(0x15cd, nullptr, 0);
++		inst->AddMember(0xa3c, nullptr, 0);
++		inst->AddMember(0xa70, nullptr, 0);
++		inst->AddMember(0x15ce, (char*)"0", 0);
++		inst->AddMember(0x15cf, nullptr, 0);
++		inst->AddMember(0x15d0, nullptr, 0);
++		inst->AddMember(0x15d1, nullptr, 0);
++		inst->AddMember(0x15d2, (char*)"true", 0);
++		inst->AddMember(0x15d3, nullptr, 0);
++		inst->AddMember(0xada, (char*)"0.000000", 0);
++		inst->AddMember(0x154a, (char*)"0.000000", 0);
++		inst->AddMember(0xf6, (char*)"true", 0);
++		inst->AddMember(0x674, (char*)"false", 0);
++		inst->AddMember(0x15d4, (char*)"false", 0);
++		inst->AddMember(0x15d5, (char*)"0", 0);
++		//  field_60 = Handler_5C3060 (@5C8958 store observed).
++		inst->SetField60(&Handler_5C3060);
++
++		//  Method registration (@0x5C8D6D-@0x5C8F62 census): only
++		//  0x13A in this slice; the other 22 methods stay
++		//  unregistered (their states are not ported yet).
++		inst->AddMethod(0x13A, &Handler_5C3060, &State_5C3670);
++
++		//  Locals for the ported handler frame only (@0x5C8F67-:
++		//  AdjustStackSize(3) = tEntity, tINTEGER, tEntity). The
++		//  15 Handler_5C3DB0 locals are not registered (that
++		//  handler is not ported yet).
++		inst->AddLocal(&Handler_5C3060, tEntity);
++		inst->AddLocal(&Handler_5C3060, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5C3060, tEntity);
  		
+ 		inst->CalculateSize();
+ 		
+@@ -13,4 +466,4 @@ public:
+ 	};
+ };
+ 
+-character_root::Create();
+\ No newline at end of file
++character_root::Create();
 diff --git a/TOD1/scripts/character_sentry_ai.h b/TOD1/scripts/character_sentry_ai.h
 index 82ba06b..8987ed8 100644
 --- a/TOD1/scripts/character_sentry_ai.h

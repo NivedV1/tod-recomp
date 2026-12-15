@@ -7681,3 +7681,26 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   sends: Cache258 child (s4→s11body skip), Cache260->[0x14/0x0C],
   s5/s8 Cache254 sends — fills unlocated; player spawn /
   scene switch after folder load is the next frontier.
+
+## 286. character_root + camera_root init slices ported (M6, 2026-12-15)
+
+- AB22: ported upstream hunks (66af8b023/1f3c941aa/25993d0f8) for
+  character_root Handler_5C3060 + State_5C3670 (method 0x13A) +
+  Create (62 members, field_60) into our stub. Native fill
+  @0x5C38AA verified by objdump (mark 0x76, Cache[0x258] =
+  player params[0x58] when node==Common[0x84]). Probe 69:
+  PlayerCharacter/AICharacter1-9 all run State_5C3670,
+  p58=AICtrl ptr stored, Cache[0x258] filled. (AICtrl [0x24] =
+  vehicle_node — null on foot is retail-correct; s4 skip stands.)
+- camera_root ported wholesale-adapted from upstream (275 lines:
+  Handler_4B89A0, State_4B8A10 0x13A findStore chain
+  MoveCtrl→0x0C/AICtrl→0x14/GfxCtrl→0x10/CameraSoundEmitter→0x18
+  + SetCurrentCamera/SetFov/SetNearClip, State_4B8B30 0x161,
+  State_4B8CF0 0x2A1 + Handler_4B8B60 FOV animator, 14 members).
+  ScriptThread gained SetFrameWait/IsSceneTimeSynced accessors.
+- Probe 70: 78A7C0 full send sequence fires — -9 MoveCtrl,
+  -7 TimeCtrl, -10/-9/-14/-15 AICtrl, -5, -10 TrafficAdminCtrl.
+  No corruption. Next: AICtrl/MoveCtrl handlers for those ids
+  (character_player_ai is still a stub here; upstream full port
+  is 6178 lines — harvest the teleport-relevant methods next),
+  then player spawn/scene switch verification (graphical).
