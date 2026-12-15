@@ -41793,18 +41793,1730 @@ index 2b21a4d..e151495 100644
 \ No newline at end of file
 +cache::Create();
 diff --git a/TOD1/scripts/camera_basic_ai.h b/TOD1/scripts/camera_basic_ai.h
-index 9e864e6..bf4c0f3 100644
+index 9e864e6..e73fcc3 100644
 --- a/TOD1/scripts/camera_basic_ai.h
 +++ b/TOD1/scripts/camera_basic_ai.h
-@@ -3,7 +3,7 @@ class camera_basic_ai : public Scriptbaked
+@@ -1,11 +1,1711 @@
++//  camera_basic_ai -- AB24 minimal AICtrl slice.
++//  Ported by hand from NivedV1/TOD_tools linux-port (specific
++//  hunks only): 4ADB50-family + B22E0/B1B40 handlers and their
++//  states, head helpers, and member registrations (see the
++//  per-function upstream line ranges in the report; handlers
++//  ported from ccb91ba0cfbd / 50dfd341b178 lineage, members
++//  69955de57770, ctor flags 9ee81c004e73).
++//  Scope: methods registered at upstream indices 0..13 only
++//  (0x13A-0x13D/0x181/0x1B6/0x1B7/0x1C6/0x1C7/0x1CF/0x2A0/0x2A2/
++//  0x35B/0x35C) so negative-id dispatch from Proc_78A7C0
++//  (idx7=0x1C6, idx8=0x1C7, idx12=0x35B, idx13=0x35C) lands on
++//  the right handler; the duplicate 0x35C at index 14
++//  (Handler_4AF220/State_4B0300) stays unregistered. Handler
++//  D (@0x4AF220) itself is a traced park stub (see below).
++//  Helper_46C070/Helper_4ADB10 omitted (used only by the
++//  unported handler-D body / State_4B0300).
++//  Adaptations vs upstream (this tree): every t* AddLocal type
++//  cast to (DataType*); no ListType ops are used by the ported
++//  bodies. Ctor flags kept as in this tree's stub
++//  (false, false); upstream tip has (false, true) (a4 from the
++//  binary ctor census 9ee81c004e73) -- parent to reconcile
++//  (AB22/AB23 precedent; a4 currently unread).
+ class camera_basic_ai : public Scriptbaked
+ {
  public:
++	//  Purpose: float sine polynomial (@0x465AA0, same leaf as
++	//  camera_system): sign/fold by pi, tiny-angle shortcut, else
++	//  sign * r * poly(r^2) in ST0. Used for the half-angle terms in
++	//  the direction-quat states 0x35C (@0x4AE9C0/@0x4B0300).
++	static float Helper_465AA0(float x)
++	{
++		int sign = (x < 0.0f) ? -1 : 1;
++		const float ax = (x < 0.0f) ? -x : x;
++		if (ax > 210828720.0f)
++			return 0.0f;
++		const float scaled = ax * 0.31830987334251404f + 0.5f;
++		const int q = (scaled == scaled) ? (int)scaled : (-2147483647 - 1);
++		if (q & 1)
++			sign = -sign;
++		const float r = ax - (float)q * 3.1415927410125732f;
++		if (r > -0.0001726334885461256f && r < 0.0001726334885461256f)
++			return (float)sign * r;
++		const float r2 = r * r;
++		float p = r2 * 2.6019031338364584e-06f;
++		p = p - 0.00019807417993433774f;
++		p = p * r2;
++		p = p + 0.008333025500178337f;
++		p = p * r2;
++		p = p - 0.16666656732559204f;
++		p = p * r2;
++		p = p + 1.0f;
++		p = p * r;
++		return (float)sign * p;
++	}
++	//  Purpose: float cosine (@0x4659A0): sinf(x + pi/2) via the
++	//  sine leaf above; pairs with Helper_465AA0 for half-angles.
++	static float Helper_4659A0(float x)
++	{
++		return Helper_465AA0(x + 1.5707963705062866f);
++	}
++	//  Purpose: read one parameters word (byte offset) of a node;
++	//  zero when the node or its parameters are missing (port guard,
++	//  native dereferences directly).
++	static uint32_t ParamWord(Node* node, int byteOffset)
++	{
++		return (node && node->m_Parameters)
++			? node->m_Parameters[byteOffset / sizeof(uint32_t)]
++			: 0;
++	}
++	//  Purpose: read the Node* stored at a node's parameters
++	//  byteOffset (null-guarded; native dereferences directly).
++	//  Purpose: true when the pointer is a node currently in the
++	//  asset manager's node lists. Guards Node-valued slot reads:
++	//  template nodes hit by init_cache's start walk still carry
++	//  serialized ids/small ints in Node slots (observed 0x60,
++	//  0x102195) where native holds resolved pointers;
++	//  master_mission_ctrl IsRegisteredNode precedent.
++	static bool IsRegisteredNode(Node* node)
++	{
++		if (!node || !g_AssetManager)
++			return false;
++		for (int b = 0; b < 6; ++b)
++			for (Entity* e : g_AssetManager->m_NodesList[b])
++				if ((Node*)e == node)
++					return true;
++		return false;
++	}
++	static Node* ParamNode(Node* node, int byteOffset)
++	{
++		Node* result = (Node*)(uintptr_t)ParamWord(node, byteOffset);
++		return IsRegisteredNode(result) ? result : nullptr;
++	}
++	//  Purpose: poll one entity property word (@0x869E80 thunk):
++	//  Script->GetEntityPropertyValue(node, id, &out); out zeroed
++	//  first (camera_system PollWord_869E80 precedent).
++	static void PollWord_869E80(Node* node, uint32_t propertyIndex, uint32_t& out)
++	{
++		out = 0;
++		if (IsRegisteredNode(node) && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->GetEntityPropertyValue(node, propertyIndex, (int*)&out);
++	}
++	//  Purpose: poll a Node*-valued property (@0x86A6A0
++	//  GetScriptEntityPropertyValue) and return it as a Node*.
++	static Node* PollPropNode_86A6A0(Node* node, int propertyId)
++	{
++		uint32_t word = 0;
++		if (IsRegisteredNode(node))
++			node->GetScriptEntityPropertyValue(propertyId, (uint8_t*)&word);
++		Node* result = (Node*)(uintptr_t)word;
++		return IsRegisteredNode(result) ? result : nullptr;
++	}
++	//  Purpose: direct script send (@0x869E60 thunk): forwards to
++	//  the target node's script _48A7E0(node, scriptId, args);
++	//  null guards are port-side (camera_system SendScript).
++	static void SendScript(Node* node, int scriptId, void* args)
++	{
++		if (IsRegisteredNode(node) && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->_48A7E0(node, scriptId, args);
++	}
++	//  Purpose: AddScriptProperty (@0x869EA0) with the null guards
++	//  the inline Node::AddScriptProperty lacks (port-side);
++	//  stores one word property on the target node.
++	static void AddProp869EA0(Node* node, int propertyIndex, uint32_t value)
++	{
++		if (node && node->m_ScriptEntity)
++			node->AddScriptProperty(propertyIndex, &value);
++	}
++	//  Purpose: quat normalize in place (x87 length + 1/len scale
++	//  used throughout the direction/orientation snapshots here):
++	//  q[i] *= 1/sqrt(q0^2+q1^2+q2^2+q3^2).
++	static void NormalizeQuat(float* q)
++	{
++		const float inv = 1.0f / sqrtf(q[3] * q[3] + q[2] * q[2] + q[1] * q[1] + q[0] * q[0]);
++		q[0] *= inv;
++		q[1] *= inv;
++		q[2] *= inv;
++		q[3] *= inv;
++	}
++	//  Purpose: convert a vec3 from local to world space through
++	//  an owner node (@0x88C900 wrapper -> @0x88BDE0
++	//  ConvertToWorldSpace, w forced 0 in the native wrapper):
++	//  out3 = owner->ConvertToWorldSpace(in3). Null owner copies
++	//  the input through (port guard, native dereferences).
++	static void ConvertVecToWorld(Node* owner, const float* in3, float* out3)
++	{
++		Vector4f inVec(in3[0], in3[1], in3[2], 0.0f);
++		Vector4f outVec = inVec;
++		if (owner)
++			owner->ConvertToWorldSpace(outVec, inVec);
++		const float* of = (const float*)&outVec;
++		out3[0] = of[0];
++		out3[1] = of[1];
++		out3[2] = of[2];
++	}
++	//  Purpose: quat convention transform + normalize (@0x62A550,
++	//  cdecl (thread, quat4)): normalizes the quat in place with a
++	//  component permutation selected by CommonScriptNode
++	//  params+0x54 (callers set CurrentScriptNode to Common first,
++	//  as native does): nonzero -> cyclic [q1,q2,q3,q0]; zero ->
++	//  [q1,q0,q3,q2] (the native negated-quat x (0,0,1,0) product,
++	//  collapsed to the resulting signed permutation). Runs when
++	//  a facing quat is applied in states 0x35C.
++	static void Helper_62A550(float* quat)
++	{
++		const uint32_t flag = ParamWord(CommonScriptNode, 0x54);
++		const float q0 = quat[0], q1 = quat[1], q2 = quat[2], q3 = quat[3];
++		float out[4];
++		if (flag != 0)
++		{
++			out[0] = q1;
++			out[1] = q2;
++			out[2] = q3;
++			out[3] = q0;
++		}
++		else
++		{
++			out[0] = q1;
++			out[1] = q0;
++			out[2] = q3;
++			out[3] = q2;
++		}
++		NormalizeQuat(out);
++		for (int i = 0; i < 4; ++i)
++			quat[i] = out[i];
++	}
++	//  Purpose: build the facing quat for a direction diff
++	//  (states 0x35C @0x4AE9C0 tail / @0x4B0300 tail, SSE+x87 in
++	//  native): diff is normalized when its length squared is
++	//  nonzero; dz >= 0.999999 ([0x9BE4CC]) yields the identity
++	//  quat, dz <= -0.999999 ([0x9BE4C8]) yields the native literal
++	//  (cos(-pi/2), dy, 0, dy); otherwise half = acosf(dz) * -0.5
++	//  ([0x9B3B50]), C/S are the native cos/sin leaves, and the
++	//  quat is the Z->dir axis-angle quat
++	//  (-dy*invXZ*S, dx*invXZ*S, 0, C) with invXZ over the
++	//  normalized dx,dy (zeroed when that length is at the native
++	//  epsilon [0x9BE4B8]). The native component shuffles are
++	//  collapsed to this equivalent vector form (deviation).
++	static void QuatFromDir(const float* diff, float* quat)
++	{
++		const float lenSq = diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2];
++		if (lenSq == 0.0f)
++		{
++			quat[0] = 0.0f;
++			quat[1] = 0.0f;
++			quat[2] = 0.0f;
++			quat[3] = 1.0f;
++			return;
++		}
++		const float invLen = 1.0f / sqrtf(lenSq);
++		const float dx = diff[0] * invLen;
++		const float dy = diff[1] * invLen;
++		const float dz = diff[2] * invLen;
++		if (dz >= 0.999999f)
++		{
++			quat[0] = 0.0f;
++			quat[1] = 0.0f;
++			quat[2] = 0.0f;
++			quat[3] = 1.0f;
++			return;
++		}
++		if (dz <= -0.999999f)
++		{
++			quat[0] = Helper_4659A0(-1.5707964f);
++			quat[1] = dy;
++			quat[2] = 0.0f;
++			quat[3] = dy;
++			return;
++		}
++		const float half = acosf(dz) * -0.5f;
++		const float cosH = Helper_4659A0(half);
++		const float sinH = Helper_465AA0(half);
++		const float lenXZ = sqrtf(dx * dx + dy * dy);
++		const float invXZ = (lenXZ <= 1.1920929e-07f) ? 0.0f : 1.0f / lenXZ;
++		quat[0] = -dy * invXZ * sinH;
++		quat[1] = dx * invXZ * sinH;
++		quat[2] = 0.0f;
++		quat[3] = cosH;
++	}
++	//  Purpose: pick this frame's delta time (helper @0x4ADE30,
++	//  also inlined in handlers C/D): RealTimePassed when
++	//  params+0x24 is nonzero, else TimePassed, written to *out.
++	static void Helper_4ADE30(float* out)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		const bool realTime = node && node->m_Parameters &&
++			node->m_Parameters[0x24 / sizeof(uint32_t)] != 0;
++		*out = realTime ? Scene::RealTimePassed : Scene::TimePassed;
++	}
++	//  Purpose: SecuROM thunk callee @0x4ADDC0 (jmp *0x12B07CC;
++	//  dispatch target lives in the SecuROM VM section): invoked
++	//  by State_4B2470 (0x13A) with (thread, &outWord). Behavior
++	//  is not statically recoverable; derived no-op stub leaving
++	//  *out untouched (Lever_Root precedent), accepted pending a
++	//  runtime capture. The sole caller zero-initializes its
++	//  buffer port-side, so its StoreMethodInformation transition
++	//  to handler B does not fire here (documented deviation).
++	static void Helper_4ADDC0(ScriptThread*, int*)
++	{
++	}
++	//  Purpose: angle between the parent node's world position
++	//  and this node's converted params+0x60 offset (helper
++	//  @0x4AE7B0, cdecl (thread, outFloat)): owner =
++	//  params+0x5C node, conv = owner ConvertToWorldSpace of
++	//  params+0x60 vec3 (@0x88C900), wp = parent (@+0x40)
++	//  GetWorldPos, diff = wp - conv, out = acosf(L/sqrt(L*L+1))
++	//  with L = |diff| (native acos leaf @0x465C80 replaced by
++	//  libm acosf). When thread+0x3C is set it returns without
++	//  storing (native gate after the length computation).
++	static void Helper_4AE7B0(ScriptThread* thread, float* outAngle)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		auto paramF = [&](int byteOffset) -> float&
++		{
++			return *reinterpret_cast<float*>(&parameters[byteOffset / sizeof(uint32_t)]);
++		};
++
++		Vector4f wp(0.0f, 0.0f, 0.0f, 0.0f);
++		if (node->m_Parent)
++			node->m_Parent->GetWorldPos(wp);
++		const float* wf = (const float*)&wp;
++
++		const float in3[3] = {paramF(0x60), paramF(0x64), paramF(0x68)};
++		float conv[3] = {0.0f, 0.0f, 0.0f};
++		ConvertVecToWorld(ParamNode(node, 0x5C), in3, conv);
++
++		const float d0 = wf[0] - conv[0];
++		const float d1 = wf[1] - conv[1];
++		const float d2 = wf[2] - conv[2];
++		const float len = sqrtf(d2 * d2 + d1 * d1 + d0 * d0);
++
++		if (thread->HasCallStackRef())
++			return;
++		*outAngle = acosf(len / sqrtf(len * len + 1.0f));
++	}
++	//  Purpose: resolve/link this camera node's rig nodes and
++	//  copy the pose between the linked nodes (helper @0x4ADE70,
++	//  cdecl (thread, buf3)): buf = {outFlag, primaryNodeWord,
++	//  secondaryNodeWord} (callers C/D/init and state 0x35B pass
++	//  {pack, params+0x80, params+0x84}). Sets params+0x08 to
++	//  buf[1] or Common params+0x84 (_86B4B0(0)), polls params+0x0C
++	//  prop 0x1D into the saved ebp node, then branches on whether
++	//  params+0x08 HasPropertyId(Cache params+0x154) and its prop
++	//  0x623 is nonzero: linked path stores prop 0x623 into
++	//  params+0x0C (_86B4B0(1)) and reparents params+0x18 to Cache
++	//  params+0x260; fallback path reparents params+0x18 to
++	//  params+0x08, zeroes its pos, sets Common params+0x2C orient,
++	//  copies pos/orient through the nodes polled by props
++	//  0x1B/0x1D of params+0x18, AddScriptProperty 0x2A=0 and sets
++	//  params+0x0C = params+0x18 node. Both paths then trigger
++	//  0x164 on params+0x0C when params+0x08 changed (gate return).
++	//  Then params+0x10 = buf[2] (or params+0x0C prop 0x1B poll
++	//  when buf[2]==0 and params+0x0C HasPropertyId(Cache
++	//  params+0x158), else *buf=0/return); when the
++	//  params+0x0C prop 0x16D0 node differs from params+0x14 it
++	//  pose-syncs (world pos/orient from parent or params+0x14,
++	//  then local pos/orient from the ebp node or the zero vector
++	//  + Common orient), journals _86B4B0(3), stores the 0x16D0
++	//  node into params+0x14 and applies its normalized orient.
++	//  Tail: AddScriptProperty 0/1/2 + CallPropertySetter 0x16D0
++	//  mirror params+0x08/0x0C/0x10/0x14 onto params+0x18, trigger
++	//  0x690 then 0x43B (x2, original params+0x08 second) on
++	//  params+0x18 with gates between, and set *buf=1.
++	static void Helper_4ADE70(ScriptThread* thread, uint32_t* buf)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		auto paramW = [&](int byteOffset) -> uint32_t&
++		{
++			return parameters[byteOffset / sizeof(uint32_t)];
++		};
++		auto paramNode = [&](int byteOffset) -> Node*
++		{
++			return ParamNode(node, byteOffset);
++		};
++		auto getSEProp = [&](Node* target, int propertyId) -> uint32_t
++		{
++			uint32_t out = 0;
++			if (target)
++				target->GetScriptEntityPropertyValue(propertyId, (uint8_t*)&out);
++			return out;
++		};
++		auto hasProperty = [&](Node* target, uint32_t propertyId) -> uint32_t
++		{
++			int out = (int)propertyId;
++			if (target)
++				target->HasPropertyId(&out);
++			return (uint32_t)out;
++		};
++		auto commonOrient = [&]() -> float*
++		{
++			static float commonVec[4] = {0.0f, 0.0f, 0.0f, 0.0f};
++			Node* common = CommonScriptNode;
++			for (int i = 0; i < 4; ++i)
++				commonVec[i] = common && common->m_Parameters
++					? *(float*)&common->m_Parameters[(0x2C + i * 4) / sizeof(uint32_t)]
++					: 0.0f;
++			return commonVec;
++		};
++		auto setPosZero = [&](Node* target)
++		{
++			if (target)
++			{
++				Vector4f zero(0.0f, 0.0f, 0.0f, 0.0f);
++				target->SetPos(zero);
++			}
++		};
++		auto setOrientCommon = [&](Node* target)
++		{
++			if (target)
++				target->SetOrient(*reinterpret_cast<Orientation*>(commonOrient()));
++		};
++
++		const uint32_t origParams8 = paramW(0x8);
++
++		//  params+0x08 = buf[1] or Common params+0x84 (_86B4B0(0)).
++		node->_86B4B0(0);
++		paramW(0x8) = buf[1] ? buf[1] : ParamWord(CommonScriptNode, 0x84);
++
++		//  ebp node: params+0x0C prop 0x1D poll (0 when unset).
++		Node* ebpNode = nullptr;
++		if (paramW(0xC) != 0)
++		{
++			uint32_t polled = 0;
++			PollWord_869E80(paramNode(0xC), 0x1D, polled);
++			ebpNode = (Node*)(uintptr_t)polled;
++		}
++
++		const uint32_t has154 = hasProperty(paramNode(0x8), ParamWord(CacheScriptNode, 0x154));
++		uint32_t prop623 = (has154 != 0) ? getSEProp(paramNode(0x8), 0x623) : 0;
++
++		if (has154 != 0 && prop623 != 0)
++		{
++			prop623 = getSEProp(paramNode(0x8), 0x623);
++			node->_86B4B0(1);
++			paramW(0xC) = prop623;
++			Node* params18 = paramNode(0x18);
++			if (params18)
++				params18->SetParent(ParamNode(CacheScriptNode, 0x260));
++		}
++		else
++		{
++			//  Fallback: reparent params+0x18 to params+0x08 and
++			//  reset/copy its pose through the polled link nodes.
++			Node* params18 = paramNode(0x18);
++			Node* params8 = paramNode(0x8);
++			if (params18)
++				params18->SetParent(params8);
++			setPosZero(params18);
++			setOrientCommon(params18);
++
++			uint32_t polled = 0;
++			PollWord_869E80(params18, 0x1B, polled);
++			setPosZero((Node*)(uintptr_t)polled);
++			PollWord_869E80(params18, 0x1B, polled);
++			setOrientCommon((Node*)(uintptr_t)polled);
++			PollWord_869E80(params18, 0x1D, polled);
++			setPosZero((Node*)(uintptr_t)polled);
++			PollWord_869E80(params18, 0x1D, polled);
++			setOrientCommon((Node*)(uintptr_t)polled);
++
++			uint32_t zeroWord = 0;
++			AddProp869EA0(params18, 0x2A, zeroWord);
++			node->_86B4B0(1);
++			paramW(0xC) = (uint32_t)(uintptr_t)params18;
++		}
++
++		if (paramW(0x8) != origParams8)
++		{
++			Node* paramsC = paramNode(0xC);
++			if (paramsC)
++				paramsC->TriggerGlobalScript(0x164, nullptr);
++			if (thread->HasCallStackRef())
++				return;
++		}
++
++		uint32_t params10Value;
++		if (buf[2] != 0)
++		{
++			node->_86B4B0(2);
++			params10Value = buf[2];
++		}
++		else
++		{
++			const uint32_t has158 = hasProperty(paramNode(0xC), ParamWord(CacheScriptNode, 0x158));
++			if (has158 == 0)
++			{
++				buf[0] = 0;
++				return;
++			}
++			uint32_t polled = 0;
++			PollWord_869E80(paramNode(0xC), 0x1B, polled);
++			node->_86B4B0(2);
++			params10Value = polled;
++		}
++		paramW(0x10) = params10Value;
++
++		const uint32_t prop16D0 = getSEProp(paramNode(0xC), 0x16D0);
++		if (paramW(0x14) != prop16D0)
++		{
++			Node* linkNode = (Node*)(uintptr_t)prop16D0;
++			if (paramW(0x14) != 0)
++			{
++				//  params+0x14 present: sync pose from it.
++				Node* fromNode = paramNode(0x14);
++				Vector4f wp;
++				if (fromNode)
++					fromNode->GetWorldPos(wp);
++				else
++					wp = Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
++				if (linkNode)
++				{
++					int wpWords[4];
++					const float* wf = (const float*)&wp;
++					for (int i = 0; i < 4; ++i)
++						wpWords[i] = *(int*)&wf[i];
++					linkNode->SetWorldPos(wpWords);
++				}
++				if (thread->HasCallStackRef())
++					return;
++
++				linkNode = (Node*)(uintptr_t)getSEProp(paramNode(0xC), 0x16D0);
++				int woWords[4] = {0, 0, 0, 0};
++				if (fromNode)
++					fromNode->GetWorldOrient(woWords);
++				if (linkNode)
++					linkNode->SetWorldOrient(*reinterpret_cast<Orientation*>(woWords));
++				if (thread->HasCallStackRef())
++					return;
++
++				if (ebpNode)
++				{
++					uint32_t polled = 0;
++					PollWord_869E80(paramNode(0xC), 0x1D, polled);
++					Vector4f pos;
++					ebpNode->GetPos(pos);
++					if (polled)
++						((Node*)(uintptr_t)polled)->SetPos(pos);
++					PollWord_869E80(paramNode(0xC), 0x1D, polled);
++					Orientation orient;
++					ebpNode->GetOrient(orient);
++					if (polled)
++						((Node*)(uintptr_t)polled)->SetOrient(orient);
++				}
++				else
++				{
++					uint32_t polled = 0;
++					PollWord_869E80(paramNode(0xC), 0x1D, polled);
++					Vector4f zeroVec(0.0f, 0.0f, 0.0f, 0.0f);
++					if (tBuiltin)
++						tBuiltin->GetZeroVector(zeroVec);
++					if (polled)
++						((Node*)(uintptr_t)polled)->SetPos(zeroVec);
++					PollWord_869E80(paramNode(0xC), 0x1D, polled);
++					setOrientCommon((Node*)(uintptr_t)polled);
++				}
++			}
++			else
++			{
++				//  params+0x14 absent: sync pose from the parent.
++				linkNode = (Node*)(uintptr_t)getSEProp(paramNode(0xC), 0x16D0);
++				Vector4f wp;
++				if (node->m_Parent)
++					node->m_Parent->GetWorldPos(wp);
++				else
++					wp = Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
++				if (linkNode)
++				{
++					int wpWords[4];
++					const float* wf = (const float*)&wp;
++					for (int i = 0; i < 4; ++i)
++						wpWords[i] = *(int*)&wf[i];
++					linkNode->SetWorldPos(wpWords);
++				}
++				if (thread->HasCallStackRef())
++					return;
++
++				linkNode = (Node*)(uintptr_t)getSEProp(paramNode(0xC), 0x16D0);
++				int woWords[4] = {0, 0, 0, 0};
++				if (node->m_Parent)
++					node->m_Parent->GetWorldOrient(woWords);
++				if (linkNode)
++					linkNode->SetWorldOrient(*reinterpret_cast<Orientation*>(woWords));
++				if (thread->HasCallStackRef())
++					return;
++
++				uint32_t polled = 0;
++				PollWord_869E80(paramNode(0xC), 0x1D, polled);
++				Vector4f zeroVec(0.0f, 0.0f, 0.0f, 0.0f);
++				if (tBuiltin)
++					tBuiltin->GetZeroVector(zeroVec);
++				if (polled)
++					((Node*)(uintptr_t)polled)->SetPos(zeroVec);
++				PollWord_869E80(paramNode(0xC), 0x1D, polled);
++				setOrientCommon((Node*)(uintptr_t)polled);
++			}
++
++			const uint32_t linkWord = getSEProp(paramNode(0xC), 0x16D0);
++			node->_86B4B0(3);
++			paramW(0x14) = linkWord;
++
++			Node* linkNode2 = (Node*)(uintptr_t)linkWord;
++			Orientation orient;
++			if (linkNode2)
++				linkNode2->GetOrient(orient);
++			else
++				orient = Orientation(0.0f, 0.0f, 0.0f, 0.0f);
++			float* of = (float*)&orient;
++			float normed[4] = {of[0], of[1], of[2], of[3]};
++			NormalizeQuat(normed);
++			Node* params14 = paramNode(0x14);
++			if (params14)
++				params14->SetOrient(*reinterpret_cast<Orientation*>(normed));
++		}
++
++		//  Tail: mirror the resolved words onto params+0x18.
++		Node* params18Node = paramNode(0x18);
++		AddProp869EA0(params18Node, 0, paramW(0x8));
++		AddProp869EA0(params18Node, 1, paramW(0xC));
++		AddProp869EA0(params18Node, 2, paramW(0x10));
++		if (params18Node)
++		{
++			uint32_t value14 = paramW(0x14);
++			params18Node->CallPropertySetter(0x16D0, &value14);
++			params18Node->TriggerGlobalScript(0x690, nullptr);
++		}
++		if (thread->HasCallStackRef())
++			return;
++		if (params18Node)
++		{
++			uint32_t value8 = paramW(0x8);
++			params18Node->TriggerGlobalScript(0x43B, &value8);
++		}
++		if (thread->HasCallStackRef())
++			return;
++		if (params18Node)
++		{
++			uint32_t valueOrig = origParams8;
++			params18Node->TriggerGlobalScript(0x43B, &valueOrig);
++		}
++		if (thread->HasCallStackRef())
++			return;
++		buf[0] = 1;
++	}
++	//  Purpose: park thread handler @0x4ADB50 (field_60; thread
++	//  handler for method 0x13A): no AdjustStackSize on state 0,
++	//  states 1/2 gate pop(2), default pops the callstack; park
++	//  epilogue (state=1, sleep flags, scene time, deadline -1).
++	//  Runs as this script's background thread between messages.
++	static void Handler_4ADB50(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++	//  Purpose: paired state for method 0x13A (@0x4B2470, objdump):
++	//  asks the SecuROM-thunk helper @0x4ADDC0 (thread, &out); when
++	//  out is nonzero, StoreMethodInformation (@0x48CE10, phase 0)
++	//  pairs Handler_4ADB50 -> Handler_4B22E0 on this node with
++	//  GlobalScriptsArray[300] ([0xA3BC54]); always ends with
++	//  DecreaseStateMessageCount. Runs once on script start.
++	static void State_4B2470(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		int out = 0;
++		Helper_4ADDC0(thread, &out);
++		if (out != 0)
++		{
++			thread->StoreMethodInformation(&Handler_4ADB50, 0, &Handler_4B22E0,
++			                               node,
++			                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x13B (@0x4ADBC0, objdump):
++	//  polls the parent's prop 0xF5 node into params+0x1C
++	//  (_86B4B0(5)), then that node's prop 3 word into params+0x20
++	//  (_86B4B0(6)); ends with DecreaseStateMessageCount.
++	static void State_4ADBC0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		Node* parentF5 = PollPropNode_86A6A0(node->m_Parent, 0xF5);
++		node->_86B4B0(5);
++		parameters[0x1C / sizeof(uint32_t)] = (uint32_t)(uintptr_t)parentF5;
++
++		uint32_t value = 0;
++		PollWord_869E80(parentF5, 3, value);
++		node->_86B4B0(6);
++		parameters[0x20 / sizeof(uint32_t)] = value;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x13C (@0x4ADC20, objdump):
++	//  clears params+0x08/0x0C/0x10/0x14 node words whose node is
++	//  tagged for unload (ClearNodePairIfTaggedForUnload @0x629490
++	//  under CommonScriptNode, left set as native; journals
++	//  _86B4B0(0..3), bailing to the Decrease tail on thread+0x3C
++	//  after each), reparents the params+0x18 node to Cache
++	//  params+0x260 when its parent is tagged for unload
++	//  (GetIsTaggedForUnload @0x88D490), and triggers script 0x4E3
++	//  on this node when params+0x08 or params+0x10 is null.
++	static void State_4ADC20(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		const int offsets[4] = {0x8, 0xC, 0x10, 0x14};
++
++		for (int i = 0; i < 4; ++i)
++		{
++			uint32_t pair[2] = {0, parameters[offsets[i] / sizeof(uint32_t)]};
++			ScriptThread::CurrentScriptNode = CommonScriptNode;
++			ScriptThread::ClearNodePairIfTaggedForUnload(thread, pair);
++			node->_86B4B0((uint32_t)i);
++			parameters[offsets[i] / sizeof(uint32_t)] = pair[0];
++			if (thread->HasCallStackRef())
++			{
++				thread->DecreaseStateMessageCount();
++				return;
++			}
++		}
++
++		Node* params18 = (Node*)(uintptr_t)parameters[0x18 / sizeof(uint32_t)];
++		Node* params18Parent = params18 ? params18->m_Parent : nullptr;
++		bool tagged = false;
++		if (params18Parent)
++			tagged = params18Parent->GetIsTaggedForUnload();
++		if (tagged)
++		{
++			ScriptThread::CurrentScriptNode = node;
++			params18->SetParent(ParamNode(CacheScriptNode, 0x260));
++		}
++
++		if (parameters[0x8 / sizeof(uint32_t)] == 0 ||
++		    parameters[0x10 / sizeof(uint32_t)] == 0)
++			node->TriggerGlobalScript(0x4E3, nullptr);
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x13D (@0x4ADD70, objdump):
++	//  triggers script 0x690 (args null) on the params+0x1C node,
++	//  then, when thread+0x3C is clear, triggers 0x43B on the same
++	//  node with a buffer holding the params+0x08 word; tail
++	//  DecreaseStateMessageCount via jmp.
++	static void State_4ADD70(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		Node* target = (Node*)(uintptr_t)parameters[0x1C / sizeof(uint32_t)];
++
++		if (target)
++			target->TriggerGlobalScript(0x690, nullptr);
++		if (!thread->HasCallStackRef())
++		{
++			uint32_t buf[1] = {parameters[0x8 / sizeof(uint32_t)]};
++			if (target)
++				target->TriggerGlobalScript(0x43B, buf);
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: thread-B dispatcher handler @0x4B22E0 (methods
++	//  0x181/0x1B6/0x1B7/0x1C6/0x1C7/0x1CF/0x2A0/0x2A2/0x390/0x391/
++	//  0x4E3/0x56D/0x56F/0x693): state 0 AdjustStackSize(1), stores
++	//  the parent node into params+0x14 (_86B4B0(3)), sets state=1
++	//  and PushToCallStack (@0x48E700) the local @0x4B21C0 with
++	//  GlobalScriptsArray[300]; states 1/2 gate pop(2), 3/4 gate
++	//  pop(4), epilogue state=3 + SetSleepTime(-1.0f, false);
++	//  pop-exit decrements the stack size by 1.
++	static void Handler_4B22E0(ScriptThread* thread)
++	{
++		Node* node = thread->GetCurrentStackElement()->m_NodePtr;
++		uint32_t* parameters = node->m_Parameters;
++
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(1);
++			node->_86B4B0(3);
++			parameters[0x14 / sizeof(uint32_t)] = (uint32_t)(uintptr_t)node->m_Parent;
++			thread->GetCurrentStackElement()->m_Current = 1;
++			thread->PushToCallStack(&Local_4B21C0, 0, node,
++			                        (void*)GlobalScriptsArray[300]);
++			return;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->DecrementStackSize();
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		case 3:
++		case 4:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(4);
++				if (result == -1)
++				{
++					thread->DecrementStackSize();
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->DecrementStackSize();
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 3;
++		thread->SetSleepTime(-1.0f, false);
++	}
++	//  Purpose: dispatcher local @0x4B21C0 (null-typed local of
++	//  handler B; jump table @0x4B22C4): state 0 journals
++	//  _86B4B0(0x19) and clears params+0x88, then the body selects
++	//  the active offset handler by StoreMethodInformation
++	//  (@0x48CDF0, phase -1): params+0x7C -> Handler_4AF220 (gate
++	//  pop(1) entry state 1), else params+0x78 -> Handler_4B1B40
++	//  (gate pop(2) entry state 2); states 3/4 gate pop(4) into the
++	//  body. Epilogue state=3 + frame wait (TotalFrames /
++	//  NewFrameNumber + 1 by scene-time sync); pop-exit pops.
++	static void Local_4B21C0(ScriptThread* thread)
++	{
++		Node* node = thread->GetCurrentStackElement()->m_NodePtr;
++		uint32_t* parameters = node->m_Parameters;
++		auto gate = [&](int gateIndex) -> int
++		{
++			if (!thread->HasCallStackRef())
++				return 0;
++			const int result = thread->PopFromStackAndSetCurrent(gateIndex);
++			if (result == -1)
++			{
++				thread->PopFromCallstack();
++				return -1;
++			}
++			return result;
++		};
++
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			node->_86B4B0(0x19);
++			parameters[0x88 / sizeof(uint32_t)] = 0;
++			break;
++
++		case 1:
++		{
++			const int result = gate(1);
++			if (result != 0)
++				return;
++			break;
++		}
++
++		case 2:
++		{
++			const int result = gate(2);
++			if (result != 0)
++				return;
++			break;
++		}
++
++		case 3:
++		case 4:
++		{
++			const int result = gate(4);
++			if (result != 0)
++				return;
++			break;
++		}
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		if (parameters[0x7C / sizeof(uint32_t)] != 0)
++		{
++			thread->StoreMethodInformation(&Local_4B21C0, -1, &Handler_4AF220,
++			                               node,
++			                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++			const int result = thread->HasCallStackRef()
++				? thread->PopFromStackAndSetCurrent(1)
++				: 0;
++			if (result == -1)
++			{
++				thread->PopFromCallstack();
++				return;
++			}
++			if (result == 1)
++				return;
++		}
++		if (parameters[0x78 / sizeof(uint32_t)] != 0)
++		{
++			thread->StoreMethodInformation(&Local_4B21C0, -1, &Handler_4B1B40,
++			                               node,
++			                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++			const int result = thread->HasCallStackRef()
++				? thread->PopFromStackAndSetCurrent(2)
++				: 0;
++			if (result == -1)
++			{
++				thread->PopFromCallstack();
++				return;
++			}
++			if (result == 1)
++				return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 3;
++		thread->SetFrameWait(thread->IsSceneTimeSynced()
++			? Scene::TotalFrames + 1
++			: Scene::NewFrameNumber + 1);
++	}
++	//  Purpose: paired state for method 0x181 (@0x4B1670, objdump):
++	//  triggers script 0x68F on the params+0x1C node with a buffer
++	//  holding args[0..2]; tail DecreaseStateMessageCount.
++	static void State_4B1670(ScriptThread* thread, void* args)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		const int* data = (const int*)args;
++		int buf[3] = {data[0], data[1], data[2]};
++		Node* target = (Node*)(uintptr_t)parameters[0x1C / sizeof(uint32_t)];
++		if (target)
++			target->TriggerGlobalScript(0x68F, buf);
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x1B6 (@0x4B16C0, objdump):
++	//  stores args[0] into params+0x5C (_86B4B0(0x10)) and
++	//  args[1..3] into params+0x60..0x68 (_86B4B0(0x11)); tail
++	//  DecreaseStateMessageCount.
++	static void State_4B16C0(ScriptThread* thread, void* args)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		const uint32_t* data = (const uint32_t*)args;
++
++		node->_86B4B0(0x10);
++		parameters[0x5C / sizeof(uint32_t)] = data[0];
++		node->_86B4B0(0x11);
++		parameters[0x60 / sizeof(uint32_t)] = data[1];
++		parameters[0x64 / sizeof(uint32_t)] = data[2];
++		parameters[0x68 / sizeof(uint32_t)] = data[3];
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x1C7 (@0x4B1710, objdump):
++	//  clears params+0x5C (_86B4B0(0x10)); tail
++	//  DecreaseStateMessageCount.
++	static void State_4B1710(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		node->_86B4B0(0x10);
++		node->m_Parameters[0x5C / sizeof(uint32_t)] = 0;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x1B7 (@0x4B18B0, objdump):
++	//  sets local slot0 (tNUMBER) to args[4] raised to
++	//  args[2]+args[3] when that sum is greater; clears
++	//  params+0x6C/0x70 (_86B4B0(0x12)/(0x13)), stores args[0]/[1]
++	//  into params+0x80/0x84 (_86B4B0(0x17)/(0x18)), and stores the
++	//  reciprocals params+0x2C/0x30 = (arg>0 ? 1/arg : 0)
++	//  (_86B4B0(9)/(0xA)), params+0x34/0x38 = args[2]/[3] / slot0
++	//  (_86B4B0(0xB)/(0xC)), params+0x28 = (slot0 == args[2]+args[3]
++	//  ? 0 : 1/(slot0-sum)) (_86B4B0(8)), then params+0x7C = 1
++	//  (_86B4B0(0x16)); tail DecreaseStateMessageCount.
++	static void State_4B18B0(ScriptThread* thread, void* args)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		const float* data = (const float*)args;
++		auto paramF = [&](int byteOffset) -> float&
++		{
++			return *reinterpret_cast<float*>(&parameters[byteOffset / sizeof(uint32_t)]);
++		};
++		auto slotF = [&](int index) -> float&
++		{
++			return *reinterpret_cast<float*>(&thread->CurrentLocalSlot(index));
++		};
++
++		slotF(0) = data[4];
++		if (data[2] + data[3] > data[4])
++			slotF(0) = data[2] + data[3];
++
++		node->_86B4B0(0x12);
++		paramF(0x6C) = 0.0f;
++		node->_86B4B0(0x13);
++		paramF(0x70) = 0.0f;
++		node->_86B4B0(0x17);
++		parameters[0x80 / sizeof(uint32_t)] = *(const uint32_t*)&data[0];
++		node->_86B4B0(0x18);
++		parameters[0x84 / sizeof(uint32_t)] = *(const uint32_t*)&data[1];
++
++		node->_86B4B0(9);
++		paramF(0x2C) = (data[2] > 0.0f) ? 1.0f / data[2] : 0.0f;
++		node->_86B4B0(0xA);
++		paramF(0x30) = (data[3] > 0.0f) ? 1.0f / data[3] : 0.0f;
++		node->_86B4B0(0xB);
++		paramF(0x34) = data[2] / slotF(0);
++		node->_86B4B0(0xC);
++		paramF(0x38) = data[3] / slotF(0);
++		node->_86B4B0(8);
++		{
++			const float sum = data[2] + data[3];
++			paramF(0x28) = (slotF(0) == sum) ? 0.0f : 1.0f / (slotF(0) - sum);
++		}
++		node->_86B4B0(0x16);
++		parameters[0x7C / sizeof(uint32_t)] = 1;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x1C6 (@0x4B17E0, objdump):
++	//  when Cache params+0x2CC is nonzero, triggers 0x517 (args
++	//  null) on it (gate return); sends -71 (args null) to the
++	//  Cache params+0x254 node's params+0x3C node (gate return);
++	//  when args[0]==0, calls tBuiltin PrintStack/GenericCall
++	//  (@0x4852B0/@0x485300, both bare ret 4 stubs in this build)
++	//  with a buffer holding this node; journals _86B4B0(0x17) /
++	//  (0x18) storing args[0]/args[1] into params+0x80/0x84, then
++	//  _86B4B0(0x15) setting params+0x78 = 1; tail
++	//  DecreaseStateMessageCount.
++	static void State_4B17E0(ScriptThread* thread, void* args)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		const uint32_t* data = (const uint32_t*)args;
++
++		Node* cache2CC = ParamNode(CacheScriptNode, 0x2CC);
++		if (cache2CC)
++		{
++			cache2CC->TriggerGlobalScript(0x517, nullptr);
++			if (thread->HasCallStackRef())
++			{
++				thread->DecreaseStateMessageCount();
++				return;
++			}
++		}
++
++		Node* sendTarget = ParamNode(ParamNode(CacheScriptNode, 0x254), 0x3C);
++		SendScript(sendTarget, -71, nullptr);
++		if (thread->HasCallStackRef())
++		{
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++
++		if (data[0] == 0)
++		{
++			int buf[1] = {(int)(uintptr_t)node};
++			if (tBuiltin)
++				tBuiltin->PrintStack(buf);
++			if (tBuiltin)
++				tBuiltin->GenericCall(buf);
++		}
++
++		node->_86B4B0(0x17);
++		parameters[0x80 / sizeof(uint32_t)] = data[0];
++		node->_86B4B0(0x18);
++		parameters[0x84 / sizeof(uint32_t)] = data[1];
++		node->_86B4B0(0x15);
++		parameters[0x78 / sizeof(uint32_t)] = 1;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x2A0 (@0x4B1740, objdump):
++	//  sends -20 with a {0.15f} buffer (@0x869E60) to the Cache
++	//  params+0x29C node, then (thread+0x3C clear) sends -6 with
++	//  {0.01f, 0.1f, args[0], args[1]} to the same node; tail
++	//  DecreaseStateMessageCount (regular call).
++	static void State_4B1740(ScriptThread* thread, void* args)
++	{
++		const float* data = (const float*)args;
++		Node* target = ParamNode(CacheScriptNode, 0x29C);
++
++		float buf1[1] = {0.15f};
++		SendScript(target, -20, buf1);
++		if (thread->HasCallStackRef())
++		{
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++		float buf2[4] = {0.01f, 0.1f, data[0], data[1]};
++		SendScript(target, -6, buf2);
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x2A2 (@0x4B1A70, objdump):
++	//  sets params+0x70 = 1 (_86B4B0(0x13)), runs Helper_4AE7B0
++	//  (thread, &tmp) under this node, then stores
++	//  tmp / parent(+0x40).field+0xB4 float into params+0x74
++	//  (_86B4B0(0x14), raw-offset read of the parent camera's
++	//  field, camera_root m_Fov precedent); tail
++	//  DecreaseStateMessageCount.
++	static void State_4B1A70(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		auto paramF = [&](int byteOffset) -> float&
++		{
++			return *reinterpret_cast<float*>(&parameters[byteOffset / sizeof(uint32_t)]);
++		};
++
++		node->_86B4B0(0x13);
++		parameters[0x70 / sizeof(uint32_t)] = 1;
++
++		float angle = 0.0f;
++		ScriptThread::CurrentScriptNode = node;
++		Helper_4AE7B0(thread, &angle);
++
++		float parentField = 0.0f;
++		if (node->m_Parent)
++			parentField = *(const float*)((const char*)node->m_Parent + 0xB4);
++		node->_86B4B0(0x14);
++		paramF(0x74) = angle / parentField;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x1CF (@0x4B23C0, objdump):
++	//  selects the offset handler for thread B by
++	//  StoreMethodInformation (@0x48CE10, phase 0) with
++	//  GlobalScriptsArray[300]: params+0x7C nonzero ->
++	//  Handler_4AF220, else params+0x78 nonzero -> Handler_4B1B40;
++	//  tail DecreaseStateMessageCount.
++	static void State_4B23C0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		if (parameters[0x7C / sizeof(uint32_t)] != 0)
++		{
++			thread->StoreMethodInformation(&Handler_4B22E0, 0, &Handler_4AF220,
++			                               node,
++			                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++		}
++		else if (parameters[0x78 / sizeof(uint32_t)] != 0)
++		{
++			thread->StoreMethodInformation(&Handler_4B22E0, 0, &Handler_4B1B40,
++			                               node,
++			                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x35B, handler C
++	//  (@0x4AE980, objdump): runs Helper_4ADE70 with
++	//  buf = {out, params+0x80, params+0x84}; tail
++	//  DecreaseStateMessageCount. (Native caller stores appear
++	//  shifted by one stack word; modelled as the intended
++	//  {out, primary, secondary} buffer used by the C/D inits.)
++	static void State_4AE980(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		uint32_t buf[3] = {0, parameters[0x80 / sizeof(uint32_t)],
++		                   parameters[0x84 / sizeof(uint32_t)]};
++		Helper_4ADE70(thread, buf);
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state for method 0x35C, handler C
++	//  (@0x4AE9C0, objdump): copies params+0x10 node's position
++	//  onto the params+0x14 node (GetPos/SetPos). When
++	//  params+0x5C is null: copies params+0x10 orient onto
++	//  params+0x14 (GetOrient/SetOrient), snapshots its world
++	//  orient, runs Helper_62A550 on the copy under
++	//  CommonScriptNode (left set), SetWorldOrient the result,
++	//  then (gated) renormalizes its local orient. Otherwise:
++	//  converts params+0x60 vec3 to world via params+0x5C,
++	//  diffs it against params+0x10 world pos, builds the facing
++	//  quat (QuatFromDir) into local slots 1..4 (the tQUATERNION
++	//  local), then (gated) Helper_62A550 + SetWorldOrient on
++	//  params+0x14. Always ends DecreaseStateMessageCount.
++	static void State_4AE9C0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		auto paramF = [&](int byteOffset) -> float&
++		{
++			return *reinterpret_cast<float*>(&parameters[byteOffset / sizeof(uint32_t)]);
++		};
++		Node* node10 = ParamNode(node, 0x10);
++		Node* node14 = ParamNode(node, 0x14);
++
++		{
++			Vector4f pos(0.0f, 0.0f, 0.0f, 0.0f);
++			if (node10)
++				node10->GetPos(pos);
++			((float*)&pos)[3] = 0.0f;
++			if (node14)
++				node14->SetPos(pos);
++		}
++
++		if (ParamWord(node, 0x5C) == 0)
++		{
++			Orientation orient;
++			if (node10)
++				node10->GetOrient(orient);
++			else
++				orient = Orientation();
++			if (node14)
++				node14->SetOrient(orient);
++
++			int woWords[4] = {0, 0, 0, 0};
++			if (node14)
++				node14->GetWorldOrient(woWords);
++			float buf[4];
++			for (int i = 0; i < 4; ++i)
++				buf[i] = *(float*)&woWords[i];
++			ScriptThread::CurrentScriptNode = CommonScriptNode;
++			Helper_62A550(buf);
++			if (node14)
++				node14->SetWorldOrient(*reinterpret_cast<Orientation*>(buf));
++
++			if (thread->HasCallStackRef())
++			{
++				thread->DecreaseStateMessageCount();
++				return;
++			}
++			Orientation localOrient;
++			if (node14)
++				node14->GetOrient(localOrient);
++			else
++				localOrient = Orientation();
++			float* lf = (float*)&localOrient;
++			float normed[4] = {lf[0], lf[1], lf[2], lf[3]};
++			NormalizeQuat(normed);
++			if (node14)
++				node14->SetOrient(*reinterpret_cast<Orientation*>(normed));
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++
++		const float in3[3] = {paramF(0x60), paramF(0x64), paramF(0x68)};
++		float conv[3] = {0.0f, 0.0f, 0.0f};
++		ConvertVecToWorld(ParamNode(node, 0x5C), in3, conv);
++
++		Vector4f wp(0.0f, 0.0f, 0.0f, 0.0f);
++		if (node10)
++			node10->GetWorldPos(wp);
++		const float* wf = (const float*)&wp;
++		const float diff[3] = {conv[0] - wf[0], conv[1] - wf[1], conv[2] - wf[2]};
++
++		float quat[4] = {0.0f, 0.0f, 0.0f, 0.0f};
++		QuatFromDir(diff, quat);
++		for (int i = 0; i < 4; ++i)
++			thread->CurrentLocalSlot(1 + i) = *(int*)&quat[i];
++
++		if (thread->HasCallStackRef())
++		{
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++		float buf[4] = {quat[0], quat[1], quat[2], quat[3]};
++		ScriptThread::CurrentScriptNode = CommonScriptNode;
++		Helper_62A550(buf);
++		if (node14)
++			node14->SetWorldOrient(*reinterpret_cast<Orientation*>(buf));
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: handler C @0x4B1B40 (methods 0x35B/0x35C; locals
++	//  tNUMBER + tQUATERNION, AdjustStackSize(5)): gated pipeline
++	//  (jump table @0x4B217C, states 0..15; 14/15 enter gate 15).
++	//  State 0 seeds slots 0..3 with the identity quat
++	//  (0,0,0,1) ([0x9B70D4]), journals _86B4B0(0x19), clears
++	//  params+0x88, and runs Helper_4ADE70 with
++	//  buf={pack, params+0x80, params+0x84} under this node.
++	//  Then, each stage gated by PopFromStackAndSetCurrent(n)
++	//  (-1 -> pop exit with stack size -5, 1 -> return): syncs
++	//  params+0x10 world pos/orient onto the parent; if
++	//  params+0x80 is set, polls its props (HasPropertyId of Cache
++	//  params+0xCC, prop 0; on 0 or 1) to AddScriptProperty 0x1B=1
++	//  and 0x17=3.0f ([0x9B3798]) on the parent's prop-0xF5 nodes;
++	//  journals _86B4B0(0x15), clears params+0x78; selects
++	//  Handler_4AF220 when params+0x7C (gate 4 entry) or itself
++	//  when params+0x78 (gate 5) via StoreMethodInformation
++	//  (@0x48CDF0, phase -1); when params+0x08 is null sends -15
++	//  to Cache params+0x254, journals _86B4B0(3) storing the
++	//  parent into params+0x14 and selects Local_4B21C0 (gates
++	//  6/7); stores the frame delta (Helper_4ADE30) to slot0
++	//  (gate 8); triggers 0x395 on params+0x0C, 0x35C with slot0
++	//  on this node and on params+0x1C, 0x691 with slot0 on
++	//  params+0x20, and 0x49A on Cache params+0x264's
++	//  params+0x10 node (gates 9..13). Epilogue state=14 +
++	//  frame wait. Runs per frame while the camera rig is live.
++	static void Handler_4B1B40(ScriptThread* thread)
++	{
++		Node* node = thread->GetCurrentStackElement()->m_NodePtr;
++		uint32_t* parameters = node->m_Parameters;
++		auto paramW = [&](int byteOffset) -> uint32_t&
++		{
++			return parameters[byteOffset / sizeof(uint32_t)];
++		};
++		auto slotF = [&](int index) -> float&
++		{
++			return *reinterpret_cast<float*>(&thread->CurrentLocalSlot(index));
++		};
++		auto gate = [&](int gateIndex) -> int
++		{
++			if (!thread->HasCallStackRef())
++				return 0;
++			const int result = thread->PopFromStackAndSetCurrent(gateIndex);
++			if (result == -1)
++				return -1;
++			return result;
++		};
++		const int state = (int)thread->GetCurrentStackElement()->m_Current;
++		if (state > 15)
++			goto POP_EXIT;
++
++		switch (state)
++		{
++		case 0:
++			thread->AdjustStackSize(5);
++			slotF(0) = 0.0f;
++			slotF(1) = 0.0f;
++			slotF(2) = 0.0f;
++			slotF(3) = 1.0f;
++			node->_86B4B0(0x19);
++			paramW(0x88) = 0;
++			{
++				uint32_t buf[3] = {0, paramW(0x80), paramW(0x84)};
++				ScriptThread::CurrentScriptNode = node;
++				Helper_4ADE70(thread, buf);
++			}
++			goto GATE1;
++		case 1:
++			goto GATE1;
++		case 2:
++			goto GATE2;
++		case 3:
++			goto GATE3;
++		case 4:
++			goto GATE4;
++		case 5:
++			goto GATE5;
++		case 6:
++			goto GATE6;
++		case 7:
++			goto GATE7;
++		case 8:
++			goto GATE8;
++		case 9:
++			goto GATE9;
++		case 10:
++			goto GATE10;
++		case 11:
++			goto GATE11;
++		case 12:
++			goto GATE12;
++		case 13:
++			goto GATE13;
++		case 14:
++		case 15:
++			goto GATE15;
++		default:
++			goto POP_EXIT;
++		}
++
++	GATE1:
++		{
++			const int result = gate(1);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		{
++			Node* node10 = ParamNode(node, 0x10);
++			Vector4f wp(0.0f, 0.0f, 0.0f, 0.0f);
++			if (node10)
++				node10->GetWorldPos(wp);
++			if (node->m_Parent)
++			{
++				int wpWords[4];
++				const float* wf = (const float*)&wp;
++				for (int i = 0; i < 4; ++i)
++					wpWords[i] = *(int*)&wf[i];
++				node->m_Parent->SetWorldPos(wpWords);
++			}
++		}
++
++	GATE2:
++		{
++			const int result = gate(2);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		{
++			Node* node10 = ParamNode(node, 0x10);
++			int woWords[4] = {0, 0, 0, 0};
++			if (node10)
++				node10->GetWorldOrient(woWords);
++			if (node->m_Parent)
++				node->m_Parent->SetWorldOrient(*reinterpret_cast<Orientation*>(woWords));
++		}
++
++	GATE3:
++		{
++			const int result = gate(3);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		{
++			Node* parentF5 = PollPropNode_86A6A0(node->m_Parent, 0xF5);
++			uint32_t oneWord = 1;
++			AddProp869EA0(parentF5, 0x1B, oneWord);
++
++			if (paramW(0x80) != 0)
++			{
++				Node* node80 = ParamNode(node, 0x80);
++				int hasOut = (int)ParamWord(CacheScriptNode, 0xCC);
++				if (node80)
++					node80->HasPropertyId(&hasOut);
++				if (hasOut != 0)
++				{
++					uint32_t prop0 = 0;
++					PollWord_869E80(node80, 0, prop0);
++					bool setProps = (prop0 == 0);
++					if (!setProps)
++					{
++						PollWord_869E80(node80, 0, prop0);
++						setProps = (prop0 == 1);
++					}
++					if (setProps)
++					{
++						Node* f5a = PollPropNode_86A6A0(node->m_Parent, 0xF5);
++						AddProp869EA0(f5a, 0x1B, oneWord);
++						Node* f5b = PollPropNode_86A6A0(node->m_Parent, 0xF5);
++						float threeFloat = 3.0f;
++						AddProp869EA0(f5b, 0x17, *(uint32_t*)&threeFloat);
++					}
++				}
++			}
++			node->_86B4B0(0x15);
++			paramW(0x78) = 0;
++		}
++		goto CHUNK7C_C;
++
++	GATE15:
++		{
++			const int result = gate(15);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++	CHUNK7C_C:
++		if (paramW(0x7C) != 0)
++		{
++			thread->StoreMethodInformation(&Handler_4B1B40, -1, &Handler_4AF220,
++			                               node,
++			                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++		}
++		else
++		{
++			goto CHUNK78_C;
++		}
++
++	GATE4:
++		{
++			const int result = gate(4);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++
++	CHUNK78_C:
++		if (paramW(0x78) != 0)
++		{
++			thread->StoreMethodInformation(&Handler_4B1B40, -1, &Handler_4B1B40,
++			                               node,
++			                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++		}
++		else
++		{
++			goto CHUNK8_C;
++		}
++
++	GATE5:
++		{
++			const int result = gate(5);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++
++	CHUNK8_C:
++		if (paramW(0x8) != 0)
++			goto DT_C;
++		SendScript(ParamNode(CacheScriptNode, 0x254), -15, nullptr);
++
++	GATE6:
++		{
++			const int result = gate(6);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		node->_86B4B0(3);
++		paramW(0x14) = (uint32_t)(uintptr_t)node->m_Parent;
++		thread->StoreMethodInformation(&Handler_4B1B40, -1, &Local_4B21C0,
++		                               node,
++		                               reinterpret_cast<Scriptbaked*>(GlobalScriptsArray[300]));
++
++	GATE7:
++		{
++			const int result = gate(7);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++
++	DT_C:
++		ScriptThread::CurrentScriptNode = node;
++		Helper_4ADE30(&slotF(0));
++
++	GATE8:
++		{
++			const int result = gate(8);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		if (Node* nodeC = ParamNode(node, 0xC))
++			nodeC->TriggerGlobalScript(0x395, nullptr);
++
++	GATE9:
++		{
++			const int result = gate(9);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		{
++			float buf[1] = {slotF(0)};
++			node->TriggerGlobalScript(0x35C, buf);
++		}
++
++	GATE10:
++		{
++			const int result = gate(10);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		if (Node* node1C = ParamNode(node, 0x1C))
++		{
++			float buf[1] = {slotF(0)};
++			node1C->TriggerGlobalScript(0x35C, buf);
++		}
++
++	GATE11:
++		{
++			const int result = gate(11);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		if (Node* node20 = ParamNode(node, 0x20))
++		{
++			float buf[1] = {slotF(0)};
++			node20->TriggerGlobalScript(0x691, buf);
++		}
++
++	GATE12:
++		{
++			const int result = gate(12);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		if (Node* cacheNode = ParamNode(ParamNode(CacheScriptNode, 0x264), 0x10))
++			cacheNode->TriggerGlobalScript(0x49A, nullptr);
++
++	GATE13:
++		{
++			const int result = gate(13);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 14;
++		thread->SetFrameWait(thread->IsSceneTimeSynced()
++			? Scene::TotalFrames + 1
++			: Scene::NewFrameNumber + 1);
++		return;
++
++	POP_EXIT:
++		for (int i = 0; i < 5; ++i)
++			thread->DecrementStackSize();
++		thread->PopFromCallstack();
++	}
++	//  Purpose: handler D @0x4AF220 -- TRACED STUB (AB24 slice).
++	//  The upstream handler-D body (@0x4AF220, vertigo blend +
++	//  FOV stage, upstream lines 2019-2425) and its method state
++	//  State_4B0300 / the duplicate 0x35C registration (upstream
++	//  method index 14) are deliberately NOT ported. Successor
++	//  installs naming this handler (Local_4B21C0 line ~923,
++	//  State_4B23C0, Handler_4B1B40 CHUNK7C_C) therefore land on
++	//  this park-shaped stub: states 1/2 gate pop(2), default pops
++	//  the callstack, epilogue parks -- mirroring Handler_4ADB50
++	//  above. No locals are registered for it (upstream
++	//  Handler_4AF220 locals omitted with the body).
++	static void Handler_4AF220(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("camera_basic_ai", "Node", false, false);
++		//  Ctor flags a3/a4 kept as in this tree's stub
++		//  (false, false). Upstream tip has (false, true):
++		//  a4 set from the binary ctor census in
++		//  9ee81c004e73. Reconcile with the parent (AB22
++		//  character_root precedent; a4 currently unread).
 +		Scriptbaked* inst = new Scriptbaked("camera_basic_ai", "Node", false, false);
  		
- 		//	TODO: add members and methods to camera_basic_ai.
+-		//	TODO: add members and methods to camera_basic_ai.
++		inst->AddMember(0xbe9, nullptr, 0);
++		inst->AddMember(0x949, nullptr, 0);
++		inst->AddMember(0xbe8, nullptr, 0);
++		inst->AddMember(0x16d0, nullptr, 0);
++		inst->AddMember(0x989, nullptr, 0);
++		inst->AddMember(0x5fa, nullptr, 0);
++		inst->AddMember(0x173f, nullptr, 0);
++		inst->AddMember(0x217, (char*)"false", 0);
++		inst->AddMember(0x1740, (char*)"2.000000", 0);
++		inst->AddMember(0x1741, (char*)"2.000000", 0);
++		inst->AddMember(0x1742, (char*)"2.000000", 0);
++		inst->AddMember(0x1743, (char*)"0.300000", 0);
++		inst->AddMember(0x1744, (char*)"0.300000", 0);
++		inst->AddMember(0x1745, nullptr, 0);
++		inst->AddMember(0x1746, nullptr, 0);
++		inst->AddMember(0x1747, (char*)"0", 0);
++		inst->AddMember(0x92a, nullptr, 0);
++		inst->AddMember(0x92b, nullptr, 0);
++		inst->AddMember(0x1748, (char*)"false", 0);
++		inst->AddMember(0x1749, (char*)"false", 0);
++		inst->AddMember(0x174a, (char*)"0.000000", 0);
++		inst->AddMember(0x7c1, (char*)"false", 0);
++		inst->AddMember(0x174b, (char*)"false", 0);
++		inst->AddMember(0x98f, nullptr, 0);
++		inst->AddMember(0x174c, nullptr, 0);
++		inst->AddMember(0xdf3, (char*)"false", 0);
++		//  *(inst+0x60) = Handler_4ADB50 (native sets it at creation,
++		//  @0x4B2508; upstream Create lines 2456-2458).
++		inst->SetField60(&Handler_4ADB50);
++
++		//  Method registration: upstream indices 0..13 in
++		//  upstream order (upstream Create lines 2471-2484)
++		//  so negative-id dispatch by index lands correctly.
++		//  Index 14 (duplicate 0x35C, Handler_4AF220) NOT
++		//  registered (AB24 scope).
++		inst->AddMethod(0x13a, &Handler_4ADB50, &State_4B2470);
++		inst->AddMethod(0x13b, &Handler_4ADB50, &State_4ADBC0);
++		inst->AddMethod(0x13c, &Handler_4ADB50, &State_4ADC20);
++		inst->AddMethod(0x13d, &Handler_4ADB50, &State_4ADD70);
++		inst->AddMethod(0x181, &Handler_4B22E0, &State_4B1670);
++		inst->AddMethod(0x1b6, &Handler_4B22E0, &State_4B16C0);
++		inst->AddMethod(0x1b7, &Handler_4B22E0, &State_4B18B0);
++		inst->AddMethod(0x1c6, &Handler_4B22E0, &State_4B17E0);
++		inst->AddMethod(0x1c7, &Handler_4B22E0, &State_4B1710);
++		inst->AddMethod(0x1cf, &Handler_4B22E0, &State_4B23C0);
++		inst->AddMethod(0x2a0, &Handler_4B22E0, &State_4B1740);
++		inst->AddMethod(0x2a2, &Handler_4B22E0, &State_4B1A70);
++		inst->AddMethod(0x35b, &Handler_4B1B40, &State_4AE980);
++		inst->AddMethod(0x35c, &Handler_4B1B40, &State_4AE9C0);
++
++		//  Locals for the ported frames only (upstream
++		//  Create lines 2502-2505 and 2515; Handler_4AF220
++		//  locals 2506-2514 omitted with its stub body).
++		inst->AddLocal(&Handler_4ADB50, nullptr);
++		inst->AddLocal(&Local_4B21C0, nullptr);
++		inst->AddLocal(&Handler_4B1B40, (DataType*)tNUMBER);
++		inst->AddLocal(&Handler_4B1B40, (DataType*)tQUATERNION);
++		inst->AddLocal(&Handler_4B22E0, (DataType*)tNUMBER);
  		
+ 		inst->CalculateSize();
+ 		
+@@ -13,4 +1713,4 @@ public:
+ 	};
+ };
+ 
+-camera_basic_ai::Create();
+\ No newline at end of file
++camera_basic_ai::Create();
 diff --git a/TOD1/scripts/camera_gfx_ctrl.h b/TOD1/scripts/camera_gfx_ctrl.h
 index 514e582..6e64384 100644
 --- a/TOD1/scripts/camera_gfx_ctrl.h
@@ -41819,18 +43531,813 @@ index 514e582..6e64384 100644
  		//	TODO: add members and methods to camera_gfx_ctrl.
  		
 diff --git a/TOD1/scripts/camera_move_ctrl.h b/TOD1/scripts/camera_move_ctrl.h
-index 6a5d031..f8e679f 100644
+index 6a5d031..171c1c1 100644
 --- a/TOD1/scripts/camera_move_ctrl.h
 +++ b/TOD1/scripts/camera_move_ctrl.h
-@@ -3,7 +3,7 @@ class camera_move_ctrl : public Scriptbaked
+@@ -1,11 +1,794 @@
++//  camera_move_ctrl -- AB24 minimal MoveCtrl slice.
++//  Ported by hand from NivedV1/TOD_tools linux-port (specific
++//  hunks only): 4B4000 park, 4B7A40 timed-wait handler, the
++//  4B83F0 dispatcher local installing it, and the idx0..8
++//  states (ported from d50fd27c9f97 / dcdd755530cd lineage;
++//  members 69955de57770, ctor flags 9ee81c004e73).
++//  Scope: methods registered at upstream indices 0..8 only
++//  (0x13A/0x13B/0x13C/0x1A0/0x1D7/0x26B/0x26C/0x359/0x35C) so
++//  negative-id dispatch from Proc_78A7C0 (idx7=0x359,
++//  idx8=0x35C) lands on Handler_4B7A40; indices 9..12
++//  (0x68F/0x43B/0x5B5/0x690) stay unregistered/unported.
++//  Helper_4B74E0 is the upstream documented no-op stub for the
++//  ~360-instruction camera-move update (kept verbatim).
++//  Adaptations vs upstream (this tree): every t* AddLocal type
++//  cast to (DataType*); State_4B8270's upstream
++//  ClearSleepingAndFrameWait rewritten inline (no equivalent
++//  accessor here); no ListType ops are used. Ctor flags kept
++//  as in this tree's stub (false, false); upstream tip has
++//  (false, true) (9ee81c004e73) -- parent to reconcile
++//  (AB22/AB23 precedent).
+ class camera_move_ctrl : public Scriptbaked
+ {
  public:
++	//  Purpose: read the Node* stored at a node's parameters
++	//  byteOffset (null-guarded; native dereferences directly).
++	//  Used by the Cache-chain lookups in the states below. Stores
++	//  that are not yet filled hold small ints (e.g. master_control
++	//  params+0x64 == 0x23e at Scene::Start init_cache walks), so
++	//  implausible words read as nullptr (bird_aictrl sanity-guard
++	//  precedent; dereferencing 0x23e segfaulted in SendScript).
++	static Node* ParamNode(Node* node, int byteOffset)
++	{
++		if (!node || !node->m_Parameters)
++			return nullptr;
++		const uintptr_t word = (uintptr_t)node->m_Parameters[byteOffset / sizeof(uint32_t)];
++		return (word >= 0x1000000 && (word & 3) == 0) ? (Node*)word : nullptr;
++	}
++	//  Purpose: direct script send (@0x869E60 thunk): forwards to
++	//  the target node's script _48A7E0(node, scriptId, args);
++	//  null/plausibility guards are port-side (bird_root SendScript
++	//  precedent).
++	static void SendScript_869E60(Node* node, int scriptId, void* args)
++	{
++		if (node && (uintptr_t)node >= 0x1000000 && ((uintptr_t)node & 3) == 0 && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->_48A7E0(node, scriptId, args);
++	}
++	//  Purpose: camera_move_ctrl initialization @0x4B43D0
++	//  (cdecl (thread, out); called by State_4B84A0): finds the
++	//  "CamProbe" (@0x9BE598) node on this node's parent
++	//  ([node+0x40]) via FindNode_Impl (@88EB60), journals it into
++	//  params+0x1C (_86B4B0(4)); bails (out left 0) when
++	//  thread+0x3C is set. Seeds the probe node via
++	//  CallPropertySetter (@86A6C0): property 0xF3 = 5.0f
++	//  ([0x9BBEC8]), property 0x10E = -1.0f ([0x9B3364]); journals
++	//  _86B4B0(0x20), stores 0.75f ([0x9B397C]) into probe
++	//  params+0xF0 and this node's params+0xB4; bails when gated.
++	//  Copies CommonScriptNode ([0xA3B590]) params+0xC8 into probe
++	//  params+0xE8; bails when gated. Snapshots the parent's world
++	//  position (GetWorldPos @88CA80) into params+0x64..0x6C
++	//  (_86B4B0(0x12)); bails when gated. Then (native execution
++	//  order): _86B4B0(7), params+0x28 = params+0x24, _86B4B0(0x17),
++	//  params+0x88 = 0.0f, _86B4B0(0x19), params+0x98 = 1.0f,
++	//  _86B4B0(0x23), the up vector (tBuiltin GetUpVector
++	//  @487F10) into params+0xC8..0xD0, _86B4B0(0x27), the zero
++	//  vector (GetZeroVector @487F70) into params+0xF0..0xF8, and
++	//  *out = 1. Null guards are port-side.
++	static void Helper_4B43D0(ScriptThread* thread, int* out)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		auto findNode = [](Node* context, const char* name) -> Node*
++		{
++			if (!context)
++				return nullptr;
++			int args[2] = {0, (int)name};
++			context->FindNode_Impl(args);
++			return (Node*)(uintptr_t)(uint32_t)args[0];
++		};
++
++		Node* probe = findNode(node->m_Parent, "CamProbe");
++		node->_86B4B0(4);
++		parameters[0x1C / sizeof(uint32_t)] = (uint32_t)(uintptr_t)probe;
++		if (thread->HasCallStackRef())
++			return;
++
++		if (probe)
++		{
++			float five = 5.0f;
++			probe->CallPropertySetter(0xF3, &five);
++			float negOne = -1.0f;
++			probe->CallPropertySetter(0x10E, &negOne);
++		}
++		node->_86B4B0(0x20);
++		*(float*)&parameters[0xB4 / sizeof(uint32_t)] = 0.75f;
++		if (probe && probe->m_Parameters)
++			*(float*)&probe->m_Parameters[0xF0 / sizeof(uint32_t)] = 0.75f;
++		if (thread->HasCallStackRef())
++			return;
++
++		if (probe && probe->m_Parameters && CommonScriptNode && CommonScriptNode->m_Parameters)
++			probe->m_Parameters[0xE8 / sizeof(uint32_t)] =
++				CommonScriptNode->m_Parameters[0xC8 / sizeof(uint32_t)];
++		if (thread->HasCallStackRef())
++			return;
++
++		if (node->m_Parent)
++		{
++			Vector4f parentPos;
++			node->m_Parent->GetWorldPos(parentPos);
++			node->_86B4B0(0x12);
++			const float* pf = (const float*)&parentPos;
++			for (int i = 0; i < 3; ++i)
++				parameters[(0x64 + i * 4) / sizeof(uint32_t)] = *(uint32_t*)&pf[i];
++		}
++		if (thread->HasCallStackRef())
++			return;
++
++		node->_86B4B0(7);
++		parameters[0x28 / sizeof(uint32_t)] = parameters[0x24 / sizeof(uint32_t)];
++		node->_86B4B0(0x17);
++		*(float*)&parameters[0x88 / sizeof(uint32_t)] = 0.0f;
++		node->_86B4B0(0x19);
++		*(float*)&parameters[0x98 / sizeof(uint32_t)] = 1.0f;
++		node->_86B4B0(0x23);
++
++		Vector4f upVec;
++		if (tBuiltin)
++			tBuiltin->GetUpVector(upVec);
++		else
++			upVec = Vector4f(0.0f, 1.0f, 0.0f, 0.0f);
++		const float* uf = (const float*)&upVec;
++		parameters[0xC8 / sizeof(uint32_t)] = *(uint32_t*)&uf[0];
++		parameters[0xCC / sizeof(uint32_t)] = *(uint32_t*)&uf[1];
++		parameters[0xD0 / sizeof(uint32_t)] = *(uint32_t*)&uf[2];
++		node->_86B4B0(0x27);
++
++		Vector4f zeroVec;
++		if (tBuiltin)
++			tBuiltin->GetZeroVector(zeroVec);
++		else
++			zeroVec = Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
++		const float* zf = (const float*)&zeroVec;
++		parameters[0xF0 / sizeof(uint32_t)] = *(uint32_t*)&zf[0];
++		parameters[0xF4 / sizeof(uint32_t)] = *(uint32_t*)&zf[1];
++		parameters[0xF8 / sizeof(uint32_t)] = *(uint32_t*)&zf[2];
++
++		if (out)
++			*out = 1;
++	}
++	//  Purpose: per-frame camera-move update @0x4B74E0
++	//  (cdecl (thread, &float); called by State_4B83C0): native
++	//  drives the move camera from the float argument, calling
++	//  sub-helpers @4B4590/@4B49C0/@4B7130 (pos/orient writes),
++	//  @4B6F40 (world-pos/orient snapshot), @4B4B20/@4B4BA0/@4B5300
++	//  (camera math/state) and the @4B3FD0 thunk. DEVIATION: this
++	//  ~360-instruction update and its helper chain (several
++	//  thousand instructions total) are not ported in this pass;
++	//  documented no-op stub (Lever_Root VmCall precedent) so
++	//  State_4B83C0 still Decreases. Pending a full decode.
++	static void Helper_4B74E0(ScriptThread*, float*)
++	{
++	}
++	//  Purpose: park thread handler @0x4B4000 (field_60; thread
++	//  handler for methods 0x13A/0x13B/0x13C/0x1A0/0x1D7): like
++	//  camera_gfx_ctrl's Handler_4B29B0, with NO AdjustStackSize
++	//  on state 0 and NO stack-size decrement on the pop paths.
++	//  States 1/2 gate PopFromStackAndSetCurrent(2) @48E8F0
++	//  (-1 pops the callstack, 1 returns); every other path parks:
++	//  state=1, Sleeping set / SleepRealTime cleared,
++	//  GetSceneTime, sleep deadline -1.
++	static void Handler_4B4000(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			break;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++	//  Purpose: timed-wait thread handler @0x4B7A40 (thread
++	//  handler for methods 0x26B/0x26C/0x359/0x35C/0x68F; jump
++	//  table @0x4B7E5C, states 0..16): state 0 AdjustStackSize(5)
++	//  (@48E6A0) then falls into the body. The paired blocks
++	//  (4,5), (7,8), (10,11), (13,14) gate a pop, then (except
++	//  13/14) SendScript -2 (@869E60) buf {5, 0.14f, 0.07f} to the
++	//  Cache params[0x254] node's params+0x64 node, then a second
++	//  gate pop and a SetSleepTime epilogue (@48F2E0): (4,5)->6->
++	//  state 7/0.4f, (7,8)->9->state 10/0.2f, (10,11)->12->state
++	//  13/0.5f, (13,14)->state 15/0.5f. States 1/2/3 are the
++	//  re-entry gates of the body branches (pop 1/2 consume the
++	//  delta branches into epilogue 15/0.5f, pop 3 into epilogue
++	//  4/0.2f). States 15/16 gate pop(0x10) into the body: if
++	//  params+0x44 == 0, epilogue 15; else if params+0x48 != 0,
++	//  branch C (params+0x50 <= 2.5f -> epilogue 15, else send
++	//  {5,...} then gate pop3); else branch B: slot0 =
++	//  Cache params[0x274] node's params+0x04 - params+0x54,
++	//  >= 200 -> epilogue 15, >= 130 -> send {8, 0.6f, 1.0f} then
++	//  gate pop2, else send {7, 0.6f, 1.0f} then gate pop1.
++	//  Pop-exit decrements the stack size by 5 (addw -5 to
++	//  [+0x34]) and pops the callstack.
++	static void Handler_4B7A40(ScriptThread* thread)
++	{
++		Node* node = thread->GetCurrentStackElement()->m_NodePtr;
++		uint32_t* parameters = node->m_Parameters;
++		auto paramF = [&](int byteOffset) -> float&
++		{
++			return *reinterpret_cast<float*>(&parameters[byteOffset / sizeof(uint32_t)]);
++		};
++		auto paramW = [&](int byteOffset) -> uint32_t&
++		{
++			return parameters[byteOffset / sizeof(uint32_t)];
++		};
++		auto f2w = [](float f) -> int { return *(int*)&f; };
++		auto sendBuf5 = [&]()
++		{
++			int buf[3] = {5, f2w(0.14f), f2w(0.07f)};
++			SendScript_869E60(ParamNode(ParamNode(CacheScriptNode, 0x254), 0x64), -2, buf);
++		};
++		auto sendBuf78 = [&](int id)
++		{
++			int buf[3] = {id, f2w(0.6f), f2w(1.0f)};
++			SendScript_869E60(ParamNode(ParamNode(CacheScriptNode, 0x254), 0x64), -2, buf);
++		};
++
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(5);
++			goto BODY;
++
++		case 1:
++			goto GATE1;
++		case 2:
++			goto GATE2;
++		case 3:
++			goto GATE3;
++		case 4:
++		case 5:
++			goto BLOCK45;
++		case 6:
++			goto GATE6;
++		case 7:
++		case 8:
++			goto BLOCK78;
++		case 9:
++			goto GATE9;
++		case 10:
++		case 11:
++			goto BLOCK1011;
++		case 12:
++			goto GATE12;
++		case 13:
++		case 14:
++			goto GATE14;
++		case 15:
++		case 16:
++			goto GATE16;
++
++		default:
++			goto POP_EXIT;
++		}
++
++	BLOCK45:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(5);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		sendBuf5();
++	GATE6:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(6);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 7;
++		thread->SetSleepTime(0.4f, false);
++		return;
++
++	BLOCK78:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(8);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		sendBuf5();
++	GATE9:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(9);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 10;
++		thread->SetSleepTime(0.2f, false);
++		return;
++
++	BLOCK1011:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(0xB);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		sendBuf5();
++	GATE12:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(0xC);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 13;
++		thread->SetSleepTime(0.5f, false);
++		return;
++
++	GATE14:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(0xE);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		goto EPI15;
++
++	GATE16:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(0x10);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++	BODY:
++		if ((int)paramW(0x44) == 0)
++			goto EPI15;
++		if ((int)paramW(0x48) != 0)
++			goto BRANCH_C;
++		{
++			Node* cache274Node = ParamNode(CacheScriptNode, 0x274);
++			const int cacheVal = (cache274Node && cache274Node->m_Parameters)
++				? (int)cache274Node->m_Parameters[0x04 / sizeof(uint32_t)]
++				: 0;
++			const int delta = cacheVal - (int)paramW(0x54);
++			thread->CurrentLocalSlot(0) = delta;
++			if (delta >= 200)
++				goto EPI15;
++			if (delta >= 130)
++			{
++				sendBuf78(8);
++				goto GATE2;
++			}
++			sendBuf78(7);
++			goto GATE1;
++		}
++
++	BRANCH_C:
++		if (paramF(0x50) <= 2.5f)
++			goto EPI15;
++		sendBuf5();
++	GATE3:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(3);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 4;
++		thread->SetSleepTime(0.2f, false);
++		return;
++
++	GATE1:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(1);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++		goto EPI15;
++
++	GATE2:
++		if (thread->HasCallStackRef())
++		{
++			const int result = thread->PopFromStackAndSetCurrent(2);
++			if (result == -1)
++				goto POP_EXIT;
++			if (result == 1)
++				return;
++		}
++	EPI15:
++		thread->GetCurrentStackElement()->m_Current = 15;
++		thread->SetSleepTime(0.5f, false);
++		return;
++
++	POP_EXIT:
++		thread->DecrementStackSize();
++		thread->DecrementStackSize();
++		thread->DecrementStackSize();
++		thread->DecrementStackSize();
++		thread->DecrementStackSize();
++		thread->PopFromCallstack();
++	}
++	//  Purpose: dispatcher local @0x4B83F0 (pure local handler;
++	//  thread handler for methods 0x43B/0x5B5/0x690; jump table
++	//  @0x4B8480, states 0..4): state 0 sets state=1 and
++	//  PushToCallStack (@48E700) Handler_4B7A40 with argNumber 0,
++	//  the current element's node and dummy = GlobalScriptsArray
++	//  [394] ([0xA3BDCC]). States 1/2 gate pop(2), states 3/4 gate
++	//  pop(4) (-1 pops the callstack, 1 is a plain return); both
++	//  fall through to the epilogue: state=3 and
++	//  SetSleepTime(-1.0f, false) (@48F2E0). Default pops.
++	static void Handler_4B83F0(ScriptThread* thread)
++	{
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->GetCurrentStackElement()->m_Current = 1;
++			thread->PushToCallStack(&Handler_4B7A40, 0,
++			                        thread->GetCurrentStackElement()->m_NodePtr,
++			                        (void*)GlobalScriptsArray[394]);
++			return;
++
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		case 3:
++		case 4:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(4);
++				if (result == -1)
++				{
++					thread->PopFromCallstack();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++
++		default:
++			thread->PopFromCallstack();
++			return;
++		}
++
++		thread->GetCurrentStackElement()->m_Current = 3;
++		thread->SetSleepTime(-1.0f, false);
++	}
++	//  Purpose: paired state handler for method 0x13A (@0x4B84A0,
++	//  objdump): script-start init -- runs Helper_4B43D0(thread,
++	//  &out) (the CamProbe setup above); when out != 0, pairs
++	//  this node's park handler @4B4000 with the dispatcher local
++	//  @4B83F0 via StoreMethodInformation (@48CE10: field_4=0) on
++	//  the node with this script (native pushes the script global
++	//  [0xA3BDCC], GlobalScriptsArray[394], resolved here by name
++	//  as in camera_system). Always ends with
++	//  DecreaseStateMessageCount.
++	static void State_4B84A0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++
++		int out = 0;
++		Helper_4B43D0(thread, &out);
++		if (out != 0)
++		{
++			thread->StoreMethodInformation(&Handler_4B4000, 0, &Handler_4B83F0,
++			                               node,
++			                               Scriptbaked::GetGlobalScriptByName("camera_move_ctrl"));
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x13B (@0x4B4070,
++	//  objdump): reads property 0x372 (@86A6A0
++	//  GetScriptEntityPropertyValue) on the node's parent
++	//  ([node+0x40]), journals _86B4B0(5) on the node, stores the
++	//  property word into params+0x20, then Decreases. Runs when
++	//  the 0x13B message arrives on the node.
++	static void State_4B4070(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		int out = 0;
++		if (node->m_Parent)
++			node->m_Parent->GetScriptEntityPropertyValue(0x372, (uint8_t*)&out);
++		node->_86B4B0(5);
++		parameters[0x20 / sizeof(uint32_t)] = (uint32_t)out;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x13C (@0x4B40B0,
++	//  objdump): for each of params+0x0C/+0x10/+0x14/+0x18 (in
++	//  order), builds pair = {0, word} under CommonScriptNode
++	//  ([0xA3B590], CurrentScriptNode left set as native), clears
++	//  pair[0] if the pair[1] node is tagged for unload
++	//  (ScriptThread::ClearNodePairIfTaggedForUnload @629490),
++	//  journals _86B4B0(0/1/2/3) on the node, stores pair[0] back;
++	//  gated on thread+0x3C after each store (bails to the
++	//  Decrease tail). Always ends with DecreaseStateMessageCount.
++	static void State_4B40B0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		const int offsets[4] = {0x0C, 0x10, 0x14, 0x18};
++		for (int k = 0; k < 4; ++k)
++		{
++			uint32_t pair[2] = {0, parameters[offsets[k] / sizeof(uint32_t)]};
++			ScriptThread::CurrentScriptNode = CommonScriptNode;
++			ScriptThread::ClearNodePairIfTaggedForUnload(thread, pair);
++			node->_86B4B0((uint32_t)k);
++			parameters[offsets[k] / sizeof(uint32_t)] = pair[0];
++			if (thread->HasCallStackRef())
++				break;
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x1A0 (@0x4B4200,
++	//  objdump): when the incoming word args[0] == 0x19, resolves
++	//  the Cache params[0x260] node's params+0x0C node, journals
++	//  _86B4B0(0x29) on it and clears its params+0x100. Always ends
++	//  with DecreaseStateMessageCount (thread = first argument).
++	static void State_4B4200(ScriptThread* thread, void* args)
++	{
++		const int* data = (const int*)args;
++		if (data && data[0] == 0x19)
++		{
++			Node* target = ParamNode(ParamNode(CacheScriptNode, 0x260), 0x0C);
++			if (target)
++			{
++				target->_86B4B0(0x29);
++				if (target->m_Parameters)
++					target->m_Parameters[0x100 / sizeof(uint32_t)] = 0;
++			}
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x1D7 (@0x4B41B0,
++	//  objdump): journals _86B4B0(0x13A) on CacheScriptNode
++	//  ([0xA3B58C]) and clears Cache params+0x568, then journals
++	//  _86B4B0(0xC) on this node and clears params+0x44. Always
++	//  ends with DecreaseStateMessageCount.
++	static void State_4B41B0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		if (CacheScriptNode)
++			CacheScriptNode->_86B4B0(0x13A);
++		if (CacheScriptNode && CacheScriptNode->m_Parameters)
++			CacheScriptNode->m_Parameters[0x568 / sizeof(uint32_t)] = 0;
++		node->_86B4B0(0xC);
++		parameters[0x44 / sizeof(uint32_t)] = 0;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x26B (@0x4B8270,
++	//  objdump): stores the incoming words args[2]/args[0]/args[1]
++	//  into params+0x48/+0x4C/+0x50 (native execution order around
++	//  the journals: _86B4B0(0xC), params+0x44 = 1, _86B4B0(0xD),
++	//  params+0x48, _86B4B0(0xE), params+0x4C, _86B4B0(0xF),
++	//  params+0x50, _86B4B0(0x10), params+0x54 = the Cache
++	//  params[0x274] node's params+0x04 word). When params+0x48
++	//  == 1: _86B4B0(0x11) and params+0x58..0x60 = (0,0,0)
++	//  ([0x9B7084..8C]); else clears Sleeping and sets the
++	//  frame-wait deadline -1 ([thread+0x34] &= ~bit24,
++	//  [thread+0x30] = -1). Always ends with
++	//  DecreaseStateMessageCount. Runs on the 0x26B message
++	//  (thread handler @4B7A40).
++	static void State_4B8270(ScriptThread* thread, void* args)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++		const int* data = (const int*)args;
++
++		node->_86B4B0(0xC);
++		parameters[0x44 / sizeof(uint32_t)] = 1;
++		node->_86B4B0(0xD);
++		parameters[0x48 / sizeof(uint32_t)] = (uint32_t)data[2];
++		node->_86B4B0(0xE);
++		parameters[0x4C / sizeof(uint32_t)] = (uint32_t)data[0];
++		node->_86B4B0(0xF);
++		parameters[0x50 / sizeof(uint32_t)] = (uint32_t)data[1];
++
++		Node* cache274Node = ParamNode(CacheScriptNode, 0x274);
++		const uint32_t cacheVal = (cache274Node && cache274Node->m_Parameters)
++			? cache274Node->m_Parameters[0x04 / sizeof(uint32_t)]
++			: 0;
++		node->_86B4B0(0x10);
++		parameters[0x54 / sizeof(uint32_t)] = cacheVal;
++
++		if ((int)parameters[0x48 / sizeof(uint32_t)] == 1)
++		{
++			node->_86B4B0(0x11);
++			parameters[0x58 / sizeof(uint32_t)] = 0;
++			parameters[0x5C / sizeof(uint32_t)] = 0;
++			parameters[0x60 / sizeof(uint32_t)] = 0;
++		}
++		else
++		{
++			//  Port adaptation: upstream ScriptThread::
++			//  ClearSleepingAndFrameWait (Sleeping=0, wait-frame=-1)
++			//  has no equivalent here; clear Sleeping (keeping
++			//  SleepRealTime) and set the frame wait to -1.
++			thread->SetSleepFlags(false, thread->IsSleepRealTime());
++			thread->SetFrameWait(-1);
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x26C (@0x4B8370,
++	//  objdump): SendScript -3 (@869E60, null args) to the Cache
++	//  params[0x254] node's params+0x64 node; when no callstack
++	//  ref is pending, journals _86B4B0(0xC) on this node and
++	//  clears params+0x44. Always ends with
++	//  DecreaseStateMessageCount.
++	static void State_4B8370(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		SendScript_869E60(ParamNode(ParamNode(CacheScriptNode, 0x254), 0x64), -3, nullptr);
++		if (!thread->HasCallStackRef())
++		{
++			node->_86B4B0(0xC);
++			parameters[0x44 / sizeof(uint32_t)] = 0;
++		}
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x359 (@0x4B7EA0,
++	//  objdump): journals _86B4B0(0xA) on the node, zeroes the
++	//  float at params+0x3C, journals _86B4B0(9), stores (0,0,0)
++	//  ([0x9B7084..8C]) into params+0x30..0x38, then Decreases.
++	//  Runs when the 0x359 message arrives on the node (thread
++	//  handler @4B7A40).
++	static void State_4B7EA0(ScriptThread* thread, void*)
++	{
++		Node* node = ScriptThread::CurrentScriptNode;
++		uint32_t* parameters = node->m_Parameters;
++
++		node->_86B4B0(0xA);
++		*(float*)&parameters[0x3C / sizeof(uint32_t)] = 0.0f;
++		node->_86B4B0(9);
++		parameters[0x30 / sizeof(uint32_t)] = 0;
++		parameters[0x34 / sizeof(uint32_t)] = 0;
++		parameters[0x38 / sizeof(uint32_t)] = 0;
++		thread->DecreaseStateMessageCount();
++	}
++	//  Purpose: paired state handler for method 0x35C (@0x4B83C0,
++	//  objdump): copies the incoming float argument into a stack
++	//  buffer, calls Helper_4B74E0(thread, &buf) (the per-frame
++	//  camera-move update; stubbed above, see its comment), then
++	//  tail-Decreases the state message count (@48CD50).
++	static void State_4B83C0(ScriptThread* thread, void* args)
++	{
++		float buf = args ? *(const float*)args : 0.0f;
++		Helper_4B74E0(thread, &buf);
++		thread->DecreaseStateMessageCount();
++	}
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("camera_move_ctrl", "Node", false, false);
++		//  Ctor flags a3/a4 kept as in this tree's stub
++		//  (false, false). Upstream tip has (false, true):
++		//  a4 set from the binary ctor census in
++		//  9ee81c004e73. Reconcile with the parent (AB22
++		//  character_root precedent; a4 currently unread).
 +		Scriptbaked* inst = new Scriptbaked("camera_move_ctrl", "Node", false, false);
  		
- 		//	TODO: add members and methods to camera_move_ctrl.
+-		//	TODO: add members and methods to camera_move_ctrl.
++		inst->AddMember(0xbe9, nullptr, 0);
++		inst->AddMember(0x949, nullptr, 0);
++		inst->AddMember(0xbe8, nullptr, 0);
++		inst->AddMember(0x16d0, nullptr, 0);
++		inst->AddMember(0x1719, nullptr, 0);
++		inst->AddMember(0x5f9, nullptr, 0);
++		inst->AddMember(0x171a, (char*)"0.600000", 0);
++		inst->AddMember(0x176, nullptr, 0);
++		inst->AddMember(0x171b, (char*)"0.100000", 0);
++		inst->AddMember(0x171c, nullptr, 0);
++		inst->AddMember(0x171d, (char*)"0.000000", 0);
++		inst->AddMember(0x8cd, (char*)"0.000000", 0);
++		inst->AddMember(0x171e, (char*)"false", 0);
++		inst->AddMember(0x171f, (char*)"0", 0);
++		inst->AddMember(0x1720, (char*)"0.000000", 0);
++		inst->AddMember(0x1721, (char*)"0.000000", 0);
++		inst->AddMember(0x1722, (char*)"0", 0);
++		inst->AddMember(0x1723, (char*)"0.000000 0.000000 0.000000", 0);
++		inst->AddMember(0x1240, nullptr, 0);
++		inst->AddMember(0x1724, nullptr, 0);
++		inst->AddMember(0x1725, nullptr, 0);
++		inst->AddMember(0x1726, nullptr, 0);
++		inst->AddMember(0x16d9, (char*)"false", 0);
++		inst->AddMember(0x1727, nullptr, 0);
++		inst->AddMember(0x1226, nullptr, 0);
++		inst->AddMember(0x1728, nullptr, 0);
++		inst->AddMember(0x1729, (char*)"0.000000", 0);
++		inst->AddMember(0x172a, (char*)"true", 0);
++		inst->AddMember(0x172b, (char*)"true", 0);
++		inst->AddMember(0x172c, (char*)"false", 0);
++		inst->AddMember(0x172d, (char*)"0.000000", 0);
++		inst->AddMember(0x172e, (char*)"0.000000", 0);
++		inst->AddMember(0x172f, (char*)"0.750000", 0);
++		inst->AddMember(0x1140, nullptr, 0);
++		inst->AddMember(0x1730, (char*)"0", 0);
++		inst->AddMember(0x1731, nullptr, 0);
++		inst->AddMember(0x1732, nullptr, 0);
++		inst->AddMember(0x1733, nullptr, 0);
++		inst->AddMember(0x1734, (char*)"false", 0);
++		inst->AddMember(0xadf, nullptr, 0);
++		inst->AddMember(0x674, (char*)"false", 0);
++		inst->AddMember(0x1668, (char*)"false", 0);
++		//  *(inst+0x60) = @4B4000 (upstream Create lines
++		//  949-952).
++		inst->SetField60(&Handler_4B4000);
++
++		//  Method registration: upstream indices 0..8 in
++		//  upstream order (upstream Create lines 953-961)
++		//  so negative-id dispatch by index lands correctly.
++		//  Indices 9..12 (0x68F/0x43B/0x5B5/0x690) NOT
++		//  registered (AB24 scope).
++		inst->AddMethod(0x13a, &Handler_4B4000, &State_4B84A0);
++		inst->AddMethod(0x13b, &Handler_4B4000, &State_4B4070);
++		inst->AddMethod(0x13c, &Handler_4B4000, &State_4B40B0);
++		inst->AddMethod(0x1a0, &Handler_4B4000, &State_4B4200);
++		inst->AddMethod(0x1d7, &Handler_4B4000, &State_4B41B0);
++		inst->AddMethod(0x26b, &Handler_4B7A40, &State_4B8270);
++		inst->AddMethod(0x26c, &Handler_4B7A40, &State_4B8370);
++		inst->AddMethod(0x359, &Handler_4B7A40, &State_4B7EA0);
++		inst->AddMethod(0x35c, &Handler_4B7A40, &State_4B83C0);
++
++		//  Locals for the ported frames only (upstream
++		//  Create lines 966-970).
++		inst->AddLocal(&Handler_4B4000, nullptr);
++		inst->AddLocal(&Handler_4B7A40, (DataType*)tVECTOR);
++		inst->AddLocal(&Handler_4B7A40, (DataType*)tNUMBER);
++		inst->AddLocal(&Handler_4B7A40, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_4B83F0, nullptr);
  		
+ 		inst->CalculateSize();
+ 		
+@@ -13,4 +796,4 @@ public:
+ 	};
+ };
+ 
+-camera_move_ctrl::Create();
+\ No newline at end of file
++camera_move_ctrl::Create();
 diff --git a/TOD1/scripts/camera_root.h b/TOD1/scripts/camera_root.h
 index 2cd51f4..238d447 100644
 --- a/TOD1/scripts/camera_root.h

@@ -7720,3 +7720,24 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   (camera_basic_ai / camera_move_ctrl — both still stubs,
   dispatch index-oob), NOT the player's. AB24 ports those
   slices (idx7/8/12/13 and idx7/8 respectively).
+
+## 288. Camera AICtrl/MoveCtrl slices ported (AB24) (M6, 2026-12-15)
+
+- camera_basic_ai (stub→1716 lines): Handler_4ADB50 (field_60),
+  Handler_4B22E0 + Local_4B21C0, Handler_4B1B40, states for idx0-13
+  (0x13A/13B/13C/13D/181/1B6/1B7/1C6/1C7/1CF/2A0/2A2/35B/35C),
+  Create (26 members). Handler_4AF220 (idx14 dup 0x35C) stubbed
+  park-shaped (upstream deviation retained).
+- camera_move_ctrl (stub→799 lines): Handler_4B4000 (field_60),
+  Handler_4B7A40 + Handler_4B83F0 dispatcher, states idx0-8,
+  Create (42 members).
+- Probe 73: MoveCtrl -9/-10 now HANDLED (frames
+  [4B4000, 4B83F0?, 4B7A40] match). AICtrl sends still
+  no-thread→48A1B0 result=0: Helper_4ADDC0 (successor installer
+  in State_4B2470, upstream's own documented no-op stub;
+  native @0x4ADDC0 is a SecuROM thunk whose visible loop @0x4ADDD0
+  tail-calls the tree-walk FUN_0088E1E0, REA ev_39222d6aab…)
+  never stores the 4B22E0 successor. Camera-mode sends lost;
+  judged non-blocking for mission entry (MoveCtrl handled).
+  Player spawn/scene-switch after tailClear remains the
+  frontier (graphical check pending user presence).
