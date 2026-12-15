@@ -7704,3 +7704,19 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   (character_player_ai is still a stub here; upstream full port
   is 6178 lines — harvest the teleport-relevant methods next),
   then player spawn/scene switch verification (graphical).
+
+## 287. Player AICtrl/MoveCtrl slices ported (AB23) (M6, 2026-12-15)
+
+- character_player_ai (stub→714 lines): Handler_5ACE10
+  (field_60), successors 5B03A0/5B1C30/5B4D10/5B5230,
+  Handler_5B5950 + State_5B5B10 (0x18E) + State_5AE1C0 (0x250),
+  Handler_5B6E10 + State_5B2F10 (0x19A) + State_5B34F0 (0x21E),
+  Create (66 members, 4 methods, 29 locals).
+- character_animation_ctrl (stub→290 lines): Handler_50D430
+  (field_60), State_50D890 (0x13B), State_50D620 (0x13C),
+  Create (49 members, 2 methods, 22 locals).
+- Clarification from probe 72: 78A7C0's Cache260(GameCamera)
+  chain targets the CAMERA's AICtrl/MoveCtrl
+  (camera_basic_ai / camera_move_ctrl — both still stubs,
+  dispatch index-oob), NOT the player's. AB24 ports those
+  slices (idx7/8/12/13 and idx7/8 respectively).

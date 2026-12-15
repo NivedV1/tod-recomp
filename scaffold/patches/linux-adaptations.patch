@@ -42277,18 +42277,304 @@ index 8badbe6..f848537 100644
  		//	TODO: add members and methods to character_action_ctrl_monitor.
  		
 diff --git a/TOD1/scripts/character_animation_ctrl.h b/TOD1/scripts/character_animation_ctrl.h
-index 7fd0320..76bc8db 100644
+index 7fd0320..d12fc21 100644
 --- a/TOD1/scripts/character_animation_ctrl.h
 +++ b/TOD1/scripts/character_animation_ctrl.h
-@@ -3,7 +3,7 @@ class character_animation_ctrl : public Scriptbaked
+@@ -1,11 +1,285 @@
++//  character_animation_ctrl -- AB23 minimal mission-start slice.
++//  Ported by hand from NivedV1/TOD_tools linux-port (specific
++//  hunks only), all from a47dfc6ae6f7 unless noted: head
++//  helpers, Handler_50D430, State_50D890/State_50D620 and the
++//  Handler_50D430 locals; member registrations 69955de57770.
++//  Scope: methods 0x13B/0x13C on Handler_50D430 (field_60)
++//  only; the other 112 methods stay unregistered/unported.
++//  Adaptations vs upstream (this tree): IsRegisteredNode
++//  null-guards g_AssetManager; upstream head ParamNode/
++//  SendScript/ArgWord omitted (unused by the ported bodies);
++//  every t* AddLocal type is cast to (DataType*); the upstream
++//  Helper_629490 copy is ported
++//  verbatim for State_50D620 (ScriptThread::
++//  ClearNodePairIfTaggedForUnload @629490 exists here but lacks
++//  the upstream IsRegisteredNode guard).
+ class character_animation_ctrl : public Scriptbaked
+ {
  public:
++	static bool IsRegisteredNode(Node* node)
++	{
++		if (!node || !g_AssetManager) //  Port: null guard (character_root precedent).
++			return false;
++		for (int b = 0; b < 6; ++b)
++			for (Entity* e : g_AssetManager->m_NodesList[b])
++				if ((Node*)e == node)
++					return true;
++		return false;
++	}
++	static uint32_t ParamWord(Node* node, int byteOffset)
++	{
++		return (node && node->m_Parameters) ? node->m_Parameters[byteOffset / 4] : 0;
++	}
++	static void SetParamWord(Node* node, int byteOffset, const uint32_t value)
++	{
++		if (node && node->m_Parameters)
++			node->m_Parameters[byteOffset / 4] = value;
++	}
++	//  Purpose: s_genericres slot (GlobalScriptsArray[255], two
++	//  entity words) ReturnNew (@0x87AE70) for Handler_50D430
++	//  slot 7 (Conveyor_root GenericResReturnNew precedent).
++	static void GenericResReturnNew(int& slot)
++	{
++		slot = (int)(uintptr_t)new uint32_t[2]();
++	}
++
++	//  Purpose: s_genericres slot Delete (@0x87AE10); native does
++	//  not null the slot, the port zeroes it (frame is dead).
++	static void GenericResDelete(int& slot)
++	{
++		delete[] (uint32_t*)(uintptr_t)(uint32_t)slot;
++		slot = 0;
++	}
++
++	//  Purpose: native 0x4778D0 ReleaseMemory on an owned string
++	//  word (master_control_load_ctrl ReleaseStringWord_4778D0
++	//  copy): free the pool-strdup copy; slot not nulled natively,
++	//  the port zeroes it (callers overwrite or frame is dead).
++	static void ReleaseStringWord_4778D0(uint32_t& word)
++	{
++		if (word)
++		{
++			delete[] (char*)(uintptr_t)word;
++			word = 0;
++		}
++	}
++
++	//  Purpose: VM pair helper @0x629490 (character_player_ai
++	//  copy): pair[0] = pair[1], cleared to 0 when that node is
++	//  tagged for unload (Node::GetIsTaggedForUnload @88D490).
++	static void Helper_629490(ScriptThread*, uint32_t pair[2])
++	{
++		if (!pair)
++			return;
++		uint32_t value = pair[1];
++		Node* const target = (Node*)(uintptr_t)value;
++		if (value != 0 && target && IsRegisteredNode(target) && target->GetIsTaggedForUnload())
++			value = 0;
++		pair[0] = value;
++	}
++
++	//  Purpose: main thread handler @0x50D430 (field_60; thread
++	//  handler for the other 113 methods; 22 registered locals
++	//  spanning 39 stack dwords: words 0=tSTRING, 1=tTRUTH,
++	//  2=tEntity, 3-5=tVECTOR, 6=tEntity, 7=s_genericres,
++	//  8=tINTEGER, 9=tEntity, 10-13=tQUATERNION, 14=tEntity,
++	//  15=tINTEGER, 16=tEntity, 17=tINTEGER, 18=tINTEGER,
++	//  19=tEntity, 20=tTRUTH, 21-23=tVECTOR, 24=tINTEGER,
++	//  25-27=tVECTOR, 28-31=tQUATERNION, 32-34=tVECTOR,
++	//  35-38=tQUATERNION). State 0 adjusts 39 (@0x48E6A0),
++	//  zeroes slot 0, ReturnNews slot 7 (@0x87AE70) and writes
++	//  the identity quaternion (@0x9B70D4: 0,0,0,1) into
++	//  slots 10-13, 28-31 and 35-38, then parks (state 1,
++	//  sleeping flags, scene-time read, deadline -1). States
++	//  1/2 gate on 2: -1 takes the pop tail (release string
++	//  slot 0 @0x4778D0, Delete slot 7 @0x87AE10, stack size
++	//  -= 39, pop callstack @0x48E470), 1 stays, else parks.
++	//  Other states take the pop tail directly.
++	static void Handler_50D430(ScriptThread* thread)
++	{
++		const int state = thread->CurrentStackState();
++		auto popTail = [&]() {
++			ReleaseStringWord_4778D0(reinterpret_cast<uint32_t&>(thread->CurrentLocalSlot(0)));
++			GenericResDelete(thread->CurrentLocalSlot(7));
++			for (int i = 0; i < 0x27; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		if (state == 0)
++		{
++			thread->AdjustStackSize(0x27);
++			thread->CurrentLocalSlot(0) = 0;
++			GenericResReturnNew(thread->CurrentLocalSlot(7));
++			const float ident[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
++			const int quatStarts[3] = { 10, 28, 35 };
++			for (int q = 0; q < 3; ++q)
++				for (int c = 0; c < 4; ++c)
++					std::memcpy(&thread->CurrentLocalSlot(quatStarts[q] + c), &ident[c], sizeof(float));
++		}
++		else if (state == 1 || state == 2)
++		{
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++		}
++		else
++		{
++			popTail();
++			return;
++		}
++		thread->SetCurrentStackState(1);
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Purpose: method 0x13B state @0x50D890: FindNode "bip"
++	//  on the parent node (result kept), FindNode "chin" on
++	//  that result; marker 0x30 on this node, params[0x110]
++	//  = second find result.
++	static void State_50D890(ScriptThread* thread, void*)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		Node* const parent = node ? node->m_Parent : nullptr;
++		int findBip[2] = { 0, (int)(uintptr_t)"bip" };
++		if (parent)
++			parent->FindNode_Impl(findBip);
++		Node* const bipNode = (Node*)(uintptr_t)(uint32_t)findBip[0];
++		int findChin[2] = { 0, (int)(uintptr_t)"chin" };
++		if (bipNode && IsRegisteredNode(bipNode))
++			bipNode->FindNode_Impl(findChin);
++		if (node)
++			node->_86B4B0(0x30);
++		SetParamWord(node, 0x110, (uint32_t)findChin[0]);
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Purpose: method 0x13C state @0x50D620: run
++	//  Helper_629490 (under CommonScriptNode) on pairs built
++	//  from params[0x94], then [0x90], then [0xA8], journalling
++	//  markers 0x17/0x16/0x1A on this node before each store;
++	//  saved callstack after each of the first two stops.
++	static void State_50D620(ScriptThread* thread, void*)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		const int offsets[3] = { 0x94, 0x90, 0xa8 };
++		const uint32_t markers[3] = { 0x17, 0x16, 0x1a };
++		for (int i = 0; i < 3; ++i)
++		{
++			uint32_t pair[2] = { 0, ParamWord(node, offsets[i]) };
++			Node* const savedNode = ScriptThread::CurrentScriptNode;
++			ScriptThread::CurrentScriptNode = CommonScriptNode;
++			Helper_629490(thread, pair);
++			ScriptThread::CurrentScriptNode = savedNode;
++			if (node)
++				node->_86B4B0(markers[i]);
++			SetParamWord(node, offsets[i], pair[0]);
++			if (i < 2 && thread->HasSavedCallStack())
++				break;
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("character_animation_ctrl", "Node", false, false);
++		//  Ctor flags a3/a4 kept as in this tree's stub
++		//  (false, false). Upstream tip has (false, true):
++		//  a4 was set from the binary ctor census in
++		//  9ee81c004e73. Reconcile with the parent (AB22
++		//  character_root precedent; a4 currently unread).
 +		Scriptbaked* inst = new Scriptbaked("character_animation_ctrl", "MotionLayer", false, false);
  		
- 		//	TODO: add members and methods to character_animation_ctrl.
+-		//	TODO: add members and methods to character_animation_ctrl.
++		inst->AddMember(0x169d, (char*)"PlayerAnims", 0);
++		inst->AddMember(0x6fa, (char*)"1", 0);
++		inst->AddMember(0x169e, nullptr, 0);
++		inst->AddMember(0x169f, nullptr, 0);
++		inst->AddMember(0x16a0, nullptr, 0);
++		inst->AddMember(0x153f, nullptr, 0);
++		inst->AddMember(0x61e, nullptr, 0);
++		inst->AddMember(0x15c3, (char*)"0", 0);
++		inst->AddMember(0xd56, nullptr, 0);
++		inst->AddMember(0x1564, nullptr, 0);
++		inst->AddMember(0x797, nullptr, 0);
++		inst->AddMember(0xd4d, (char*)"0.000000 0.000000 0.000000", 0);
++		inst->AddMember(0xd4f, (char*)"0.000000", 0);
++		inst->AddMember(0xd4e, (char*)"0.000000 0.000000 0.000000", 0);
++		inst->AddMember(0x16a1, nullptr, 0);
++		inst->AddMember(0x696, nullptr, 0);
++		inst->AddMember(0x16a2, (char*)"false", 0);
++		inst->AddMember(0x1600, (char*)"true", 0);
++		inst->AddMember(0x1551, nullptr, 0);
++		inst->AddMember(0x1550, nullptr, 0);
++		inst->AddMember(0x1568, nullptr, 0);
++		inst->AddMember(0x1569, nullptr, 0);
++		inst->AddMember(0x14c6, nullptr, 0);
++		inst->AddMember(0x1543, nullptr, 0);
++		inst->AddMember(0x1545, nullptr, 0);
++		inst->AddMember(0x154d, (char*)"false", 0);
++		inst->AddMember(0x1518, nullptr, 0);
++		inst->AddMember(0x15b8, nullptr, 0);
++		inst->AddMember(0x15b9, (char*)"false", 0);
++		inst->AddMember(0x15ba, nullptr, 0);
++		inst->AddMember(0x15bb, nullptr, 0);
++		inst->AddMember(0x15e1, (char*)"false", 0);
++		inst->AddMember(0x14f5, (char*)"false", 0);
++		inst->AddMember(0x16a3, (char*)"false", 0);
++		inst->AddMember(0x16a4, (char*)"false", 0);
++		inst->AddMember(0xd55, (char*)"false", 0);
++		inst->AddMember(0x16a5, (char*)"false", 0);
++		inst->AddMember(0xa1d, nullptr, 0);
++		inst->AddMember(0x1532, nullptr, 0);
++		inst->AddMember(0x690, nullptr, 0);
++		inst->AddMember(0xd53, nullptr, 0);
++		inst->AddMember(0x1647, (char*)"false", 0);
++		inst->AddMember(0x156b, nullptr, 0);
++		inst->AddMember(0x8bc, (char*)"false", 0);
++		inst->AddMember(0x156c, (char*)"false", 0);
++		inst->AddMember(0x15fe, (char*)"true", 0);
++		inst->AddMember(0x15bc, (char*)"false", 0);
++		inst->AddMember(0x151b, (char*)"false", 0);
++		inst->AddMember(0x16a6, nullptr, 0);
++		//  field_60 = Handler_50D430 (native ctor store
++		//  @0x51370B; upstream Create comment lines 3747-3749).
++		inst->SetField60(&Handler_50D430);
++
++		//  Method registration: only the AB23 slice
++		//  (upstream Create lines 3763-3764).
++		inst->AddMethod(0x13b, &Handler_50D430, &State_50D890);
++		inst->AddMethod(0x13c, &Handler_50D430, &State_50D620);
++
++		//  Locals for the ported Handler_50D430 frame only
++		//  (upstream Create lines 3880-3901; 22 locals
++		//  spanning 39 stack dwords, AdjustStackSize 0x27).
++		inst->AddLocal(&Handler_50D430, (DataType*)tSTRING);
++		inst->AddLocal(&Handler_50D430, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_50D430, (DataType*)tEntity);
++		inst->AddLocal(&Handler_50D430, (DataType*)tVECTOR);
++		inst->AddLocal(&Handler_50D430, (DataType*)tEntity);
++		inst->AddLocal(&Handler_50D430, (DataType*)GlobalScriptsArray[255]);
++		inst->AddLocal(&Handler_50D430, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_50D430, (DataType*)tEntity);
++		inst->AddLocal(&Handler_50D430, (DataType*)tQUATERNION);
++		inst->AddLocal(&Handler_50D430, (DataType*)tEntity);
++		inst->AddLocal(&Handler_50D430, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_50D430, (DataType*)tEntity);
++		inst->AddLocal(&Handler_50D430, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_50D430, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_50D430, (DataType*)tEntity);
++		inst->AddLocal(&Handler_50D430, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_50D430, (DataType*)tVECTOR);
++		inst->AddLocal(&Handler_50D430, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_50D430, (DataType*)tVECTOR);
++		inst->AddLocal(&Handler_50D430, (DataType*)tQUATERNION);
++		inst->AddLocal(&Handler_50D430, (DataType*)tVECTOR);
++		inst->AddLocal(&Handler_50D430, (DataType*)tQUATERNION);
  		
+ 		inst->CalculateSize();
+ 		
+@@ -13,4 +287,4 @@ public:
+ 	};
+ };
+ 
+-character_animation_ctrl::Create();
+\ No newline at end of file
++character_animation_ctrl::Create();
 diff --git a/TOD1/scripts/character_bone_ctrl.h b/TOD1/scripts/character_bone_ctrl.h
 index c2ed613..50b7d69 100644
 --- a/TOD1/scripts/character_bone_ctrl.h
@@ -42420,18 +42706,728 @@ index 2f90849..6c35f54 100644
  		//	TODO: add members and methods to character_placeholder.
  		
 diff --git a/TOD1/scripts/character_player_ai.h b/TOD1/scripts/character_player_ai.h
-index 5c77aa1..2680d9e 100644
+index 5c77aa1..fe2eb99 100644
 --- a/TOD1/scripts/character_player_ai.h
 +++ b/TOD1/scripts/character_player_ai.h
-@@ -3,7 +3,7 @@ class character_player_ai : public Scriptbaked
+@@ -1,11 +1,709 @@
++//  character_player_ai -- AB23 minimal mission-start slice.
++//  Ported by hand from NivedV1/TOD_tools linux-port (specific
++//  hunks only): head helpers edd87613a55f; member registrations
++//  69955de57770; Handler_5ACE10 0fc9d7b79b55; park successors
++//  Handler_5B03A0/5B1C30/5B4D10/5B5230/5B5950 55d96f2034e2
++//  (self-push fix 8c8f1818598e); Handler_5B6E10 0fc9d7b79b55;
++//  State_5B5B10 a5afe5f01536; State_5B34F0 a17dc82a8ad2;
++//  State_5AE1C0 560a81851339; State_5B2F10 55d96f2034e2.
++//  Scope: methods 0x18E/0x19A/0x21E/0x250 (Handler_5B5950 pair
++//  for 0x250 only) plus field_60 Handler_5ACE10 and the park
++//  successors the ported bodies push/install. All other
++//  methods/states/handlers stay unregistered/unported.
++//  Adaptations vs upstream (this tree): IsRegisteredNode
++//  null-guards g_AssetManager; PollEntityProp_869E80 uses it
++//  in place of the absent Node::IsLiveRegisteredNode; every
++//  t* AddLocal type is cast to (DataType*).
+ class character_player_ai : public Scriptbaked
+ {
  public:
++	static bool IsRegisteredNode(Node* node)
++	{
++		if (!node || !g_AssetManager) //  Port: null guard (character_root precedent).
++			return false;
++		for (int b = 0; b < 6; ++b)
++			for (Entity* e : g_AssetManager->m_NodesList[b])
++				if ((Node*)e == node)
++					return true;
++		return false;
++	}
++	static Node* ParamNode(Node* node, int byteOffset)
++	{
++		if (!node || !node->m_Parameters)
++			return nullptr;
++		Node* const result = (Node*)(uintptr_t)node->m_Parameters[byteOffset / 4];
++		return IsRegisteredNode(result) ? result : nullptr;
++	}
++	static uint32_t ParamWord(Node* node, int byteOffset)
++	{
++		return (node && node->m_Parameters) ? node->m_Parameters[byteOffset / 4] : 0;
++	}
++	static void SetParamWord(Node* node, int byteOffset, const uint32_t value)
++	{
++		if (node && node->m_Parameters)
++			node->m_Parameters[byteOffset / 4] = value;
++	}
++	static void SendScript(Node* node, int scriptId, void* args)
++	{
++		if (node && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->_48A7E0(node, scriptId, args);
++	}
++
++	//  Port: Node::IsLiveRegisteredNode is absent in this tree;
++	//  the class-local IsRegisteredNode guard is used instead.
++	static void PollEntityProp_869E80(Node* node, const uint32_t propertyIndex, uint32_t& out)
++	{
++		out = 0;
++		if (node && IsRegisteredNode(node) && node->m_ScriptEntity && node->m_ScriptEntity->Script)
++			node->m_ScriptEntity->Script->GetEntityPropertyValue(node, propertyIndex, (int*)&out);
++	}
++
++	//  Handler native @0X5ACE10: 10 method(s), 1 local(s), AdjustStackSize(1).
++	//  Purpose: field_60 idle thread for this script. State 0
++	//  adjusts the 1-word frame; states 1/2 gate on 2
++	//  (result 1 = stay); the shared tail sets state 1,
++	//  sleep flags (bit 24 set / bit 25 clear =
++	//  SetSleepFlags(true,false) @0x48CD00-clock read),
++	//  reads the scene time and sets the sleep deadline
++	//  -1. Other states drop the frame and pop
++	//  (@0x48E470). No self-push in the native body.
++	static void Handler_5ACE10(ScriptThread* thread)
++	{
++		const int state = thread->CurrentStackState();
++		auto popTail = [&]() {
++			thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		if (state == 0)
++		{
++			thread->AdjustStackSize(1);
++		}
++		else if (state == 1 || state == 2)
++		{
++			if (thread->HasSavedCallStack())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++		}
++		else
++		{
++			popTail();
++			return;
++		}
++		thread->SetCurrentStackState(1);
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Handler native @0X5B03A0: 3 method(s), 3 local(s), AdjustStackSize(5).
++	static void Handler_5B03A0(ScriptThread* thread)
++	{
++		const int adjustCount = 5;
++		auto popTail = [&]() {
++			for (int i = 0; i < adjustCount; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(adjustCount);
++			//  Port: native @5B03A0 has no PushToCallStack here; self-push removed (hang in Scene::Start 0x13B broadcast).
++			break;
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++		default:
++			popTail();
++			return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Handler native @0X5B1C30: 9 method(s), 6 local(s), AdjustStackSize(6).
++	static void Handler_5B1C30(ScriptThread* thread)
++	{
++		const int adjustCount = 6;
++		auto popTail = [&]() {
++			for (int i = 0; i < adjustCount; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(adjustCount);
++			//  Native @5B1C30 pushes @5B03A0 (was self-push: infinite re-entry).
++			thread->PushToCallStack(&Handler_5B03A0, 0, ScriptThread::CurrentScriptNode, nullptr);
++			break;
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++		default:
++			popTail();
++			return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Handler native @0X5B4D10: 1 method(s), 1 local(s), AdjustStackSize(1) (local-count fallback; native Adjust deeper in body).
++	static void Handler_5B4D10(ScriptThread* thread)
++	{
++		const int adjustCount = 1;
++		auto popTail = [&]() {
++			for (int i = 0; i < adjustCount; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(adjustCount);
++			//  Port: native @5B4D10 has no PushToCallStack here; self-push removed (hang in Scene::Start 0x13B broadcast).
++			break;
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++		default:
++			popTail();
++			return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Handler native @0X5B5230: 5 method(s), 1 local(s), AdjustStackSize(1) (local-count fallback; native Adjust deeper in body).
++	static void Handler_5B5230(ScriptThread* thread)
++	{
++		const int adjustCount = 1;
++		auto popTail = [&]() {
++			for (int i = 0; i < adjustCount; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(adjustCount);
++			//  Native @5B5230 pushes @5B4D10 (was self-push: infinite re-entry).
++			thread->PushToCallStack(&Handler_5B4D10, 0, ScriptThread::CurrentScriptNode, nullptr);
++			break;
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++		default:
++			popTail();
++			return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Handler native @0X5B5950: 7 method(s), 1 local(s), AdjustStackSize(1).
++	static void Handler_5B5950(ScriptThread* thread)
++	{
++		const int adjustCount = 1;
++		auto popTail = [&]() {
++			for (int i = 0; i < adjustCount; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		switch (thread->GetCurrentStackElement()->m_Current)
++		{
++		case 0:
++			thread->AdjustStackSize(adjustCount);
++			//  Native @5B5950 pushes @5B5230 (was self-push: infinite re-entry).
++			thread->PushToCallStack(&Handler_5B5230, 0, ScriptThread::CurrentScriptNode, nullptr);
++			break;
++		case 1:
++		case 2:
++			if (thread->HasCallStackRef())
++			{
++				const int result = thread->PopFromStackAndSetCurrent(2);
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++				if (result == 1)
++					return;
++			}
++			break;
++		default:
++			popTail();
++			return;
++		}
++		thread->GetCurrentStackElement()->m_Current = 1;
++		thread->SetSleepFlags(true, false);
++		thread->GetSceneTime();
++		thread->SetSleepUntil(-1);
++	}
++
++	//  Handler native @0X5B6E10: 12 method(s), 16 local(s), AdjustStackSize(18).
++	//  Purpose: player_ai stance/move setup driver. State 0
++	//  adjusts the 18-word frame, zeroes locals 0/1 and sends
++	//  -13 (null) to the parent node's params[0x74] node
++	//  (native node+0x40 = parent, m_Parent). Gate 1 then
++	//  journals marker 0xB on the params[0x120] node and
++	//  clears its params[0x44], journals marker 0x11 on the
++	//  params[0x118] node and clears its params[0x74], and
++	//  sends -19 {0} to the params[0x128] node. Gate 2 sends
++	//  -14 {1} to the parent node. Gate 3 journals marker 1
++	//  on the parent params[0x28] node, sets its
++	//  params[0xC] = 1, sets state 4 and pushes
++	//  Handler_5B5950 (native script [0xA3B890] =
++	//  GlobalScriptsArray[59]). States 4/5 gate on 5, then
++	//  set state 6 and sleep -1 (@0x48F2E0); states 6/7
++	//  gate on 7 (result 1 = stay). Shared tail drops the
++	//  18-word frame and pops (@0x48E470). Receivers
++	//  verified from objdump (@0x5B6E10-0x5B6Fxx).
++	static void Handler_5B6E10(ScriptThread* thread)
++	{
++		Node* const node = thread->CurrentCallStackNode();
++		const int state = thread->CurrentStackState();
++		auto popTail = [&]() {
++			for (int i = 0; i < 0x12; ++i)
++				thread->DecrementStackSize();
++			thread->PopFromCallstack();
++		};
++		auto gate = [&](const int gateIndex) -> bool {
++			if (!thread->HasSavedCallStack())
++				return true;
++			const int result = thread->PopFromStackAndSetCurrent(gateIndex);
++			if (result == -1)
++			{
++				popTail();
++				return false;
++			}
++			return result != 1;
++		};
++		auto gateTail = [&](const int gateIndex) {
++			if (!thread->HasSavedCallStack())
++			{
++				popTail();
++				return;
++			}
++			const int result = thread->PopFromStackAndSetCurrent(gateIndex);
++			if (result == 1)
++				return;
++			popTail();
++		};
++		if (state < 0 || state > 7)
++		{
++			popTail();
++			return;
++		}
++		switch (state)
++		{
++		case 1:
++			goto Gate1;
++		case 2:
++			goto Gate2;
++		case 3:
++			goto Gate3;
++		case 4:
++		case 5:
++			if (!thread->HasSavedCallStack())
++			{
++				thread->SetCurrentStackState(6);
++				thread->SetSleepTime(-1.0f, false);
++				return;
++			}
++			{
++				const int result = thread->PopFromStackAndSetCurrent(5);
++				if (result == 1)
++					return;
++				if (result == -1)
++				{
++					popTail();
++					return;
++				}
++			}
++			thread->SetCurrentStackState(6);
++			thread->SetSleepTime(-1.0f, false);
++			return;
++		case 6:
++		case 7:
++			gateTail(7);
++			return;
++		case 0:
++			break;
++		}
++		// State 0 body.
++		thread->AdjustStackSize(0x12);
++		thread->CurrentLocalSlot(0) = 0;
++		thread->CurrentLocalSlot(1) = 0;
++		{
++			Node* const parent = node ? node->m_Parent : nullptr;
++			SendScript(ParamNode(parent, 0x74), -13, nullptr);
++		}
++	Gate1:
++		if (!gate(1))
++			return;
++		if (Node* const target120 = ParamNode(node, 0x120))
++		{
++			target120->_86B4B0(0xb);
++			SetParamWord(target120, 0x44, 0);
++		}
++		if (Node* const target118 = ParamNode(node, 0x118))
++		{
++			target118->_86B4B0(0x11);
++			SetParamWord(target118, 0x74, 0);
++		}
++		{
++			uint32_t buf = 0;
++			SendScript(ParamNode(node, 0x128), -19, &buf);
++		}
++	Gate2:
++		if (!gate(2))
++			return;
++		{
++			uint32_t buf = 1;
++			Node* const parent = node ? node->m_Parent : nullptr;
++			SendScript(parent, -14, &buf);
++		}
++	Gate3:
++		if (!gate(3))
++			return;
++		{
++			Node* const parent = node ? node->m_Parent : nullptr;
++			Node* const parent28 = ParamNode(parent, 0x28);
++			if (parent28)
++				parent28->_86B4B0(1);
++			SetParamWord(parent28, 0xc, 1);
++		}
++		thread->SetCurrentStackState(4);
++		thread->PushToCallStack(&Handler_5B5950, 0, node, nullptr);
++		return;
++	}
++
++	// Native 0x5B5B10 (method id 0x18E, thread Handler_5B5950),
++	// 0x5B5B10-0x5B5BD8 ret (objdump). Purpose: send -5
++	// (null) to the params[0x128] node (saved bail ->
++	// Decrease); marker 4 on this node; params[0x24] =
++	// args[0] word; send -4 {7, that node's params[0x20]
++	// word or the word itself when 0} to the Cache254
++	// params[0x1C] node; when unsaved StoreMethodInformation
++	// (@0x48CDF0) to Handler_5B1C30. Decrease tail.
++	static void State_5B5B10(ScriptThread* thread, void* args)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		SendScript(ParamNode(node, 0x128), -5, nullptr);
++		if (thread->HasSavedCallStack())
++		{
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++		if (node)
++			node->_86B4B0(4);
++		const uint32_t* const argWords = (const uint32_t*)args;
++		const uint32_t arg0 = argWords ? argWords[0] : 0;
++		SetParamWord(node, 0x24, arg0);
++		Node* const argNode = (Node*)(uintptr_t)arg0;
++		const uint32_t word20 = ParamWord(argNode, 0x20);
++		uint32_t buf[2] = { 7, word20 != 0 ? word20 : arg0 };
++		SendScript(ParamNode(ParamNode(CacheScriptNode, 0x254), 0x1c), -4, buf);
++		if (!thread->HasSavedCallStack())
++		{
++			thread->StoreMethodInformation(&Handler_5B5950, -1, &Handler_5B1C30,
++			                               node,
++			                               (Scriptbaked*)GlobalScriptsArray[59]);
++		}
++		thread->DecreaseStateMessageCount();
++	}
++
++	//  Native State_5B2F10 (method id 0x19A, thread
++	//  Handler_5B6E10; upstream header is a one-line fragment).
++	// Handler_5B6E10. Decrease tail (jmp).
++	static void State_5B2F10(ScriptThread* thread, void*)
++	{
++		thread->CurrentLocalSlot(2) = 0;
++		thread->DecreaseStateMessageCount();
++	}
++
++	// Native 0x5B34F0 (method id 0x21E, thread Handler_5B6E10),
++	// 0x5B34F0-0x5B3688 ret (objdump; two Decrease tails). Purpose:
++	// args {a0, a1, a2}. When a0 == 9 and a1 == 1: poll prop 0xF on the
++	// a2 node, journal marker 0xF on it, FindNode_Impl (@0x88EB60) on it
++	// with the poll word as the name pointer, then send -8 {a2, found,
++	// 0.25f, 0.25f, 0.5f} to the Cache260 params[0x14] node (saved bail
++	// -> Decrease). When a0 == 9 and a1 == 0: send the same buffer with
++	// found = 0 to that node, Decrease. Otherwise: journal markers
++	// 0x14/0x15/0x16 on the params[0x118] node storing a0/a1/a2 at its
++	// params[0x88]/[0x8C]/[0x90], send -60 (null) to it. Decrease tail.
++	static void State_5B34F0(ScriptThread* thread, void* args)
++	{
++	Node* const node = ScriptThread::CurrentScriptNode;
++	const uint32_t* const argWords = (const uint32_t*)args;
++	const uint32_t a0 = argWords ? argWords[0] : 0;
++	const uint32_t a1 = argWords ? argWords[1] : 0;
++	const uint32_t a2 = argWords ? argWords[2] : 0;
++	if (a0 == 9)
++	{
++		if (a1 == 1)
++		{
++			Node* const argNode = (Node*)(uintptr_t)a2;
++			uint32_t pollWord = 0;
++			PollEntityProp_869E80(argNode, 0xf, pollWord);
++			if (argNode)
++				argNode->_86B4B0(0xf);
++			int findBuf[2] = { 0, (int)pollWord };
++			if (argNode && IsRegisteredNode(argNode))
++				argNode->FindNode_Impl(findBuf);
++			const uint32_t found = (uint32_t)findBuf[0];
++			const float quarter = 0.25f;
++			const float half = 0.5f;
++			uint32_t buf[5] = {
++				a2,
++				found,
++				*reinterpret_cast<const uint32_t*>(&quarter),
++				*reinterpret_cast<const uint32_t*>(&quarter),
++				*reinterpret_cast<const uint32_t*>(&half),
++			};
++			SendScript(ParamNode(ParamNode(CacheScriptNode, 0x260), 0x14), -8, buf);
++			if (thread->HasSavedCallStack())
++			{
++				thread->DecreaseStateMessageCount();
++				return;
++			}
++		}
++		if (a1 == 0)
++		{
++			const float quarter = 0.25f;
++			const float half = 0.5f;
++			uint32_t buf[5] = {
++				a2,
++				0,
++				*reinterpret_cast<const uint32_t*>(&quarter),
++				*reinterpret_cast<const uint32_t*>(&quarter),
++				*reinterpret_cast<const uint32_t*>(&half),
++			};
++			SendScript(ParamNode(ParamNode(CacheScriptNode, 0x260), 0x14), -8, buf);
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++		thread->DecreaseStateMessageCount();
++		return;
++	}
++	Node* const target118 = ParamNode(node, 0x118);
++	if (target118)
++		target118->_86B4B0(0x14);
++	SetParamWord(target118, 0x88, a0);
++	if (target118)
++		target118->_86B4B0(0x15);
++	SetParamWord(target118, 0x8c, a1);
++	if (target118)
++		target118->_86B4B0(0x16);
++	SetParamWord(target118, 0x90, a2);
++	SendScript(target118, -60, nullptr);
++	thread->DecreaseStateMessageCount();
++	}
++
++	// Native 0x5AE1C0 (method id 0x250, thread Handler_5B5950),
++	// 0x5AE1C0-0x5AE210 jmp 0x48CD50 (objdump). Purpose: send
++	// -11 (null) to the parent params[0x74] node (saved bail
++	// -> Decrease), then -10 (null) to the params[0x130] node
++	// (saved bail), then -23 (null) to the params[0x118] node.
++	// Decrease tail. (node+0x40 = parent.)
++	static void State_5AE1C0(ScriptThread* thread, void* args)
++	{
++		Node* const node = ScriptThread::CurrentScriptNode;
++		Node* const parent = node ? node->m_Parent : nullptr;
++		SendScript(ParamNode(parent, 0x74), -11, nullptr);
++		if (thread->HasSavedCallStack())
++		{
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++		SendScript(ParamNode(node, 0x130), -10, nullptr);
++		if (thread->HasSavedCallStack())
++		{
++			thread->DecreaseStateMessageCount();
++			return;
++		}
++		SendScript(ParamNode(node, 0x118), -23, nullptr);
++		thread->DecreaseStateMessageCount();
++	}
++
  	static Scriptbaked* Create()
  	{
 -		static Scriptbaked* inst = new Scriptbaked("character_player_ai", "Node", false, false);
++		//  Ctor flags a3/a4 kept as in this tree's stub
++		//  (false, false). Upstream tip has (false, true):
++		//  a4 was set from the binary ctor census in
++		//  9ee81c004e73. Reconcile with the parent (AB22
++		//  character_root precedent; a4 currently unread).
 +		Scriptbaked* inst = new Scriptbaked("character_player_ai", "Node", false, false);
  		
- 		//	TODO: add members and methods to character_player_ai.
+-		//	TODO: add members and methods to character_player_ai.
++		inst->AddMember(0x373, nullptr, 0);
++		inst->AddMember(0x36e, nullptr, 0);
++		inst->AddMember(0x619, nullptr, 0);
++		inst->AddMember(0x618, nullptr, 0);
++		inst->AddMember(0x610, nullptr, 0);
++		inst->AddMember(0x151d, nullptr, 0);
++		inst->AddMember(0x1582, nullptr, 0);
++		inst->AddMember(0x1583, (char*)"75.000000", 0);
++		inst->AddMember(0xa2b, (char*)"0.000000", 0);
++		inst->AddMember(0x107b, (char*)"1000.000000", 0);
++		inst->AddMember(0x107a, (char*)"0.000000", 0);
++		inst->AddMember(0x15e5, nullptr, 0);
++		inst->AddMember(0x15e6, nullptr, 0);
++		inst->AddMember(0x151c, nullptr, 0);
++		inst->AddMember(0x1442, nullptr, 0);
++		inst->AddMember(0xdec, nullptr, 0);
++		inst->AddMember(0x675, (char*)"true", 0);
++		inst->AddMember(0x15e7, (char*)"true", 0);
++		inst->AddMember(0xd3f, (char*)"0.000000 0.000000 0.000000", 0);
++		inst->AddMember(0x15e8, (char*)"0.000000 0.000000 0.000000", 0);
++		inst->AddMember(0xd52, (char*)"0.000000 0.000000 0.000000", 0);
++		inst->AddMember(0x15e9, (char*)"false", 0);
++		inst->AddMember(0x64a, nullptr, 0);
++		inst->AddMember(0x64b, nullptr, 0);
++		inst->AddMember(0x64c, nullptr, 0);
++		inst->AddMember(0x64d, nullptr, 0);
++		inst->AddMember(0x64e, nullptr, 0);
++		inst->AddMember(0x64f, nullptr, 0);
++		inst->AddMember(0x650, nullptr, 0);
++		inst->AddMember(0x285, (char*)"20", 0);
++		inst->AddMember(0x1443, (char*)"0", 0);
++		inst->AddMember(0x15ea, nullptr, 0);
++		inst->AddMember(0xca5, nullptr, 0);
++		inst->AddMember(0x15eb, nullptr, 0);
++		inst->AddMember(0x15ec, nullptr, 0);
++		inst->AddMember(0x15ed, (char*)"false", 0);
++		inst->AddMember(0x15a5, nullptr, 0);
++		inst->AddMember(0x15ee, nullptr, 0);
++		inst->AddMember(0x15ef, (char*)"0", 0);
++		inst->AddMember(0x15f0, nullptr, 0);
++		inst->AddMember(0x15f1, nullptr, 0);
++		inst->AddMember(0x2a4, (char*)"1.000000", 0);
++		inst->AddMember(0x2a6, (char*)"1", 0);
++		inst->AddMember(0x2a7, (char*)"0", 0);
++		inst->AddMember(0x1519, (char*)"1", 0);
++		inst->AddMember(0x15f2, (char*)"false", 0);
++		inst->AddMember(0x83c, (char*)"false", 0);
++		inst->AddMember(0x1293, (char*)"false", 0);
++		inst->AddMember(0x145b, (char*)"true", 0);
++		inst->AddMember(0xa7b, nullptr, 0);
++		inst->AddMember(0x15e2, nullptr, 0);
++		inst->AddMember(0x15e3, nullptr, 0);
++		inst->AddMember(0x7a8, nullptr, 0);
++		inst->AddMember(0x5fa, nullptr, 0);
++		inst->AddMember(0x690, nullptr, 0);
++		inst->AddMember(0x15f3, nullptr, 0);
++		inst->AddMember(0x15f4, nullptr, 0);
++		inst->AddMember(0x1557, nullptr, 0);
++		inst->AddMember(0xd68, nullptr, 0);
++		inst->AddMember(0x1533, nullptr, 0);
++		inst->AddMember(0x1540, nullptr, 0);
++		inst->AddMember(0x15f5, nullptr, 0);
++		inst->AddMember(0x15f6, nullptr, 0);
++		inst->AddMember(0xa7a, nullptr, 0);
++		inst->AddMember(0x154e, (char*)"0.000000", 0);
++		inst->AddMember(0x674, (char*)"false", 0);
++		//  field_60 = Handler_5ACE10 (native ctor store).
++		inst->SetField60(&Handler_5ACE10);
++
++		//  Method registration: only the AB23 slice
++		//  (upstream Create lines 6002/6003/6007/6008).
++		inst->AddMethod(0x18E, &Handler_5B5950, &State_5B5B10);
++		inst->AddMethod(0x19A, &Handler_5B6E10, &State_5B2F10);
++		inst->AddMethod(0x21E, &Handler_5B6E10, &State_5B34F0);
++		inst->AddMethod(0x250, &Handler_5B5950, &State_5AE1C0);
++
++		//  Locals for the ported handler frames only, in
++		//  upstream native order (Create lines 6089/6093/
++		//  6095/6100/6118-6120/6123-6128/6132-6147).
++		inst->AddLocal(&Handler_5ACE10, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B4D10, nullptr);
++		inst->AddLocal(&Handler_5B5230, nullptr);
++		inst->AddLocal(&Handler_5B5950, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B03A0, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B03A0, (DataType*)tEntity);
++		inst->AddLocal(&Handler_5B03A0, (DataType*)tVECTOR);
++		inst->AddLocal(&Handler_5B1C30, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B1C30, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B1C30, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B1C30, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B1C30, (DataType*)tEntity);
++		inst->AddLocal(&Handler_5B1C30, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tEntity);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tEntity);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tNUMBER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tTRUTH);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tNUMBER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tVECTOR);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tINTEGER);
++		inst->AddLocal(&Handler_5B6E10, (DataType*)tINTEGER);
  		
+ 		inst->CalculateSize();
+ 		
+@@ -13,4 +711,4 @@ public:
+ 	};
+ };
+ 
+-character_player_ai::Create();
+\ No newline at end of file
++character_player_ai::Create();
 diff --git a/TOD1/scripts/character_powerup_ctrl.h b/TOD1/scripts/character_powerup_ctrl.h
 index 3630711..b970f12 100644
 --- a/TOD1/scripts/character_powerup_ctrl.h
