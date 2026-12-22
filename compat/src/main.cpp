@@ -1,5 +1,7 @@
 #include "executor.h"
+#include "fps_overlay.h"
 #include "pe_image.h"
+#include "render_backend.h"
 
 #include <cstdio>
 #include <cstring>
@@ -8,22 +10,56 @@
 int main(int argc, char** argv)
 {
     bool runImage = false;
+    bool showFps = false;
+    const char* renderer = nullptr;
+    bool rendererMissing = false;
     const char* imagePath = nullptr;
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--run") == 0)
             runImage = true;
+        else if (std::strcmp(argv[i], "--show-fps") == 0)
+            showFps = true;
+        else if (std::strcmp(argv[i], "--renderer") == 0)
+        {
+            if (i + 1 < argc)
+                renderer = argv[++i];
+            else
+                rendererMissing = true;
+        }
+        else if (std::strncmp(argv[i], "--renderer=", 11) == 0)
+            renderer = argv[i] + 11;
         else if (!imagePath)
             imagePath = argv[i];
         else
             imagePath = nullptr;
     }
 
-    if (!imagePath)
+    if (!imagePath || rendererMissing)
     {
-        std::fprintf(stderr, "usage: %s [--run] <TOD.exe>\n", argv[0]);
+        std::fprintf(stderr,
+                     "usage: %s [--run] [--show-fps] "
+                     "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
+                     argv[0]);
         return 2;
     }
+
+    if (renderer)
+    {
+        CompatRendererKind kind = CompatRendererKind::Auto;
+        if (!CompatRenderBackendParse(renderer, &kind))
+        {
+            std::fprintf(stderr,
+                         "tod_compat: unknown renderer \"%s\" (expected "
+                         "auto, software, opengl or vulkan)\n",
+                         renderer);
+            return 2;
+        }
+        CompatRenderBackendRequest(renderer);
+    }
+
+    if (showFps)
+        CompatFpsOverlaySetEnabled(true);
 
     PeImage image;
     std::string error;

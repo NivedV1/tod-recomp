@@ -1,4 +1,6 @@
 #include "com_shims.h"
+#include "fps_overlay.h"
+#include "render_backend.h"
 #include "sdl_input.h"
 #include "stack_align.h"
 
@@ -954,6 +956,9 @@ namespace
         SDL_Window* window = nullptr;
         SDL_Renderer* renderer = nullptr;
         SDL_Texture* texture = nullptr;
+        CompatHardwarePresenter* presenter = nullptr;
+        CompatRendererKind requested = CompatRendererKind::Auto;
+        CompatRendererKind active = CompatRendererKind::Software;
         uint32_t width = 0;
         uint32_t height = 0;
         uint64_t presents = 0;
@@ -991,6 +996,110 @@ namespace
         std::fclose(file);
     }
 
+    COMPAT_ALIGNED_STACK bool DisplayInitSoftware(const uint32_t width,
+                                                   const uint32_t height)
+    {
+        TraceLog("d3d9: SDL_CreateWindow...\n");
+        g_Display.window = SDL_CreateWindow(
+            "Total Overdose", SDL_WINDOWPOS_UNDEFINED,
+            SDL_WINDOWPOS_UNDEFINED, static_cast<int>(width),
+            static_cast<int>(height), SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
+        TraceLog("d3d9: SDL_CreateWindow -> %p\n",
+                 static_cast<void*>(g_Display.window));
+        if (!g_Display.window)
+            return false;
+        g_Display.renderer = SDL_CreateRenderer(g_Display.window, -1, 0);
+        if (!g_Display.renderer)
+            g_Display.renderer = SDL_CreateRenderer(
+                g_Display.window, -1, SDL_RENDERER_SOFTWARE);
+        TraceLog("d3d9: SDL_CreateRenderer -> %p\n",
+                 static_cast<void*>(g_Display.renderer));
+        if (!g_Display.renderer)
+            return false;
+        TraceLog("d3d9: SDL_CreateTexture...\n");
+        g_Display.texture = SDL_CreateTexture(
+            g_Display.renderer, SDL_PIXELFORMAT_ARGB8888,
+            SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width),
+            static_cast<int>(height));
+        TraceLog("d3d9: SDL_CreateTexture -> %p\n",
+                 static_cast<void*>(g_Display.texture));
+        if (!g_Display.texture)
+            return false;
+        g_Display.width = width;
+        g_Display.height = height;
+        return true;
+    }
+
+    COMPAT_ALIGNED_STACK bool DisplayInitHardware(const CompatRendererKind kind,
+                                                   const uint32_t width,
+                                                   const uint32_t height,
+                                                   std::string* error)
+    {
+        CompatRenderBackendPrepareWindow(kind);
+        Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
+        if (kind == CompatRendererKind::OpenGL)
+            flags |= SDL_WINDOW_OPENGL;
+        else if (kind == CompatRendererKind::Vulkan)
+            flags |= SDL_WINDOW_VULKAN;
+        g_Display.window = SDL_CreateWindow(
+            "Total Overdose", SDL_WINDOWPOS_UNDEFINED,
+            SDL_WINDOWPOS_UNDEFINED, static_cast<int>(width),
+            static_cast<int>(height), flags);
+        if (!g_Display.window)
+        {
+            if (error)
+                *error = std::string("SDL_CreateWindow failed: ") +
+                         SDL_GetError();
+            return false;
+        }
+        g_Display.presenter =
+            CompatHardwarePresenterCreate(kind, g_Display.window);
+        if (!g_Display.presenter)
+        {
+            if (error)
+                *error = "could not allocate presenter";
+            SDL_DestroyWindow(g_Display.window);
+            g_Display.window = nullptr;
+            return false;
+        }
+        if (!CompatHardwarePresenterEnsure(g_Display.presenter, width, height,
+                                            error))
+        {
+            CompatHardwarePresenterDestroy(g_Display.presenter);
+            g_Display.presenter = nullptr;
+            SDL_DestroyWindow(g_Display.window);
+            g_Display.window = nullptr;
+            return false;
+        }
+        g_Display.width = width;
+        g_Display.height = height;
+        return true;
+    }
+
+    // Tears down a failed/unusable hardware presenter and arranges for
+    // DisplayEnsure to rebuild the display with the SDL2 software renderer.
+    COMPAT_ALIGNED_STACK void DisplayFallbackToSoftware()
+    {
+        if (g_Display.presenter)
+        {
+            CompatHardwarePresenterDestroy(g_Display.presenter);
+            g_Display.presenter = nullptr;
+        }
+        if (g_Display.window)
+        {
+            SDL_DestroyWindow(g_Display.window);
+            g_Display.window = nullptr;
+        }
+        g_Display.renderer = nullptr;
+        g_Display.texture = nullptr;
+        g_Display.width = 0;
+        g_Display.height = 0;
+        g_Display.active = CompatRendererKind::Software;
+        g_Display.requested = CompatRendererKind::Software;
+        g_Display.ready = false;
+        g_Display.attempted = false;
+    }
+
     COMPAT_ALIGNED_STACK bool DisplayEnsure(const uint32_t width, const uint32_t height)
     {
         if (EnvFlag("TOD_COMPAT_DISABLE_DISPLAY"))
@@ -1005,39 +1114,61 @@ namespace
                          SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver()
                                                       : "none");
                 SDL_ShowCursor(SDL_DISABLE);
-                TraceLog("d3d9: SDL_CreateWindow...\n");
-                g_Display.window = SDL_CreateWindow(
-                    "Total Overdose", SDL_WINDOWPOS_UNDEFINED,
-                    SDL_WINDOWPOS_UNDEFINED, static_cast<int>(width),
-                    static_cast<int>(height),
-                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
-                TraceLog("d3d9: SDL_CreateWindow -> %p\n",
-                         static_cast<void*>(g_Display.window));
-                if (g_Display.window)
+                g_Display.requested = CompatRenderBackendRequested();
+                std::vector<CompatRendererKind> candidates;
+                switch (g_Display.requested)
                 {
-                    g_Display.renderer = SDL_CreateRenderer(
-                        g_Display.window, -1, 0);
-                    if (!g_Display.renderer)
-                        g_Display.renderer = SDL_CreateRenderer(
-                            g_Display.window, -1, SDL_RENDERER_SOFTWARE);
-                    TraceLog("d3d9: SDL_CreateRenderer -> %p\n",
-                             static_cast<void*>(g_Display.renderer));
-                    if (g_Display.renderer)
+                case CompatRendererKind::OpenGL:
+                    candidates = { CompatRendererKind::OpenGL,
+                                    CompatRendererKind::Software };
+                    break;
+                case CompatRendererKind::Vulkan:
+                    candidates = { CompatRendererKind::Vulkan,
+                                    CompatRendererKind::Software };
+                    break;
+                case CompatRendererKind::Software:
+                    candidates = { CompatRendererKind::Software };
+                    break;
+                case CompatRendererKind::Auto:
+                default:
+                    candidates = { CompatRendererKind::OpenGL,
+                                    CompatRendererKind::Vulkan,
+                                    CompatRendererKind::Software };
+                    break;
+                }
+                for (const CompatRendererKind kind : candidates)
+                {
+                    std::string error;
+                    bool ok = false;
+                    if (kind == CompatRendererKind::Software)
+                        ok = DisplayInitSoftware(width, height);
+                    else
+                        ok = DisplayInitHardware(kind, width, height, &error);
+                    if (ok)
                     {
-                        TraceLog("d3d9: SDL_CreateTexture...\n");
-                        g_Display.texture = SDL_CreateTexture(
-                            g_Display.renderer, SDL_PIXELFORMAT_ARGB8888,
-                            SDL_TEXTUREACCESS_STREAMING,
-                            static_cast<int>(width),
-                            static_cast<int>(height));
-                        TraceLog("d3d9: SDL_CreateTexture -> %p\n",
-                                 static_cast<void*>(g_Display.texture));
-                        if (g_Display.texture)
+                        g_Display.active = kind;
+                        g_Display.ready = true;
+                        if (kind != CompatRendererKind::Software)
                         {
-                            g_Display.width = width;
-                            g_Display.height = height;
-                            g_Display.ready = true;
+                            std::fprintf(
+                                stderr,
+                                "render: backend=%s (%s) (requested=%s)\n",
+                                CompatRenderBackendName(kind),
+                                CompatHardwarePresenterDescription(
+                                    g_Display.presenter),
+                                CompatRenderBackendName(g_Display.requested));
+                            std::fflush(stderr);
                         }
+                        break;
+                    }
+                    if (kind != CompatRendererKind::Software)
+                    {
+                        std::fprintf(
+                            stderr,
+                            "render: %s backend unavailable: %s\n",
+                            CompatRenderBackendName(kind),
+                            error.empty() ? "unknown error" : error.c_str());
+                        std::fflush(stderr);
                     }
                 }
             }
@@ -1049,26 +1180,190 @@ namespace
             return false;
         if (g_Display.width != width || g_Display.height != height)
         {
-            SDL_DestroyTexture(g_Display.texture);
-            g_Display.texture = SDL_CreateTexture(
-                g_Display.renderer, SDL_PIXELFORMAT_ARGB8888,
-                SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width),
-                static_cast<int>(height));
-            g_Display.width = width;
-            g_Display.height = height;
-            if (!g_Display.texture)
+            if (g_Display.active == CompatRendererKind::Software)
             {
-                g_Display.ready = false;
-                return false;
+                if (!g_Display.renderer)
+                {
+                    g_Display.ready = false;
+                    return false;
+                }
+                SDL_DestroyTexture(g_Display.texture);
+                g_Display.texture = SDL_CreateTexture(
+                    g_Display.renderer, SDL_PIXELFORMAT_ARGB8888,
+                    SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width),
+                    static_cast<int>(height));
+                g_Display.width = width;
+                g_Display.height = height;
+                if (!g_Display.texture)
+                {
+                    g_Display.ready = false;
+                    return false;
+                }
+            }
+            else
+            {
+                std::string error;
+                if (!CompatHardwarePresenterEnsure(g_Display.presenter, width,
+                                                    height, &error))
+                {
+                    std::fprintf(
+                        stderr,
+                        "render: %s backend resize to %ux%u failed (%s); "
+                        "falling back to software\n",
+                        CompatRenderBackendName(g_Display.active), width,
+                        height,
+                        error.empty() ? "unknown error" : error.c_str());
+                    std::fflush(stderr);
+                    DisplayFallbackToSoftware();
+                    return DisplayEnsure(width, height);
+                }
+                g_Display.width = width;
+                g_Display.height = height;
             }
         }
         return true;
+    }
+
+    // Builds a BGRA/BGRX frame (with the optional FPS overlay) and presents it
+    // through the active OpenGL or Vulkan presenter.
+    COMPAT_ALIGNED_STACK bool DisplayPresentHardware(const Surface9* surface,
+                                                      const bool showFps,
+                                                      const double currentFps,
+                                                      std::string* error)
+    {
+        const std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        if (surface->format == kFormatA8R8G8B8 ||
+            surface->format == kFormatX8R8G8B8)
+        {
+            const uint32_t pitch =
+                TexturePitch(surface->width, surface->format);
+            if (showFps)
+            {
+                const size_t size =
+                    static_cast<size_t>(pitch) * surface->height;
+                std::vector<uint8_t> overlay(pixels.begin(),
+                                              pixels.begin() + size);
+                CompatFpsOverlayDrawArgb8888(
+                    overlay.data(), surface->width, surface->height, pitch,
+                    currentFps);
+                return CompatHardwarePresenterPresent(
+                    g_Display.presenter, overlay.data(), surface->width,
+                    surface->height, pitch, error);
+            }
+            return CompatHardwarePresenterPresent(
+                g_Display.presenter, pixels.data(), surface->width,
+                surface->height, pitch, error);
+        }
+        const size_t frameSize =
+            static_cast<size_t>(surface->width) * surface->height * 4;
+        std::vector<uint8_t> converted(frameSize);
+        const uint32_t pitch = TexturePitch(surface->width, surface->format);
+        const uint32_t bpp = BytesPerPixel(surface->format);
+        for (uint32_t y = 0; y < surface->height; ++y)
+        {
+            const uint8_t* const row = pixels.data() + y * pitch;
+            for (uint32_t x = 0; x < surface->width; ++x)
+            {
+                uint8_t rgba[4] = { 0, 0, 0, 255 };
+                if (bpp)
+                    UnpackPixel(surface->format, row + x * bpp, rgba);
+                uint8_t* const dst =
+                    &converted[(static_cast<size_t>(y) * surface->width + x) *
+                                4];
+                dst[0] = rgba[2];
+                dst[1] = rgba[1];
+                dst[2] = rgba[0];
+                dst[3] = rgba[3];
+            }
+        }
+        if (showFps)
+            CompatFpsOverlayDrawArgb8888(converted.data(), surface->width,
+                                          surface->height,
+                                          surface->width * 4, currentFps);
+        return CompatHardwarePresenterPresent(
+            g_Display.presenter, converted.data(), surface->width,
+            surface->height, surface->width * 4, error);
+    }
+
+    COMPAT_ALIGNED_STACK void DisplayPresentSoftware(const Surface9* surface,
+                                                      const bool showFps,
+                                                      const double currentFps)
+    {
+        if (!g_Display.ready || !g_Display.texture)
+            return;
+        const std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        if (surface->format == kFormatA8R8G8B8 ||
+            surface->format == kFormatX8R8G8B8)
+        {
+            const uint32_t pitch =
+                TexturePitch(surface->width, surface->format);
+            if (showFps)
+            {
+                // Draw the overlay into a scratch copy so the game's
+                // render target is not modified.
+                const size_t size =
+                    static_cast<size_t>(pitch) * surface->height;
+                std::vector<uint8_t> overlay(pixels.begin(),
+                                              pixels.begin() + size);
+                CompatFpsOverlayDrawArgb8888(
+                    overlay.data(), surface->width, surface->height, pitch,
+                    currentFps);
+                SDL_UpdateTexture(g_Display.texture, nullptr, overlay.data(),
+                                   static_cast<int>(pitch));
+            }
+            else
+            {
+                SDL_UpdateTexture(g_Display.texture, nullptr, pixels.data(),
+                                   static_cast<int>(pitch));
+            }
+        }
+        else
+        {
+            std::vector<uint8_t> converted(
+                static_cast<size_t>(surface->width) * surface->height * 4);
+            const uint32_t pitch =
+                TexturePitch(surface->width, surface->format);
+            const uint32_t bpp = BytesPerPixel(surface->format);
+            for (uint32_t y = 0; y < surface->height; ++y)
+            {
+                const uint8_t* const row = pixels.data() + y * pitch;
+                for (uint32_t x = 0; x < surface->width; ++x)
+                {
+                    uint8_t rgba[4] = { 0, 0, 0, 255 };
+                    if (bpp)
+                        UnpackPixel(surface->format, row + x * bpp, rgba);
+                    uint8_t* const dst =
+                        &converted[(static_cast<size_t>(y) *
+                                         surface->width +
+                                     x) *
+                                    4];
+                    dst[0] = rgba[2];
+                    dst[1] = rgba[1];
+                    dst[2] = rgba[0];
+                    dst[3] = rgba[3];
+                }
+            }
+            if (showFps)
+                CompatFpsOverlayDrawArgb8888(converted.data(), surface->width,
+                                              surface->height,
+                                              surface->width * 4, currentFps);
+            SDL_UpdateTexture(g_Display.texture, nullptr, converted.data(),
+                               static_cast<int>(surface->width * 4));
+        }
+        SDL_RenderCopy(g_Display.renderer, g_Display.texture, nullptr, nullptr);
+        SDL_RenderPresent(g_Display.renderer);
     }
 
     COMPAT_ALIGNED_STACK void DisplayPresent(const Surface9* surface)
     {
         if (!surface)
             return;
+        // Count this present for FPS accounting (and periodic stderr logging)
+        // even when no window/display is available, e.g. headless runs or
+        // TOD_COMPAT_DISABLE_DISPLAY=1.
+        CompatFpsOverlayOnPresent();
+        const bool showFps = CompatFpsOverlayEnabled();
+        const double currentFps = CompatFpsOverlayCurrentFps();
         EnsureSurfacePixels(const_cast<Surface9*>(surface));
         const bool displayReady =
             (!g_Display.attempted && DisplayEnsure(surface->width, surface->height)) ||
@@ -1084,50 +1379,30 @@ namespace
             // deliberately ignored because the engine owns shutdown.
             CompatPumpSdlInput();
 
-            if (g_Display.ready && g_Display.texture)
+            bool presented = false;
+            if (g_Display.active != CompatRendererKind::Software &&
+                g_Display.presenter)
             {
-                const std::vector<uint8_t>& pixels = SurfacePixels(surface);
-                if (surface->format == kFormatA8R8G8B8 ||
-                    surface->format == kFormatX8R8G8B8)
+                std::string error;
+                presented = DisplayPresentHardware(
+                    surface, showFps, currentFps, &error);
+                if (!presented)
                 {
-                    const uint32_t pitch =
-                        TexturePitch(surface->width, surface->format);
-                    SDL_UpdateTexture(g_Display.texture, nullptr,
-                                       pixels.data(),
-                                       static_cast<int>(pitch));
+                    std::fprintf(
+                        stderr,
+                        "render: %s backend present failed (%s); falling back "
+                        "to software\n",
+                        CompatRenderBackendName(g_Display.active),
+                        error.empty() ? "unknown error" : error.c_str());
+                    std::fflush(stderr);
+                    DisplayFallbackToSoftware();
+                    DisplayEnsure(surface->width, surface->height);
                 }
-                else
-                {
-                    std::vector<uint8_t> converted(
-                        static_cast<size_t>(surface->width) * surface->height * 4);
-                    const uint32_t pitch =
-                        TexturePitch(surface->width, surface->format);
-                    const uint32_t bpp = BytesPerPixel(surface->format);
-                    for (uint32_t y = 0; y < surface->height; ++y)
-                    {
-                        const uint8_t* const row = pixels.data() + y * pitch;
-                        for (uint32_t x = 0; x < surface->width; ++x)
-                        {
-                            uint8_t rgba[4] = { 0, 0, 0, 255 };
-                            if (bpp)
-                                UnpackPixel(surface->format, row + x * bpp, rgba);
-                            uint8_t* const dst =
-                                &converted[(static_cast<size_t>(y) *
-                                             surface->width + x) * 4];
-                            dst[0] = rgba[2];
-                            dst[1] = rgba[1];
-                            dst[2] = rgba[0];
-                            dst[3] = rgba[3];
-                        }
-                    }
-                    SDL_UpdateTexture(g_Display.texture, nullptr,
-                                       converted.data(),
-                                       static_cast<int>(surface->width * 4));
-                }
-                SDL_RenderCopy(g_Display.renderer, g_Display.texture, nullptr,
-                                nullptr);
-                SDL_RenderPresent(g_Display.renderer);
             }
+            if (!presented &&
+                g_Display.active == CompatRendererKind::Software &&
+                g_Display.ready && g_Display.texture)
+                DisplayPresentSoftware(surface, showFps, currentFps);
         }
 
         const char* const shotEvery =
@@ -3486,6 +3761,9 @@ namespace
                          const uint32_t baseVertex,
                          const uint32_t firstVertex)
     {
+        static const bool skipRaster = EnvFlag("TOD_COMPAT_SKIP_RASTER");
+        if (skipRaster)
+            return;
         if (primitiveCount == 0 || !stream.data || stream.stride == 0)
             return;
         const VertexLayout layout =

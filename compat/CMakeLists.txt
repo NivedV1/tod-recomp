@@ -26,7 +26,11 @@ add_executable(tod_compat
     src/sdl_input.cpp
     src/dsound_shims.cpp
     src/d3d9_shims.cpp
+    src/render_backend.cpp
+    src/fps_overlay.cpp
     src/bink_shims.cpp
+    src/inline_hook.cpp
+    src/game_trace.cpp
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
@@ -47,5 +51,20 @@ add_executable(pe_loader_tests
 )
 target_link_libraries(pe_loader_tests PRIVATE pe_loader)
 
+add_executable(fps_overlay_tests
+    tests/fps_overlay_tests.cpp
+    src/fps_overlay.cpp
+)
+target_include_directories(fps_overlay_tests PRIVATE include)
+
+add_executable(render_backend_tests
+    tests/render_backend_tests.cpp
+    src/render_backend.cpp
+)
+target_include_directories(render_backend_tests PRIVATE include ${SDL2_INCLUDE_DIRS})
+target_link_libraries(render_backend_tests PRIVATE ${SDL2_LIBRARIES} ${CMAKE_DL_LIBS})
+
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
+add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
+add_test(NAME render_backend_tests COMMAND render_backend_tests)

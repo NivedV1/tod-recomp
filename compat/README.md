@@ -44,8 +44,11 @@ The compatibility layer now includes:
   functions (`BinkOpen`, `BinkClose`, `BinkDoFrame`, `BinkNextFrame`,
   `BinkWait`, `BinkCopyToBuffer`, `BinkGetError`) implement real-time frame
   pacing based on the stream frame rate, so cutscenes advance naturally.
-- **Display backend:** an SDL2 window/renderer/texture (`"Total Overdose"`,
-  streaming ARGB8888 texture) presents the current D3D9 render target.
+- **Display backend:** an SDL2 window (`"Total Overdose"`) presents the
+  current D3D9 render target through a selectable present backend: the
+  original SDL2 renderer/streaming-texture path (`software`), an OpenGL
+  presenter (`opengl`) or a Vulkan presenter (`vulkan`). See "Present
+  backends" below.
 - **Input:** SDL2 keyboard and mouse events are pumped during presentation and
   exposed through the DirectInput 8 shims. Keyboard state follows DirectInput
   semantics (256-byte `DIK_*` state with `0x80` for held keys; buffered
@@ -56,9 +59,13 @@ The compatibility layer now includes:
   path the title screen's "PRESS ENTER TO START" advances to the main menu, the
   first mission (`MM010_ErnestoCruz`, map `MAINMAP_Map09_Jungle`) loads and
   renders, and in-mission input is consumed: `W` is delivered as `DIK_W`,
-  mouse motion turns the camera, `[Mouse 1]` fires (and completes the fire
-  tutorial prompt), and `Space` skips the tutorial (see the observed flow in
-  the `TOD_COMPAT_INPUT_TRACE` output below).
+  mouse motion turns the camera, and `[Mouse 1]` delivers
+  `Control::GetStateInfo MOUSE_BUTTON[0] pressed=1` and causes the player to
+  fire (`Bullet::Shoot_Impl`). The tutorial prompt shown at mission start
+  (`Press [Mouse 1] to fire weapon / Use the mouse to look around / Press
+  [Space] to skip`) is a collision-triggered hint page; in the observed runs
+  it did not change after firing, and `Space` (delivered as `DIK_SPACE`) did
+  not change its text box slot. See "Tutorial prompt investigation" below.
 - **Software Direct3D 9 rendering:** the device records render state, texture
   stages, sampler state, transforms, vertex/index streams, render targets,
   viewports and scissor rectangles, and rasterizes triangles and lines into
@@ -83,8 +90,9 @@ string conversion/classification, process/time, thread and synchronisation
 objects, PSAPI, Windows registry, window classes/windows/message pump,
 GDI/USER32 helpers, file I/O and directory enumeration, dynamic PE32 DLL
 loading (`LoadLibraryA`/`GetProcAddress`/`GetModuleHandleA`), DirectInput 8,
-DirectSound 8, Direct3D 9 (software rasterizer with SDL2 presentation), and
-Bink Video (FFmpeg-backed decoding). See `compat/src/win32_shims.cpp`,
+DirectSound 8, Direct3D 9 (software rasterizer with selectable
+software/OpenGL/Vulkan presentation), and Bink Video (FFmpeg-backed
+decoding). See `compat/src/win32_shims.cpp`,
 `compat/src/dinput_shims.cpp`, `compat/src/dsound_shims.cpp`,
 `compat/src/d3d9_shims.cpp` and `compat/src/bink_shims.cpp` for the exact list.
 
@@ -107,6 +115,42 @@ Bink Video (FFmpeg-backed decoding). See `compat/src/win32_shims.cpp`,
   the events delivered to the game through `IDirectInputDevice8A`:
   `dinput: keyboard GetDeviceData[...]`, `dinput: mouse GetDeviceData[...]`
   and `dinput: mouse GetDeviceState dx=... dy=... buttons=...`.
+- `TOD_COMPAT_SHOW_FPS=1` — draw a real-time FPS counter (`FPS: 123.4`)
+  in the top-left corner of the presented frame and log the averaged frame
+  rate to stderr about once per second as
+  `compat: [<epoch>] fps: ...`. The overlay uses a built-in 5x7 bitmap
+  font, is applied at present time on a scratch copy (so the game's render
+  target is left untouched), and also works with `TOD_COMPAT_SKIP_RASTER=1`
+  or headless runs (`TOD_COMPAT_DISABLE_DISPLAY=1` still logs to stderr).
+  Equivalent to the `--show-fps` command-line flag; either source enables it.
+- `TOD_COMPAT_RENDERER=<name>` — select the present backend when no
+  `--renderer` option is given: `auto` (default), `software` (aliases `sdl`,
+  `sdl2`), `opengl` (alias `gl`) or `vulkan` (alias `vk`), case-insensitive.
+  An invalid value is reported and the run falls back to `auto`.
+- `TOD_COMPAT_SKIP_RASTER=1` — make `DrawPrimitives` return immediately
+  without rasterizing. The game logic, input, script and audio still run, so
+  this is useful for fast logic/trace runs; frames are blank. Do not combine
+  with presentation checks that need the rendered scene.
+- `TOD_COMPAT_GAME_TRACE=1` — install optional inline hooks into the loaded
+  game image and log:
+  - `TextBox::SetText` (`game: [<epoch>] TextBox::SetText 0x... (caller
+    0x...): "old" -> "new"`);
+  - `TextBox::SetTextSlotIndex` (`game: [<epoch>] TextBox::SetTextSlotIndex
+    0x... (caller 0x...): slot=N`);
+  - `Control::GetStateInfo` for `MOUSE_BUTTON` controls
+    (`game: [<epoch>] Control::GetStateInfo MOUSE_BUTTON[k] node=0x...
+    pressure=... pressed=... released=...`);
+  - `Node::CallPropertySetter` for properties `0x7C9` and `0x5B3`-`0x5BF`;
+  - `Node::TriggerScript` and `Node::TriggerGlobalScript` for script IDs
+    `>= 0x100` (with node name and the three words at the params pointer);
+  - `Bullet::Shoot_Impl` (`game: [<epoch>] Bullet::Shoot_Impl #n self=0x...
+    spread=... speed=... start=(...) dir=(...)`);
+  - DirectSound `IDirectSoundBuffer8::Play` (`dsound: [<epoch>] Play
+    self=... bytes=... rate=... ch=... bits=...`).
+  Hooks are installed by `compat/src/game_trace.cpp` using the trampoline
+  helper in `compat/src/inline_hook.cpp` (`push imm32; ret` 6-byte absolute
+  jump plus an executable trampoline that executes the stolen prologue
+  bytes).
 
 ## Build
 
@@ -132,7 +176,104 @@ stdcall/cdecl shim uses `COMPAT_ALIGNED_STACK` (`force_align_arg_pointer`, see
 ```bash
 ./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image
 ./build-option-b/tod_compat --run /path/to/TOD.exe    # execute it
+./build-option-b/tod_compat --run --show-fps /path/to/TOD.exe  # with FPS overlay
+./build-option-b/tod_compat --run --renderer=opengl /path/to/TOD.exe
+./build-option-b/tod_compat --run --renderer=vulkan /path/to/TOD.exe
 ```
+
+The FPS overlay can also be enabled with `TOD_COMPAT_SHOW_FPS=1` (equivalent
+to `--show-fps`; both are ORed). It is implemented in
+`compat/include/fps_overlay.h` / `compat/src/fps_overlay.cpp` and applied in
+`DisplayPresent` so it does not depend on the rasterizer being active.
+
+## Present backends
+
+The Direct3D 9 shim keeps its CPU software rasterizer and produces a
+CPU-side BGRA (A8R8G8B8 byte order) frame. The present backend only decides
+how that frame reaches the window (`compat/include/render_backend.h`,
+`compat/src/render_backend.cpp`):
+
+- `software` — the original SDL2 renderer with a streaming ARGB8888 texture
+  (aliases `sdl`, `sdl2`).
+- `opengl` (alias `gl`) — an `SDL_WINDOW_OPENGL` window, a GLSL 120
+  fullscreen textured quad, and RGBA8 texture uploads
+  (`glTexImage2D`/`glTexSubImage2D`). GL entry points are resolved with
+  `SDL_GL_GetProcAddress`.
+- `vulkan` (alias `vk`) — an SDL Vulkan window; the Vulkan 1.0 API is
+  resolved at runtime with `dlopen("libvulkan.so.1")` (no Vulkan headers are
+  required at build time). A host-visible coherent staging buffer is copied
+  into the acquired swapchain image with `vkCmdCopyBufferToImage`. Devices
+  are scored discrete > integrated > other, and
+  `VK_FORMAT_B8G8R8A8_UNORM` is preferred, then `VK_FORMAT_R8G8B8A8_UNORM`.
+
+Selection order is `--renderer`/`--renderer=<name>`, then
+`TOD_COMPAT_RENDERER`, then `auto`. `auto` tries OpenGL, then Vulkan, then
+software. The chosen backend is logged as `render: backend=... (requested=...)`;
+if hardware presentation cannot be initialized or fails, the shim logs the
+error and falls back to the SDL2 software renderer. Unknown `--renderer`
+values are rejected with exit status 2. The OpenGL and Vulkan paths present
+the same software-rasterized image, so they use the GPU for presentation
+(scaling/upload/flip) while triangle rasterization remains on the CPU.
+
+## Tutorial prompt investigation
+
+The first mission's on-screen prompt (`Press [Mouse 1] to fire weapon`,
+`Use the mouse to look around`, `Press [Space] to skip`) was traced with
+`TOD_COMPAT_GAME_TRACE=1` and `TOD_COMPAT_INPUT_TRACE=1`:
+
+- The mission loaded is `MM010_ErnestoCruz` (map
+  `MAINMAP_Map09_Jungle`, submap `SUBMAP01_Map09_Jungle`); the tutorial
+  mission `tutorial_01.mission` is not loaded.
+- In `MM010_ErnestoCruz.fragment` (`mm010_ernestocruz.mission` asset 4), the
+  node `MM010_Tut06_Shoot_SlideWire` (`Trigger_Root(CollisionBox)`, child
+  `Condition_PlayerEnter` and `Activate_Pause_Text` [class
+  `Trigger_Activate_Tutorial`, property `0x5B7=0x5B` (91), caption index
+  `0x87E=8`, mode `0x87F=1`, `0x880=0`, `0x881=1`, `0x882=3.0`]) is the
+  source. Its `Tutorial_pc_index` child `SHOOT` has properties `0x886=41`,
+  `0x887=0`.
+- When the player enters the box, `Condition_PlayerEnter` calls
+  `MM010_Tut06_Shoot_SlideWire` script `0x204`, `0x219`, `0x217`,
+  `Activate_Pause_Text` script `0x1FB`, then `Tutorial_HUD` (node
+  `0xDAA49C80` in the observed run) method `0x231` with params
+  `(slot 8, mode 1, 3.0f)`. `HUD_tutorial`'s dispatcher `0x70e510` →
+  `Local_70CF30` (`0x70cf30`) calls `TextBox::SetTextSlotIndex` for the main
+  prompt box (`0x0070CFC1`) with slot 8 and for the skip box (`0x0070D6B8`)
+  with slot 68.
+- Decoding the TextAssets in `overdose_uk.main` (type 2, dictionary-encoded
+  bitstream; see `compat/tools/decode_text_assets.py`) gives:
+  - `uk_Tutorial_PC.txt` entry 8 `TUTORIAL_08` =
+    `Press [%0] to fire weapon\n\nUse the mouse to look around`;
+  - `uk_Keyboard.txt` entry 118 `KEY_LMB` = `Mouse 1`;
+  - `uk_Misc_PC.txt` entry 68 `Misc_Skip_Text` = `Press [Space] to skip`.
+  - (`uk_Tutorial_PC.txt` entry 4 `TUTORIAL_04` is
+    `Press [%0] to FIRE weapon\n\nTo SHOOT DODGE press [%1]`; it is a
+    different page and was not the one displayed.)
+- Clicking delivers `input: mouse button 0 down`, `dinput: mouse
+  GetDeviceData[0] ofs=12 data=0x00000080`, then
+  `Control::GetStateInfo MOUSE_BUTTON[0] node=0xDAA913B0 pressure=1.0
+  pressed=1 released=0` and player `Bullet::Shoot_Impl` calls (for example
+  `#53 self=0xDAC6DA48 ... start=(-516.19,-138.27,-2215.89)` in the
+  observed run). The prompt's text box slots stayed 8/68 for the rest of the
+  traced runs; no `TextBox::SetTextSlotIndex` to a different slot and no
+  `Node::CallPropertySetter ... prop=0x7C9` write followed the shots.
+- Static inspection of the hooked/called functions in `TOD-GOG.exe`
+  (`HUD_tutorial` methods/dispatcher/callbacks at `0x70a920`, `0x70aac0`,
+  `0x70b1a0`, `0x70bc00`, `0x70bf80`, `0x70c1f0`, `0x70cea0`, `0x70cf30`,
+  `0x70e070`, `0x70e510`, `0x70e8f0`; `Trigger_Activate_Tutorial` handlers
+  `0x7f1580`, `0x7f16b0`, `0x7f1ab0`, callbacks `0x7f1b30`-`0x7f1cc0`) found
+  no check for firing or for `MOUSE_BUTTON[0]`; the page is a timed/paused
+  hint display that is refreshed by method `0x3d2` (`0x70cea0`) and torn down
+  by method `0x442` (`0x70b180`). The `tutorial_root` completion property
+  `0x7C9` belongs to the separate `tutorial_01.mission` script tree, which is
+  not loaded here.
+- Sending `Space` produced `dinput: keyboard GetDeviceData[0] ofs=57
+  data=0x00000080` (`DIK_SPACE`) but no change to the prompt slots within
+  the following 6 seconds in the observed run.
+
+Tooling added for this investigation (used on locally supplied files only;
+they do not write anything): `compat/tools/decode_text_assets.py` decodes
+TextAsset entries from a `.main` block, and `compat/tools/parse_script_tree.py`
+parses script-tree property streams from `.mission`/`.main` assets.
 
 For headless/automated runs:
 
@@ -155,5 +296,20 @@ committed to this repository.
 - The Windows TEB is addressed through `%fs` via `set_thread_area`; each
   `CreateThread` worker allocates its own TEB page and selector so `fs:0x18`,
   `fs:0x24` and `fs:0x30` are valid for the game's own thread code.
+- The `Node` layout in the binary used by the trace hooks (from
+  `TOD-GOG.exe` disassembly) is: `Entity` base is `0x24` bytes (`vtable` 0,
+  `m_ScriptEntity` 4), then `m_NodePosition` `0x24`, `m_Flags` `0x28`,
+  `m_GlobalIdInBlockigList` `0x2c`, `m_GlobalIdInSceneList` `0x2e`,
+  `m_QuadTree` `0x30`, `m_NextSibling` `0x34`, `m_Collision` `0x38`,
+  `m_Position` `0x3c`, `m_Parent` `0x40`, `m_FirstChild` `0x44`,
+  `m_Fragment` `0x48`, `m_Name` `0x4c`. Node/tutorial script details were
+  derived from the binary; no REA evidence bundle was reused in this change.
+- The script-tree property stream format parsed by
+  `compat/tools/parse_script_tree.py` is `[uint32 tag][uint32 propId][value]`
+  with tag bytes `[nodeIndex][context: 0x00 mission / 0x02 fragment][0x40
+  (or 0x10)][0x00]`; default values are 4 bytes, prop `0x0C` is 12 bytes,
+  prop `0x0D` is 16 bytes, string props `{0x09, 0x0F, 0x26, 0x8B, 0x5B6,
+  0x84F}` are a uint32 word count plus `n*4` bytes, and a 12-byte descriptor
+  blob (`[xx 28 00 00 yy 27 00 00 04 00 00 00]`) can appear between records.
 - The existing reimplementation research in this repository is preserved; this
   is an additional compatibility-layer target, not a replacement commit.

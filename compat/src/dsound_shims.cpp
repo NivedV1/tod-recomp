@@ -1,8 +1,10 @@
 #include "com_shims.h"
+#include "game_trace.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 namespace
 {
@@ -411,9 +413,24 @@ namespace
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Play(
-        DirectSoundBuffer8* self, uint32_t, uint32_t, uint32_t)
+        DirectSoundBuffer8* self, uint32_t reserved, uint32_t priority,
+        uint32_t flags)
     {
         self->status |= 0x00000001u; // DSBSTATUS_PLAYING
+        if (CompatGameTraceEnabled())
+        {
+            struct timespec ts = {};
+            clock_gettime(CLOCK_REALTIME, &ts);
+            const double now = static_cast<double>(ts.tv_sec) +
+                                static_cast<double>(ts.tv_nsec) / 1e9;
+            std::fprintf(stderr,
+                         "dsound: [%.3f] Play self=%p bytes=%u rate=%u ch=%u "
+                         "bits=%u flags=0x%X priority=%u reserved=0x%X\n",
+                         now, static_cast<void*>(self), self->bufferBytes,
+                         self->samplesPerSec, self->channels,
+                         self->bitsPerSample, flags, priority, reserved);
+            std::fflush(stderr);
+        }
         return S_OK;
     }
 

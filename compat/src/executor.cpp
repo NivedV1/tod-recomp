@@ -1,4 +1,5 @@
 #include "executor.h"
+#include "game_trace.h"
 #include "win32_shims.h"
 
 #include <asm/ldt.h>
@@ -602,6 +603,8 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     uint32_t tebAddress = 0;
     if (!InstallWindowsTeb(base, previousFs, tebAddress, error))
         return false;
+
+    CompatInstallGameTrace(base);
 
     std::fprintf(stderr, "entry: 0x%08X, imports trapped: %u, TEB: 0x%08X\n",
                  image.EntryPoint(), static_cast<unsigned>(imports.size()), tebAddress);
