@@ -21,10 +21,13 @@ code; the missing piece is a PE loader and the Windows API surface.
 - jumps to the PE entry point (`0x005536C0` in `TOD-GOG.exe`) and runs the
   original MSVC CRT startup and the engine's early initialisation.
 
-With the current shims the original code runs the CRT startup, prints
-`-- NEW FRAME 0 --` and `Creating menu with ID: 0`, registers/creates its
-window, and reaches `DINPUT8.dll!DirectInput8Create` before stopping on the
-next unimplemented import.
+With the current shims the original code runs the CRT startup, initialises
+DirectInput, DirectSound, the D3D9 device and the DieselPower audio plugin
+(`DieselPowerImplementation.dll`), loads the `OverdoseIntro` scene from the
+`.naz` archives, compiles the script database, and enters the engine's main
+loop (each frame increments `Scene::NewFrameNumber` and calls
+`IDirect3DDevice9::Present`).  Rendering is a no-op software D3D9 stub, so no
+window content is produced yet.
 
 `./build-option-b/tod_compat --run /path/to/TOD.exe` reports the first
 unimplemented import as `unimplemented import: <module>!<symbol> (index N)` and
@@ -33,8 +36,13 @@ exits with status 127.
 Implemented shim families so far: version/last-error/module lookup, heap,
 critical sections, TLS, standard handles and console I/O, command line and
 environment, string conversion/classification, process/time, PSAPI, Windows
-registry, window classes/windows/message pump, and the start of GDI/USER32
-helpers. See `compat/src/win32_shims.cpp` for the exact list.
+registry, window classes/windows/message pump, GDI/USER32 helpers, dynamic
+PE32 DLL loading (`LoadLibraryA`/`GetProcAddress`/`GetModuleHandleA`),
+DirectInput 8, DirectSound 8, Direct3D 9 (no-op device and resources), and
+Bink Video (synthetic single-frame 640x360 movie).  See
+`compat/src/win32_shims.cpp`, `compat/src/dinput_shims.cpp`,
+`compat/src/dsound_shims.cpp`, `compat/src/d3d9_shims.cpp` and
+`compat/src/bink_shims.cpp` for the exact list.
 
 ## Build
 

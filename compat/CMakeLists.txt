@@ -20,6 +20,10 @@ add_executable(tod_compat
     src/main.cpp
     src/executor.cpp
     src/win32_shims.cpp
+    src/dinput_shims.cpp
+    src/dsound_shims.cpp
+    src/d3d9_shims.cpp
+    src/bink_shims.cpp
 )
 target_link_libraries(tod_compat PRIVATE pe_loader Threads::Threads)
 

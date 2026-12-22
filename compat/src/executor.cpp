@@ -2,42 +2,58 @@
 #include "win32_shims.h"
 
 #include <asm/ldt.h>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <strings.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <vector>
 
 namespace
 {
-    const std::vector<PeImport>* g_Imports = nullptr;
+    // One entry per generated import thunk, in global thunk order. The thunk
+    // pushes its index and calls ImportTrap, which reports the missing symbol.
+    struct ImportRef
+    {
+        std::string module;
+        std::string symbol;
+        uint16_t ordinal = 0;
+        bool byOrdinal = false;
+    };
+
+    std::vector<ImportRef>& ImportRefs()
+    {
+        static std::vector<ImportRef> refs;
+        return refs;
+    }
 
     // Reached from the generated import thunks. The thunk pushes the import
     // index and calls this function, so the index is its first cdecl argument.
     extern "C" void ImportTrap(const uint32_t index)
     {
-        const PeImport* imported = nullptr;
-        if (g_Imports && index < g_Imports->size())
-            imported = &(*g_Imports)[index];
-
-        if (imported && imported->byOrdinal)
-            std::fprintf(stderr, "unimplemented import: %s!#%u (index %u)\n",
-                         imported->module.c_str(), imported->ordinal, index);
-        else if (imported)
-            std::fprintf(stderr, "unimplemented import: %s!%s (index %u)\n",
-                         imported->module.c_str(), imported->symbol.c_str(), index);
+        const std::vector<ImportRef>& refs = ImportRefs();
+        if (index < refs.size())
+        {
+            const ImportRef& imported = refs[index];
+            if (imported.byOrdinal)
+                std::fprintf(stderr, "unimplemented import: %s!#%u (index %u)\n",
+                             imported.module.c_str(), imported.ordinal, index);
+            else
+                std::fprintf(stderr, "unimplemented import: %s!%s (index %u)\n",
+                             imported.module.c_str(), imported.symbol.c_str(), index);
+        }
         else
+        {
             std::fprintf(stderr, "unimplemented import index %u\n", index);
+        }
 
         std::fflush(stderr);
         _exit(127);
-    }
-
-    void Write8(uint8_t* const data, const uint8_t value)
-    {
-        *data = value;
     }
 
     void Write32(uint8_t* const data, const uint32_t value)
@@ -47,12 +63,146 @@ namespace
 
     void* FindShim(const PeImport& imported)
     {
-        if (imported.byOrdinal)
-            return nullptr;
         for (const Win32Shim& shim : GetWin32Shims())
-            if (std::strcmp(shim.module, imported.module.c_str()) == 0 &&
-                std::strcmp(shim.symbol, imported.symbol.c_str()) == 0)
+        {
+            if (strcasecmp(shim.module, imported.module.c_str()) != 0)
+                continue;
+            if (imported.byOrdinal)
+            {
+                if (shim.ordinal != 0 && shim.ordinal == imported.ordinal)
+                    return shim.address;
+            }
+            else if (std::strcmp(shim.symbol, imported.symbol.c_str()) == 0)
+            {
                 return shim.address;
+            }
+        }
+        return nullptr;
+    }
+
+    // Allocates one 16-byte thunk per import in a single executable mapping:
+    //   push <index>
+    //   call ImportTrap
+    //   int3
+    uint8_t* AllocateThunks(const size_t count)
+    {
+        if (!count)
+            return nullptr;
+        const size_t stubSize = 16;
+        void* const stubs = mmap(nullptr, count * stubSize,
+                                  PROT_READ | PROT_WRITE | PROT_EXEC,
+                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (stubs == MAP_FAILED)
+            return nullptr;
+        return static_cast<uint8_t*>(stubs);
+    }
+
+    void PatchImports(uint8_t* const loaded, const std::vector<PeImport>& imports,
+                       const uint32_t thunkIndexBase, uint8_t* const thunks)
+    {
+        const size_t stubSize = 16;
+        for (size_t i = 0; i < imports.size(); ++i)
+        {
+            const uint32_t globalIndex =
+                thunkIndexBase + static_cast<uint32_t>(i);
+            uint8_t* const stub = thunks + i * stubSize;
+            stub[0] = 0x68; // push imm32
+            Write32(stub + 1, globalIndex);
+            stub[5] = 0xE8; // call rel32
+            const uintptr_t next = reinterpret_cast<uintptr_t>(stub + 10);
+            const uintptr_t target = reinterpret_cast<uintptr_t>(&ImportTrap);
+            Write32(stub + 6, static_cast<uint32_t>(target - next));
+            stub[10] = 0xCC; // int3 if the trap ever returns
+
+            uint8_t* const slot = loaded + imports[i].iatRva;
+            void* const shim = FindShim(imports[i]);
+            Write32(slot, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(
+                shim ? shim : static_cast<void*>(stub))));
+        }
+    }
+
+    // ----- Loaded module table --------------------------------------------
+    struct LoadedModule
+    {
+        std::string name; // lower-case base name, e.g. "dieselpowerimplementation.dll"
+        std::string path; // host path the image was read from
+        uint32_t base = 0;
+        uint32_t size = 0;
+        std::vector<PeExport> exports;
+    };
+
+    std::vector<LoadedModule>& LoadedModules()
+    {
+        static std::vector<LoadedModule> modules;
+        return modules;
+    }
+
+    std::string LowerBaseName(const char* path)
+    {
+        std::string name = path ? path : "";
+        const size_t slash = name.find_last_of("\\/");
+        if (slash != std::string::npos)
+            name = name.substr(slash + 1);
+        for (char& ch : name)
+            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        return name;
+    }
+
+    std::string ExecutableDirectory()
+    {
+        const std::string modulePath = Win32ModulePath();
+        const size_t slash = modulePath.find_last_of("\\/");
+        return slash == std::string::npos ? std::string()
+                                           : modulePath.substr(0, slash);
+    }
+
+    bool FileExists(const std::string& path)
+    {
+        struct stat info = {};
+        return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
+    }
+
+    // Maps a Windows module name to a host path: absolute C:\ paths use the
+    // same C:\ -> / convention as the Win32 file shims; bare names are looked
+    // up next to the executable first, then in the current directory.
+    std::string ResolveLibraryPath(const char* name)
+    {
+        if (!name || !*name)
+            return std::string();
+        std::string text = name;
+        if (text.size() > 1 && text[1] == ':')
+        {
+            for (char& ch : text)
+                if (ch == '\\')
+                    ch = '/';
+            if (text.size() >= 2 && tolower(
+                    static_cast<unsigned char>(text[0])) == 'c')
+                text = text.substr(2);
+            return text;
+        }
+        for (char& ch : text)
+            if (ch == '\\')
+                ch = '/';
+        if (text.find('/') != std::string::npos)
+        {
+            if (FileExists(text))
+                return text;
+            const std::string nextToExe = ExecutableDirectory() + "/" + text;
+            if (FileExists(nextToExe))
+                return nextToExe;
+            return text;
+        }
+        const std::string nextToExe = ExecutableDirectory() + "/" + text;
+        if (FileExists(nextToExe))
+            return nextToExe;
+        return text;
+    }
+
+    LoadedModule* FindLoadedModuleByBase(const uint32_t base)
+    {
+        for (LoadedModule& module : LoadedModules())
+            if (module.base == base)
+                return &module;
         return nullptr;
     }
 
@@ -73,6 +223,11 @@ namespace
     void WriteFsSelector(const uint16_t selector)
     {
         asm volatile("mov %0, %%fs" : : "r"(selector));
+    }
+
+    void Write8(uint8_t* const data, const uint8_t value)
+    {
+        *data = value;
     }
 
     // The original MSVC code addresses its thread environment block through
@@ -152,6 +307,164 @@ namespace
     }
 }
 
+uint32_t CompatLoadLibraryA(const char* name)
+{
+    if (!name || !*name)
+        return Win32ImageBase();
+
+    const std::string wanted = LowerBaseName(name);
+    for (const LoadedModule& module : LoadedModules())
+        if (module.name == wanted)
+            return module.base;
+
+    const std::string path = ResolveLibraryPath(name);
+    if (path.empty() || !FileExists(path))
+    {
+        std::fprintf(stderr, "LoadLibraryA: %s not found (looked at %s)\n",
+                     name, path.c_str());
+        std::fflush(stderr);
+        return 0;
+    }
+
+    PeImage image;
+    std::string error;
+    if (!image.LoadAndParse(path, error))
+    {
+        std::fprintf(stderr, "LoadLibraryA: cannot load %s: %s\n",
+                     name, error.c_str());
+        std::fflush(stderr);
+        return 0;
+    }
+
+    // Prefer the DLL's preferred base; fall back to any free 32-bit address
+    // and apply the base relocations for the chosen base.
+    uint32_t loadBase = image.ImageBase();
+    void* loaded = mmap(reinterpret_cast<void*>(static_cast<uintptr_t>(loadBase)),
+                         image.SizeOfImage(), PROT_READ | PROT_WRITE | PROT_EXEC,
+                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+                         -1, 0);
+    if (loaded == MAP_FAILED)
+    {
+        loaded = mmap(nullptr, image.SizeOfImage(),
+                       PROT_READ | PROT_WRITE | PROT_EXEC,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+        if (loaded == MAP_FAILED)
+        {
+            std::fprintf(stderr, "LoadLibraryA: cannot map %s\n", name);
+            std::fflush(stderr);
+            return 0;
+        }
+        loadBase = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(loaded));
+        if (!image.ApplyRelocations(loadBase, error))
+        {
+            std::fprintf(stderr, "LoadLibraryA: relocation failed for %s: %s\n",
+                         name, error.c_str());
+            std::fflush(stderr);
+            return 0;
+        }
+    }
+    else
+    {
+        image.ApplyRelocations(loadBase, error);
+    }
+
+    std::memcpy(loaded, image.Mapped().data(), image.SizeOfImage());
+
+    const std::vector<PeImport>& imports = image.Imports();
+    const uint32_t thunkIndexBase =
+        static_cast<uint32_t>(ImportRefs().size());
+    for (const PeImport& imported : imports)
+    {
+        ImportRef ref;
+        ref.module = imported.module;
+        ref.symbol = imported.symbol;
+        ref.ordinal = imported.ordinal;
+        ref.byOrdinal = imported.byOrdinal;
+        ImportRefs().push_back(std::move(ref));
+    }
+    uint8_t* const thunks = AllocateThunks(imports.size());
+    if (!imports.empty() && !thunks)
+    {
+        std::fprintf(stderr, "LoadLibraryA: cannot allocate import thunks for %s\n",
+                     name);
+        std::fflush(stderr);
+        return 0;
+    }
+    PatchImports(static_cast<uint8_t*>(loaded), imports, thunkIndexBase, thunks);
+
+    LoadedModule module;
+    module.name = wanted;
+    module.path = path;
+    module.base = loadBase;
+    module.size = image.SizeOfImage();
+    module.exports = image.Exports();
+    LoadedModules().push_back(module);
+
+    std::fprintf(stderr,
+                 "LoadLibraryA: %s -> 0x%08X (entry 0x%08X, %u exports, %u imports)\n",
+                 name, loadBase, loadBase + image.EntryPoint(),
+                 static_cast<unsigned>(module.exports.size()),
+                 static_cast<unsigned>(imports.size()));
+    std::fflush(stderr);
+
+    if (image.EntryPoint())
+    {
+        using DllMain = int32_t (__attribute__((stdcall)) *)(
+            uint32_t, uint32_t, uint32_t);
+        DllMain const dllMain = reinterpret_cast<DllMain>(
+            static_cast<uintptr_t>(loadBase + image.EntryPoint()));
+        const int32_t result = dllMain(loadBase, 1 /* DLL_PROCESS_ATTACH */, 0);
+        std::fprintf(stderr, "LoadLibraryA: DllMain(%s) -> %d\n",
+                     name, result);
+        std::fflush(stderr);
+        if (result == 0)
+            return 0;
+    }
+
+    return loadBase;
+}
+
+uint32_t CompatGetProcAddress(const uint32_t handle, const void* name)
+{
+    const LoadedModule* const module = FindLoadedModuleByBase(handle);
+    if (!module)
+        return 0;
+    if (!name)
+        return 0;
+
+    if (reinterpret_cast<uintptr_t>(name) < 0x10000)
+    {
+        const uint16_t ordinal = static_cast<uint16_t>(
+            reinterpret_cast<uintptr_t>(name));
+        for (const PeExport& exported : module->exports)
+            if (exported.ordinal == ordinal)
+                return exported.rva ? module->base + exported.rva : 0;
+        return 0;
+    }
+
+    const char* const symbol = static_cast<const char*>(name);
+    for (const PeExport& exported : module->exports)
+        if (exported.name == symbol)
+            return exported.rva ? module->base + exported.rva : 0;
+    return 0;
+}
+
+uint32_t CompatGetModuleHandleA(const char* name)
+{
+    if (!name || !*name)
+        return Win32ImageBase();
+    const std::string wanted = LowerBaseName(name);
+    for (const LoadedModule& module : LoadedModules())
+        if (module.name == wanted)
+            return module.base;
+    return 0;
+}
+
+int CompatFreeLibrary(const uint32_t)
+{
+    return 1;
+}
+
 bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
 {
     const uint32_t base = image.ImageBase();
@@ -177,40 +490,26 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     std::memcpy(loaded, image.Mapped().data(), size);
 
     const std::vector<PeImport>& imports = image.Imports();
-    g_Imports = &imports;
 
-    // One 11-byte thunk per import:
-    //   push <index>
-    //   call ImportTrap
-    //   int3
-    const size_t stubSize = 16;
-    const size_t stubBytes = imports.size() * stubSize;
-    void* const stubs = imports.empty() ? nullptr :
-        mmap(nullptr, stubBytes, PROT_READ | PROT_WRITE | PROT_EXEC,
-             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (!imports.empty() && stubs == MAP_FAILED)
+    // One 16-byte thunk per import.
+    const uint32_t thunkIndexBase =
+        static_cast<uint32_t>(ImportRefs().size());
+    for (const PeImport& imported : imports)
+    {
+        ImportRef ref;
+        ref.module = imported.module;
+        ref.symbol = imported.symbol;
+        ref.ordinal = imported.ordinal;
+        ref.byOrdinal = imported.byOrdinal;
+        ImportRefs().push_back(std::move(ref));
+    }
+    uint8_t* const thunks = AllocateThunks(imports.size());
+    if (!imports.empty() && !thunks)
     {
         error = "cannot allocate import thunks";
         return false;
     }
-
-    uint8_t* const stubBase = static_cast<uint8_t*>(stubs);
-    for (size_t i = 0; i < imports.size(); ++i)
-    {
-        uint8_t* const stub = stubBase + i * stubSize;
-        stub[0] = 0x68; // push imm32
-        Write32(stub + 1, static_cast<uint32_t>(i));
-        stub[5] = 0xE8; // call rel32
-        const uintptr_t next = reinterpret_cast<uintptr_t>(stub + 10);
-        const uintptr_t target = reinterpret_cast<uintptr_t>(&ImportTrap);
-        Write32(stub + 6, static_cast<uint32_t>(target - next));
-        stub[10] = 0xCC; // int3 if the trap ever returns
-
-        uint8_t* const slot = static_cast<uint8_t*>(loaded) + imports[i].iatRva;
-        void* const shim = FindShim(imports[i]);
-        Write32(slot, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(
-            shim ? shim : static_cast<void*>(stub))));
-    }
+    PatchImports(static_cast<uint8_t*>(loaded), imports, thunkIndexBase, thunks);
 
     SetWin32Runtime(base, moduleName);
 

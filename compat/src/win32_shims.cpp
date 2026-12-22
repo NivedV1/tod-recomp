@@ -1,4 +1,6 @@
 #include "win32_shims.h"
+#include "com_shims.h"
+#include "executor.h"
 
 #include <cctype>
 #include <cstdint>
@@ -10,6 +12,7 @@
 #include <map>
 #include <string>
 #include <strings.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysinfo.h>
@@ -165,6 +168,10 @@ namespace
         if (handle)
             return handle;
 
+        const uint32_t loaded = CompatGetModuleHandleA(name);
+        if (loaded)
+            return loaded;
+
         WriteLastError(126); // ERROR_MOD_NOT_FOUND
         return 0;
     }
@@ -173,19 +180,44 @@ namespace
     extern "C" uint32_t __attribute__((stdcall)) Shim_GetProcAddress(
         const uint32_t handle, const char* name)
     {
-        const char* const module = FindModuleName(handle);
-        // An ordinal name has its high word zero; none are exported yet.
-        if (!module || !name || reinterpret_cast<uintptr_t>(name) < 0x10000)
+        // An ordinal name has its high word zero.
+        if (!name)
         {
             WriteLastError(127); // ERROR_PROC_NOT_FOUND
             return 0;
         }
 
+        // Dynamically loaded PE32 modules (for example
+        // DieselPowerImplementation.dll) keep their own export tables.
+        const uint32_t compat = CompatGetProcAddress(handle, name);
+        if (compat)
+            return compat;
+
+        const char* const module = FindModuleName(handle);
+        if (!module)
+        {
+            WriteLastError(127); // ERROR_PROC_NOT_FOUND
+            return 0;
+        }
+
+        const bool byOrdinal = reinterpret_cast<uintptr_t>(name) < 0x10000;
         for (const Win32Shim& shim : GetWin32Shims())
-            if (strcasecmp(shim.module, module) == 0 &&
-                std::strcmp(shim.symbol, name) == 0)
+        {
+            if (strcasecmp(shim.module, module) != 0)
+                continue;
+            if (byOrdinal)
+            {
+                if (shim.ordinal != 0 &&
+                    shim.ordinal == static_cast<uint16_t>(reinterpret_cast<uintptr_t>(name)))
+                    return static_cast<uint32_t>(
+                        reinterpret_cast<uintptr_t>(shim.address));
+            }
+            else if (std::strcmp(shim.symbol, name) == 0)
+            {
                 return static_cast<uint32_t>(
                     reinterpret_cast<uintptr_t>(shim.address));
+            }
+        }
 
         WriteLastError(127); // ERROR_PROC_NOT_FOUND
         return 0;
@@ -564,8 +596,9 @@ namespace
 
 
     // --- Handles and standard streams --------------------------------------
-    // Win32 HANDLEs are opaque integers. The table maps them to host file
-    // descriptors; standard streams are pre-registered and never closed.
+    // Win32 HANDLEs are opaque integers. Two tables coexist: HandleTable maps
+    // standard-stream and fd-backed handles, while OpenFiles holds files
+    // opened through CreateFileA/W (which use FILE* for seek/size support).
     struct HandleEntry
     {
         int fd;
@@ -576,6 +609,17 @@ namespace
     {
         static std::unordered_map<uint32_t, HandleEntry> table;
         return table;
+    }
+
+    struct HostFile
+    {
+        FILE* file;
+        bool writable;
+    };
+    std::map<uint32_t, HostFile>& OpenFiles()
+    {
+        static std::map<uint32_t, HostFile> files;
+        return files;
     }
 
     pthread_mutex_t g_HandleLock = PTHREAD_MUTEX_INITIALIZER;
@@ -621,6 +665,16 @@ namespace
     // BOOL WINAPI CloseHandle(HANDLE hObject).
     extern "C" int __attribute__((stdcall)) Shim_CloseHandle(const uint32_t handle)
     {
+        auto open = OpenFiles().find(handle);
+        if (open != OpenFiles().end())
+        {
+            int result = 0;
+            if (open->second.file)
+                result = fclose(open->second.file) == 0 ? 1 : 0;
+            OpenFiles().erase(open);
+            return result;
+        }
+
         pthread_mutex_lock(&g_HandleLock);
         auto& table = HandleTable();
         auto it = table.find(handle);
@@ -642,6 +696,19 @@ namespace
         const uint32_t handle, const uint32_t buffer, const uint32_t length,
         const uint32_t written, const uint32_t)
     {
+        auto open = OpenFiles().find(handle);
+        if (open != OpenFiles().end())
+        {
+            const size_t result = fwrite(
+                reinterpret_cast<const void*>(static_cast<uintptr_t>(buffer)),
+                1, length, open->second.file);
+            if (written)
+                *reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(written))
+                    = static_cast<uint32_t>(result);
+            fflush(open->second.file);
+            return 1;
+        }
+
         HandleEntry* const entry = LookupHandle(handle);
         if (!entry)
             return 0;
@@ -661,6 +728,20 @@ namespace
         const uint32_t handle, const uint32_t buffer, const uint32_t length,
         const uint32_t readCount, const uint32_t)
     {
+        auto open = OpenFiles().find(handle);
+        if (open != OpenFiles().end())
+        {
+            const size_t result = fread(
+                reinterpret_cast<void*>(static_cast<uintptr_t>(buffer)),
+                1, length, open->second.file);
+            if (ferror(open->second.file))
+                return 0;
+            if (readCount)
+                *reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(readCount))
+                    = static_cast<uint32_t>(result);
+            return 1;
+        }
+
         HandleEntry* const entry = LookupHandle(handle);
         if (!entry)
             return 0;
@@ -679,6 +760,9 @@ namespace
     // DWORD WINAPI GetFileType(HANDLE hFile).
     extern "C" uint32_t __attribute__((stdcall)) Shim_GetFileType(const uint32_t handle)
     {
+        if (OpenFiles().find(handle) != OpenFiles().end())
+            return 1; // FILE_TYPE_DISK
+
         HandleEntry* const entry = LookupHandle(handle);
         if (!entry)
             return 0; // FILE_TYPE_UNKNOWN
@@ -2148,6 +2232,1172 @@ namespace
                     mapped.data(), mapped.size() * sizeof(uint16_t));
         return length;
     }
+
+    // --- Additional USER32 helpers ----------------------------------------
+    int32_t g_CursorX = 512;
+    int32_t g_CursorY = 384;
+
+    // BOOL WINAPI GetCursorPos(LPPOINT).
+    extern "C" int __attribute__((stdcall)) Shim_GetCursorPos(int32_t* point)
+    {
+        if (!point)
+            return 0;
+        point[0] = g_CursorX;
+        point[1] = g_CursorY;
+        return 1;
+    }
+
+    // BOOL WINAPI ScreenToClient(HWND, LPPOINT).
+    extern "C" int __attribute__((stdcall)) Shim_ScreenToClient(
+        const uint32_t handle, int32_t* point)
+    {
+        if (!point)
+            return 0;
+        const WindowInfo* const window = FindWindow(handle);
+        if (window)
+        {
+            point[0] -= window->x;
+            point[1] -= window->y;
+        }
+        return 1;
+    }
+
+    // BOOL WINAPI ClientToScreen(HWND, LPPOINT).
+    extern "C" int __attribute__((stdcall)) Shim_ClientToScreen(
+        const uint32_t handle, int32_t* point)
+    {
+        if (!point)
+            return 0;
+        const WindowInfo* const window = FindWindow(handle);
+        if (window)
+        {
+            point[0] += window->x;
+            point[1] += window->y;
+        }
+        return 1;
+    }
+
+    // HWND WINAPI SetCapture(HWND).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_SetCapture(const uint32_t)
+    {
+        return 0;
+    }
+
+    // BOOL WINAPI ReleaseCapture(void).
+    extern "C" int __attribute__((stdcall)) Shim_ReleaseCapture()
+    {
+        return 1;
+    }
+
+    // BOOL WINAPI ClipCursor(const RECT*).
+    extern "C" int __attribute__((stdcall)) Shim_ClipCursor(const uint32_t)
+    {
+        return 1;
+    }
+
+    // LONG WINAPI GetWindowLongA(HWND, int).
+    extern "C" int32_t __attribute__((stdcall)) Shim_GetWindowLongA(
+        const uint32_t handle, const int32_t index)
+    {
+        const WindowInfo* const window = FindWindow(handle);
+        if (!window)
+            return 0;
+        switch (index)
+        {
+        case -16: return window->style;                  // GWL_STYLE
+        case -20: return window->wndProc;                // GWL_WNDPROC
+        case -21: return 0;                              // GWL_USERDATA
+        case -6: case -4: return window->width;
+        case -5: case -3: return window->height;
+        default: return 0;
+        }
+    }
+
+    // DWORD WINAPI GetClassLongA(HWND, int).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_GetClassLongA(
+        const uint32_t handle, const int32_t index)
+    {
+        const WindowInfo* const window = FindWindow(handle);
+        if (!window)
+            return 0;
+        const WindowClassInfo* const info = FindWindowClass(
+            reinterpret_cast<uint32_t>(window->className.c_str()));
+        if (!info)
+            return 0;
+        switch (index)
+        {
+        case -14: return info->wndProc;      // GCL_WNDPROC
+        case -12: return info->background;  // GCL_HBRBACKGROUND
+        case -13: return info->cursor;      // GCL_HCURSOR
+        case -11: return info->icon;        // GCL_HICON
+        default: return 0;
+        }
+    }
+
+    // HMENU WINAPI GetMenu(HWND).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_GetMenu(const uint32_t)
+    {
+        return 0;
+    }
+
+    // BOOL WINAPI SetMenu(HWND, HMENU).
+    extern "C" int __attribute__((stdcall)) Shim_SetMenu(const uint32_t, const uint32_t)
+    {
+        return 1;
+    }
+
+    // BOOL WINAPI SetWindowPos(HWND, HWND, int, int, int cx, int cy, UINT).
+    extern "C" int __attribute__((stdcall)) Shim_SetWindowPos(
+        const uint32_t handle, const uint32_t, const int32_t x, const int32_t y,
+        const int32_t cx, const int32_t cy, const uint32_t flags)
+    {
+        WindowInfo* const window = FindWindow(handle);
+        if (!window)
+            return 0;
+        if (!(flags & 0x0002)) // SWP_NOMOVE
+        {
+            window->x = x;
+            window->y = y;
+        }
+        if (!(flags & 0x0001)) // SWP_NOSIZE
+        {
+            window->width = cx;
+            window->height = cy;
+        }
+        return 1;
+    }
+
+    // BOOL WINAPI GetWindowPlacement(HWND, WINDOWPLACEMENT*).
+    extern "C" int __attribute__((stdcall)) Shim_GetWindowPlacement(
+        const uint32_t handle, uint32_t* placement)
+    {
+        if (!placement)
+            return 0;
+        WindowInfo* const window = FindWindow(handle);
+        const uint32_t size = placement[0];
+        placement[1] = 0; // flags
+        placement[2] = 1; // showCmd = SW_SHOWNORMAL
+        placement[3] = 0; // ptMinPosition
+        placement[4] = 0;
+        placement[5] = 0; // ptMaxPosition
+        placement[6] = 0;
+        placement[7] = window ? window->x : 0;
+        placement[8] = window ? window->y : 0;
+        placement[9] = window ? window->x + window->width : 1024;
+        placement[10] = window ? window->y + window->height : 768;
+        (void)size;
+        return 1;
+    }
+
+    // LRESULT WINAPI SendMessageA(HWND, UINT, WPARAM, LPARAM).
+    extern "C" int32_t __attribute__((stdcall)) Shim_SendMessageA(
+        const uint32_t handle, const uint32_t message, const uint32_t wParam,
+        const uint32_t lParam)
+    {
+        WindowInfo* const window = FindWindow(handle);
+        if (!window || !window->wndProc)
+            return 0;
+        using WndProc = int32_t (__attribute__((stdcall)) *)(
+            uint32_t, uint32_t, uint32_t, uint32_t);
+        WndProc const proc = reinterpret_cast<WndProc>(
+            static_cast<uintptr_t>(window->wndProc));
+        return proc(handle, message, wParam, lParam);
+    }
+
+    // BOOL WINAPI WaitMessage(void).
+    extern "C" int __attribute__((stdcall)) Shim_WaitMessage()
+    {
+        return 1;
+    }
+
+    // HWND WINAPI SetActiveWindow(HWND).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_SetActiveWindow(const uint32_t)
+    {
+        return 0;
+    }
+
+    // Win32 ToUnicode helper for MessageBoxW.
+    std::string WideToUtf8(const uint16_t* wide)
+    {
+        std::string out;
+        if (!wide)
+            return out;
+        for (; *wide; ++wide)
+        {
+            if (*wide < 0x80)
+                out.push_back(static_cast<char>(*wide));
+            else
+                out.push_back('?');
+        }
+        return out;
+    }
+
+    // int WINAPI MessageBoxW(HWND, LPCWSTR, LPCWSTR, UINT).
+    extern "C" int32_t __attribute__((stdcall)) Shim_MessageBoxW(
+        const uint32_t, const uint16_t* text, const uint16_t* caption,
+        const uint32_t)
+    {
+        const std::string t = WideToUtf8(text);
+        const std::string c = WideToUtf8(caption);
+        std::fprintf(stderr, "MessageBox: [%s] %s\n", c.c_str(), t.c_str());
+        std::fflush(stderr);
+        return 1;
+    }
+
+    // --- WINMM -------------------------------------------------------------
+    // DWORD WINAPI timeGetTime(void).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_timeGetTime()
+    {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return static_cast<uint32_t>(
+            static_cast<uint64_t>(now.tv_sec) * 1000u +
+            static_cast<uint64_t>(now.tv_nsec) / 1000000u);
+    }
+
+    // --- SHELL32 -----------------------------------------------------------
+    std::string FolderPathForCsidl(const int32_t csidl)
+    {
+        switch (csidl & 0xff)
+        {
+        case 0x1a: return "C:\\WINDOWS\\Application Data"; // CSIDL_APPDATA
+        case 0x1c: return "C:\\WINDOWS\\Local Settings\\Application Data"; // CSIDL_LOCAL_APPDATA
+        case 0x05: return "C:\\Documents and Settings\\User\\My Documents"; // CSIDL_PERSONAL
+        case 0x23: return "C:\\Documents and Settings\\All Users"; // CSIDL_COMMON_APPDATA
+        case 0x24: return "C:\\WINDOWS"; // CSIDL_WINDOWS
+        case 0x25: return "C:\\Program Files"; // CSIDL_PROGRAM_FILES
+        case 0x26: return "C:\\Program Files\\Common Files";
+        case 0x06: return "C:\\Documents and Settings\\User\\My Documents\\My Pictures";
+        default: return "C:\\Documents and Settings\\User";
+        }
+    }
+
+    // HRESULT WINAPI SHGetFolderPathA(HWND, int csidl, HANDLE, DWORD,
+    //                                  LPSTR pszPath).
+    extern "C" int32_t __attribute__((stdcall)) Shim_SHGetFolderPathA(
+        const uint32_t, const int32_t csidl, const uint32_t, const uint32_t,
+        char* path)
+    {
+        if (!path)
+            return static_cast<int32_t>(0x80004003u);
+        const std::string folder = FolderPathForCsidl(csidl);
+        std::memcpy(path, folder.c_str(), folder.size() + 1);
+        return 0;
+    }
+
+    // --- GDI32 -------------------------------------------------------------
+    // HDC WINAPI CreateCompatibleDC(HDC).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateCompatibleDC(const uint32_t)
+    {
+        static uint32_t next = 0x00020000;
+        return next++;
+    }
+
+    // BOOL WINAPI DeleteDC(HDC).
+    extern "C" int __attribute__((stdcall)) Shim_DeleteDC(const uint32_t)
+    {
+        return 1;
+    }
+
+    // HBITMAP WINAPI CreateCompatibleBitmap(HDC, int, int).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateCompatibleBitmap(
+        const uint32_t, const int32_t, const int32_t)
+    {
+        static uint32_t next = 0x00030000;
+        return next++;
+    }
+
+    // HGDIOBJ WINAPI SelectObject(HDC, HGDIOBJ).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_SelectObject(
+        const uint32_t, const uint32_t object)
+    {
+        return object;
+    }
+
+    // BOOL WINAPI DeleteObject(HGDIOBJ).
+    extern "C" int __attribute__((stdcall)) Shim_DeleteObject(const uint32_t)
+    {
+        return 1;
+    }
+
+    // HBRUSH WINAPI CreateSolidBrush(COLORREF).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateSolidBrush(const uint32_t)
+    {
+        static uint32_t next = 0x00040000;
+        return next++;
+    }
+
+    // BOOL WINAPI BitBlt(HDC, int, int, int, int, HDC, int, int, DWORD).
+    extern "C" int __attribute__((stdcall)) Shim_BitBlt(
+        const uint32_t, const int32_t, const int32_t, const int32_t, const int32_t,
+        const uint32_t, const int32_t, const int32_t, const uint32_t)
+    {
+        return 1;
+    }
+
+    // int WINAPI GetObjectA(HGDIOBJ, int, LPVOID).
+    extern "C" int32_t __attribute__((stdcall)) Shim_GetObjectA(
+        const uint32_t, const int32_t size, void* object)
+    {
+        if (object && size > 0)
+            std::memset(object, 0, static_cast<size_t>(size));
+        return size;
+    }
+
+    // --- More KERNEL32 ----------------------------------------------------
+    // HMODULE WINAPI LoadLibraryA(LPCSTR).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_LoadLibraryA(const char* name)
+    {
+        if (!name)
+            return 0;
+        const uint32_t module = FindModuleHandle(NormalizeModule(name));
+        if (module)
+            return module;
+        const uint32_t loaded = CompatLoadLibraryA(name);
+        if (!loaded)
+            WriteLastError(126); // ERROR_MOD_NOT_FOUND
+        return loaded;
+    }
+
+    // BOOL WINAPI FreeLibrary(HMODULE).
+    extern "C" int __attribute__((stdcall)) Shim_FreeLibrary(const uint32_t handle)
+    {
+        return CompatFreeLibrary(handle);
+    }
+
+    // LPVOID WINAPI VirtualAlloc(LPVOID, SIZE_T, DWORD, DWORD).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_VirtualAlloc(
+        const uint32_t address, const uint32_t size, const uint32_t,
+        const uint32_t)
+    {
+        if (address)
+            return address;
+        void* const memory = mmap(nullptr, size ? size : 4096,
+                                   PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+        if (memory == MAP_FAILED)
+            return 0;
+        return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(memory));
+    }
+
+    // BOOL WINAPI VirtualFree(LPVOID, SIZE_T, DWORD).
+    extern "C" int __attribute__((stdcall)) Shim_VirtualFree(
+        const uint32_t address, const uint32_t size, const uint32_t)
+    {
+        if (!address || !size)
+            return 1;
+        munmap(reinterpret_cast<void*>(static_cast<uintptr_t>(address)), size);
+        return 1;
+    }
+
+    // BOOL WINAPI VirtualProtect(LPVOID, SIZE_T, DWORD, LPDWORD).
+    extern "C" int __attribute__((stdcall)) Shim_VirtualProtect(
+        const uint32_t, const uint32_t, const uint32_t, uint32_t* oldProtect)
+    {
+        if (oldProtect)
+            *oldProtect = 0x40; // PAGE_EXECUTE_READWRITE
+        return 1;
+    }
+
+    // SIZE_T WINAPI VirtualQuery(LPCVOID, LPMEMORY_BASIC_INFORMATION, SIZE_T).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_VirtualQuery(
+        const uint32_t address, uint32_t* info, const uint32_t size)
+    {
+        if (!info || size < 28)
+            return 0;
+        info[0] = address & ~0xFFFu;       // BaseAddress
+        info[1] = address & ~0xFFFu;       // AllocationBase
+        info[2] = 0x40;                    // AllocationProtect
+        info[3] = 0x00100000;             // RegionSize
+        info[4] = 0x1000;                  // State = MEM_COMMIT
+        info[5] = 0x40;                    // Protect
+        info[6] = 0x1000000;              // Type = MEM_IMAGE
+        return 28;
+    }
+
+    // LONG WINAPI InterlockedExchange(LPLONG, LONG).
+    extern "C" int32_t __attribute__((stdcall)) Shim_InterlockedExchange(
+        volatile int32_t* target, const int32_t value)
+    {
+        const int32_t previous = *target;
+        *target = value;
+        return previous;
+    }
+
+    // BOOL WINAPI IsBadCodePtr(FARPROC).
+    extern "C" int __attribute__((stdcall)) Shim_IsBadCodePtr(const uint32_t)
+    {
+        return 0;
+    }
+
+    // BOOL WINAPI IsBadReadPtr(const void*, UINT_PTR).
+    extern "C" int __attribute__((stdcall)) Shim_IsBadReadPtr(
+        const uint32_t, const uint32_t)
+    {
+        return 0;
+    }
+
+    // BOOL WINAPI IsBadWritePtr(LPVOID, UINT_PTR).
+    extern "C" int __attribute__((stdcall)) Shim_IsBadWritePtr(
+        const uint32_t, const uint32_t)
+    {
+        return 0;
+    }
+
+    // BOOL WINAPI IsProcessorFeaturePresent(DWORD).
+    extern "C" int __attribute__((stdcall)) Shim_IsProcessorFeaturePresent(
+        const uint32_t feature)
+    {
+        switch (feature)
+        {
+        case 0: return 1;  // PF_FLOATING_POINT_PRECISION_ERRATA
+        case 6: return 1;  // PF_XMMI_INSTRUCTIONS_AVAILABLE (SSE)
+        case 10: return 1; // PF_XMMI64_INSTRUCTIONS_AVAILABLE (SSE2)
+        case 17: return 1; // PF_3DNOW_INSTRUCTIONS_AVAILABLE
+        default: return 0;
+        }
+    }
+
+    // void WINAPI GetSystemInfo(LPSYSTEM_INFO).
+    extern "C" void __attribute__((stdcall)) Shim_GetSystemInfo(uint32_t* info)
+    {
+        if (!info)
+            return;
+        info[0] = 0;         // wProcessorArchitecture = PROCESSOR_ARCHITECTURE_INTEL
+        info[1] = 0;         // dwPageSize
+        info[2] = 0x10000;   // lpMinimumApplicationAddress
+        info[3] = 0x7FFEFFFF; // lpMaximumApplicationAddress
+        info[4] = 1;         // dwActiveProcessorMask
+        info[5] = 1;         // dwNumberOfProcessors
+        info[6] = 586;       // dwProcessorType
+        info[7] = 0x10000;   // dwAllocationGranularity
+        info[8] = 0;         // wProcessorLevel
+        info[9] = 0;         // wProcessorRevision
+    }
+
+    // void WINAPI GlobalMemoryStatus(LPMEMORYSTATUS).
+    extern "C" void __attribute__((stdcall)) Shim_GlobalMemoryStatus(uint32_t* status)
+    {
+        if (!status)
+            return;
+        struct sysinfo info;
+        sysinfo(&info);
+        const uint64_t total = static_cast<uint64_t>(info.totalram) * info.mem_unit;
+        const uint64_t free = static_cast<uint64_t>(info.freeram) * info.mem_unit;
+        status[0] = 32;
+        status[1] = 50;
+        status[2] = static_cast<uint32_t>(total);
+        status[3] = static_cast<uint32_t>(free);
+        status[4] = static_cast<uint32_t>(total);
+        status[5] = static_cast<uint32_t>(free);
+        status[6] = 0x7FFEFFFF;
+        status[7] = 0x7FFEFFFF;
+        status[8] = 0;
+    }
+
+    // LCID WINAPI GetUserDefaultLCID(void).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_GetUserDefaultLCID()
+    {
+        return 0x0409; // en-US
+    }
+
+    // BOOL WINAPI IsValidCodePage(UINT).
+    extern "C" int __attribute__((stdcall)) Shim_IsValidCodePage(const uint32_t codePage)
+    {
+        return codePage == 0 || codePage == 437 || codePage == 1252 ||
+               codePage == 65001 || codePage == 932 || codePage == 936 ||
+               codePage == 949 || codePage == 950;
+    }
+
+    // BOOL WINAPI IsValidLocale(LCID, DWORD).
+    extern "C" int __attribute__((stdcall)) Shim_IsValidLocale(
+        const uint32_t, const uint32_t)
+    {
+        return 1;
+    }
+
+    // int WINAPI GetLocaleInfoA(LCID, LCTYPE, LPSTR, int).
+    extern "C" int32_t __attribute__((stdcall)) Shim_GetLocaleInfoA(
+        const uint32_t, const uint32_t type, const uint32_t buffer,
+        const int32_t size)
+    {
+        const char* value = ".";
+        switch (type & 0xFFFF)
+        {
+        case 0x0E: value = "."; break;        // LOCALE_SDECIMAL
+        case 0x0F: value = ","; break;        // LOCALE_STHOUSAND
+        case 0x10: value = "3;0"; break;      // LOCALE_SGROUPING
+        case 0x0D: value = "-"; break;        // LOCALE_SNEGATIVESIGN
+        case 0x0B: value = "0"; break;        // LOCALE_SNATIVEDIGITS
+        default: value = "en-US"; break;
+        }
+        if (!size)
+            return static_cast<int32_t>(std::strlen(value) + 1);
+        if (!buffer)
+            return 0;
+        char* const out = reinterpret_cast<char*>(static_cast<uintptr_t>(buffer));
+        const size_t length = std::strlen(value);
+        if (static_cast<uint32_t>(size) <= length)
+            return 0;
+        std::memcpy(out, value, length + 1);
+        return static_cast<int32_t>(length + 1);
+    }
+
+    // int WINAPI GetLocaleInfoW(LCID, LCTYPE, LPWSTR, int).
+    extern "C" int32_t __attribute__((stdcall)) Shim_GetLocaleInfoW(
+        const uint32_t lcid, const uint32_t type, const uint32_t buffer,
+        const int32_t size)
+    {
+        char ascii[64];
+        const int32_t length = Shim_GetLocaleInfoA(lcid, type, 0, 0);
+        if (length <= 0 || length > static_cast<int32_t>(sizeof(ascii)))
+            return 0;
+        Shim_GetLocaleInfoA(lcid, type, static_cast<uint32_t>(
+            reinterpret_cast<uintptr_t>(ascii)), length);
+        if (!size)
+            return length;
+        if (!buffer)
+            return 0;
+        uint16_t* const out = reinterpret_cast<uint16_t*>(
+            static_cast<uintptr_t>(buffer));
+        for (int32_t i = 0; i < length; ++i)
+            out[i] = static_cast<uint16_t>(ascii[i]);
+        return length;
+    }
+
+    // int WINAPI LCMapStringA(LCID, DWORD, LPCSTR, int, LPSTR, int).
+    extern "C" int32_t __attribute__((stdcall)) Shim_LCMapStringA(
+        const uint32_t, const uint32_t flags, const char* source,
+        const int32_t sourceCount, char* destination,
+        const int32_t destinationCount)
+    {
+        if (!source || sourceCount == 0)
+            return 0;
+        int32_t length = sourceCount;
+        if (length < 0)
+            length = static_cast<int32_t>(std::strlen(source)) + 1;
+        if (destinationCount == 0)
+            return length;
+        if (destinationCount < length)
+        {
+            WriteLastError(122);
+            return 0;
+        }
+        for (int32_t i = 0; i < length; ++i)
+        {
+            char ch = source[i];
+            if (flags & 0x0400) // LCMAP_UPPERCASE
+                ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+            else if (flags & 0x0100) // LCMAP_LOWERCASE
+                ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+            destination[i] = ch;
+        }
+        return length;
+    }
+
+    // int WINAPI CompareStringA(LCID, DWORD, LPCSTR, int, LPCSTR, int).
+    extern "C" int32_t __attribute__((stdcall)) Shim_CompareStringA(
+        const uint32_t, const uint32_t, const char* first, const int32_t firstCount,
+        const char* second, const int32_t secondCount)
+    {
+        if (!first || !second)
+            return 0;
+        const size_t aLen = firstCount < 0
+            ? std::strlen(first) : static_cast<size_t>(firstCount);
+        const size_t bLen = secondCount < 0
+            ? std::strlen(second) : static_cast<size_t>(secondCount);
+        const size_t minLen = aLen < bLen ? aLen : bLen;
+        const int result = std::memcmp(first, second, minLen);
+        if (result != 0)
+            return result < 0 ? 1 : 3; // CSTR_LESS_THAN / CSTR_GREATER_THAN
+        return aLen == bLen ? 2 : (aLen < bLen ? 1 : 3);
+    }
+
+    // int WINAPI CompareStringW(LCID, DWORD, LPCWSTR, int, LPCWSTR, int).
+    extern "C" int32_t __attribute__((stdcall)) Shim_CompareStringW(
+        const uint32_t, const uint32_t, const uint16_t* first,
+        const int32_t firstCount, const uint16_t* second,
+        const int32_t secondCount)
+    {
+        if (!first || !second)
+            return 0;
+        int32_t aLen = firstCount;
+        if (aLen < 0)
+        {
+            aLen = 0;
+            while (first[aLen])
+                ++aLen;
+        }
+        int32_t bLen = secondCount;
+        if (bLen < 0)
+        {
+            bLen = 0;
+            while (second[bLen])
+                ++bLen;
+        }
+        const int32_t minLen = aLen < bLen ? aLen : bLen;
+        for (int32_t i = 0; i < minLen; ++i)
+        {
+            if (first[i] != second[i])
+                return first[i] < second[i] ? 1 : 3;
+        }
+        return aLen == bLen ? 2 : (aLen < bLen ? 1 : 3);
+    }
+
+    // BOOL WINAPI GetStringTypeA(LCID, DWORD, LPCSTR, int, LPWORD).
+    extern "C" int __attribute__((stdcall)) Shim_GetStringTypeA(
+        const uint32_t, const uint32_t infoType, const char* source,
+        const int32_t sourceCount, uint16_t* charTypes)
+    {
+        if (!source || !charTypes)
+            return 0;
+        int32_t length = sourceCount;
+        if (length < 0)
+            length = static_cast<int32_t>(std::strlen(source));
+        for (int32_t i = 0; i < length; ++i)
+        {
+            const wint_t ch = static_cast<unsigned char>(source[i]);
+            uint16_t type = kC1Defined;
+            if (isupper(ch)) type |= kC1Upper | kC1Alpha;
+            if (islower(ch)) type |= kC1Lower | kC1Alpha;
+            if (isdigit(ch)) type |= kC1Digit;
+            if (isspace(ch)) type |= kC1Space;
+            if (ispunct(ch)) type |= kC1Punct;
+            if (iscntrl(ch)) type |= kC1Cntrl;
+            if (ch == ' ' || ch == '\t') type |= kC1Blank;
+            if (isxdigit(ch)) type |= kC1Xdigit;
+            charTypes[i] = (infoType == 1) ? type : 0;
+        }
+        return 1;
+    }
+
+    // BOOL WINAPI GetTimeZoneInformation(LPTIME_ZONE_INFORMATION).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_GetTimeZoneInformation(
+        uint32_t* info)
+    {
+        if (info)
+        {
+            std::memset(info, 0, 172);
+            // "Eastern Standard Time" / "Eastern Daylight Time".
+            const char* const standard = "Eastern Standard Time";
+            const char* const daylight = "Eastern Daylight Time";
+            uint16_t* const standardW = reinterpret_cast<uint16_t*>(info + 0);
+            uint16_t* const daylightW = reinterpret_cast<uint16_t*>(info + 21);
+            for (size_t i = 0; standard[i]; ++i)
+                standardW[i] = static_cast<uint16_t>(standard[i]);
+            for (size_t i = 0; daylight[i]; ++i)
+                daylightW[i] = static_cast<uint16_t>(daylight[i]);
+            info[42] = 300; // Bias
+        }
+        return 2; // TIME_ZONE_ID_STANDARD
+    }
+
+    // BOOL WINAPI FileTimeToSystemTime(const FILETIME*, LPSYSTEMTIME).
+    extern "C" int __attribute__((stdcall)) Shim_FileTimeToSystemTime(
+        const uint32_t fileTime, uint16_t* systemTime)
+    {
+        if (!fileTime || !systemTime)
+            return 0;
+        uint64_t value = 0;
+        std::memcpy(&value, reinterpret_cast<const void*>(
+            static_cast<uintptr_t>(fileTime)), sizeof(value));
+        const uint64_t ticks = value / 10000ull; // milliseconds since 1601
+        const uint64_t unixMs = ticks > 11644473600000ull
+            ? ticks - 11644473600000ull : 0;
+        const time_t seconds = static_cast<time_t>(unixMs / 1000ull);
+        struct tm tmValue;
+        gmtime_r(&seconds, &tmValue);
+        systemTime[0] = static_cast<uint16_t>(tmValue.tm_year + 1900);
+        systemTime[1] = static_cast<uint16_t>(tmValue.tm_mon + 1);
+        systemTime[2] = static_cast<uint16_t>(tmValue.tm_wday);
+        systemTime[3] = static_cast<uint16_t>(tmValue.tm_mday);
+        systemTime[4] = static_cast<uint16_t>(tmValue.tm_hour);
+        systemTime[5] = static_cast<uint16_t>(tmValue.tm_min);
+        systemTime[6] = static_cast<uint16_t>(tmValue.tm_sec);
+        systemTime[7] = static_cast<uint16_t>(unixMs % 1000ull);
+        return 1;
+    }
+
+    // BOOL WINAPI FileTimeToLocalFileTime(const FILETIME*, LPFILETIME).
+    extern "C" int __attribute__((stdcall)) Shim_FileTimeToLocalFileTime(
+        const uint32_t source, const uint32_t destination)
+    {
+        if (!source || !destination)
+            return 0;
+        std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(destination)),
+                    reinterpret_cast<const void*>(static_cast<uintptr_t>(source)),
+                    sizeof(uint64_t));
+        return 1;
+    }
+
+    // HANDLE WINAPI CreateFileA(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES,
+    //                            DWORD, DWORD, HANDLE).
+    uint32_t g_NextFileHandle = 0x10000100;
+
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateFileA(
+        const char* name, const uint32_t access, const uint32_t,
+        const uint32_t, const uint32_t creation, const uint32_t,
+        const uint32_t)
+    {
+        if (!name)
+            return 0xFFFFFFFFu;
+        const std::string host = WindowsToHostPath(name);
+        const bool readable = (access & 0x80000000u) != 0 || access == 0;
+        const bool writable = (access & 0x40000000u) != 0;
+        const char* mode = nullptr;
+        if (writable && readable)
+            mode = "r+b";
+        else if (writable)
+            mode = "wb";
+        else
+            mode = "rb";
+        FILE* file = fopen(host.c_str(), mode);
+        if (!file && (creation == 2 || creation == 4)) // CREATE_ALWAYS / OPEN_ALWAYS
+            file = fopen(host.c_str(), "w+b");
+        if (!file)
+        {
+            WriteLastError(2); // ERROR_FILE_NOT_FOUND
+            return 0xFFFFFFFFu;
+        }
+        const uint32_t handle = g_NextFileHandle++;
+        OpenFiles()[handle] = { file, writable };
+        return handle;
+    }
+
+    // HANDLE WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES,
+    //                            DWORD, DWORD, HANDLE).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateFileW(
+        const uint16_t* name, const uint32_t access, const uint32_t share,
+        const uint32_t security, const uint32_t creation,
+        const uint32_t flags, const uint32_t templateFile)
+    {
+        const std::string ascii = WideToUtf8(name);
+        return Shim_CreateFileA(ascii.c_str(), access, share, security,
+                                 creation, flags, templateFile);
+    }
+
+    // BOOL WINAPI FindClose(HANDLE).
+    extern "C" int __attribute__((stdcall)) Shim_FindClose(const uint32_t handle)
+    {
+        (void)handle;
+        return 1;
+    }
+
+    // HANDLE WINAPI FindFirstFileA(LPCSTR, LPWIN32_FIND_DATAA).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_FindFirstFileA(
+        const char*, uint32_t)
+    {
+        WriteLastError(2); // ERROR_FILE_NOT_FOUND
+        return 0xFFFFFFFFu;
+    }
+
+    // BOOL WINAPI FindNextFileA(HANDLE, LPWIN32_FIND_DATAA).
+    extern "C" int __attribute__((stdcall)) Shim_FindNextFileA(
+        const uint32_t, uint32_t)
+    {
+        WriteLastError(18); // ERROR_NO_MORE_FILES
+        return 0;
+    }
+
+    // DWORD WINAPI SetFilePointer(HANDLE, LONG, PLONG, DWORD).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_SetFilePointer(
+        const uint32_t handle, const int32_t distance, int32_t* high,
+        const uint32_t method)
+    {
+        auto it = OpenFiles().find(handle);
+        if (it == OpenFiles().end())
+        {
+            WriteLastError(6); // ERROR_INVALID_HANDLE
+            return 0xFFFFFFFFu;
+        }
+        int origin = SEEK_SET;
+        if (method == 1)
+            origin = SEEK_CUR;
+        else if (method == 2)
+            origin = SEEK_END;
+        long position = distance;
+        if (high && origin == SEEK_SET)
+            position = static_cast<long>(
+                (static_cast<uint64_t>(static_cast<uint32_t>(*high)) << 32) |
+                static_cast<uint32_t>(distance));
+        fseek(it->second.file, position, origin);
+        const long result = ftell(it->second.file);
+        if (high)
+            *high = 0;
+        return static_cast<uint32_t>(result);
+    }
+
+    // DWORD WINAPI GetFileSize(HANDLE, LPDWORD).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_GetFileSize(
+        const uint32_t handle, uint32_t* high)
+    {
+        auto it = OpenFiles().find(handle);
+        if (it == OpenFiles().end())
+        {
+            WriteLastError(6);
+            return 0xFFFFFFFFu;
+        }
+        const long current = ftell(it->second.file);
+        fseek(it->second.file, 0, SEEK_END);
+        const long size = ftell(it->second.file);
+        fseek(it->second.file, current, SEEK_SET);
+        if (high)
+            *high = 0;
+        return static_cast<uint32_t>(size);
+    }
+
+    // BOOL WINAPI SetEndOfFile(HANDLE).
+    extern "C" int __attribute__((stdcall)) Shim_SetEndOfFile(const uint32_t handle)
+    {
+        auto it = OpenFiles().find(handle);
+        if (it == OpenFiles().end())
+            return 0;
+        fflush(it->second.file);
+        return 1;
+    }
+
+    // BOOL WINAPI FlushFileBuffers(HANDLE).
+    extern "C" int __attribute__((stdcall)) Shim_FlushFileBuffers(const uint32_t handle)
+    {
+        auto it = OpenFiles().find(handle);
+        if (it != OpenFiles().end())
+            fflush(it->second.file);
+        return 1;
+    }
+
+    // BOOL WINAPI DeleteFileA(LPCSTR).
+    extern "C" int __attribute__((stdcall)) Shim_DeleteFileA(const char* name)
+    {
+        if (!name)
+            return 0;
+        return unlink(WindowsToHostPath(name).c_str()) == 0 ? 1 : 0;
+    }
+
+    // BOOL WINAPI MoveFileExA(LPCSTR, LPCSTR, DWORD).
+    extern "C" int __attribute__((stdcall)) Shim_MoveFileExA(
+        const char* from, const char* to, const uint32_t)
+    {
+        if (!from || !to)
+            return 0;
+        return rename(WindowsToHostPath(from).c_str(),
+                      WindowsToHostPath(to).c_str()) == 0 ? 1 : 0;
+    }
+
+    // BOOL WINAPI CreateDirectoryA(LPCSTR, LPSECURITY_ATTRIBUTES).
+    extern "C" int __attribute__((stdcall)) Shim_CreateDirectoryA(
+        const char* name, const uint32_t)
+    {
+        if (!name)
+            return 0;
+        return mkdir(WindowsToHostPath(name).c_str(), 0777) == 0 ? 1 : 0;
+    }
+
+    // BOOL WINAPI RemoveDirectoryA(LPCSTR).
+    extern "C" int __attribute__((stdcall)) Shim_RemoveDirectoryA(const char* name)
+    {
+        if (!name)
+            return 0;
+        return rmdir(WindowsToHostPath(name).c_str()) == 0 ? 1 : 0;
+    }
+
+    // BOOL WINAPI CopyFileA(LPCSTR, LPCSTR, BOOL).
+    extern "C" int __attribute__((stdcall)) Shim_CopyFileA(
+        const char* from, const char* to, const int32_t)
+    {
+        if (!from || !to)
+            return 0;
+        FILE* input = fopen(WindowsToHostPath(from).c_str(), "rb");
+        if (!input)
+            return 0;
+        FILE* output = fopen(WindowsToHostPath(to).c_str(), "wb");
+        if (!output)
+        {
+            fclose(input);
+            return 0;
+        }
+        char buffer[65536];
+        size_t read = 0;
+        while ((read = fread(buffer, 1, sizeof(buffer), input)) > 0)
+            fwrite(buffer, 1, read, output);
+        fclose(input);
+        fclose(output);
+        return 1;
+    }
+
+    // BOOL WINAPI SetFileAttributesA(LPCSTR, DWORD).
+    extern "C" int __attribute__((stdcall)) Shim_SetFileAttributesA(
+        const char*, const uint32_t)
+    {
+        return 1;
+    }
+
+    // BOOL WINAPI GetDiskFreeSpaceExA(LPCSTR, PULARGE_INTEGER,
+    //                                 PULARGE_INTEGER, PULARGE_INTEGER).
+    extern "C" int __attribute__((stdcall)) Shim_GetDiskFreeSpaceExA(
+        const char*, uint64_t* available, uint64_t* total, uint64_t* free)
+    {
+        const uint64_t size = 64ull * 1024 * 1024 * 1024;
+        if (available)
+            *available = size;
+        if (total)
+            *total = size;
+        if (free)
+            *free = size;
+        return 1;
+    }
+
+    // DWORD WINAPI FormatMessageA(DWORD, LPCVOID, DWORD, DWORD, LPSTR,
+    //                              DWORD, va_list*).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_FormatMessageA(
+        const uint32_t, const uint32_t, const uint32_t messageId,
+        const uint32_t, char* buffer, const uint32_t size, const uint32_t)
+    {
+        if (!buffer || !size)
+            return 0;
+        const int written = snprintf(buffer, size, "error %u", messageId);
+        return written > 0 ? static_cast<uint32_t>(written) : 0;
+    }
+
+    // HLOCAL WINAPI LocalFree(HLOCAL).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_LocalFree(const uint32_t)
+    {
+        return 0;
+    }
+
+    // HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES, BOOL, BOOL, LPCSTR).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateEventA(
+        const uint32_t, const int32_t, const int32_t, const char*)
+    {
+        static uint32_t next = 0x00050000;
+        return next++;
+    }
+
+    // HANDLE WINAPI OpenEventA(DWORD, BOOL, LPCSTR).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_OpenEventA(
+        const uint32_t, const int32_t, const char*)
+    {
+        return 0;
+    }
+
+    // BOOL WINAPI SetEvent(HANDLE).
+    extern "C" int __attribute__((stdcall)) Shim_SetEvent(const uint32_t)
+    {
+        return 1;
+    }
+
+    // BOOL WINAPI ResetEvent(HANDLE).
+    extern "C" int __attribute__((stdcall)) Shim_ResetEvent(const uint32_t)
+    {
+        return 1;
+    }
+
+    // HANDLE WINAPI CreateSemaphoreA(LPSECURITY_ATTRIBUTES, LONG, LONG, LPCSTR).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateSemaphoreA(
+        const uint32_t, const int32_t, const int32_t, const char*)
+    {
+        static uint32_t next = 0x00060000;
+        return next++;
+    }
+
+    // BOOL WINAPI ReleaseSemaphore(HANDLE, LONG, LPLONG).
+    extern "C" int __attribute__((stdcall)) Shim_ReleaseSemaphore(
+        const uint32_t, const int32_t, int32_t* previous)
+    {
+        if (previous)
+            *previous = 0;
+        return 1;
+    }
+
+    // HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T,
+    //                             LPTHREAD_START_ROUTINE, LPVOID, DWORD,
+    //                             LPDWORD).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateThread(
+        const uint32_t, const uint32_t, const uint32_t start, const uint32_t parameter,
+        const uint32_t, const uint32_t threadId)
+    {
+        std::fprintf(stderr, "CreateThread(start=%08x, param=%08x) not run\n",
+                     start, parameter);
+        std::fflush(stderr);
+        if (threadId)
+            *reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(threadId)) = 0;
+        WriteLastError(87);
+        return 0;
+    }
+
+    // BOOL WINAPI GetExitCodeThread(HANDLE, LPDWORD).
+    extern "C" int __attribute__((stdcall)) Shim_GetExitCodeThread(
+        const uint32_t, uint32_t* code)
+    {
+        if (code)
+            *code = 0;
+        return 1;
+    }
+
+    // HANDLE WINAPI CreateFileMappingA(HANDLE, LPSECURITY_ATTRIBUTES, DWORD,
+    //                                   DWORD, DWORD, LPCSTR).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_CreateFileMappingA(
+        const uint32_t, const uint32_t, const uint32_t, const uint32_t,
+        const uint32_t, const char*)
+    {
+        static uint32_t next = 0x00070000;
+        return next++;
+    }
+
+    // LPVOID WINAPI MapViewOfFile(HANDLE, DWORD, DWORD, DWORD, SIZE_T).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_MapViewOfFile(
+        const uint32_t, const uint32_t, const uint32_t, const uint32_t,
+        const uint32_t)
+    {
+        return 0;
+    }
+
+    // BOOL WINAPI UnmapViewOfFile(LPCVOID).
+    extern "C" int __attribute__((stdcall)) Shim_UnmapViewOfFile(const uint32_t)
+    {
+        return 1;
+    }
+
+    // DWORD WINAPI WaitForSingleObject(HANDLE, DWORD).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_WaitForSingleObject(
+        const uint32_t, const uint32_t)
+    {
+        return 0; // WAIT_OBJECT_0
+    }
+
+    // DWORD WINAPI WaitForMultipleObjects(DWORD, const HANDLE*, BOOL, DWORD).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_WaitForMultipleObjects(
+        const uint32_t count, const uint32_t, const int32_t, const uint32_t)
+    {
+        return count ? 0 : 0xFFFFFFFFu;
+    }
+
+    // BOOL WINAPI SetStdHandle(DWORD, HANDLE).
+    extern "C" int __attribute__((stdcall)) Shim_SetStdHandle(
+        const uint32_t, const uint32_t)
+    {
+        return 1;
+    }
+
+    // BOOL WINAPI SetEnvironmentVariableA(LPCSTR, LPCSTR).
+    extern "C" int __attribute__((stdcall)) Shim_SetEnvironmentVariableA(
+        const char* name, const char* value)
+    {
+        if (!name)
+            return 0;
+        if (value)
+            setenv(name, value, 1);
+        else
+            unsetenv(name);
+        return 1;
+    }
+
+    // HGLOBAL WINAPI LoadResource(HMODULE, HRSRC).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_LoadResource(
+        const uint32_t, const uint32_t resource)
+    {
+        return resource;
+    }
+
+    // LPVOID WINAPI LockResource(HGLOBAL).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_LockResource(const uint32_t handle)
+    {
+        return handle;
+    }
+
+    // HRSRC WINAPI FindResourceExA(HMODULE, LPCSTR, LPCSTR, WORD).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_FindResourceExA(
+        const uint32_t, const char*, const char*, const uint32_t)
+    {
+        return 0;
+    }
+
+    // VOID WINAPI ExitProcess(UINT uExitCode).
+    extern "C" void __attribute__((stdcall)) Shim_ExitProcess(const uint32_t code)
+    {
+        std::fflush(nullptr);
+        _exit(static_cast<int>(code));
+    }
+
+    // BOOL WINAPI TerminateProcess(HANDLE, UINT).
+    extern "C" int __attribute__((stdcall)) Shim_TerminateProcess(
+        const uint32_t, const uint32_t code)
+    {
+        std::fflush(nullptr);
+        _exit(static_cast<int>(code));
+    }
+
+    // DWORD WINAPI GetVersion(void).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_GetVersion()
+    {
+        // Windows XP, 5.1.2600: (build << 16) | (minor << 8) | major.
+        return 0x0A280105u;
+    }
+
+    // LONG WINAPI InterlockedIncrement(LONG volatile*).
+    extern "C" int32_t __attribute__((stdcall)) Shim_InterlockedIncrement(
+        volatile int32_t* target)
+    {
+        return __sync_add_and_fetch(target, 1);
+    }
+
+    // LONG WINAPI InterlockedDecrement(LONG volatile*).
+    extern "C" int32_t __attribute__((stdcall)) Shim_InterlockedDecrement(
+        volatile int32_t* target)
+    {
+        return __sync_sub_and_fetch(target, 1);
+    }
+
+    // BOOL WINAPI TerminateThread(HANDLE, DWORD).
+    extern "C" int __attribute__((stdcall)) Shim_TerminateThread(
+        const uint32_t, const uint32_t)
+    {
+        return 1;
+    }
+
+    // BOOL WINAPI SetThreadPriority(HANDLE, int).
+    extern "C" int __attribute__((stdcall)) Shim_SetThreadPriority(
+        const uint32_t, const int32_t)
+    {
+        return 1;
+    }
+
+    // DWORD WINAPI SuspendThread(HANDLE).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_SuspendThread(
+        const uint32_t)
+    {
+        return 0;
+    }
+
+    // DWORD WINAPI ResumeThread(HANDLE).
+    extern "C" uint32_t __attribute__((stdcall)) Shim_ResumeThread(
+        const uint32_t)
+    {
+        return 0;
+    }
+
+    // VOID WINAPI RtlUnwind(PVOID, PVOID, PEXCEPTION_RECORD, PVOID).
+    extern "C" void __attribute__((stdcall)) Shim_RtlUnwind(
+        const uint32_t, const uint32_t, const uint32_t, const uint32_t)
+    {
+    }
+
+    // VOID WINAPI RaiseException(DWORD, DWORD, DWORD, const DWORD*).
+    extern "C" void __attribute__((stdcall)) Shim_RaiseException(
+        const uint32_t code, const uint32_t flags, const uint32_t count,
+        const uint32_t arguments)
+    {
+        std::fprintf(stderr,
+                     "RaiseException(code=%08x, flags=%x, count=%u, args=%08x)\n",
+                     code, flags, count, arguments);
+        std::fflush(stderr);
+    }
+
+    // LONG WINAPI UnhandledExceptionFilter(EXCEPTION_POINTERS*).
+    extern "C" int32_t __attribute__((stdcall)) Shim_UnhandledExceptionFilter(
+        const uint32_t)
+    {
+        return 1; // EXCEPTION_EXECUTE_HANDLER
+    }
 }
 
 void SetWin32Runtime(const uint32_t imageBase, const char* moduleName)
@@ -2168,9 +3418,15 @@ const char* Win32ModuleName()
     return g_ModuleName.c_str();
 }
 
+const char* Win32ModulePath()
+{
+    return g_ModulePath.c_str();
+}
+
 const std::vector<Win32Shim>& GetWin32Shims()
 {
-    static const std::vector<Win32Shim> shims = {
+    static const std::vector<Win32Shim> shims = [] {
+        std::vector<Win32Shim> list = {
         { "KERNEL32.dll", "GetVersionExA", FunctionAddress(&Shim_GetVersionExA) },
         { "KERNEL32.dll", "GetModuleHandleA", FunctionAddress(&Shim_GetModuleHandleA) },
         { "KERNEL32.dll", "GetModuleFileNameA", FunctionAddress(&Shim_GetModuleFileNameA) },
@@ -2270,6 +3526,111 @@ const std::vector<Win32Shim>& GetWin32Shims()
         { "PSAPI.DLL", "EnumProcessModules", FunctionAddress(&Shim_EnumProcessModules) },
         { "PSAPI.DLL", "GetModuleBaseNameA", FunctionAddress(&Shim_GetModuleBaseNameA) },
         { "PSAPI.DLL", "GetModuleFileNameExA", FunctionAddress(&Shim_GetModuleFileNameExA) },
-    };
+        { "USER32.dll", "GetCursorPos", FunctionAddress(&Shim_GetCursorPos) },
+        { "USER32.dll", "ScreenToClient", FunctionAddress(&Shim_ScreenToClient) },
+        { "USER32.dll", "ClientToScreen", FunctionAddress(&Shim_ClientToScreen) },
+        { "USER32.dll", "SetCapture", FunctionAddress(&Shim_SetCapture) },
+        { "USER32.dll", "ReleaseCapture", FunctionAddress(&Shim_ReleaseCapture) },
+        { "USER32.dll", "ClipCursor", FunctionAddress(&Shim_ClipCursor) },
+        { "USER32.dll", "GetWindowLongA", FunctionAddress(&Shim_GetWindowLongA) },
+        { "USER32.dll", "GetClassLongA", FunctionAddress(&Shim_GetClassLongA) },
+        { "USER32.dll", "GetMenu", FunctionAddress(&Shim_GetMenu) },
+        { "USER32.dll", "SetMenu", FunctionAddress(&Shim_SetMenu) },
+        { "USER32.dll", "SetWindowPos", FunctionAddress(&Shim_SetWindowPos) },
+        { "USER32.dll", "GetWindowPlacement", FunctionAddress(&Shim_GetWindowPlacement) },
+        { "USER32.dll", "SendMessageA", FunctionAddress(&Shim_SendMessageA) },
+        { "USER32.dll", "WaitMessage", FunctionAddress(&Shim_WaitMessage) },
+        { "USER32.dll", "SetActiveWindow", FunctionAddress(&Shim_SetActiveWindow) },
+        { "USER32.dll", "MessageBoxW", FunctionAddress(&Shim_MessageBoxW) },
+        { "WINMM.dll", "timeGetTime", FunctionAddress(&Shim_timeGetTime) },
+        { "SHELL32.dll", "SHGetFolderPathA", FunctionAddress(&Shim_SHGetFolderPathA) },
+        { "GDI32.dll", "CreateCompatibleDC", FunctionAddress(&Shim_CreateCompatibleDC) },
+        { "GDI32.dll", "DeleteDC", FunctionAddress(&Shim_DeleteDC) },
+        { "GDI32.dll", "CreateCompatibleBitmap", FunctionAddress(&Shim_CreateCompatibleBitmap) },
+        { "GDI32.dll", "SelectObject", FunctionAddress(&Shim_SelectObject) },
+        { "GDI32.dll", "DeleteObject", FunctionAddress(&Shim_DeleteObject) },
+        { "GDI32.dll", "CreateSolidBrush", FunctionAddress(&Shim_CreateSolidBrush) },
+        { "GDI32.dll", "BitBlt", FunctionAddress(&Shim_BitBlt) },
+        { "GDI32.dll", "GetObjectA", FunctionAddress(&Shim_GetObjectA) },
+        { "KERNEL32.dll", "LoadLibraryA", FunctionAddress(&Shim_LoadLibraryA) },
+        { "KERNEL32.dll", "FreeLibrary", FunctionAddress(&Shim_FreeLibrary) },
+        { "KERNEL32.dll", "VirtualAlloc", FunctionAddress(&Shim_VirtualAlloc) },
+        { "KERNEL32.dll", "VirtualFree", FunctionAddress(&Shim_VirtualFree) },
+        { "KERNEL32.dll", "VirtualProtect", FunctionAddress(&Shim_VirtualProtect) },
+        { "KERNEL32.dll", "VirtualQuery", FunctionAddress(&Shim_VirtualQuery) },
+        { "KERNEL32.dll", "InterlockedExchange", FunctionAddress(&Shim_InterlockedExchange) },
+        { "KERNEL32.dll", "IsBadCodePtr", FunctionAddress(&Shim_IsBadCodePtr) },
+        { "KERNEL32.dll", "IsBadReadPtr", FunctionAddress(&Shim_IsBadReadPtr) },
+        { "KERNEL32.dll", "IsBadWritePtr", FunctionAddress(&Shim_IsBadWritePtr) },
+        { "KERNEL32.dll", "IsProcessorFeaturePresent", FunctionAddress(&Shim_IsProcessorFeaturePresent) },
+        { "KERNEL32.dll", "GetSystemInfo", FunctionAddress(&Shim_GetSystemInfo) },
+        { "KERNEL32.dll", "GlobalMemoryStatus", FunctionAddress(&Shim_GlobalMemoryStatus) },
+        { "KERNEL32.dll", "GetUserDefaultLCID", FunctionAddress(&Shim_GetUserDefaultLCID) },
+        { "KERNEL32.dll", "IsValidCodePage", FunctionAddress(&Shim_IsValidCodePage) },
+        { "KERNEL32.dll", "IsValidLocale", FunctionAddress(&Shim_IsValidLocale) },
+        { "KERNEL32.dll", "GetLocaleInfoA", FunctionAddress(&Shim_GetLocaleInfoA) },
+        { "KERNEL32.dll", "GetLocaleInfoW", FunctionAddress(&Shim_GetLocaleInfoW) },
+        { "KERNEL32.dll", "LCMapStringA", FunctionAddress(&Shim_LCMapStringA) },
+        { "KERNEL32.dll", "CompareStringA", FunctionAddress(&Shim_CompareStringA) },
+        { "KERNEL32.dll", "CompareStringW", FunctionAddress(&Shim_CompareStringW) },
+        { "KERNEL32.dll", "GetStringTypeA", FunctionAddress(&Shim_GetStringTypeA) },
+        { "KERNEL32.dll", "GetTimeZoneInformation", FunctionAddress(&Shim_GetTimeZoneInformation) },
+        { "KERNEL32.dll", "FileTimeToSystemTime", FunctionAddress(&Shim_FileTimeToSystemTime) },
+        { "KERNEL32.dll", "FileTimeToLocalFileTime", FunctionAddress(&Shim_FileTimeToLocalFileTime) },
+        { "KERNEL32.dll", "CreateFileA", FunctionAddress(&Shim_CreateFileA) },
+        { "KERNEL32.dll", "CreateFileW", FunctionAddress(&Shim_CreateFileW) },
+        { "KERNEL32.dll", "FindClose", FunctionAddress(&Shim_FindClose) },
+        { "KERNEL32.dll", "FindFirstFileA", FunctionAddress(&Shim_FindFirstFileA) },
+        { "KERNEL32.dll", "FindNextFileA", FunctionAddress(&Shim_FindNextFileA) },
+        { "KERNEL32.dll", "SetFilePointer", FunctionAddress(&Shim_SetFilePointer) },
+        { "KERNEL32.dll", "GetFileSize", FunctionAddress(&Shim_GetFileSize) },
+        { "KERNEL32.dll", "SetEndOfFile", FunctionAddress(&Shim_SetEndOfFile) },
+        { "KERNEL32.dll", "FlushFileBuffers", FunctionAddress(&Shim_FlushFileBuffers) },
+        { "KERNEL32.dll", "DeleteFileA", FunctionAddress(&Shim_DeleteFileA) },
+        { "KERNEL32.dll", "MoveFileExA", FunctionAddress(&Shim_MoveFileExA) },
+        { "KERNEL32.dll", "CreateDirectoryA", FunctionAddress(&Shim_CreateDirectoryA) },
+        { "KERNEL32.dll", "RemoveDirectoryA", FunctionAddress(&Shim_RemoveDirectoryA) },
+        { "KERNEL32.dll", "CopyFileA", FunctionAddress(&Shim_CopyFileA) },
+        { "KERNEL32.dll", "SetFileAttributesA", FunctionAddress(&Shim_SetFileAttributesA) },
+        { "KERNEL32.dll", "GetDiskFreeSpaceExA", FunctionAddress(&Shim_GetDiskFreeSpaceExA) },
+        { "KERNEL32.dll", "FormatMessageA", FunctionAddress(&Shim_FormatMessageA) },
+        { "KERNEL32.dll", "LocalFree", FunctionAddress(&Shim_LocalFree) },
+        { "KERNEL32.dll", "CreateEventA", FunctionAddress(&Shim_CreateEventA) },
+        { "KERNEL32.dll", "OpenEventA", FunctionAddress(&Shim_OpenEventA) },
+        { "KERNEL32.dll", "SetEvent", FunctionAddress(&Shim_SetEvent) },
+        { "KERNEL32.dll", "ResetEvent", FunctionAddress(&Shim_ResetEvent) },
+        { "KERNEL32.dll", "CreateSemaphoreA", FunctionAddress(&Shim_CreateSemaphoreA) },
+        { "KERNEL32.dll", "ReleaseSemaphore", FunctionAddress(&Shim_ReleaseSemaphore) },
+        { "KERNEL32.dll", "CreateThread", FunctionAddress(&Shim_CreateThread) },
+        { "KERNEL32.dll", "GetExitCodeThread", FunctionAddress(&Shim_GetExitCodeThread) },
+        { "KERNEL32.dll", "CreateFileMappingA", FunctionAddress(&Shim_CreateFileMappingA) },
+        { "KERNEL32.dll", "MapViewOfFile", FunctionAddress(&Shim_MapViewOfFile) },
+        { "KERNEL32.dll", "UnmapViewOfFile", FunctionAddress(&Shim_UnmapViewOfFile) },
+        { "KERNEL32.dll", "WaitForSingleObject", FunctionAddress(&Shim_WaitForSingleObject) },
+        { "KERNEL32.dll", "WaitForMultipleObjects", FunctionAddress(&Shim_WaitForMultipleObjects) },
+        { "KERNEL32.dll", "SetStdHandle", FunctionAddress(&Shim_SetStdHandle) },
+        { "KERNEL32.dll", "SetEnvironmentVariableA", FunctionAddress(&Shim_SetEnvironmentVariableA) },
+        { "KERNEL32.dll", "LoadResource", FunctionAddress(&Shim_LoadResource) },
+        { "KERNEL32.dll", "LockResource", FunctionAddress(&Shim_LockResource) },
+        { "KERNEL32.dll", "FindResourceExA", FunctionAddress(&Shim_FindResourceExA) },
+        { "KERNEL32.dll", "ExitProcess", FunctionAddress(&Shim_ExitProcess) },
+        { "KERNEL32.dll", "TerminateProcess", FunctionAddress(&Shim_TerminateProcess) },
+        { "KERNEL32.dll", "GetVersion", FunctionAddress(&Shim_GetVersion) },
+        { "KERNEL32.dll", "InterlockedIncrement", FunctionAddress(&Shim_InterlockedIncrement) },
+        { "KERNEL32.dll", "InterlockedDecrement", FunctionAddress(&Shim_InterlockedDecrement) },
+        { "KERNEL32.dll", "TerminateThread", FunctionAddress(&Shim_TerminateThread) },
+        { "KERNEL32.dll", "SetThreadPriority", FunctionAddress(&Shim_SetThreadPriority) },
+        { "KERNEL32.dll", "SuspendThread", FunctionAddress(&Shim_SuspendThread) },
+        { "KERNEL32.dll", "ResumeThread", FunctionAddress(&Shim_ResumeThread) },
+        { "KERNEL32.dll", "RtlUnwind", FunctionAddress(&Shim_RtlUnwind) },
+        { "KERNEL32.dll", "RaiseException", FunctionAddress(&Shim_RaiseException) },
+        { "KERNEL32.dll", "UnhandledExceptionFilter", FunctionAddress(&Shim_UnhandledExceptionFilter) },
+        };
+        AddDirectInputShims(list);
+        AddDirectSoundShims(list);
+        AddD3d9Shims(list);
+        AddBinkShims(list);
+        return list;
+    }();
     return shims;
 }

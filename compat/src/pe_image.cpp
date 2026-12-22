@@ -10,6 +10,7 @@ namespace
     constexpr uint32_t kDosHeaderSize = 0x40;
     constexpr uint16_t kPe32Magic = 0x10B;
     constexpr uint16_t kMachineI386 = 0x14C;
+    constexpr uint32_t kExportDirectoryIndex = 0;
     constexpr uint32_t kImportDirectoryIndex = 1;
     constexpr uint32_t kRelocationDirectoryIndex = 5;
 
@@ -85,12 +86,14 @@ bool PeImage::LoadAndParse(const std::string& path, std::string& error)
 
     m_Sections.clear();
     m_Imports.clear();
+    m_Exports.clear();
     m_Mapped.clear();
     m_RelocationBlocks = 0;
     m_RelocationEntries = 0;
     m_AppliedRelocations = 0;
 
-    if (!ParseHeaders(raw, error) || !MapSections(raw, error) || !ParseImports(error))
+    if (!ParseHeaders(raw, error) || !MapSections(raw, error) ||
+        !ParseImports(error) || !ParseExports(error))
         return false;
 
     return true;
@@ -155,6 +158,11 @@ bool PeImage::ParseHeaders(const std::vector<uint8_t>& raw, std::string& error)
         return false;
     }
 
+    if (directoryLimit > kExportDirectoryIndex)
+    {
+        m_ExportRva = Read32(directories + kExportDirectoryIndex * 8);
+        m_ExportSize = Read32(directories + kExportDirectoryIndex * 8 + 4);
+    }
     if (directoryLimit > kImportDirectoryIndex)
     {
         m_ImportRva = Read32(directories + kImportDirectoryIndex * 8);
@@ -303,6 +311,64 @@ bool PeImage::ParseImports(std::string& error)
             }
             m_Imports.push_back(std::move(imported));
         }
+    }
+
+    return true;
+}
+
+bool PeImage::ParseExports(std::string& error)
+{
+    if (!m_ExportRva || !m_ExportSize)
+        return true;
+
+    if (!InImage(m_ExportRva, 40))
+    {
+        error = "export directory outside the image";
+        return false;
+    }
+
+    const uint32_t ordinalBase = ReadU32(m_ExportRva + 16);
+    const uint32_t functionCount = ReadU32(m_ExportRva + 20);
+    const uint32_t nameCount = ReadU32(m_ExportRva + 24);
+    const uint32_t functionTable = ReadU32(m_ExportRva + 28);
+    const uint32_t nameTable = ReadU32(m_ExportRva + 32);
+    const uint32_t ordinalTable = ReadU32(m_ExportRva + 36);
+
+    if (nameCount > 65536 || functionCount > 65536)
+    {
+        error = "implausible export table size";
+        return false;
+    }
+
+    for (uint32_t i = 0; i < nameCount; ++i)
+    {
+        if (!InImage(nameTable + i * 4, 4) || !InImage(ordinalTable + i * 2, 2))
+        {
+            error = "truncated export name table";
+            return false;
+        }
+
+        const uint32_t nameRva = ReadU32(nameTable + i * 4);
+        const uint32_t ordinalIndex = ReadU16(ordinalTable + i * 2);
+        if (ordinalIndex >= functionCount)
+        {
+            error = "export ordinal outside the function table";
+            return false;
+        }
+
+        const uint32_t functionRva = ReadU32(functionTable + ordinalIndex * 4);
+        const char* const name = ReadString(nameRva);
+        if (!name)
+        {
+            error = "invalid export name";
+            return false;
+        }
+
+        PeExport exported;
+        exported.name = name;
+        exported.ordinal = static_cast<uint16_t>(ordinalBase + ordinalIndex);
+        exported.rva = functionRva;
+        m_Exports.push_back(std::move(exported));
     }
 
     return true;

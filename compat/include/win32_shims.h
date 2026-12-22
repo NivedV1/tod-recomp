@@ -11,6 +11,7 @@ struct Win32Shim
     const char* module;
     const char* symbol;
     void* address;
+    uint16_t ordinal = 0; // non-zero for imports resolved by ordinal
 };
 
 const std::vector<Win32Shim>& GetWin32Shims();
@@ -20,3 +21,4 @@ const std::vector<Win32Shim>& GetWin32Shims();
 void SetWin32Runtime(uint32_t imageBase, const char* moduleName);
 uint32_t Win32ImageBase();
 const char* Win32ModuleName();
+const char* Win32ModulePath();
