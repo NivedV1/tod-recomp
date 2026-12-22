@@ -1,4 +1,5 @@
 #include "com_shims.h"
+#include "sdl_input.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -40,6 +41,22 @@ namespace
         0xA4, 0x1B, 0x74, 0x8F, 0x73, 0xA3, 0x81, 0x79,
     };
 
+    // GUID_SysMouse: {6F1D2B60-D5A0-11CF-BFC7-444553540000}.
+    const uint8_t kGuidSysMouse[16] = {
+        0x60, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5, 0xCF, 0x11,
+        0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00,
+    };
+
+    // GUID_SysKeyboard: {6F1D2B61-D5A0-11CF-BFC7-444553540000}.
+    const uint8_t kGuidSysKeyboard[16] = {
+        0x61, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5, 0xCF, 0x11,
+        0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00,
+    };
+
+    constexpr uint32_t kDeviceUnknown = 0;
+    constexpr uint32_t kDeviceKeyboard = 1;
+    constexpr uint32_t kDeviceMouse = 2;
+
     bool GuidEquals(const void* a, const uint8_t* b)
     {
         return a && std::memcmp(a, b, 16) == 0;
@@ -62,6 +79,7 @@ namespace
         uint32_t cooperativeHwnd;
         uint32_t cooperativeFlags;
         uint32_t bufferSize;
+        uint32_t deviceType;
     };
 
     int32_t StubNotImplemented(const char* name)
@@ -117,6 +135,16 @@ namespace
         std::memset(device, 0, sizeof(*device));
         AttachVtable(device);
         device->refCount = 1;
+        if (GuidEquals(guid, kGuidSysKeyboard))
+            device->deviceType = kDeviceKeyboard;
+        else if (GuidEquals(guid, kGuidSysMouse))
+            device->deviceType = kDeviceMouse;
+        std::fprintf(stderr, "dinput: CreateDevice(type=%s) -> %p\n",
+                     device->deviceType == kDeviceKeyboard ? "keyboard"
+                     : device->deviceType == kDeviceMouse ? "mouse"
+                                                           : "other",
+                     static_cast<void*>(device));
+        std::fflush(stderr);
         *out = device;
         return S_OK;
     }
@@ -224,7 +252,7 @@ namespace
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetCapabilities(
-        DirectInputDevice8*, void* caps)
+        DirectInputDevice8* self, void* caps)
     {
         if (!caps)
             return E_POINTER;
@@ -235,9 +263,18 @@ namespace
         if (size < 24)
             return static_cast<int32_t>(0x80070057u); // E_INVALIDARG
         words[1] = 0x00000001u | 0x00000002u; // DIDC_ATTACHED | DIDC_POLLEDDEVICE
-        words[2] = 0x00000112u; // DI8DEVTYPE_MOUSE | DI8DEVTYPEMOUSE_UNKNOWN
-        words[3] = 3;           // axes: X, Y, Z
-        words[4] = 4;           // buttons
+        if (self && self->deviceType == kDeviceKeyboard)
+        {
+            words[2] = 0x00000113u; // DI8DEVTYPE_KEYBOARD
+            words[3] = 0;           // axes
+            words[4] = 256;         // keys
+        }
+        else
+        {
+            words[2] = 0x00000112u; // DI8DEVTYPE_MOUSE | DI8DEVTYPEMOUSE_UNKNOWN
+            words[3] = 3;           // axes: X, Y, Z
+            words[4] = 4;           // buttons
+        }
         words[5] = 0;           // POVs
         for (uint32_t i = 6; i * 4 < size; ++i)
             words[i] = 0;
@@ -292,22 +329,94 @@ namespace
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetDeviceState(
-        DirectInputDevice8*, uint32_t size, void* data)
+        DirectInputDevice8* self, uint32_t size, void* data)
     {
         if (!data)
             return E_POINTER;
         if (!size)
             return static_cast<int32_t>(0x80070057u); // E_INVALIDARG
-        // No input is fed in yet: report all buttons released and zero axes.
+
+        if (self && self->deviceType == kDeviceKeyboard)
+        {
+            uint8_t state[256];
+            CompatGetKeyboardState(state);
+            std::memset(data, 0, size);
+            const uint32_t copy = size < sizeof(state)
+                ? size : static_cast<uint32_t>(sizeof(state));
+            std::memcpy(data, state, copy);
+            return S_OK;
+        }
+
+        if (self && self->deviceType == kDeviceMouse)
+        {
+            if (size < 12)
+            {
+                std::memset(data, 0, size);
+                return S_OK;
+            }
+            int32_t deltaX = 0;
+            int32_t deltaY = 0;
+            int32_t deltaZ = 0;
+            uint8_t buttons[4] = { 0, 0, 0, 0 };
+            CompatGetMouseState(&deltaX, &deltaY, &deltaZ, buttons);
+            uint8_t* const out = static_cast<uint8_t*>(data);
+            std::memset(out, 0, size);
+            // DIMOUSESTATE: lX, lY, lZ, rgbButtons[4].
+            std::memcpy(out + 0, &deltaX, sizeof(deltaX));
+            std::memcpy(out + 4, &deltaY, sizeof(deltaY));
+            std::memcpy(out + 8, &deltaZ, sizeof(deltaZ));
+            if (size > 12)
+            {
+                const uint32_t buttonBytes = size - 12 < 4 ? size - 12 : 4;
+                std::memcpy(out + 12, buttons, buttonBytes);
+            }
+            return S_OK;
+        }
+
         std::memset(data, 0, size);
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetDeviceData(
-        DirectInputDevice8*, uint32_t, void*, uint32_t* count, uint32_t)
+        DirectInputDevice8* self, uint32_t objectSize, void* data,
+        uint32_t* count, uint32_t)
     {
-        if (count)
+        if (!count)
+            return E_POINTER;
+        if (!data)
+        {
             *count = 0;
+            return E_POINTER;
+        }
+        if (objectSize < 8)
+            return static_cast<int32_t>(0x80070057u); // E_INVALIDARG
+
+        const uint32_t maxCount = *count;
+        if (!maxCount)
+            return S_OK;
+
+        CompatInputEvent events[64];
+        const uint32_t requested =
+            maxCount < 64 ? maxCount : static_cast<uint32_t>(64);
+        uint32_t received = 0;
+        if (self && self->deviceType == kDeviceMouse)
+            received = CompatDrainMouseEvents(events, requested);
+        else if (self && self->deviceType == kDeviceKeyboard)
+            received = CompatDrainKeyboardEvents(events, requested);
+
+        uint8_t* const out = static_cast<uint8_t*>(data);
+        for (uint32_t i = 0; i < received; ++i)
+        {
+            uint8_t* const entry = out + i * objectSize;
+            std::memset(entry, 0, objectSize);
+            std::memcpy(entry + 0, &events[i].offset, sizeof(uint32_t));
+            std::memcpy(entry + 4, &events[i].data, sizeof(int32_t));
+            if (objectSize >= 12)
+                std::memcpy(entry + 8, &events[i].timestamp, sizeof(uint32_t));
+            if (objectSize >= 16)
+                std::memcpy(entry + 12, &events[i].sequence, sizeof(uint32_t));
+        }
+        *count = received;
         return S_OK;
     }
 
@@ -315,6 +424,22 @@ namespace
         DirectInputDevice8* self, uint32_t format)
     {
         self->dataFormat = format;
+        if (format && self->deviceType == kDeviceUnknown)
+        {
+            // DIDATAFORMAT: dwSize, dwObjSize, dwFlags, dwDataSize,
+            // dwNumObjs, rgodf.  Fall back to the data layout if the device
+            // was created with a GUID other than GUID_SysKeyboard/Mouse.
+            const uint32_t* const words =
+                reinterpret_cast<const uint32_t*>(
+                    static_cast<uintptr_t>(format));
+            const uint32_t dataSize = words[3];
+            const uint32_t objectCount = words[4];
+            if (dataSize == 256 && objectCount == 1)
+                self->deviceType = kDeviceKeyboard;
+            else if ((dataSize == 20 || dataSize == 16) &&
+                     objectCount >= 7 && objectCount <= 8)
+                self->deviceType = kDeviceMouse;
+        }
         return S_OK;
     }
 
@@ -339,7 +464,7 @@ namespace
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetDeviceInfo(
-        DirectInputDevice8*, void* info)
+        DirectInputDevice8* self, void* info)
     {
         if (!info)
             return E_POINTER;
@@ -351,10 +476,15 @@ namespace
         if (size < 16)
             return static_cast<int32_t>(0x80070057u);
         std::memset(bytes + 4, 0, size - 4);
-        const uint32_t devType = 0x00000112u; // DI8DEVTYPE_MOUSE
+        const bool keyboard = self && self->deviceType == kDeviceKeyboard;
+        const uint32_t devType = keyboard ? 0x00000113u // DI8DEVTYPE_KEYBOARD
+                                           : 0x00000112u; // DI8DEVTYPE_MOUSE
         std::memcpy(bytes + 36, &devType, sizeof(devType));
-        std::strcpy(reinterpret_cast<char*>(bytes + 40), "System Mouse");
-        std::strcpy(reinterpret_cast<char*>(bytes + 300), "System Mouse");
+        const char* const name = keyboard ? "System Keyboard" : "System Mouse";
+        if (size > 40)
+            std::strncpy(reinterpret_cast<char*>(bytes + 40), name, 259);
+        if (size > 300)
+            std::strncpy(reinterpret_cast<char*>(bytes + 300), name, 259);
         return S_OK;
     }
 
@@ -415,6 +545,7 @@ namespace
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_Poll(DirectInputDevice8*)
     {
+        CompatPumpSdlInput();
         return S_OK;
     }
 

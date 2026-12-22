@@ -1,4 +1,5 @@
 #include "com_shims.h"
+#include "sdl_input.h"
 #include "stack_align.h"
 
 #include <SDL.h>
@@ -1079,14 +1080,9 @@ namespace
 
         if (displayReady)
         {
-            SDL_Event event;
-            while (SDL_PollEvent(&event))
-            {
-                if (event.type == SDL_QUIT)
-                {
-                    // Keep running; the engine owns shutdown.
-                }
-            }
+            // Pump SDL events for the DirectInput shims; SDL_QUIT is
+            // deliberately ignored because the engine owns shutdown.
+            CompatPumpSdlInput();
 
             if (g_Display.ready && g_Display.texture)
             {

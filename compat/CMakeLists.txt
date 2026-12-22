@@ -23,6 +23,7 @@ add_executable(tod_compat
     src/executor.cpp
     src/win32_shims.cpp
     src/dinput_shims.cpp
+    src/sdl_input.cpp
     src/dsound_shims.cpp
     src/d3d9_shims.cpp
     src/bink_shims.cpp

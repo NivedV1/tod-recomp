@@ -46,6 +46,16 @@ The compatibility layer now includes:
   pacing based on the stream frame rate, so cutscenes advance naturally.
 - **Display backend:** an SDL2 window/renderer/texture (`"Total Overdose"`,
   streaming ARGB8888 texture) presents the current D3D9 render target.
+- **Input:** SDL2 keyboard and mouse events are pumped during presentation and
+  exposed through the DirectInput 8 shims. Keyboard state follows DirectInput
+  semantics (256-byte `DIK_*` state with `0x80` for held keys; buffered
+  events carry bit 0 for press and bit 1 for release), mouse state provides
+  `lX`/`lY`/`lZ` deltas and four buttons, and `GetDeviceState`/`GetDeviceData`
+  match the devices the game creates (`GUID_SysKeyboard` =
+  256 bytes/1 object, `GUID_SysMouse` = 20 bytes/7 objects). With this input
+  path the title screen's "PRESS ENTER TO START" advances to the main menu and
+  the first mission (`MM010_ErnestoCruz`, map `MAINMAP_Map09_Jungle`) loads and
+  renders.
 - **Software Direct3D 9 rendering:** the device records render state, texture
   stages, sampler state, transforms, vertex/index streams, render targets,
   viewports and scissor rectangles, and rasterizes triangles and lines into
@@ -89,6 +99,8 @@ Bink Video (FFmpeg-backed decoding). See `compat/src/win32_shims.cpp`,
 - `TOD_COMPAT_BINK_FAST=1` — disable Bink real-time frame pacing (useful for
   fast-forwarding cutscenes in automated runs; unset/`0` keeps natural pacing).
 - `TOD_COMPAT_DISABLE_DISPLAY=1` — skip SDL window creation and presentation.
+- `TOD_COMPAT_INPUT_TRACE=1` — log SDL key and mouse events (including mapped
+  DirectInput `DIK_*` codes) to stderr.
 
 ## Build
 

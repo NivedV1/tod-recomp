@@ -1,6 +1,7 @@
 #include "win32_shims.h"
 #include "com_shims.h"
 #include "executor.h"
+#include "sdl_input.h"
 
 #include <cctype>
 #include <cstdint>
@@ -2313,8 +2314,11 @@ namespace
     {
         if (!point)
             return 0;
-        point[0] = g_CursorX;
-        point[1] = g_CursorY;
+        if (!CompatGetSdlCursorPosition(&point[0], &point[1]))
+        {
+            point[0] = g_CursorX;
+            point[1] = g_CursorY;
+        }
         return 1;
     }
 
@@ -2763,7 +2767,6 @@ namespace
         status[5] = static_cast<uint32_t>(free);
         status[6] = 0x7FFEFFFF;
         status[7] = 0x7FFEFFFF;
-        status[8] = 0;
     }
 
     // LCID WINAPI GetUserDefaultLCID(void).
