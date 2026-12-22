@@ -95,8 +95,9 @@ string conversion/classification, process/time, thread and synchronisation
 objects, PSAPI, Windows registry, window classes/windows/message pump,
 GDI/USER32 helpers, file I/O and directory enumeration, dynamic PE32 DLL
 loading (`LoadLibraryA`/`GetProcAddress`/`GetModuleHandleA`), DirectInput 8,
-DirectSound 8, Direct3D 9 (software rasterizer with selectable
-software/OpenGL/Vulkan presentation), and Bink Video (FFmpeg-backed
+DirectSound 8, Direct3D 9 (software rasterizer plus an OpenGL GPU draw
+path, with selectable software/OpenGL/Vulkan presentation), and Bink Video
+(FFmpeg-backed
 decoding). See `compat/src/win32_shims.cpp`,
 `compat/src/dinput_shims.cpp`, `compat/src/dsound_shims.cpp`,
 `compat/src/d3d9_shims.cpp` and `compat/src/bink_shims.cpp` for the exact list.
@@ -197,9 +198,11 @@ to `--show-fps`; both are ORed). It is implemented in
 ## Present backends
 
 The Direct3D 9 shim keeps its CPU software rasterizer and produces a
-CPU-side BGRA (A8R8G8B8 byte order) frame. The present backend only decides
-how that frame reaches the window (`compat/include/render_backend.h`,
-`compat/src/render_backend.cpp`):
+CPU-side BGRA (A8R8G8B8 byte order) frame for the `software` and `vulkan`
+backends. With the `opengl` backend the D3D9 draws themselves are rendered on
+the GPU and presented directly (see "GPU draw path" below). The
+`compat/include/render_backend.h` / `compat/src/render_backend.cpp` backend
+layer provides:
 
 - `software` — the original SDL2 renderer with a streaming ARGB8888 texture
   (aliases `sdl`, `sdl2`).
