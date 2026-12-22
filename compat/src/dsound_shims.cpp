@@ -79,7 +79,7 @@ namespace
     const void* DirectSoundBufferVtable();
 
     // ----- IDirectSound8 methods -------------------------------------------
-    int32_t __attribute__((stdcall)) DS_QueryInterface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_QueryInterface(
         DirectSound8* self, const void* riid, void** out)
     {
         if (!out)
@@ -95,12 +95,12 @@ namespace
         return E_NOINTERFACE;
     }
 
-    uint32_t __attribute__((stdcall)) DS_AddRef(DirectSound8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DS_AddRef(DirectSound8* self)
     {
         return ++self->refCount;
     }
 
-    uint32_t __attribute__((stdcall)) DS_Release(DirectSound8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DS_Release(DirectSound8* self)
     {
         if (--self->refCount == 0)
         {
@@ -110,7 +110,7 @@ namespace
         return self->refCount;
     }
 
-    int32_t __attribute__((stdcall)) DS_CreateSoundBuffer(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_CreateSoundBuffer(
         DirectSound8*, const uint32_t* desc, void** out, const uint32_t)
     {
         if (!out)
@@ -155,7 +155,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_GetCaps(DirectSound8*, uint32_t* caps)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_GetCaps(DirectSound8*, uint32_t* caps)
     {
         if (!caps)
             return E_POINTER;
@@ -183,7 +183,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_DuplicateSoundBuffer(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_DuplicateSoundBuffer(
         DirectSound8*, DirectSoundBuffer8*, void** out)
     {
         if (out)
@@ -191,7 +191,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_SetCooperativeLevel(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_SetCooperativeLevel(
         DirectSound8* self, uint32_t hwnd, uint32_t flags)
     {
         self->cooperativeHwnd = hwnd;
@@ -199,12 +199,12 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_Compact(DirectSound8*)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_Compact(DirectSound8*)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_GetSpeakerConfig(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_GetSpeakerConfig(
         DirectSound8* self, uint32_t* config)
     {
         if (!config)
@@ -213,20 +213,20 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_SetSpeakerConfig(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_SetSpeakerConfig(
         DirectSound8* self, uint32_t config)
     {
         self->speakerConfig = config;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_Initialize(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_Initialize(
         DirectSound8*, const void*)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DS_VerifyCertification(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_VerifyCertification(
         DirectSound8*, uint32_t* certified)
     {
         if (certified)
@@ -236,18 +236,18 @@ namespace
 
     struct IDirectSound8Vtable
     {
-        int32_t (__attribute__((stdcall)) *QueryInterface)(DirectSound8*, const void*, void**);
-        uint32_t (__attribute__((stdcall)) *AddRef)(DirectSound8*);
-        uint32_t (__attribute__((stdcall)) *Release)(DirectSound8*);
-        int32_t (__attribute__((stdcall)) *CreateSoundBuffer)(DirectSound8*, const uint32_t*, void**, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetCaps)(DirectSound8*, uint32_t*);
-        int32_t (__attribute__((stdcall)) *DuplicateSoundBuffer)(DirectSound8*, DirectSoundBuffer8*, void**);
-        int32_t (__attribute__((stdcall)) *SetCooperativeLevel)(DirectSound8*, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *Compact)(DirectSound8*);
-        int32_t (__attribute__((stdcall)) *GetSpeakerConfig)(DirectSound8*, uint32_t*);
-        int32_t (__attribute__((stdcall)) *SetSpeakerConfig)(DirectSound8*, uint32_t);
-        int32_t (__attribute__((stdcall)) *Initialize)(DirectSound8*, const void*);
-        int32_t (__attribute__((stdcall)) *VerifyCertification)(DirectSound8*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *QueryInterface)(DirectSound8*, const void*, void**);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *AddRef)(DirectSound8*);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *Release)(DirectSound8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *CreateSoundBuffer)(DirectSound8*, const uint32_t*, void**, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetCaps)(DirectSound8*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *DuplicateSoundBuffer)(DirectSound8*, DirectSoundBuffer8*, void**);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetCooperativeLevel)(DirectSound8*, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Compact)(DirectSound8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetSpeakerConfig)(DirectSound8*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetSpeakerConfig)(DirectSound8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Initialize)(DirectSound8*, const void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *VerifyCertification)(DirectSound8*, uint32_t*);
     };
 
     const IDirectSound8Vtable g_DirectSound8Vtable = {
@@ -266,7 +266,7 @@ namespace
     };
 
     // ----- IDirectSoundBuffer8 methods -------------------------------------
-    int32_t __attribute__((stdcall)) DSB_QueryInterface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_QueryInterface(
         DirectSoundBuffer8* self, const void* riid, void** out)
     {
         if (!out)
@@ -283,12 +283,12 @@ namespace
         return E_NOINTERFACE;
     }
 
-    uint32_t __attribute__((stdcall)) DSB_AddRef(DirectSoundBuffer8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_AddRef(DirectSoundBuffer8* self)
     {
         return ++self->refCount;
     }
 
-    uint32_t __attribute__((stdcall)) DSB_Release(DirectSoundBuffer8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Release(DirectSoundBuffer8* self)
     {
         if (--self->refCount == 0)
         {
@@ -298,7 +298,7 @@ namespace
         return self->refCount;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetCaps(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetCaps(
         DirectSoundBuffer8*, uint32_t* caps)
     {
         if (!caps)
@@ -312,7 +312,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetCurrentPosition(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetCurrentPosition(
         DirectSoundBuffer8* self, uint32_t* play, uint32_t* write)
     {
         if (play)
@@ -322,7 +322,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetFormat(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetFormat(
         DirectSoundBuffer8* self, uint32_t* format, uint32_t size,
         uint32_t* written)
     {
@@ -349,7 +349,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetVolume(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetVolume(
         DirectSoundBuffer8* self, int32_t* volume)
     {
         if (volume)
@@ -357,7 +357,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetPan(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetPan(
         DirectSoundBuffer8* self, int32_t* pan)
     {
         if (pan)
@@ -365,7 +365,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetFrequency(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetFrequency(
         DirectSoundBuffer8* self, uint32_t* frequency)
     {
         if (frequency)
@@ -373,7 +373,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetStatus(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetStatus(
         DirectSoundBuffer8* self, uint32_t* status)
     {
         if (status)
@@ -381,13 +381,13 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_Initialize(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Initialize(
         DirectSoundBuffer8*, DirectSound8*, const uint32_t*)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_Lock(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Lock(
         DirectSoundBuffer8* self, uint32_t offset, uint32_t bytes,
         void** audio1, uint32_t* bytes1, void** audio2, uint32_t* bytes2,
         uint32_t)
@@ -410,21 +410,21 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_Play(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Play(
         DirectSoundBuffer8* self, uint32_t, uint32_t, uint32_t)
     {
         self->status |= 0x00000001u; // DSBSTATUS_PLAYING
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_SetCurrentPosition(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetCurrentPosition(
         DirectSoundBuffer8* self, uint32_t position)
     {
         self->playCursor = position;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_SetFormat(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetFormat(
         DirectSoundBuffer8* self, const uint32_t* format)
     {
         if (!format)
@@ -443,98 +443,98 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_SetVolume(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetVolume(
         DirectSoundBuffer8* self, int32_t volume)
     {
         self->volume = static_cast<uint32_t>(volume);
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_SetPan(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetPan(
         DirectSoundBuffer8* self, int32_t pan)
     {
         self->pan = static_cast<uint32_t>(pan);
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_SetFrequency(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetFrequency(
         DirectSoundBuffer8* self, uint32_t frequency)
     {
         self->frequency = frequency;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_Stop(DirectSoundBuffer8* self)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Stop(DirectSoundBuffer8* self)
     {
         self->status &= ~0x00000001u;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_Unlock(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Unlock(
         DirectSoundBuffer8*, void* audio1, uint32_t, void*, uint32_t)
     {
         (void)audio1;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_Restore(DirectSoundBuffer8*)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Restore(DirectSoundBuffer8*)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_SetFX(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetFX(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_AcquireResources(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_AcquireResources(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetObject(DirectSoundBuffer8*, uint32_t, uint32_t)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetObject(DirectSoundBuffer8*, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetSystemFx(DirectSoundBuffer8*, uint32_t, uint32_t)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetSystemFx(DirectSoundBuffer8*, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DSB_GetObjectInPath(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetObjectInPath(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
     struct IDirectSoundBuffer8Vtable
     {
-        int32_t (__attribute__((stdcall)) *QueryInterface)(DirectSoundBuffer8*, const void*, void**);
-        uint32_t (__attribute__((stdcall)) *AddRef)(DirectSoundBuffer8*);
-        uint32_t (__attribute__((stdcall)) *Release)(DirectSoundBuffer8*);
-        int32_t (__attribute__((stdcall)) *GetCaps)(DirectSoundBuffer8*, uint32_t*);
-        int32_t (__attribute__((stdcall)) *GetCurrentPosition)(DirectSoundBuffer8*, uint32_t*, uint32_t*);
-        int32_t (__attribute__((stdcall)) *GetFormat)(DirectSoundBuffer8*, uint32_t*, uint32_t, uint32_t*);
-        int32_t (__attribute__((stdcall)) *GetVolume)(DirectSoundBuffer8*, int32_t*);
-        int32_t (__attribute__((stdcall)) *GetPan)(DirectSoundBuffer8*, int32_t*);
-        int32_t (__attribute__((stdcall)) *GetFrequency)(DirectSoundBuffer8*, uint32_t*);
-        int32_t (__attribute__((stdcall)) *GetStatus)(DirectSoundBuffer8*, uint32_t*);
-        int32_t (__attribute__((stdcall)) *Initialize)(DirectSoundBuffer8*, DirectSound8*, const uint32_t*);
-        int32_t (__attribute__((stdcall)) *Lock)(DirectSoundBuffer8*, uint32_t, uint32_t, void**, uint32_t*, void**, uint32_t*, uint32_t);
-        int32_t (__attribute__((stdcall)) *Play)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *SetCurrentPosition)(DirectSoundBuffer8*, uint32_t);
-        int32_t (__attribute__((stdcall)) *SetFormat)(DirectSoundBuffer8*, const uint32_t*);
-        int32_t (__attribute__((stdcall)) *SetVolume)(DirectSoundBuffer8*, int32_t);
-        int32_t (__attribute__((stdcall)) *SetPan)(DirectSoundBuffer8*, int32_t);
-        int32_t (__attribute__((stdcall)) *SetFrequency)(DirectSoundBuffer8*, uint32_t);
-        int32_t (__attribute__((stdcall)) *Stop)(DirectSoundBuffer8*);
-        int32_t (__attribute__((stdcall)) *Unlock)(DirectSoundBuffer8*, void*, uint32_t, void*, uint32_t);
-        int32_t (__attribute__((stdcall)) *Restore)(DirectSoundBuffer8*);
-        int32_t (__attribute__((stdcall)) *SetFX)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *AcquireResources)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetObject)(DirectSoundBuffer8*, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetSystemFx)(DirectSoundBuffer8*, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetObjectInPath)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *QueryInterface)(DirectSoundBuffer8*, const void*, void**);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *AddRef)(DirectSoundBuffer8*);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *Release)(DirectSoundBuffer8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetCaps)(DirectSoundBuffer8*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetCurrentPosition)(DirectSoundBuffer8*, uint32_t*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetFormat)(DirectSoundBuffer8*, uint32_t*, uint32_t, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetVolume)(DirectSoundBuffer8*, int32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetPan)(DirectSoundBuffer8*, int32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetFrequency)(DirectSoundBuffer8*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetStatus)(DirectSoundBuffer8*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Initialize)(DirectSoundBuffer8*, DirectSound8*, const uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Lock)(DirectSoundBuffer8*, uint32_t, uint32_t, void**, uint32_t*, void**, uint32_t*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Play)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetCurrentPosition)(DirectSoundBuffer8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetFormat)(DirectSoundBuffer8*, const uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetVolume)(DirectSoundBuffer8*, int32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetPan)(DirectSoundBuffer8*, int32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetFrequency)(DirectSoundBuffer8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Stop)(DirectSoundBuffer8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Unlock)(DirectSoundBuffer8*, void*, uint32_t, void*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Restore)(DirectSoundBuffer8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetFX)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *AcquireResources)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetObject)(DirectSoundBuffer8*, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetSystemFx)(DirectSoundBuffer8*, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetObjectInPath)(DirectSoundBuffer8*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
     };
 
     const IDirectSoundBuffer8Vtable g_DirectSoundBuffer8Vtable = {
@@ -574,7 +574,7 @@ namespace
     // HRESULT WINAPI DirectSoundCreate(LPGUID lpGuid, LPDIRECTSOUND *ppDS,
     //                                   LPUNKNOWN pUnkOuter).
     // Exported by DSOUND.dll as ordinal 1.
-    int32_t __attribute__((stdcall)) Shim_DirectSoundCreate(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_DirectSoundCreate(
         const void* guid, void** out, const uint32_t)
     {
         if (!out)
@@ -594,15 +594,15 @@ namespace
     }
 
     // BOOL CALLBACK DSEnumCallbackA(LPGUID, LPCSTR, LPCSTR, LPVOID).
-    using DSEnumCallbackA = int32_t (__attribute__((stdcall)) *)(
+    using DSEnumCallbackA = int32_t (__attribute__((stdcall, force_align_arg_pointer)) *)(
         const void*, const char*, const char*, void*);
-    using DSEnumCallbackW = int32_t (__attribute__((stdcall)) *)(
+    using DSEnumCallbackW = int32_t (__attribute__((stdcall, force_align_arg_pointer)) *)(
         const void*, const uint16_t*, const uint16_t*, void*);
 
     // HRESULT WINAPI DirectSoundEnumerateA(LPDSENUMCALLBACKA, LPVOID).
     // DSOUND.dll ordinal 2. DieselPowerImplementation.dll uses this to scan the
     // DirectSound device descriptions for Creative "Live!"/"Audigy" cards.
-    int32_t __attribute__((stdcall)) Shim_DirectSoundEnumerateA(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_DirectSoundEnumerateA(
         DSEnumCallbackA callback, void* context)
     {
         if (!callback)
@@ -616,7 +616,7 @@ namespace
 
     // HRESULT WINAPI DirectSoundEnumerateW(LPDSENUMCALLBACKW, LPVOID).
     // DSOUND.dll ordinal 3.
-    int32_t __attribute__((stdcall)) Shim_DirectSoundEnumerateW(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_DirectSoundEnumerateW(
         DSEnumCallbackW callback, void* context)
     {
         if (!callback)

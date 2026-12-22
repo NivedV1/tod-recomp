@@ -230,6 +230,56 @@ namespace
         *data = value;
     }
 
+    // Process PEB shared by every thread's TEB.
+    uint32_t g_ProcessPebAddress = 0;
+
+    // Allocates a GDT entry addressing the given TEB and returns its selector.
+    bool CreateTebSelector(const uint32_t tebWord, uint16_t& selector,
+                            std::string& error)
+    {
+        struct user_desc descriptor = {};
+        descriptor.entry_number = 0xFFFFFFFFu;
+        descriptor.base_addr = tebWord;
+        descriptor.limit = 0xFFFFFFFFu;
+        descriptor.seg_32bit = 1;
+        descriptor.contents = 0;
+        descriptor.read_exec_only = 0;
+        descriptor.limit_in_pages = 1;
+        descriptor.seg_not_present = 0;
+        descriptor.useable = 1;
+
+        if (syscall(SYS_set_thread_area, &descriptor) != 0)
+        {
+            error = "set_thread_area failed for the Windows TEB";
+            return false;
+        }
+
+        selector = static_cast<uint16_t>((descriptor.entry_number << 3) | 3);
+        return true;
+    }
+
+    // Fills a TEB page with the NT_TIB fields plus the process/thread fields
+    // read by the MSVC CRT and the Win32 shims.
+    void InitializeTeb(uint8_t* const teb, const uint32_t tebWord,
+                        const uint32_t pebWord, const uint32_t threadId)
+    {
+        const uint32_t stack = CurrentStackPointer();
+        Write32(teb + 0x00, 0xFFFFFFFFu); // ExceptionList: end of the SEH chain.
+        Write32(teb + 0x04, stack + 0x100000u); // StackBase.
+        Write32(teb + 0x08, stack - 0x100000u); // StackLimit.
+        Write32(teb + 0x0C, 0);            // SubSystemTib.
+        Write32(teb + 0x10, 0);            // FiberData.
+        Write32(teb + 0x14, 0);            // ArbitraryUserPointer.
+        Write32(teb + 0x18, tebWord);      // Self.
+        Write32(teb + 0x1C, 0);            // EnvironmentPointer.
+        Write32(teb + 0x20, static_cast<uint32_t>(getpid())); // ClientId.Process.
+        Write32(teb + 0x24, threadId);     // ClientId.Thread.
+        Write32(teb + 0x28, 0);            // ActiveRpcHandle.
+        Write32(teb + 0x2C, 0);            // ThreadLocalStoragePointer.
+        Write32(teb + 0x30, pebWord);      // ProcessEnvironmentBlock.
+        Write32(teb + 0x34, 0);            // LastErrorValue.
+    }
+
     // The original MSVC code addresses its thread environment block through
     // %fs: %fs:0 is the SEH chain and %fs:0x18 is the TEB self pointer. Linux
     // i386 keeps its own TLS in %gs, leaving %fs free for this Windows TEB.
@@ -249,23 +299,9 @@ namespace
         uint8_t* const peb = teb + page;
         const uint32_t tebWord = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(teb));
         const uint32_t pebWord = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(peb));
-        const uint32_t stack = CurrentStackPointer();
 
-        // TEB (NT_TIB first, then the process/thread fields used by the CRT).
-        Write32(teb + 0x00, 0xFFFFFFFFu); // ExceptionList: end of the SEH chain.
-        Write32(teb + 0x04, stack + 0x100000u); // StackBase.
-        Write32(teb + 0x08, stack - 0x100000u); // StackLimit.
-        Write32(teb + 0x0C, 0);            // SubSystemTib.
-        Write32(teb + 0x10, 0);            // FiberData.
-        Write32(teb + 0x14, 0);            // ArbitraryUserPointer.
-        Write32(teb + 0x18, tebWord);      // Self.
-        Write32(teb + 0x1C, 0);            // EnvironmentPointer.
-        Write32(teb + 0x20, static_cast<uint32_t>(getpid())); // ClientId.Process.
-        Write32(teb + 0x24, static_cast<uint32_t>(getpid())); // ClientId.Thread.
-        Write32(teb + 0x28, 0);            // ActiveRpcHandle.
-        Write32(teb + 0x2C, 0);            // ThreadLocalStoragePointer.
-        Write32(teb + 0x30, pebWord);      // ProcessEnvironmentBlock.
-        Write32(teb + 0x34, 0);            // LastErrorValue.
+        InitializeTeb(teb, tebWord, pebWord,
+                       static_cast<uint32_t>(syscall(SYS_gettid)));
 
         // Minimal PEB. ImageBaseAddress and BeingDebugged are the fields the
         // CRT startup and error paths read before any Win32 shim is needed.
@@ -282,29 +318,78 @@ namespace
         Write32(peb + 0x20, 0);            // AtlThunkSListPtr.
         Write32(peb + 0x24, 0);            // IFEOKey.
         Write32(peb + 0xA4, 0x00000A00u);  // OS version 10.0 (major/minor packed).
+        g_ProcessPebAddress = pebWord;
 
-        struct user_desc descriptor = {};
-        descriptor.entry_number = 0xFFFFFFFFu;
-        descriptor.base_addr = tebWord;
-        descriptor.limit = 0xFFFFFFFFu;
-        descriptor.seg_32bit = 1;
-        descriptor.contents = 0;
-        descriptor.read_exec_only = 0;
-        descriptor.limit_in_pages = 1;
-        descriptor.seg_not_present = 0;
-        descriptor.useable = 1;
-
-        if (syscall(SYS_set_thread_area, &descriptor) != 0)
-        {
-            error = "set_thread_area failed for the Windows TEB";
+        uint16_t selector = 0;
+        if (!CreateTebSelector(tebWord, selector, error))
             return false;
-        }
 
         previousSelector = ReadFsSelector();
-        WriteFsSelector(static_cast<uint16_t>((descriptor.entry_number << 3) | 3));
+        WriteFsSelector(selector);
         tebAddress = tebWord;
         return true;
     }
+}
+
+uint16_t CompatCurrentFsSelector()
+{
+    return ReadFsSelector();
+}
+
+void CompatSetFsSelector(const uint16_t selector)
+{
+    WriteFsSelector(selector);
+}
+
+uint32_t CompatCurrentTebAddress()
+{
+    uint32_t value = 0;
+    asm volatile("movl %%fs:0x18, %0" : "=r"(value));
+    return value;
+}
+
+uint32_t CompatCurrentThreadId()
+{
+    uint32_t value = 0;
+    asm volatile("movl %%fs:0x24, %0" : "=r"(value));
+    return value;
+}
+
+bool CompatCreateThreadTeb(const uint32_t threadId, WindowsTeb& teb,
+                             std::string& error)
+{
+    if (!g_ProcessPebAddress)
+    {
+        error = "the process PEB has not been installed";
+        return false;
+    }
+
+    constexpr uint32_t page = 0x1000;
+    void* const storage = mmap(nullptr, page, PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (storage == MAP_FAILED)
+    {
+        error = "cannot allocate the thread TEB";
+        return false;
+    }
+
+    const uint32_t tebWord =
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(storage));
+    InitializeTeb(static_cast<uint8_t*>(storage), tebWord, g_ProcessPebAddress,
+                   threadId);
+
+    uint16_t selector = 0;
+    if (!CreateTebSelector(tebWord, selector, error))
+    {
+        munmap(storage, page);
+        return false;
+    }
+
+    teb.storage = storage;
+    teb.tebAddress = tebWord;
+    teb.pebAddress = g_ProcessPebAddress;
+    teb.selector = selector;
+    return true;
 }
 
 uint32_t CompatLoadLibraryA(const char* name)

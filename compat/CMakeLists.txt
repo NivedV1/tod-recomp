@@ -5,8 +5,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# The original image and every pointer in it are 32-bit.
-add_compile_options(-m32 -Wall -Wextra -Wpedantic)
+# The original image and every pointer in it are 32-bit. The Windows code only
+# guarantees 4-byte stack alignment, so realign at entry to functions that call
+# into SSE-using Linux libraries (SDL2, FFmpeg).
+add_compile_options(-m32 -msse2 -mfpmath=sse -O3 -Wall -Wextra -Wpedantic)
 add_link_options(-m32)
 
 add_library(pe_loader STATIC
@@ -25,7 +27,19 @@ add_executable(tod_compat
     src/d3d9_shims.cpp
     src/bink_shims.cpp
 )
-target_link_libraries(tod_compat PRIVATE pe_loader Threads::Threads)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED sdl2)
+
+target_include_directories(tod_compat PRIVATE ${SDL2_INCLUDE_DIRS})
+target_link_libraries(tod_compat PRIVATE
+    pe_loader
+    Threads::Threads
+    ${SDL2_LIBRARIES}
+    avformat
+    avcodec
+    swscale
+    avutil
+)
 
 add_executable(pe_loader_tests
     tests/pe_image_tests.cpp

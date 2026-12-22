@@ -1,15 +1,25 @@
 #include "com_shims.h"
+#include "stack_align.h"
+
+#include <SDL.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
-// Minimal software stand-in for Direct3D 9.  The compatibility layer does not
-// render anything yet: the objects only need to exist with the right COM
-// vtable layouts, the right memory sizes and coherent enough return values
-// for the original engine to finish its startup and enter its main loop.
+// Software Direct3D 9 implementation for the compatibility layer.
+//
+// The original engine uses the fixed-function D3D9 pipeline (FVF vertex
+// buffers, D3D9 transforms, texture stage state, DrawPrimitive and
+// DrawIndexedPrimitive).  This file keeps the COM object layout and resource
+// semantics of a real D3D9 device, rasterizes into CPU-side surface memory,
+// and presents the back buffer through an SDL2 window.
 
 namespace
 {
@@ -18,6 +28,30 @@ namespace
     constexpr int32_t E_NOTIMPL = static_cast<int32_t>(0x80004001u);
     constexpr int32_t E_POINTER = static_cast<int32_t>(0x80004003u);
     constexpr int32_t D3DERR_INVALIDCALL = static_cast<int32_t>(0x8876086Cu);
+
+    bool EnvFlag(const char* name)
+    {
+        const char* const value = std::getenv(name);
+        return value && *value && std::strcmp(value, "0") != 0;
+    }
+
+    bool TraceEnabled()
+    {
+        static const bool enabled = EnvFlag("TOD_COMPAT_D3D9_TRACE");
+        return enabled;
+    }
+
+    void TraceLog(const char* format, ...) __attribute__((format(printf, 1, 2)));
+    void TraceLog(const char* format, ...)
+    {
+        if (!TraceEnabled())
+            return;
+        va_list args;
+        va_start(args, format);
+        std::vfprintf(stderr, format, args);
+        va_end(args);
+        std::fflush(stderr);
+    }
 
     template <typename Function>
     void* FunctionAddress(Function function)
@@ -268,24 +302,46 @@ namespace
     static_assert(sizeof(D3DDeviceCreationParameters) == 16,
                   "D3DDEVICE_CREATION_PARAMETERS size");
 
+    constexpr uint32_t kFormatR8G8B8 = 20;
     constexpr uint32_t kFormatX8R8G8B8 = 22;
     constexpr uint32_t kFormatA8R8G8B8 = 21;
+    constexpr uint32_t kFormatR5G6B5 = 23;
+    constexpr uint32_t kFormatX1R5G5B5 = 24;
+    constexpr uint32_t kFormatA1R5G5B5 = 25;
+    constexpr uint32_t kFormatA4R4G4B4 = 26;
+    constexpr uint32_t kFormatA8 = 28;
+    constexpr uint32_t kFormatP8 = 41;
     constexpr uint32_t kFormatDxt1 = 0x31545844u; // MAKEFOURCC('D','X','T','1')
+    constexpr uint32_t kFormatDxt2 = 0x32545844u;
     constexpr uint32_t kFormatDxt3 = 0x33545844u;
+    constexpr uint32_t kFormatDxt4 = 0x34545844u;
     constexpr uint32_t kFormatDxt5 = 0x35545844u;
 
     uint32_t BytesPerPixel(const uint32_t format)
     {
-        if (format == kFormatDxt1)
-            return 0; // handled as 8 bytes per 4x4 block
-        if (format == kFormatDxt3 || format == kFormatDxt5)
-            return 0;
+        if (format == kFormatDxt1 || format == kFormatDxt3 || format == kFormatDxt5 ||
+            format == kFormatDxt2 || format == kFormatDxt4)
+            return 0; // block-compressed
+        if (format == kFormatR8G8B8)
+            return 3;
+        if (format == kFormatR5G6B5 || format == kFormatX1R5G5B5 ||
+            format == kFormatA1R5G5B5 || format == kFormatA4R4G4B4)
+            return 2;
+        if (format == kFormatA8 || format == kFormatP8)
+            return 1;
         return 4;
+    }
+
+    bool IsDxtFormat(const uint32_t format)
+    {
+        return format == kFormatDxt1 || format == kFormatDxt2 ||
+               format == kFormatDxt3 || format == kFormatDxt4 ||
+               format == kFormatDxt5;
     }
 
     uint32_t TexturePitch(const uint32_t width, const uint32_t format)
     {
-        if (format == kFormatDxt1 || format == kFormatDxt3 || format == kFormatDxt5)
+        if (IsDxtFormat(format))
         {
             const uint32_t blockBytes = format == kFormatDxt1 ? 8u : 16u;
             return ((width + 3u) / 4u) * blockBytes;
@@ -303,7 +359,7 @@ namespace
         const uint8_t* iid;
     };
 
-    int32_t __attribute__((stdcall)) Com_QueryInterface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Com_QueryInterface(
         void* object, const void* riid, void** out)
     {
         if (!out)
@@ -320,12 +376,12 @@ namespace
         return E_NOINTERFACE;
     }
 
-    uint32_t __attribute__((stdcall)) Com_AddRef(void* object)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) Com_AddRef(void* object)
     {
         return ++static_cast<ComObject*>(object)->refCount;
     }
 
-    uint32_t __attribute__((stdcall)) Com_Release(void* object)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) Com_Release(void* object)
     {
         ComObject* const base = static_cast<ComObject*>(object);
         if (base->refCount > 0)
@@ -338,32 +394,33 @@ namespace
     // ----- Generic vtable bodies -------------------------------------------
     // stdcall callee-cleanup depends on the exact argument count, so each
     // arity needs its own function even when the body is a no-op.
-    int32_t __attribute__((stdcall)) Ok1(void*) { return S_OK; }
-    int32_t __attribute__((stdcall)) Ok2(void*, uint32_t) { return S_OK; }
-    int32_t __attribute__((stdcall)) Ok3(void*, uint32_t, uint32_t) { return S_OK; }
-    int32_t __attribute__((stdcall)) Ok4(void*, uint32_t, uint32_t, uint32_t) { return S_OK; }
-    int32_t __attribute__((stdcall)) Ok5(void*, uint32_t, uint32_t, uint32_t, uint32_t) { return S_OK; }
-    int32_t __attribute__((stdcall)) Ok6(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return S_OK; }
-    int32_t __attribute__((stdcall)) Ok7(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return S_OK; }
-    int32_t __attribute__((stdcall)) Ok9(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return S_OK; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Ok1(void*) { return S_OK; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Ok2(void*, uint32_t) { return S_OK; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Ok3(void*, uint32_t, uint32_t) { return S_OK; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Ok4(void*, uint32_t, uint32_t, uint32_t) { return S_OK; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Ok5(void*, uint32_t, uint32_t, uint32_t, uint32_t) { return S_OK; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Ok6(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return S_OK; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Ok7(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return S_OK; }
 
-    void __attribute__((stdcall)) Void1(void*) {}
-    void __attribute__((stdcall)) Void3(void*, uint32_t, uint32_t) {}
-    void __attribute__((stdcall)) Void4(void*, uint32_t, uint32_t, uint32_t) {}
+    void __attribute__((stdcall, force_align_arg_pointer)) Void1(void*) {}
+    void __attribute__((stdcall, force_align_arg_pointer)) Void3(void*, uint32_t, uint32_t) {}
+    void __attribute__((stdcall, force_align_arg_pointer)) Void4(void*, uint32_t, uint32_t, uint32_t) {}
 
-    uint32_t __attribute__((stdcall)) Uint1(void*) { return 1; }
-    int32_t __attribute__((stdcall)) Bool0_1(void*) { return 0; }
-    int32_t __attribute__((stdcall)) Bool0_2(void*, uint32_t) { return 0; }
-    float __attribute__((stdcall)) Float0_1(void*) { return 0.0f; }
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) Uint1(void*) { return 1; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Bool0_1(void*) { return 0; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Bool0_2(void*, uint32_t) { return 0; }
+    float __attribute__((stdcall, force_align_arg_pointer)) Float0_1(void*) { return 0.0f; }
 
-    int32_t __attribute__((stdcall)) NotImplemented8(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return E_NOTIMPL; }
-    int32_t __attribute__((stdcall)) NotImplemented10(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return E_NOTIMPL; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) NotImplemented8(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return E_NOTIMPL; }
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) NotImplemented10(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return E_NOTIMPL; }
 
     // ----- Forward declarations --------------------------------------------
     struct Direct3D9;
     struct Direct3DDevice9;
     struct Surface9;
     struct Texture9;
+    struct VertexBuffer9;
+    struct IndexBuffer9;
 
     const void* SurfaceVtable();
     const void* TextureVtable();
@@ -371,6 +428,8 @@ namespace
     Surface9* CreateSurface(Direct3DDevice9* device, uint32_t width,
                               uint32_t height, uint32_t format,
                               uint32_t usage);
+    void EnsureSurfacePixels(Surface9* surface);
+    void EnsureTexturePixels(Texture9* texture);
 
     // ----- Objects ----------------------------------------------------------
     struct Direct3D9
@@ -387,6 +446,11 @@ namespace
         uint32_t format;
         uint32_t usage;
         std::vector<uint8_t> pixels;
+        // When this surface is a view of a texture level, pixels live in the
+        // texture so that rendering into the surface updates the texture.
+        Texture9* ownerTexture = nullptr;
+        // Software depth buffer for the surface (float depth per pixel).
+        std::vector<float> depth;
     };
 
     struct Texture9
@@ -399,6 +463,11 @@ namespace
         uint32_t levels;
         std::vector<uint8_t> pixels;
         Surface9* level0Surface;
+        // Lazily decoded RGBA8 copy (width*height*4, R,G,B,A order).
+        std::vector<uint8_t> rgba;
+        bool rgbaValid = false;
+        // Byte offset of each mip level inside `pixels`.
+        std::vector<uint32_t> levelOffsets;
     };
 
     struct VertexBuffer9
@@ -430,6 +499,9 @@ namespace
         Direct3DDevice9* device;
     };
 
+    constexpr uint32_t kMaxStages = 8;
+    constexpr uint32_t kMaxStreams = 16;
+
     struct Direct3DDevice9
     {
         ComObject base;
@@ -441,6 +513,32 @@ namespace
         uint32_t backFormat;
         Surface9* backBuffer;
         Surface9* depthStencil;
+        Surface9* depthSurface;
+
+        // Render state, texture stage state, sampler state.
+        uint32_t renderState[256];
+        uint32_t texStageState[kMaxStages][36];
+        uint32_t samplerState[kMaxStages][16];
+
+        // Fixed-function transforms (4x4 row-major D3D matrices).
+        float worldMatrix[16];
+        float viewMatrix[16];
+        float projectionMatrix[16];
+
+        // Bound resources.
+        Texture9* textures[kMaxStages];
+        VertexBuffer9* streams[kMaxStreams];
+        uint32_t streamOffsets[kMaxStreams];
+        uint32_t streamStrides[kMaxStreams];
+        uint32_t fvf;
+        IndexBuffer9* indices;
+        uint32_t baseVertexIndex;
+        Surface9* renderTargets[4];
+        uint32_t renderTargetCount;
+
+        D3DViewport9 viewport;
+        int32_t scissorRect[4];
+        bool inScene;
     };
 
     // ----- D3D resource helpers --------------------------------------------
@@ -474,12 +572,36 @@ namespace
         return surface;
     }
 
+    std::vector<uint8_t>& SurfacePixels(Surface9* surface)
+    {
+        return surface->ownerTexture ? surface->ownerTexture->pixels
+                                      : surface->pixels;
+    }
+
+    const std::vector<uint8_t>& SurfacePixels(const Surface9* surface)
+    {
+        return surface->ownerTexture ? surface->ownerTexture->pixels
+                                      : surface->pixels;
+    }
+
+    void InvalidateTexture(Texture9* texture)
+    {
+        if (texture)
+            texture->rgbaValid = false;
+    }
+
     void EnsureSurfacePixels(Surface9* surface)
     {
+        if (!surface)
+            return;
         const size_t pitch = TexturePitch(surface->width, surface->format);
         const size_t needed = pitch * surface->height;
-        if (surface->pixels.size() < needed)
-            surface->pixels.resize(needed, 0);
+        std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        if (pixels.size() < needed)
+        {
+            pixels.resize(needed, 0);
+            InvalidateTexture(surface->ownerTexture);
+        }
     }
 
     void EnsureTexturePixels(Texture9* texture)
@@ -487,11 +609,550 @@ namespace
         const size_t pitch = TexturePitch(texture->width, texture->format);
         const size_t needed = pitch * texture->height;
         if (texture->pixels.size() < needed)
+        {
             texture->pixels.resize(needed, 0);
+            texture->rgbaValid = false;
+        }
     }
 
+    void AllocateTextureLevels(Texture9* texture)
+    {
+        texture->levelOffsets.clear();
+        if (texture->width == 0 || texture->height == 0)
+            return;
+        uint32_t levels = texture->levels;
+        if (levels == 0)
+        {
+            uint32_t w = texture->width;
+            uint32_t h = texture->height;
+            levels = 1;
+            while (w > 1 || h > 1)
+            {
+                w = std::max(1u, w >> 1);
+                h = std::max(1u, h >> 1);
+                ++levels;
+            }
+        }
+        texture->levels = levels;
+        uint32_t offset = 0;
+        for (uint32_t level = 0; level < levels; ++level)
+        {
+            texture->levelOffsets.push_back(offset);
+            const uint32_t w = std::max(1u, texture->width >> level);
+            const uint32_t h = std::max(1u, texture->height >> level);
+            offset += TexturePitch(w, texture->format) * h;
+        }
+        if (texture->pixels.size() < offset)
+            texture->pixels.resize(offset, 0);
+        texture->rgbaValid = false;
+    }
+
+    // ----- Pixel format conversion -------------------------------------------
+    void UnpackPixel(const uint32_t format, const uint8_t* p, uint8_t* rgba)
+    {
+        uint8_t r = 0, g = 0, b = 0, a = 255;
+        switch (format)
+        {
+        case kFormatA8R8G8B8:
+            b = p[0]; g = p[1]; r = p[2]; a = p[3];
+            break;
+        case kFormatX8R8G8B8:
+            b = p[0]; g = p[1]; r = p[2]; a = 255;
+            break;
+        case kFormatR8G8B8:
+            r = p[0]; g = p[1]; b = p[2]; a = 255;
+            break;
+        case kFormatR5G6B5:
+        {
+            uint16_t v = 0;
+            std::memcpy(&v, p, 2);
+            const uint8_t r5 = static_cast<uint8_t>((v >> 11) & 0x1F);
+            const uint8_t g6 = static_cast<uint8_t>((v >> 5) & 0x3F);
+            const uint8_t b5 = static_cast<uint8_t>(v & 0x1F);
+            r = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+            g = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+            b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+            a = 255;
+            break;
+        }
+        case kFormatX1R5G5B5:
+        case kFormatA1R5G5B5:
+        {
+            uint16_t v = 0;
+            std::memcpy(&v, p, 2);
+            const uint8_t r5 = static_cast<uint8_t>((v >> 10) & 0x1F);
+            const uint8_t g5 = static_cast<uint8_t>((v >> 5) & 0x1F);
+            const uint8_t b5 = static_cast<uint8_t>(v & 0x1F);
+            r = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+            g = static_cast<uint8_t>((g5 << 3) | (g5 >> 2));
+            b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+            a = (format == kFormatA1R5G5B5 && !(v & 0x8000)) ? 0 : 255;
+            break;
+        }
+        case kFormatA4R4G4B4:
+        {
+            uint16_t v = 0;
+            std::memcpy(&v, p, 2);
+            r = static_cast<uint8_t>(((v >> 8) & 0xF) * 17);
+            g = static_cast<uint8_t>(((v >> 4) & 0xF) * 17);
+            b = static_cast<uint8_t>((v & 0xF) * 17);
+            a = static_cast<uint8_t>(((v >> 12) & 0xF) * 17);
+            break;
+        }
+        case kFormatA8:
+            r = g = b = p[0];
+            a = p[0];
+            break;
+        case kFormatP8:
+            r = g = b = p[0];
+            a = 255;
+            break;
+        default:
+            b = p[0]; g = p[1]; r = p[2]; a = p[3];
+            break;
+        }
+        rgba[0] = r; rgba[1] = g; rgba[2] = b; rgba[3] = a;
+    }
+
+    void PackPixel(const uint32_t format, uint8_t* p,
+                    const uint8_t r, const uint8_t g, const uint8_t b,
+                    const uint8_t a)
+    {
+        switch (format)
+        {
+        case kFormatR8G8B8:
+            p[0] = r; p[1] = g; p[2] = b;
+            break;
+        case kFormatR5G6B5:
+        {
+            const uint16_t v = static_cast<uint16_t>(
+                ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            std::memcpy(p, &v, 2);
+            break;
+        }
+        case kFormatX1R5G5B5:
+        case kFormatA1R5G5B5:
+        {
+            uint16_t v = static_cast<uint16_t>(
+                ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+            if (format == kFormatA1R5G5B5 && a >= 128)
+                v |= 0x8000;
+            std::memcpy(p, &v, 2);
+            break;
+        }
+        case kFormatA4R4G4B4:
+        {
+            const uint16_t v = static_cast<uint16_t>(
+                ((a >> 4) << 12) | ((r >> 4) << 8) | ((g >> 4) << 4) |
+                (b >> 4));
+            std::memcpy(p, &v, 2);
+            break;
+        }
+        case kFormatA8:
+            p[0] = a;
+            break;
+        case kFormatP8:
+            p[0] = static_cast<uint8_t>((r * 30 + g * 59 + b * 11) / 100);
+            break;
+        case kFormatA8R8G8B8:
+            p[0] = b; p[1] = g; p[2] = r; p[3] = a;
+            break;
+        case kFormatX8R8G8B8:
+        default:
+            p[0] = b; p[1] = g; p[2] = r; p[3] = 255;
+            break;
+        }
+    }
+
+    void Expand565(const uint16_t value, uint8_t& r, uint8_t& g, uint8_t& b)
+    {
+        const uint8_t r5 = static_cast<uint8_t>((value >> 11) & 0x1F);
+        const uint8_t g6 = static_cast<uint8_t>((value >> 5) & 0x3F);
+        const uint8_t b5 = static_cast<uint8_t>(value & 0x1F);
+        r = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+        g = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+        b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+    }
+
+    void DecodeDxtColor(const uint8_t* block, uint8_t colors[4][4],
+                         const bool dxt1)
+    {
+        uint16_t c0 = 0, c1 = 0;
+        std::memcpy(&c0, block, 2);
+        std::memcpy(&c1, block + 2, 2);
+        Expand565(c0, colors[0][0], colors[0][1], colors[0][2]);
+        Expand565(c1, colors[1][0], colors[1][1], colors[1][2]);
+        colors[0][3] = 255;
+        colors[1][3] = 255;
+        if (!dxt1 || c0 > c1)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                colors[2][i] = static_cast<uint8_t>(
+                    (2 * colors[0][i] + colors[1][i]) / 3);
+                colors[3][i] = static_cast<uint8_t>(
+                    (colors[0][i] + 2 * colors[1][i]) / 3);
+            }
+            colors[2][3] = 255;
+            colors[3][3] = 255;
+        }
+        else
+        {
+            for (int i = 0; i < 3; ++i)
+                colors[2][i] = static_cast<uint8_t>(
+                    (colors[0][i] + colors[1][i]) / 2);
+            colors[3][0] = colors[3][1] = colors[3][2] = 0;
+            colors[2][3] = 255;
+            colors[3][3] = 0;
+        }
+    }
+
+    void ReadTexel(const Texture9* texture, const uint32_t x, const uint32_t y,
+                    uint8_t* rgba)
+    {
+        const uint32_t width = texture->width;
+        const uint32_t height = texture->height;
+        const uint32_t format = texture->format;
+        const uint32_t cx = width ? (x % width) : 0;
+        const uint32_t cy = height ? (y % height) : 0;
+        const uint32_t pitch = TexturePitch(width, format);
+        const uint8_t* const data = texture->pixels.data();
+
+        if (format == kFormatDxt1 || format == kFormatDxt2 ||
+            format == kFormatDxt3 || format == kFormatDxt4 ||
+            format == kFormatDxt5)
+        {
+            const uint32_t blockBytes =
+                (format == kFormatDxt1) ? 8u : 16u;
+            const uint8_t* const block =
+                data + (cy / 4u) * pitch + (cx / 4u) * blockBytes;
+            const uint8_t* colorBlock = block;
+            uint8_t alpha[16];
+            for (int i = 0; i < 16; ++i)
+                alpha[i] = 255;
+            if (format == kFormatDxt3)
+            {
+                const uint64_t alphaBits =
+                    static_cast<uint64_t>(block[0]) |
+                    (static_cast<uint64_t>(block[1]) << 8) |
+                    (static_cast<uint64_t>(block[2]) << 16) |
+                    (static_cast<uint64_t>(block[3]) << 24) |
+                    (static_cast<uint64_t>(block[4]) << 32) |
+                    (static_cast<uint64_t>(block[5]) << 40) |
+                    (static_cast<uint64_t>(block[6]) << 48) |
+                    (static_cast<uint64_t>(block[7]) << 56);
+                for (int i = 0; i < 16; ++i)
+                    alpha[i] = static_cast<uint8_t>(
+                        (((alphaBits >> (4 * i)) & 0xF) * 17));
+                colorBlock = block + 8;
+            }
+            else if (format == kFormatDxt5 || format == kFormatDxt4)
+            {
+                const uint8_t a0 = block[0];
+                const uint8_t a1 = block[1];
+                uint8_t pal[8];
+                pal[0] = a0;
+                pal[1] = a1;
+                if (a0 > a1)
+                {
+                    for (int i = 2; i < 8; ++i)
+                        pal[i] = static_cast<uint8_t>(
+                            ((8 - i) * a0 + (i - 1) * a1) / 7);
+                }
+                else
+                {
+                    for (int i = 2; i < 6; ++i)
+                        pal[i] = static_cast<uint8_t>(
+                            ((6 - i) * a0 + (i - 1) * a1) / 5);
+                    pal[6] = 0;
+                    pal[7] = 255;
+                }
+                uint64_t alphaBits = 0;
+                for (int i = 0; i < 6; ++i)
+                    alphaBits |= static_cast<uint64_t>(block[2 + i]) << (8 * i);
+                for (int i = 0; i < 16; ++i)
+                    alpha[i] = pal[(alphaBits >> (3 * i)) & 7];
+                colorBlock = block + 8;
+            }
+            uint8_t colors[4][4];
+            DecodeDxtColor(colorBlock, colors, format == kFormatDxt1);
+            // The 4 bytes of color indices follow the two color words.
+            uint32_t indexBits = 0;
+            std::memcpy(&indexBits, colorBlock + 4, 4);
+            const int tx = static_cast<int>(cx & 3u);
+            const int ty = static_cast<int>(cy & 3u);
+            const int code = static_cast<int>(
+                (indexBits >> (2 * (ty * 4 + tx))) & 3u);
+            rgba[0] = colors[code][0];
+            rgba[1] = colors[code][1];
+            rgba[2] = colors[code][2];
+            rgba[3] = format == kFormatDxt1 || format == kFormatDxt2
+                           ? colors[code][3]
+                           : alpha[ty * 4 + tx];
+            return;
+        }
+
+        const uint32_t bpp = BytesPerPixel(format);
+        if (bpp == 0 || data == nullptr)
+        {
+            rgba[0] = rgba[1] = rgba[2] = rgba[3] = 255;
+            return;
+        }
+        UnpackPixel(format, data + cy * pitch + cx * bpp, rgba);
+    }
+
+    const uint8_t* TextureRgba(Texture9* texture)
+    {
+        if (!texture)
+            return nullptr;
+        if (!texture->rgbaValid)
+        {
+            EnsureTexturePixels(texture);
+            const size_t count =
+                static_cast<size_t>(texture->width) * texture->height;
+            texture->rgba.resize(count * 4);
+            uint8_t* const out = texture->rgba.data();
+            if (texture->format == kFormatA8R8G8B8 ||
+                texture->format == kFormatX8R8G8B8)
+            {
+                const uint32_t pitch = TexturePitch(texture->width,
+                                                     texture->format);
+                const uint8_t* const data = texture->pixels.data();
+                for (uint32_t y = 0; y < texture->height; ++y)
+                {
+                    const uint8_t* const row = data + y * pitch;
+                    uint8_t* const dst = out + y * texture->width * 4;
+                    for (uint32_t x = 0; x < texture->width; ++x)
+                    {
+                        dst[x * 4 + 0] = row[x * 4 + 2];
+                        dst[x * 4 + 1] = row[x * 4 + 1];
+                        dst[x * 4 + 2] = row[x * 4 + 0];
+                        dst[x * 4 + 3] = texture->format == kFormatX8R8G8B8
+                                              ? 255
+                                              : row[x * 4 + 3];
+                    }
+                }
+            }
+            else
+            {
+                for (uint32_t y = 0; y < texture->height; ++y)
+                    for (uint32_t x = 0; x < texture->width; ++x)
+                        ReadTexel(texture, x, y,
+                                   out + (y * texture->width + x) * 4);
+            }
+            texture->rgbaValid = true;
+        }
+        return texture->rgba.data();
+    }
+
+    // ----- SDL2 display ------------------------------------------------------
+    struct DisplayBackend
+    {
+        bool attempted = false;
+        bool ready = false;
+        SDL_Window* window = nullptr;
+        SDL_Renderer* renderer = nullptr;
+        SDL_Texture* texture = nullptr;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint64_t presents = 0;
+        uint32_t screenshots = 0;
+    };
+
+    DisplayBackend g_Display;
+
+    COMPAT_ALIGNED_STACK void SaveScreenshot(const Surface9* surface, const uint32_t index)
+    {
+        const char* const directory = std::getenv("TOD_COMPAT_SCREENSHOT_DIR");
+        if (!directory || !*directory || !surface)
+            return;
+        char path[1024];
+        std::snprintf(path, sizeof(path), "%s/frame-%04u.ppm", directory, index);
+        FILE* const file = std::fopen(path, "wb");
+        if (!file)
+            return;
+        const uint32_t pitch = TexturePitch(surface->width, surface->format);
+        const uint32_t bpp = BytesPerPixel(surface->format);
+        const std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        std::fprintf(file, "P6\n%u %u\n255\n", surface->width, surface->height);
+        for (uint32_t y = 0; y < surface->height; ++y)
+        {
+            const uint8_t* const row = pixels.data() + y * pitch;
+            for (uint32_t x = 0; x < surface->width; ++x)
+            {
+                uint8_t rgb[4] = { 0, 0, 0, 255 };
+                if (bpp)
+                    UnpackPixel(surface->format, row + x * bpp, rgb);
+                const uint8_t out[3] = { rgb[0], rgb[1], rgb[2] };
+                std::fwrite(out, 1, 3, file);
+            }
+        }
+        std::fclose(file);
+    }
+
+    COMPAT_ALIGNED_STACK bool DisplayEnsure(const uint32_t width, const uint32_t height)
+    {
+        if (EnvFlag("TOD_COMPAT_DISABLE_DISPLAY"))
+            return false;
+        if (!g_Display.attempted)
+        {
+            g_Display.attempted = true;
+            TraceLog("d3d9: SDL_InitSubSystem...\n");
+            if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0)
+            {
+                TraceLog("d3d9: SDL video init ok driver=%s\n",
+                         SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver()
+                                                      : "none");
+                SDL_ShowCursor(SDL_DISABLE);
+                TraceLog("d3d9: SDL_CreateWindow...\n");
+                g_Display.window = SDL_CreateWindow(
+                    "Total Overdose", SDL_WINDOWPOS_UNDEFINED,
+                    SDL_WINDOWPOS_UNDEFINED, static_cast<int>(width),
+                    static_cast<int>(height),
+                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
+                TraceLog("d3d9: SDL_CreateWindow -> %p\n",
+                         static_cast<void*>(g_Display.window));
+                if (g_Display.window)
+                {
+                    g_Display.renderer = SDL_CreateRenderer(
+                        g_Display.window, -1, 0);
+                    if (!g_Display.renderer)
+                        g_Display.renderer = SDL_CreateRenderer(
+                            g_Display.window, -1, SDL_RENDERER_SOFTWARE);
+                    TraceLog("d3d9: SDL_CreateRenderer -> %p\n",
+                             static_cast<void*>(g_Display.renderer));
+                    if (g_Display.renderer)
+                    {
+                        TraceLog("d3d9: SDL_CreateTexture...\n");
+                        g_Display.texture = SDL_CreateTexture(
+                            g_Display.renderer, SDL_PIXELFORMAT_ARGB8888,
+                            SDL_TEXTUREACCESS_STREAMING,
+                            static_cast<int>(width),
+                            static_cast<int>(height));
+                        TraceLog("d3d9: SDL_CreateTexture -> %p\n",
+                                 static_cast<void*>(g_Display.texture));
+                        if (g_Display.texture)
+                        {
+                            g_Display.width = width;
+                            g_Display.height = height;
+                            g_Display.ready = true;
+                        }
+                    }
+                }
+            }
+            TraceLog("d3d9: SDL display init: %s (%ux%u) driver=%s\n",
+                     g_Display.ready ? "ok" : "unavailable", width, height,
+                     SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none");
+        }
+        if (!g_Display.ready)
+            return false;
+        if (g_Display.width != width || g_Display.height != height)
+        {
+            SDL_DestroyTexture(g_Display.texture);
+            g_Display.texture = SDL_CreateTexture(
+                g_Display.renderer, SDL_PIXELFORMAT_ARGB8888,
+                SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width),
+                static_cast<int>(height));
+            g_Display.width = width;
+            g_Display.height = height;
+            if (!g_Display.texture)
+            {
+                g_Display.ready = false;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    COMPAT_ALIGNED_STACK void DisplayPresent(const Surface9* surface)
+    {
+        if (!surface)
+            return;
+        EnsureSurfacePixels(const_cast<Surface9*>(surface));
+        const bool displayReady =
+            (!g_Display.attempted && DisplayEnsure(surface->width, surface->height)) ||
+            (g_Display.attempted && g_Display.ready &&
+             g_Display.width == surface->width &&
+             g_Display.height == surface->height) ||
+            (g_Display.attempted && g_Display.ready &&
+             DisplayEnsure(surface->width, surface->height));
+
+        if (displayReady)
+        {
+            SDL_Event event;
+            while (SDL_PollEvent(&event))
+            {
+                if (event.type == SDL_QUIT)
+                {
+                    // Keep running; the engine owns shutdown.
+                }
+            }
+
+            if (g_Display.ready && g_Display.texture)
+            {
+                const std::vector<uint8_t>& pixels = SurfacePixels(surface);
+                if (surface->format == kFormatA8R8G8B8 ||
+                    surface->format == kFormatX8R8G8B8)
+                {
+                    const uint32_t pitch =
+                        TexturePitch(surface->width, surface->format);
+                    SDL_UpdateTexture(g_Display.texture, nullptr,
+                                       pixels.data(),
+                                       static_cast<int>(pitch));
+                }
+                else
+                {
+                    std::vector<uint8_t> converted(
+                        static_cast<size_t>(surface->width) * surface->height * 4);
+                    const uint32_t pitch =
+                        TexturePitch(surface->width, surface->format);
+                    const uint32_t bpp = BytesPerPixel(surface->format);
+                    for (uint32_t y = 0; y < surface->height; ++y)
+                    {
+                        const uint8_t* const row = pixels.data() + y * pitch;
+                        for (uint32_t x = 0; x < surface->width; ++x)
+                        {
+                            uint8_t rgba[4] = { 0, 0, 0, 255 };
+                            if (bpp)
+                                UnpackPixel(surface->format, row + x * bpp, rgba);
+                            uint8_t* const dst =
+                                &converted[(static_cast<size_t>(y) *
+                                             surface->width + x) * 4];
+                            dst[0] = rgba[2];
+                            dst[1] = rgba[1];
+                            dst[2] = rgba[0];
+                            dst[3] = rgba[3];
+                        }
+                    }
+                    SDL_UpdateTexture(g_Display.texture, nullptr,
+                                       converted.data(),
+                                       static_cast<int>(surface->width * 4));
+                }
+                SDL_RenderCopy(g_Display.renderer, g_Display.texture, nullptr,
+                                nullptr);
+                SDL_RenderPresent(g_Display.renderer);
+            }
+        }
+
+        const char* const shotEvery =
+            std::getenv("TOD_COMPAT_SCREENSHOT_EVERY");
+        if (shotEvery && *shotEvery)
+        {
+            const uint64_t every =
+                static_cast<uint64_t>(std::strtoull(shotEvery, nullptr, 10));
+            if (every && g_Display.presents % every == 0)
+                SaveScreenshot(surface, g_Display.screenshots++);
+        }
+        const char* const shotFirst =
+            std::getenv("TOD_COMPAT_SCREENSHOT_FIRST");
+        if (shotFirst && *shotFirst && g_Display.presents == 1)
+            SaveScreenshot(surface, g_Display.screenshots++);
+        ++g_Display.presents;
+    }
+
+
     // ----- Surface/Texture/Query/VertexDeclaration vtables ------------------
-    int32_t __attribute__((stdcall)) Surface_GetDevice(Surface9* self, void** out)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Surface_GetDevice(Surface9* self, void** out)
     {
         if (!out)
             return E_POINTER;
@@ -501,7 +1162,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Surface_GetContainer(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Surface_GetContainer(
         Surface9*, const void*, void** out)
     {
         if (out)
@@ -509,7 +1170,7 @@ namespace
         return E_NOINTERFACE;
     }
 
-    int32_t __attribute__((stdcall)) Surface_GetDesc(Surface9* self, D3DSurfaceDesc* desc)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Surface_GetDesc(Surface9* self, D3DSurfaceDesc* desc)
     {
         if (!desc)
             return E_POINTER;
@@ -517,19 +1178,27 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Surface_LockRect(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Surface_LockRect(
         Surface9* self, D3DLockedRect* locked, const void*, uint32_t)
     {
         if (!locked)
             return E_POINTER;
         EnsureSurfacePixels(self);
+        std::vector<uint8_t>& pixels = SurfacePixels(self);
+        InvalidateTexture(self->ownerTexture);
         locked->pitch = static_cast<int32_t>(
             TexturePitch(self->width, self->format));
-        locked->bits = self->pixels.empty() ? nullptr : self->pixels.data();
+        locked->bits = pixels.empty() ? nullptr : pixels.data();
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Surface_GetDC(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Surface_UnlockRect(Surface9* self)
+    {
+        InvalidateTexture(self->ownerTexture);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Surface_GetDC(
         Surface9*, uint32_t* out)
     {
         if (out)
@@ -554,14 +1223,14 @@ namespace
             FunctionAddress(&Surface_GetContainer),     // 11 GetContainer
             FunctionAddress(&Surface_GetDesc),          // 12 GetDesc
             FunctionAddress(&Surface_LockRect),         // 13 LockRect
-            FunctionAddress(&Ok1),                     // 14 UnlockRect
+            FunctionAddress(&Surface_UnlockRect),       // 14 UnlockRect
             FunctionAddress(&Surface_GetDC),            // 15 GetDC
             FunctionAddress(&Ok2),                     // 16 ReleaseDC
         };
         return vtable;
     }
 
-    int32_t __attribute__((stdcall)) Texture_GetDevice(Texture9* self, void** out)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Texture_GetDevice(Texture9* self, void** out)
     {
         if (!out)
             return E_POINTER;
@@ -571,7 +1240,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Texture_GetLevelDesc(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Texture_GetLevelDesc(
         Texture9* self, uint32_t level, D3DSurfaceDesc* desc)
     {
         if (!desc)
@@ -588,31 +1257,52 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Texture_GetSurfaceLevel(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Texture_GetSurfaceLevel(
         Texture9* self, uint32_t, Surface9** out)
     {
         if (!out)
             return E_POINTER;
         if (!self->level0Surface)
+        {
             self->level0Surface = CreateSurface(
                 self->device, self->width, self->height, self->format, 0);
+            self->level0Surface->ownerTexture = self;
+        }
         ++self->level0Surface->base.refCount;
         *out = self->level0Surface;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Texture_LockRect(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Texture_LockRect(
         Texture9* self, uint32_t level, D3DLockedRect* locked,
         const void*, uint32_t)
     {
         if (!locked)
             return E_POINTER;
+        if (self->levelOffsets.empty())
+            AllocateTextureLevels(self);
         EnsureTexturePixels(self);
-        const uint32_t shift = std::min(level, 31u);
-        const uint32_t levelWidth = std::max(1u, self->width >> shift);
+        const uint32_t maxLevel =
+            self->levelOffsets.empty()
+                ? 0u
+                : static_cast<uint32_t>(self->levelOffsets.size() - 1);
+        const uint32_t lvl = std::min(level, maxLevel);
+        const uint32_t levelWidth = std::max(1u, self->width >> lvl);
+        const uint32_t offset =
+            self->levelOffsets.empty() ? 0u : self->levelOffsets[lvl];
         locked->pitch = static_cast<int32_t>(
             TexturePitch(levelWidth, self->format));
-        locked->bits = self->pixels.empty() ? nullptr : self->pixels.data();
+        locked->bits = (self->pixels.empty() || offset >= self->pixels.size())
+                            ? nullptr
+                            : self->pixels.data() + offset;
+        self->rgbaValid = false;
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Texture_UnlockRect(
+        Texture9* self, uint32_t)
+    {
+        self->rgbaValid = false;
         return S_OK;
     }
 
@@ -639,13 +1329,13 @@ namespace
             FunctionAddress(&Texture_GetLevelDesc),     // 17 GetLevelDesc
             FunctionAddress(&Texture_GetSurfaceLevel),  // 18 GetSurfaceLevel
             FunctionAddress(&Texture_LockRect),         // 19 LockRect
-            FunctionAddress(&Ok2),                     // 20 UnlockRect
+            FunctionAddress(&Texture_UnlockRect),       // 20 UnlockRect
             FunctionAddress(&Ok2),                     // 21 AddDirtyRect
         };
         return vtable;
     }
 
-    int32_t __attribute__((stdcall)) Query_GetDevice(Query9* self, void** out)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Query_GetDevice(Query9* self, void** out)
     {
         if (!out)
             return E_POINTER;
@@ -655,22 +1345,22 @@ namespace
         return S_OK;
     }
 
-    uint32_t __attribute__((stdcall)) Query_GetType(Query9* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) Query_GetType(Query9* self)
     {
         return self->type;
     }
 
-    uint32_t __attribute__((stdcall)) Query_GetDataSize(Query9*)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) Query_GetDataSize(Query9*)
     {
         return 4;
     }
 
-    int32_t __attribute__((stdcall)) Query_Issue(Query9*, uint32_t)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Query_Issue(Query9*, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Query_GetData(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Query_GetData(
         Query9*, void* data, uint32_t size, uint32_t)
     {
         if (data && size >= 4)
@@ -693,7 +1383,7 @@ namespace
         return vtable;
     }
 
-    int32_t __attribute__((stdcall)) Decl_GetDevice(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Decl_GetDevice(
         VertexDeclaration9* self, void** out)
     {
         if (!out)
@@ -717,7 +1407,7 @@ namespace
     }
 
     // ----- Vertex/index buffer vtables -------------------------------------
-    int32_t __attribute__((stdcall)) VB_GetDevice(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) VB_GetDevice(
         VertexBuffer9* self, void** out)
     {
         if (!out)
@@ -728,7 +1418,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) VB_Lock(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) VB_Lock(
         VertexBuffer9* self, uint32_t offset, uint32_t size,
         void** data, uint32_t)
     {
@@ -742,7 +1432,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) VB_GetDesc(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) VB_GetDesc(
         VertexBuffer9* self, void* desc)
     {
         if (!desc)
@@ -778,7 +1468,7 @@ namespace
         return vtable;
     }
 
-    int32_t __attribute__((stdcall)) IB_GetDevice(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) IB_GetDevice(
         IndexBuffer9* self, void** out)
     {
         if (!out)
@@ -789,7 +1479,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) IB_Lock(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) IB_Lock(
         IndexBuffer9* self, uint32_t offset, uint32_t size,
         void** data, uint32_t)
     {
@@ -803,7 +1493,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) IB_GetDesc(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) IB_GetDesc(
         IndexBuffer9* self, void* desc)
     {
         if (!desc)
@@ -836,6 +1526,2260 @@ namespace
             FunctionAddress(&IB_GetDesc),          // 13 GetDesc
         };
         return vtable;
+    }
+
+    // ----- Device state ------------------------------------------------------
+    constexpr uint32_t kRsZEnable = 7;
+    constexpr uint32_t kRsZWriteEnable = 14;
+    constexpr uint32_t kRsAlphaTestEnable = 15;
+    constexpr uint32_t kRsSrcBlend = 19;
+    constexpr uint32_t kRsDestBlend = 20;
+    constexpr uint32_t kRsCullMode = 22;
+    constexpr uint32_t kRsZFunc = 23;
+    constexpr uint32_t kRsAlphaRef = 24;
+    constexpr uint32_t kRsAlphaFunc = 25;
+    constexpr uint32_t kRsAlphaBlendEnable = 27;
+    constexpr uint32_t kRsFogEnable = 28;
+    constexpr uint32_t kRsFogColor = 34;
+    constexpr uint32_t kRsScissorTestEnable = 174;
+    constexpr uint32_t kRsColorWriteEnable = 168;
+    constexpr uint32_t kRsTextureFactor = 60;
+    constexpr uint32_t kRsBlendOp = 171;
+    constexpr uint32_t kRsSeparateAlphaBlendEnable = 206;
+    constexpr uint32_t kRsSrcBlendAlpha = 207;
+    constexpr uint32_t kRsDestBlendAlpha = 208;
+    constexpr uint32_t kRsBlendOpAlpha = 209;
+
+    constexpr uint32_t kTsColorOp = 1;
+    constexpr uint32_t kTsColorArg1 = 2;
+    constexpr uint32_t kTsColorArg2 = 3;
+    constexpr uint32_t kTsAlphaOp = 4;
+    constexpr uint32_t kTsAlphaArg1 = 5;
+    constexpr uint32_t kTsAlphaArg2 = 6;
+    constexpr uint32_t kTsTexCoordIndex = 11;
+    constexpr uint32_t kTsConstant = 32;
+
+    constexpr uint32_t kSampAddressU = 1;
+    constexpr uint32_t kSampAddressV = 2;
+    constexpr uint32_t kSampMagFilter = 5;
+    constexpr uint32_t kSampMinFilter = 6;
+    constexpr uint32_t kSampMipFilter = 7;
+
+    void SetIdentityMatrix(float* m)
+    {
+        std::memset(m, 0, 16 * sizeof(float));
+        m[0] = m[5] = m[10] = m[15] = 1.0f;
+    }
+
+    void InitDeviceState(Direct3DDevice9* device)
+    {
+        std::memset(device->renderState, 0, sizeof(device->renderState));
+        device->renderState[kRsZEnable] = 1;
+        device->renderState[8] = 3;  // FILLMODE = SOLID
+        device->renderState[9] = 2;  // SHADEMODE = GOURAUD
+        device->renderState[kRsZWriteEnable] = 1;
+        device->renderState[16] = 1; // LASTPIXEL
+        device->renderState[kRsSrcBlend] = 2; // ONE
+        device->renderState[kRsDestBlend] = 1; // ZERO
+        device->renderState[kRsCullMode] = 3; // CCW
+        device->renderState[kRsZFunc] = 4; // LESS
+        device->renderState[kRsAlphaFunc] = 8; // ALWAYS
+        device->renderState[kRsColorWriteEnable] = 0x0F;
+        device->renderState[kRsTextureFactor] = 0xFFFFFFFFu;
+        device->renderState[171] = 1; // BLENDOP = ADD
+        device->renderState[172] = 1; // ALPHABLENDOP = ADD
+
+        for (uint32_t stage = 0; stage < kMaxStages; ++stage)
+        {
+            for (uint32_t state = 0; state < 36; ++state)
+                device->texStageState[stage][state] = 0;
+            device->texStageState[stage][kTsColorOp] =
+                stage == 0 ? 5u : 1u; // MODULATE / DISABLE
+            device->texStageState[stage][kTsColorArg1] = 2; // TEXTURE
+            device->texStageState[stage][kTsColorArg2] = 1; // CURRENT
+            device->texStageState[stage][kTsAlphaOp] =
+                stage == 0 ? 5u : 1u;
+            device->texStageState[stage][kTsAlphaArg1] = 2; // TEXTURE
+            device->texStageState[stage][kTsAlphaArg2] = 1; // CURRENT
+            device->texStageState[stage][kTsTexCoordIndex] = stage;
+
+            for (uint32_t state = 0; state < 16; ++state)
+                device->samplerState[stage][state] = 0;
+            device->samplerState[stage][kSampAddressU] = 1; // WRAP
+            device->samplerState[stage][kSampAddressV] = 1;
+            device->samplerState[stage][kSampMagFilter] = 1; // POINT
+            device->samplerState[stage][kSampMinFilter] = 1;
+            device->samplerState[stage][kSampMipFilter] = 1;
+
+            device->textures[stage] = nullptr;
+        }
+
+        SetIdentityMatrix(device->worldMatrix);
+        SetIdentityMatrix(device->viewMatrix);
+        SetIdentityMatrix(device->projectionMatrix);
+
+        for (uint32_t stream = 0; stream < kMaxStreams; ++stream)
+        {
+            device->streams[stream] = nullptr;
+            device->streamOffsets[stream] = 0;
+            device->streamStrides[stream] = 0;
+        }
+        device->fvf = 0;
+        device->indices = nullptr;
+        device->baseVertexIndex = 0;
+        device->renderTargets[0] = nullptr;
+        device->renderTargetCount = 0;
+        device->viewport.x = 0;
+        device->viewport.y = 0;
+        device->viewport.width = device->backWidth;
+        device->viewport.height = device->backHeight;
+        device->viewport.minZ = 0.0f;
+        device->viewport.maxZ = 1.0f;
+        device->scissorRect[0] = 0;
+        device->scissorRect[1] = 0;
+        device->scissorRect[2] = static_cast<int32_t>(device->backWidth);
+        device->scissorRect[3] = static_cast<int32_t>(device->backHeight);
+        device->inScene = false;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetRenderState(
+        Direct3DDevice9* self, uint32_t state, uint32_t value)
+    {
+        if (state < 256)
+            self->renderState[state] = value;
+        TraceLog("d3d9: SetRenderState(%u, 0x%08X)\n", state, value);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetTextureStageState(
+        Direct3DDevice9* self, uint32_t stage, uint32_t state, uint32_t value)
+    {
+        if (stage < kMaxStages && state < 36)
+            self->texStageState[stage][state] = value;
+        TraceLog("d3d9: SetTextureStageState(%u, %u, 0x%08X)\n", stage, state,
+                 value);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetSamplerState(
+        Direct3DDevice9* self, uint32_t stage, uint32_t state, uint32_t value)
+    {
+        if (stage < kMaxStages && state < 16)
+            self->samplerState[stage][state] = value;
+        TraceLog("d3d9: SetSamplerState(%u, %u, 0x%08X)\n", stage, state,
+                 value);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetTexture(
+        Direct3DDevice9* self, uint32_t stage, Texture9* texture)
+    {
+        if (stage < kMaxStages)
+            self->textures[stage] = texture;
+        TraceLog("d3d9: SetTexture(%u, %p)\n", stage,
+                 static_cast<void*>(texture));
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetFVF(
+        Direct3DDevice9* self, uint32_t fvf)
+    {
+        self->fvf = fvf;
+        TraceLog("d3d9: SetFVF(0x%08X)\n", fvf);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetStreamSource(
+        Direct3DDevice9* self, uint32_t stream, VertexBuffer9* buffer,
+        uint32_t offset, uint32_t stride)
+    {
+        if (stream < kMaxStreams)
+        {
+            self->streams[stream] = buffer;
+            self->streamOffsets[stream] = offset;
+            self->streamStrides[stream] = stride;
+        }
+        TraceLog("d3d9: SetStreamSource(%u, %p, offset=%u, stride=%u)\n",
+                 stream, static_cast<void*>(buffer), offset, stride);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetIndices(
+        Direct3DDevice9* self, IndexBuffer9* buffer)
+    {
+        self->indices = buffer;
+        TraceLog("d3d9: SetIndices(%p)\n", static_cast<void*>(buffer));
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetTransform(
+        Direct3DDevice9* self, uint32_t state, const float* matrix)
+    {
+        if (matrix)
+        {
+            if (state == 256)
+                std::memcpy(self->worldMatrix, matrix, 16 * sizeof(float));
+            else if (state == 2)
+                std::memcpy(self->viewMatrix, matrix, 16 * sizeof(float));
+            else if (state == 3)
+                std::memcpy(self->projectionMatrix, matrix,
+                             16 * sizeof(float));
+        }
+        TraceLog("d3d9: SetTransform(%u, %p)\n", state,
+                 static_cast<const void*>(matrix));
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetViewport(
+        Direct3DDevice9* self, const D3DViewport9* viewport)
+    {
+        if (viewport)
+            self->viewport = *viewport;
+        TraceLog("d3d9: SetViewport(%u,%u %ux%u z=%g..%g)\n",
+                 viewport ? viewport->x : 0, viewport ? viewport->y : 0,
+                 viewport ? viewport->width : 0,
+                 viewport ? viewport->height : 0,
+                 viewport ? viewport->minZ : 0.0f,
+                 viewport ? viewport->maxZ : 0.0f);
+        return S_OK;
+    }
+
+    // ----- Fixed-function software rasterizer -------------------------------
+    struct VertexLayout
+    {
+        uint32_t stride;
+        bool pretransformed;
+        uint32_t positionOffset;
+        int32_t diffuseOffset;
+        int32_t specularOffset;
+        int32_t texOffset[kMaxStages];
+        uint32_t texDim[kMaxStages];
+        bool valid;
+    };
+
+    VertexLayout BuildVertexLayout(const uint32_t fvf, const uint32_t strideOverride)
+    {
+        VertexLayout layout = {};
+        layout.diffuseOffset = -1;
+        layout.specularOffset = -1;
+        for (uint32_t i = 0; i < kMaxStages; ++i)
+        {
+            layout.texOffset[i] = -1;
+            layout.texDim[i] = 2;
+        }
+        layout.valid = false;
+
+        const uint32_t posMask = fvf & 0x00Eu;
+        uint32_t offset = 0;
+        layout.positionOffset = 0;
+        if (posMask == 0x002u) // D3DFVF_XYZ
+        {
+            layout.pretransformed = false;
+            offset += 12;
+        }
+        else if (posMask == 0x004u) // D3DFVF_XYZRHW
+        {
+            layout.pretransformed = true;
+            offset += 16;
+        }
+        else if (posMask >= 0x006u) // D3DFVF_XYZB1..XYZB5
+        {
+            layout.pretransformed = false;
+            offset += 12;
+            offset += ((posMask - 0x004u) / 2u) * 4u;
+        }
+        else
+        {
+            return layout;
+        }
+
+        if (fvf & 0x010u) // NORMAL
+            offset += 12;
+        if (fvf & 0x020u) // PSIZE
+            offset += 4;
+        if (fvf & 0x040u) // DIFFUSE
+        {
+            layout.diffuseOffset = static_cast<int32_t>(offset);
+            offset += 4;
+        }
+        if (fvf & 0x080u) // SPECULAR
+        {
+            layout.specularOffset = static_cast<int32_t>(offset);
+            offset += 4;
+        }
+
+        const uint32_t texCount = std::min((fvf >> 8) & 0x0Fu, kMaxStages);
+        const uint32_t texSizes = fvf >> 16;
+        for (uint32_t i = 0; i < texCount; ++i)
+        {
+            const uint32_t bits = (texSizes >> (3u * i)) & 0x07u;
+            uint32_t dim = bits == 0 ? 2u : bits;
+            if (dim > 4)
+                dim = 2;
+            layout.texOffset[i] = static_cast<int32_t>(offset);
+            layout.texDim[i] = dim;
+            offset += dim * 4u;
+        }
+
+        layout.stride = strideOverride ? strideOverride : offset;
+        layout.valid = layout.stride > 0 && layout.stride >= offset;
+        return layout;
+    }
+
+    struct RasterVertex
+    {
+        float sx;
+        float sy;
+        float sz;
+        float invW;
+        float diffuse[4];
+        float specular[4];
+        float texcoord[kMaxStages][2];
+        bool visible;
+    };
+
+    void TransformPosition(const float* m, const float* in, float* out)
+    {
+        for (int j = 0; j < 4; ++j)
+        {
+            out[j] = in[0] * m[j] + in[1] * m[4 + j] +
+                     in[2] * m[8 + j] + in[3] * m[12 + j];
+        }
+    }
+
+    void DecodeColor(const uint32_t color, float* rgba)
+    {
+        rgba[0] = static_cast<float>((color >> 16) & 0xFFu) / 255.0f;
+        rgba[1] = static_cast<float>((color >> 8) & 0xFFu) / 255.0f;
+        rgba[2] = static_cast<float>(color & 0xFFu) / 255.0f;
+        rgba[3] = static_cast<float>((color >> 24) & 0xFFu) / 255.0f;
+    }
+
+    void DecodeVertex(const Direct3DDevice9* device, const VertexLayout& layout,
+                       const uint8_t* raw, RasterVertex& out)
+    {
+        out.visible = true;
+        const float* const pos =
+            reinterpret_cast<const float*>(raw + layout.positionOffset);
+        if (layout.pretransformed)
+        {
+            out.sx = pos[0];
+            out.sy = pos[1];
+            out.sz = pos[2];
+            out.invW = 1.0f;
+        }
+        else
+        {
+            const float input[4] = { pos[0], pos[1], pos[2], 1.0f };
+            float world[4];
+            float view[4];
+            float clip[4];
+            TransformPosition(device->worldMatrix, input, world);
+            TransformPosition(device->viewMatrix, world, view);
+            TransformPosition(device->projectionMatrix, view, clip);
+            if (clip[3] <= 1.0e-6f)
+            {
+                out.visible = false;
+                out.sx = 0.0f;
+                out.sy = 0.0f;
+                out.sz = 0.0f;
+                out.invW = 1.0f;
+            }
+            else
+            {
+                const D3DViewport9& vp = device->viewport;
+                const float invW = 1.0f / clip[3];
+                const float vpWidth = vp.width ? static_cast<float>(vp.width)
+                                                : static_cast<float>(device->backWidth);
+                const float vpHeight = vp.height ? static_cast<float>(vp.height)
+                                                  : static_cast<float>(device->backHeight);
+                out.sx = (clip[0] * invW * 0.5f + 0.5f) * vpWidth +
+                          static_cast<float>(vp.x);
+                out.sy = (0.5f - clip[1] * invW * 0.5f) * vpHeight +
+                          static_cast<float>(vp.y);
+                out.sz = vp.minZ + clip[2] * invW * (vp.maxZ - vp.minZ);
+                out.invW = invW;
+            }
+        }
+
+        if (layout.diffuseOffset >= 0)
+        {
+            uint32_t color = 0;
+            std::memcpy(&color, raw + layout.diffuseOffset, 4);
+            DecodeColor(color, out.diffuse);
+        }
+        else
+        {
+            out.diffuse[0] = out.diffuse[1] = out.diffuse[2] = out.diffuse[3] = 1.0f;
+        }
+        if (layout.specularOffset >= 0)
+        {
+            uint32_t color = 0;
+            std::memcpy(&color, raw + layout.specularOffset, 4);
+            DecodeColor(color, out.specular);
+        }
+        else
+        {
+            out.specular[0] = out.specular[1] = out.specular[2] = out.specular[3] = 0.0f;
+        }
+        for (uint32_t stage = 0; stage < kMaxStages; ++stage)
+        {
+            out.texcoord[stage][0] = 0.0f;
+            out.texcoord[stage][1] = 0.0f;
+            if (layout.texOffset[stage] >= 0)
+            {
+                const float* const uv =
+                    reinterpret_cast<const float*>(raw + layout.texOffset[stage]);
+                out.texcoord[stage][0] = uv[0];
+                out.texcoord[stage][1] = uv[1];
+            }
+        }
+    }
+
+    struct StageInfo
+    {
+        uint32_t colorOp;
+        uint32_t colorArg1;
+        uint32_t colorArg2;
+        uint32_t alphaOp;
+        uint32_t alphaArg1;
+        uint32_t alphaArg2;
+        uint32_t coordSet;
+        const uint8_t* rgba;
+        uint32_t width;
+        uint32_t height;
+        uint32_t addressU;
+        uint32_t addressV;
+        bool linear;
+        bool hasTexture;
+    };
+
+    uint32_t BuildStageInfo(const Direct3DDevice9* device, StageInfo* stages,
+                             float* textureFactor)
+    {
+        const uint32_t tf = device->renderState[kRsTextureFactor];
+        textureFactor[0] = static_cast<float>((tf >> 16) & 0xFFu) / 255.0f;
+        textureFactor[1] = static_cast<float>((tf >> 8) & 0xFFu) / 255.0f;
+        textureFactor[2] = static_cast<float>(tf & 0xFFu) / 255.0f;
+        textureFactor[3] = static_cast<float>((tf >> 24) & 0xFFu) / 255.0f;
+
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < kMaxStages; ++i)
+        {
+            StageInfo& stage = stages[i];
+            std::memset(&stage, 0, sizeof(stage));
+            stage.colorOp = device->texStageState[i][kTsColorOp];
+            if (stage.colorOp == 0 || stage.colorOp == 1) // unset / DISABLE
+                break;
+            stage.colorArg1 = device->texStageState[i][kTsColorArg1];
+            stage.colorArg2 = device->texStageState[i][kTsColorArg2];
+            stage.alphaOp = device->texStageState[i][kTsAlphaOp];
+            stage.alphaArg1 = device->texStageState[i][kTsAlphaArg1];
+            stage.alphaArg2 = device->texStageState[i][kTsAlphaArg2];
+            stage.coordSet =
+                device->texStageState[i][kTsTexCoordIndex] & 0xFFFFu;
+            if (stage.coordSet >= kMaxStages)
+                stage.coordSet = i;
+            Texture9* const texture = device->textures[i];
+            if (texture)
+            {
+                stage.rgba = TextureRgba(texture);
+                stage.width = texture->width;
+                stage.height = texture->height;
+                stage.hasTexture = stage.rgba != nullptr;
+            }
+            stage.addressU = device->samplerState[i][kSampAddressU];
+            stage.addressV = device->samplerState[i][kSampAddressV];
+            const uint32_t mag = device->samplerState[i][kSampMagFilter];
+            const uint32_t min = device->samplerState[i][kSampMinFilter];
+            stage.linear = mag >= 2u || min >= 2u;
+            ++count;
+        }
+        return count;
+    }
+
+    inline void FetchTexel(const StageInfo& stage, int x, int y, float* out)
+    {
+        if (!stage.hasTexture || !stage.rgba || stage.width == 0 ||
+            stage.height == 0)
+        {
+            out[0] = out[1] = out[2] = out[3] = 1.0f;
+            return;
+        }
+        const int w = static_cast<int>(stage.width);
+        const int h = static_cast<int>(stage.height);
+        int cx = x;
+        int cy = y;
+        if (stage.addressU == 3u) // CLAMP
+        {
+            cx = std::clamp(cx, 0, w - 1);
+        }
+        else if (stage.addressU == 2u) // MIRROR
+        {
+            const int period = 2 * w;
+            cx %= period;
+            if (cx < 0)
+                cx += period;
+            if (cx >= w)
+                cx = period - 1 - cx;
+        }
+        else // WRAP
+        {
+            cx %= w;
+            if (cx < 0)
+                cx += w;
+        }
+        if (stage.addressV == 3u)
+        {
+            cy = std::clamp(cy, 0, h - 1);
+        }
+        else if (stage.addressV == 2u)
+        {
+            const int period = 2 * h;
+            cy %= period;
+            if (cy < 0)
+                cy += period;
+            if (cy >= h)
+                cy = period - 1 - cy;
+        }
+        else
+        {
+            cy %= h;
+            if (cy < 0)
+                cy += h;
+        }
+        const uint8_t* const p =
+            stage.rgba + (static_cast<size_t>(cy) * stage.width +
+                           static_cast<size_t>(cx)) * 4u;
+        out[0] = static_cast<float>(p[0]) * (1.0f / 255.0f);
+        out[1] = static_cast<float>(p[1]) * (1.0f / 255.0f);
+        out[2] = static_cast<float>(p[2]) * (1.0f / 255.0f);
+        out[3] = static_cast<float>(p[3]) * (1.0f / 255.0f);
+    }
+
+    inline void SampleTexture(const StageInfo& stage, const float u,
+                               const float v, float* out)
+    {
+        if (!stage.hasTexture)
+        {
+            out[0] = out[1] = out[2] = out[3] = 1.0f;
+            return;
+        }
+        const float fw = static_cast<float>(stage.width);
+        const float fh = static_cast<float>(stage.height);
+        if (!stage.linear)
+        {
+            const int x = static_cast<int>(std::floor(u * fw));
+            const int y = static_cast<int>(std::floor(v * fh));
+            FetchTexel(stage, x, y, out);
+            return;
+        }
+        const float xf = u * fw - 0.5f;
+        const float yf = v * fh - 0.5f;
+        const float fx0 = std::floor(xf);
+        const float fy0 = std::floor(yf);
+        const float tx = xf - fx0;
+        const float ty = yf - fy0;
+        const int x0 = static_cast<int>(fx0);
+        const int y0 = static_cast<int>(fy0);
+        float c00[4];
+        float c10[4];
+        float c01[4];
+        float c11[4];
+        FetchTexel(stage, x0, y0, c00);
+        FetchTexel(stage, x0 + 1, y0, c10);
+        FetchTexel(stage, x0, y0 + 1, c01);
+        FetchTexel(stage, x0 + 1, y0 + 1, c11);
+        for (int i = 0; i < 4; ++i)
+        {
+            const float top = c00[i] + (c10[i] - c00[i]) * tx;
+            const float bottom = c01[i] + (c11[i] - c01[i]) * tx;
+            out[i] = top + (bottom - top) * ty;
+        }
+    }
+
+    inline void GetArgRgba(const uint32_t arg, const float* diffuse,
+                            const float* specular, const float* texture,
+                            const float* tfactor, const float* current,
+                            float* out)
+    {
+        const float* src = current;
+        switch (arg & 0x0Fu)
+        {
+        case 0: src = diffuse; break;   // D3DTA_DIFFUSE
+        case 1: src = current; break;   // D3DTA_CURRENT
+        case 2: src = texture; break;   // D3DTA_TEXTURE
+        case 3: src = tfactor; break;   // D3DTA_TFACTOR
+        case 4: src = specular; break;  // D3DTA_SPECULAR
+        default: src = current; break;
+        }
+        for (int i = 0; i < 4; ++i)
+            out[i] = src[i];
+        if (arg & 0x10u) // D3DTA_COMPLEMENT
+        {
+            for (int i = 0; i < 4; ++i)
+                out[i] = 1.0f - out[i];
+        }
+        if (arg & 0x20u) // D3DTA_ALPHAREPLICATE
+        {
+            out[0] = out[1] = out[2] = out[3];
+        }
+    }
+
+    inline void CombineColor(const uint32_t op, const float* a1, const float* a2,
+                              const float* diffuse, const float* texture,
+                              const float* current, const float* tfactor,
+                              float* out)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            const float x = a1[i];
+            const float y = a2[i];
+            float value = x * y;
+            switch (op)
+            {
+            case 2: value = x; break;                    // SELECTARG1
+            case 3: value = y; break;                    // SELECTARG2
+            case 4: value = x * y; break;                // MODULATE
+            case 5: value = 2.0f * x * y; break;         // MODULATE2X
+            case 6: value = 4.0f * x * y; break;         // MODULATE4X
+            case 7: value = x + y; break;                // ADD
+            case 8: value = x + y - 0.5f; break;         // ADDSIGNED
+            case 9: value = 2.0f * (x + y - 0.5f); break; // ADDSIGNED2X
+            case 10: value = x - y; break;               // SUBTRACT
+            case 12: value = x + (y - x) * diffuse[3]; break; // BLENDDIFFUSEALPHA
+            case 13: value = x + (y - x) * texture[3]; break; // BLENDTEXTUREALPHA
+            case 14: value = x + (y - x) * tfactor[3]; break; // BLENDFACTORALPHA
+            case 15: value = x + y * (1.0f - texture[3]); break; // BLENDTEXTUREALPHAPM
+            case 16: value = x + (y - x) * current[3]; break; // BLENDCURRENTALPHA
+            case 17: value = x * texture[3]; break;      // PREMODULATE
+            case 26: value = x + (y - x) * current[3]; break; // LERP
+            default: value = x * y; break;
+            }
+            out[i] = value;
+        }
+    }
+
+    inline float CombineAlpha(const uint32_t op, const float a1, const float a2,
+                               const float diffuseAlpha,
+                               const float textureAlpha,
+                               const float currentAlpha,
+                               const float tfactorAlpha)
+    {
+        switch (op)
+        {
+        case 2: return a1;                                  // SELECTARG1
+        case 3: return a2;                                  // SELECTARG2
+        case 5: return 2.0f * a1 * a2;                      // MODULATE2X
+        case 6: return 4.0f * a1 * a2;                      // MODULATE4X
+        case 7: return a1 + a2;                             // ADD
+        case 8: return a1 + a2 - 0.5f;                      // ADDSIGNED
+        case 9: return 2.0f * (a1 + a2 - 0.5f);             // ADDSIGNED2X
+        case 10: return a1 - a2;                            // SUBTRACT
+        case 12: return a1 + (a2 - a1) * diffuseAlpha;      // BLENDDIFFUSEALPHA
+        case 13: return a1 + (a2 - a1) * textureAlpha;      // BLENDTEXTUREALPHA
+        case 14: return a1 + (a2 - a1) * tfactorAlpha;      // BLENDFACTORALPHA
+        case 16: return a1 + (a2 - a1) * currentAlpha;      // BLENDCURRENTALPHA
+        case 4:                                              // MODULATE
+        default: return a1 * a2;
+        }
+    }
+
+    inline void EvaluatePixel(const StageInfo* const stages,
+                               const uint32_t stageCount,
+                               const float* const tfactor,
+                               const float* const diffuse,
+                               const float* const specular,
+                               const float* const uvs, float* const result)
+    {
+        float current[4] = { diffuse[0], diffuse[1], diffuse[2], diffuse[3] };
+        for (uint32_t i = 0; i < stageCount; ++i)
+        {
+            const StageInfo& stage = stages[i];
+            float texture[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+            if (stage.hasTexture)
+                SampleTexture(stage, uvs[i * 2u + 0u], uvs[i * 2u + 1u],
+                               texture);
+            float arg1[4];
+            float arg2[4];
+            GetArgRgba(stage.colorArg1, diffuse, specular, texture, tfactor,
+                        current, arg1);
+            GetArgRgba(stage.colorArg2, diffuse, specular, texture, tfactor,
+                        current, arg2);
+            float color[3];
+            CombineColor(stage.colorOp, arg1, arg2, diffuse, texture, current,
+                          tfactor, color);
+            float alpha = current[3];
+            if (stage.alphaOp != 0 && stage.alphaOp != 1)
+            {
+                float aarg1[4];
+                float aarg2[4];
+                GetArgRgba(stage.alphaArg1, diffuse, specular, texture,
+                            tfactor, current, aarg1);
+                GetArgRgba(stage.alphaArg2, diffuse, specular, texture,
+                            tfactor, current, aarg2);
+                alpha = CombineAlpha(stage.alphaOp, aarg1[3], aarg2[3],
+                                      diffuse[3], texture[3], current[3],
+                                      tfactor[3]);
+            }
+            current[0] = color[0];
+            current[1] = color[1];
+            current[2] = color[2];
+            current[3] = alpha;
+        }
+        result[0] = current[0];
+        result[1] = current[1];
+        result[2] = current[2];
+        result[3] = current[3];
+    }
+
+    inline bool CompareFunc(const uint32_t func, const float value,
+                             const float reference)
+    {
+        switch (func)
+        {
+        case 1: return false;            // NEVER
+        case 2: return value < reference;  // LESS
+        case 3: return value == reference; // EQUAL
+        case 4: return value <= reference; // LESSEQUAL
+        case 5: return value > reference;  // GREATER
+        case 6: return value != reference; // NOTEQUAL
+        case 7: return value >= reference; // GREATEREQUAL
+        case 8: return true;             // ALWAYS
+        default: return true;
+        }
+    }
+
+    inline float BlendFactor(const uint32_t mode, const int component,
+                              const float* src, const float* dst,
+                              const float* factor)
+    {
+        switch (mode)
+        {
+        case 1: return 0.0f;                  // ZERO
+        case 2: return 1.0f;                  // ONE
+        case 3: return src[component];        // SRCCOLOR
+        case 4: return 1.0f - src[component]; // INVSRCCOLOR
+        case 5: return src[3];                // SRCALPHA
+        case 6: return 1.0f - src[3];         // INVSRCALPHA
+        case 7: return dst[3];                // DESTALPHA
+        case 8: return 1.0f - dst[3];         // INVDESTALPHA
+        case 9: return dst[component];        // DESTCOLOR
+        case 10: return 1.0f - dst[component]; // INVDESTCOLOR
+        case 11: return std::min(src[3], 1.0f - dst[3]); // SRCALPHASAT
+        case 14: return factor[component];    // BLENDFACTOR
+        case 15: return 1.0f - factor[component]; // INVBLENDFACTOR
+        default: return 1.0f;
+        }
+    }
+
+    inline float BlendOperation(const uint32_t op, const float a, const float b)
+    {
+        switch (op)
+        {
+        case 2: return a - b; // SUBTRACT
+        case 3: return b - a; // REVSUBTRACT
+        case 4: return std::min(a, b);
+        case 5: return std::max(a, b);
+        case 1: // ADD
+        default: return a + b;
+        }
+    }
+
+    struct RasterContext
+    {
+        Surface9* target;
+        uint32_t width;
+        uint32_t height;
+        uint32_t format;
+        uint32_t pitch;
+        std::vector<uint8_t>* pixels;
+        std::vector<float>* depth;
+        VertexLayout layout;
+        StageInfo stages[kMaxStages];
+        uint32_t stageCount;
+        float tfactor[4];
+        bool alphaTest;
+        bool alphaBlend;
+        bool zEnable;
+        bool zWrite;
+        bool separateAlphaBlend;
+        uint32_t zFunc;
+        uint32_t alphaFunc;
+        uint32_t alphaRef;
+        uint32_t srcBlend;
+        uint32_t destBlend;
+        uint32_t blendOp;
+        uint32_t srcBlendAlpha;
+        uint32_t destBlendAlpha;
+        uint32_t blendOpAlpha;
+        uint32_t cullMode;
+        uint32_t colorWrite;
+        int32_t clipMinX;
+        int32_t clipMinY;
+        int32_t clipMaxX;
+        int32_t clipMaxY;
+    };
+
+    inline void ShadeFragment(const RasterContext& ctx, const int x,
+                               const int y, const float z,
+                               const float* const diffuse,
+                               const float* const specular,
+                               const float* const uvs)
+    {
+        float result[4];
+        EvaluatePixel(ctx.stages, ctx.stageCount, ctx.tfactor, diffuse,
+                       specular, uvs, result);
+        for (int i = 0; i < 4; ++i)
+            result[i] = std::clamp(result[i], 0.0f, 1.0f);
+
+        if (ctx.alphaTest)
+        {
+            const float alpha = result[3] * 255.0f;
+            if (!CompareFunc(ctx.alphaFunc, alpha,
+                              static_cast<float>(ctx.alphaRef)))
+                return;
+        }
+
+        const size_t pixelIndex =
+            static_cast<size_t>(y) * ctx.width + static_cast<size_t>(x);
+        if (ctx.zEnable)
+        {
+            const float depth = (*ctx.depth)[pixelIndex];
+            if (!CompareFunc(ctx.zFunc, z, depth))
+                return;
+            if (ctx.zWrite)
+                (*ctx.depth)[pixelIndex] = z;
+        }
+
+        const uint32_t bpp = BytesPerPixel(ctx.format);
+        if (bpp == 0)
+            return;
+        uint8_t* const address =
+            ctx.pixels->data() + static_cast<size_t>(y) * ctx.pitch +
+            static_cast<size_t>(x) * bpp;
+        uint8_t dstBytes[4] = { 0, 0, 0, 255 };
+        UnpackPixel(ctx.format, address, dstBytes);
+        float dst[4] = {
+            static_cast<float>(dstBytes[0]) / 255.0f,
+            static_cast<float>(dstBytes[1]) / 255.0f,
+            static_cast<float>(dstBytes[2]) / 255.0f,
+            static_cast<float>(dstBytes[3]) / 255.0f,
+        };
+        float out[4] = { result[0], result[1], result[2], result[3] };
+        if (ctx.alphaBlend)
+        {
+            float factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+            for (int i = 0; i < 3; ++i)
+            {
+                const float srcFactor = BlendFactor(
+                    ctx.srcBlend, i, result, dst, factor);
+                const float dstFactor = BlendFactor(
+                    ctx.destBlend, i, result, dst, factor);
+                out[i] = BlendOperation(ctx.blendOp, srcFactor * result[i],
+                                         dstFactor * dst[i]);
+            }
+            const uint32_t srcAlphaMode =
+                ctx.separateAlphaBlend ? ctx.srcBlendAlpha : ctx.srcBlend;
+            const uint32_t dstAlphaMode =
+                ctx.separateAlphaBlend ? ctx.destBlendAlpha : ctx.destBlend;
+            const uint32_t alphaOp =
+                ctx.separateAlphaBlend ? ctx.blendOpAlpha : ctx.blendOp;
+            const float srcFactor = BlendFactor(srcAlphaMode, 3, result, dst,
+                                                 factor);
+            const float dstFactor = BlendFactor(dstAlphaMode, 3, result, dst,
+                                                 factor);
+            out[3] = BlendOperation(alphaOp, srcFactor * result[3],
+                                     dstFactor * dst[3]);
+        }
+        for (int i = 0; i < 4; ++i)
+            out[i] = std::clamp(out[i], 0.0f, 1.0f);
+
+        if (!(ctx.colorWrite & 1u))
+            out[0] = dst[0];
+        if (!(ctx.colorWrite & 2u))
+            out[1] = dst[1];
+        if (!(ctx.colorWrite & 4u))
+            out[2] = dst[2];
+        if (!(ctx.colorWrite & 8u))
+            out[3] = dst[3];
+
+        PackPixel(ctx.format, address,
+                  static_cast<uint8_t>(out[0] * 255.0f + 0.5f),
+                  static_cast<uint8_t>(out[1] * 255.0f + 0.5f),
+                  static_cast<uint8_t>(out[2] * 255.0f + 0.5f),
+                  static_cast<uint8_t>(out[3] * 255.0f + 0.5f));
+    }
+
+    inline float EdgeFunction(const RasterVertex& a, const RasterVertex& b,
+                               const float px, const float py)
+    {
+        return (b.sx - a.sx) * (py - a.sy) - (b.sy - a.sy) * (px - a.sx);
+    }
+
+    // Specialized fixed-function path for the common 2D UI/movie case:
+    // 32-bit render target, no depth test, one active texture stage (an
+    // optional second stage is folded away when it is a pass-through), and
+    // either no blending or classic SRCALPHA/INVSRCALPHA. Affine triangles
+    // (the normal case for pretransformed 2D vertices) interpolate all
+    // attributes incrementally, so the inner loop is a texel fetch, an
+    // optional multiply/bi-linear filter and a store.
+    enum FastColorMode
+    {
+        kFastColorTexture = 0,
+        kFastColorDiffuse = 1,
+        kFastColorModulateDiffuse = 2,
+        kFastColorTFactor = 3,
+        kFastColorModulateTFactor = 4,
+    };
+
+    enum FastAlphaMode
+    {
+        kFastAlphaDiffuse = 0,
+        kFastAlphaTexture = 1,
+        kFastAlphaModulateDiffuse = 2,
+        kFastAlphaTFactor = 3,
+        kFastAlphaModulateTFactor = 4,
+    };
+
+    struct FastConfig
+    {
+        uint32_t colorMode;
+        uint32_t alphaMode;
+        const uint8_t* texRgba;
+        int texWidth;
+        int texHeight;
+        bool hasTexture;
+        bool linear;
+        bool clampU;
+        bool clampV;
+        bool alphaTest;
+        uint32_t alphaFunc;
+        float alphaRef;
+        bool blend;
+        float tfactor[4];
+    };
+
+    inline int FastArgSource(const uint32_t arg)
+    {
+        if ((arg & ~0x0Fu) != 0)
+            return -1;
+        switch (arg & 0x0Fu)
+        {
+        case 0: return 0; // diffuse
+        case 2: return 1; // texture
+        case 3: return 2; // tfactor
+        default: return -1;
+        }
+    }
+
+    inline bool ResolveFastColor(const uint32_t op, const uint32_t arg1,
+                                  const uint32_t arg2, uint32_t& mode)
+    {
+        const int a = FastArgSource(arg1);
+        const int b = FastArgSource(arg2);
+        if (a < 0 || b < 0)
+            return false;
+        int source = -1;
+        if (op == 2u) // SELECTARG1
+            source = a;
+        else if (op == 3u) // SELECTARG2
+            source = b;
+        else if (op == 4u) // MODULATE
+        {
+            if ((a == 0 && b == 1) || (a == 1 && b == 0))
+            {
+                mode = kFastColorModulateDiffuse;
+                return true;
+            }
+            if ((a == 2 && b == 1) || (a == 1 && b == 2))
+            {
+                mode = kFastColorModulateTFactor;
+                return true;
+            }
+            return false;
+        }
+        else
+            return false;
+        if (source == 0)
+            mode = kFastColorDiffuse;
+        else if (source == 1)
+            mode = kFastColorTexture;
+        else if (source == 2)
+            mode = kFastColorTFactor;
+        else
+            return false;
+        return true;
+    }
+
+    inline bool ResolveFastAlpha(const uint32_t op, const uint32_t arg1,
+                                  const uint32_t arg2, uint32_t& mode)
+    {
+        const int a = FastArgSource(arg1);
+        const int b = FastArgSource(arg2);
+        if (a < 0 || b < 0)
+            return false;
+        int source = -1;
+        if (op == 2u) // SELECTARG1
+            source = a;
+        else if (op == 3u) // SELECTARG2
+            source = b;
+        else if (op == 4u) // MODULATE
+        {
+            if ((a == 0 && b == 1) || (a == 1 && b == 0))
+            {
+                mode = kFastAlphaModulateDiffuse;
+                return true;
+            }
+            if ((a == 2 && b == 1) || (a == 1 && b == 2))
+            {
+                mode = kFastAlphaModulateTFactor;
+                return true;
+            }
+            return false;
+        }
+        else
+            return false;
+        if (source == 0)
+            mode = kFastAlphaDiffuse;
+        else if (source == 1)
+            mode = kFastAlphaTexture;
+        else if (source == 2)
+            mode = kFastAlphaTFactor;
+        else
+            return false;
+        return true;
+    }
+
+    bool PrepareFastConfig(const RasterContext& ctx, FastConfig& cfg)
+    {
+        if (ctx.format != kFormatA8R8G8B8 && ctx.format != kFormatX8R8G8B8)
+            return false;
+        if (ctx.zEnable || ctx.colorWrite != 0x0Fu)
+            return false;
+        if (ctx.alphaBlend &&
+            !(ctx.blendOp == 1u && ctx.srcBlend == 5u &&
+              ctx.destBlend == 6u && !ctx.separateAlphaBlend))
+            return false;
+        if (ctx.stageCount < 1u || ctx.stageCount > 2u)
+            return false;
+        const StageInfo& s0 = ctx.stages[0];
+        if (!ResolveFastColor(s0.colorOp, s0.colorArg1, s0.colorArg2,
+                               cfg.colorMode))
+            return false;
+        if (s0.alphaOp == 0u || s0.alphaOp == 1u)
+            cfg.alphaMode = kFastAlphaDiffuse;
+        else if (!ResolveFastAlpha(s0.alphaOp, s0.alphaArg1, s0.alphaArg2,
+                                    cfg.alphaMode))
+            return false;
+        if (ctx.stageCount == 2u)
+        {
+            const StageInfo& s1 = ctx.stages[1];
+            if (s1.hasTexture)
+                return false;
+            if (s1.alphaOp != 0u && s1.alphaOp != 1u)
+                return false;
+            const bool passThrough =
+                (s1.colorOp == 25u && s1.colorArg1 == 2u &&
+                 s1.colorArg2 == 1u) ||
+                (s1.colorOp == 4u &&
+                 ((s1.colorArg1 == 2u && s1.colorArg2 == 1u) ||
+                  (s1.colorArg1 == 1u && s1.colorArg2 == 2u))) ||
+                (s1.colorOp == 2u && s1.colorArg1 == 1u);
+            if (!passThrough)
+                return false;
+        }
+
+        cfg.texRgba = s0.rgba;
+        cfg.texWidth = static_cast<int>(s0.width);
+        cfg.texHeight = static_cast<int>(s0.height);
+        cfg.hasTexture = s0.hasTexture && s0.width > 0 && s0.height > 0;
+        cfg.linear = s0.linear;
+        cfg.clampU = s0.addressU == 3u;
+        cfg.clampV = s0.addressV == 3u;
+        if ((!cfg.clampU && s0.addressU != 1u) ||
+            (!cfg.clampV && s0.addressV != 1u))
+            return false;
+        cfg.alphaTest = ctx.alphaTest;
+        cfg.alphaFunc = ctx.alphaFunc;
+        cfg.alphaRef = static_cast<float>(ctx.alphaRef);
+        cfg.blend = ctx.alphaBlend;
+        for (int i = 0; i < 4; ++i)
+            cfg.tfactor[i] = ctx.tfactor[i];
+        return true;
+    }
+
+    inline __attribute__((always_inline)) int WrapFastCoord(int coord,
+        const int size)
+    {
+        if (coord < 0)
+            coord += size;
+        else if (coord >= size)
+            coord -= size;
+        if (coord < 0 || coord >= size)
+        {
+            coord %= size;
+            if (coord < 0)
+                coord += size;
+        }
+        return coord;
+    }
+
+    inline __attribute__((always_inline)) void FetchFastTexel(
+        const uint8_t* const rgba, const int width, const int height,
+        const bool clampU, const bool clampV, int x, int y, float& r,
+        float& g, float& b, float& a)
+    {
+        if (clampU)
+            x = x < 0 ? 0 : (x >= width ? width - 1 : x);
+        else
+        {
+            if (x < 0)
+                x += width;
+            else if (x >= width)
+                x -= width;
+            if (x < 0 || x >= width)
+            {
+                x %= width;
+                if (x < 0)
+                    x += width;
+            }
+        }
+        if (clampV)
+            y = y < 0 ? 0 : (y >= height ? height - 1 : y);
+        else
+        {
+            if (y < 0)
+                y += height;
+            else if (y >= height)
+                y -= height;
+            if (y < 0 || y >= height)
+            {
+                y %= height;
+                if (y < 0)
+                    y += height;
+            }
+        }
+        const uint8_t* const p =
+            rgba + (static_cast<size_t>(y) * width + x) * 4u;
+        r = static_cast<float>(p[0]) * (1.0f / 255.0f);
+        g = static_cast<float>(p[1]) * (1.0f / 255.0f);
+        b = static_cast<float>(p[2]) * (1.0f / 255.0f);
+        a = static_cast<float>(p[3]) * (1.0f / 255.0f);
+    }
+
+    template <bool Linear>
+    inline __attribute__((always_inline)) void SampleFastTexel(
+        const FastConfig& cfg, const float u, const float v, float& r,
+        float& g, float& b, float& a)
+    {
+        if (!cfg.hasTexture)
+        {
+            r = g = b = a = 1.0f;
+            return;
+        }
+        const float fw = static_cast<float>(cfg.texWidth);
+        const float fh = static_cast<float>(cfg.texHeight);
+        if constexpr (!Linear)
+        {
+            FetchFastTexel(cfg.texRgba, cfg.texWidth, cfg.texHeight,
+                            cfg.clampU, cfg.clampV,
+                            static_cast<int>(std::floor(u * fw)),
+                            static_cast<int>(std::floor(v * fh)), r, g, b,
+                            a);
+        }
+        else
+        {
+            const float xf = u * fw - 0.5f;
+            const float yf = v * fh - 0.5f;
+            const float fx0 = std::floor(xf);
+            const float fy0 = std::floor(yf);
+            const int x0 = static_cast<int>(fx0);
+            const int y0 = static_cast<int>(fy0);
+            const int wx = static_cast<int>((xf - fx0) * 256.0f + 0.5f);
+            const int wy = static_cast<int>((yf - fy0) * 256.0f + 0.5f);
+            const int width = cfg.texWidth;
+            const int height = cfg.texHeight;
+            int ix0 = x0;
+            int ix1 = x0 + 1;
+            int iy0 = y0;
+            int iy1 = y0 + 1;
+            if (cfg.clampU)
+            {
+                ix0 = ix0 < 0 ? 0 : (ix0 >= width ? width - 1 : ix0);
+                ix1 = ix1 < 0 ? 0 : (ix1 >= width ? width - 1 : ix1);
+            }
+            else
+            {
+                ix0 = WrapFastCoord(ix0, width);
+                ix1 = WrapFastCoord(ix1, width);
+            }
+            if (cfg.clampV)
+            {
+                iy0 = iy0 < 0 ? 0 : (iy0 >= height ? height - 1 : iy0);
+                iy1 = iy1 < 0 ? 0 : (iy1 >= height ? height - 1 : iy1);
+            }
+            else
+            {
+                iy0 = WrapFastCoord(iy0, height);
+                iy1 = WrapFastCoord(iy1, height);
+            }
+            const uint8_t* const row0 =
+                cfg.texRgba + static_cast<size_t>(iy0) * width * 4u;
+            const uint8_t* const row1 =
+                cfg.texRgba + static_cast<size_t>(iy1) * width * 4u;
+            const uint8_t* const p00 = row0 + static_cast<size_t>(ix0) * 4u;
+            const uint8_t* const p10 = row0 + static_cast<size_t>(ix1) * 4u;
+            const uint8_t* const p01 = row1 + static_cast<size_t>(ix0) * 4u;
+            const uint8_t* const p11 = row1 + static_cast<size_t>(ix1) * 4u;
+            const int iw = 256 - wx;
+            const int ih = 256 - wy;
+            int top;
+            int bot;
+            top = p00[0] * iw + p10[0] * wx;
+            bot = p01[0] * iw + p11[0] * wx;
+            r = static_cast<float>((top * ih + bot * wy + 32768) >> 16) *
+                (1.0f / 255.0f);
+            top = p00[1] * iw + p10[1] * wx;
+            bot = p01[1] * iw + p11[1] * wx;
+            g = static_cast<float>((top * ih + bot * wy + 32768) >> 16) *
+                (1.0f / 255.0f);
+            top = p00[2] * iw + p10[2] * wx;
+            bot = p01[2] * iw + p11[2] * wx;
+            b = static_cast<float>((top * ih + bot * wy + 32768) >> 16) *
+                (1.0f / 255.0f);
+            top = p00[3] * iw + p10[3] * wx;
+            bot = p01[3] * iw + p11[3] * wx;
+            a = static_cast<float>((top * ih + bot * wy + 32768) >> 16) *
+                (1.0f / 255.0f);
+        }
+    }
+
+    inline __attribute__((always_inline)) uint8_t FastToByte(
+        const float value)
+    {
+        const float clamped = value < 0.0f ? 0.0f
+                             : (value > 1.0f ? 1.0f : value);
+        return static_cast<uint8_t>(clamped * 255.0f + 0.5f);
+    }
+
+    template <bool Affine, bool Linear, bool Blend>
+    __attribute__((noinline)) void RasterizeTriangleFastImpl(
+        const RasterContext& ctx, const RasterVertex& a,
+        const RasterVertex& b, const RasterVertex& c, const float area,
+        const int minX, const int maxX, const int minY, const int maxY,
+        const FastConfig& cfg)
+    {
+        const float invArea = 1.0f / area;
+        uint8_t* const base = ctx.pixels->data();
+        const size_t pitch = ctx.pitch;
+        const bool writeAlpha = ctx.format == kFormatA8R8G8B8;
+        const float e0StepX = -(c.sy - b.sy) * invArea;
+        const float e1StepX = -(a.sy - c.sy) * invArea;
+        const float e2StepX = -(b.sy - a.sy) * invArea;
+
+        float du = 0.0f;
+        float dv = 0.0f;
+        float dd0 = 0.0f;
+        float dd1 = 0.0f;
+        float dd2 = 0.0f;
+        float dd3 = 0.0f;
+        if constexpr (Affine)
+        {
+            du = (b.texcoord[0][0] - a.texcoord[0][0]) * e1StepX +
+                 (c.texcoord[0][0] - a.texcoord[0][0]) * e2StepX;
+            dv = (b.texcoord[0][1] - a.texcoord[0][1]) * e1StepX +
+                 (c.texcoord[0][1] - a.texcoord[0][1]) * e2StepX;
+            dd0 = (b.diffuse[0] - a.diffuse[0]) * e1StepX +
+                  (c.diffuse[0] - a.diffuse[0]) * e2StepX;
+            dd1 = (b.diffuse[1] - a.diffuse[1]) * e1StepX +
+                  (c.diffuse[1] - a.diffuse[1]) * e2StepX;
+            dd2 = (b.diffuse[2] - a.diffuse[2]) * e1StepX +
+                  (c.diffuse[2] - a.diffuse[2]) * e2StepX;
+            dd3 = (b.diffuse[3] - a.diffuse[3]) * e1StepX +
+                  (c.diffuse[3] - a.diffuse[3]) * e2StepX;
+        }
+
+        for (int y = minY; y <= maxY; ++y)
+        {
+            const float py = static_cast<float>(y) + 0.5f;
+            const float px0 = static_cast<float>(minX) + 0.5f;
+            float e0 = EdgeFunction(b, c, px0, py) * invArea;
+            float e1 = EdgeFunction(c, a, px0, py) * invArea;
+            float e2 = EdgeFunction(a, b, px0, py) * invArea;
+            float u = 0.0f;
+            float v = 0.0f;
+            float d0 = 1.0f;
+            float d1 = 1.0f;
+            float d2 = 1.0f;
+            float d3 = 1.0f;
+            if constexpr (Affine)
+            {
+                u = a.texcoord[0][0] +
+                    (b.texcoord[0][0] - a.texcoord[0][0]) * e1 +
+                    (c.texcoord[0][0] - a.texcoord[0][0]) * e2;
+                v = a.texcoord[0][1] +
+                    (b.texcoord[0][1] - a.texcoord[0][1]) * e1 +
+                    (c.texcoord[0][1] - a.texcoord[0][1]) * e2;
+                d0 = a.diffuse[0] + (b.diffuse[0] - a.diffuse[0]) * e1 +
+                     (c.diffuse[0] - a.diffuse[0]) * e2;
+                d1 = a.diffuse[1] + (b.diffuse[1] - a.diffuse[1]) * e1 +
+                     (c.diffuse[1] - a.diffuse[1]) * e2;
+                d2 = a.diffuse[2] + (b.diffuse[2] - a.diffuse[2]) * e1 +
+                     (c.diffuse[2] - a.diffuse[2]) * e2;
+                d3 = a.diffuse[3] + (b.diffuse[3] - a.diffuse[3]) * e1 +
+                     (c.diffuse[3] - a.diffuse[3]) * e2;
+            }
+            uint8_t* const row = base + static_cast<size_t>(y) * pitch;
+
+            for (int x = minX; x <= maxX; ++x)
+            {
+                if (e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f)
+                {
+                    float lu = u;
+                    float lv = v;
+                    float ld0 = d0;
+                    float ld1 = d1;
+                    float ld2 = d2;
+                    float ld3 = d3;
+                    if constexpr (!Affine)
+                    {
+                        const float invW =
+                            e0 * a.invW + e1 * b.invW + e2 * c.invW;
+                        const float correction =
+                            std::fabs(invW) > 1.0e-12f ? 1.0f / invW : 1.0f;
+                        const float w0 = e0 * a.invW * correction;
+                        const float w1 = e1 * b.invW * correction;
+                        const float w2 = e2 * c.invW * correction;
+                        lu = w0 * a.texcoord[0][0] +
+                             w1 * b.texcoord[0][0] +
+                             w2 * c.texcoord[0][0];
+                        lv = w0 * a.texcoord[0][1] +
+                             w1 * b.texcoord[0][1] +
+                             w2 * c.texcoord[0][1];
+                        ld0 = w0 * a.diffuse[0] + w1 * b.diffuse[0] +
+                              w2 * c.diffuse[0];
+                        ld1 = w0 * a.diffuse[1] + w1 * b.diffuse[1] +
+                              w2 * c.diffuse[1];
+                        ld2 = w0 * a.diffuse[2] + w1 * b.diffuse[2] +
+                              w2 * c.diffuse[2];
+                        ld3 = w0 * a.diffuse[3] + w1 * b.diffuse[3] +
+                              w2 * c.diffuse[3];
+                    }
+
+                    float tr, tg, tb, ta;
+                    SampleFastTexel<Linear>(cfg, lu, lv, tr, tg, tb, ta);
+
+                    float sr;
+                    float sg;
+                    float sb;
+                    switch (cfg.colorMode)
+                    {
+                    case kFastColorTexture:
+                        sr = tr; sg = tg; sb = tb;
+                        break;
+                    case kFastColorDiffuse:
+                        sr = ld0; sg = ld1; sb = ld2;
+                        break;
+                    case kFastColorModulateDiffuse:
+                        sr = tr * ld0; sg = tg * ld1; sb = tb * ld2;
+                        break;
+                    case kFastColorTFactor:
+                        sr = cfg.tfactor[0]; sg = cfg.tfactor[1];
+                        sb = cfg.tfactor[2];
+                        break;
+                    default:
+                        sr = tr * cfg.tfactor[0];
+                        sg = tg * cfg.tfactor[1];
+                        sb = tb * cfg.tfactor[2];
+                        break;
+                    }
+
+                    float sa;
+                    switch (cfg.alphaMode)
+                    {
+                    case kFastAlphaDiffuse:
+                        sa = ld3;
+                        break;
+                    case kFastAlphaTexture:
+                        sa = ta;
+                        break;
+                    case kFastAlphaModulateDiffuse:
+                        sa = ta * ld3;
+                        break;
+                    case kFastAlphaTFactor:
+                        sa = cfg.tfactor[3];
+                        break;
+                    default:
+                        sa = ta * cfg.tfactor[3];
+                        break;
+                    }
+
+                    sr = sr < 0.0f ? 0.0f : (sr > 1.0f ? 1.0f : sr);
+                    sg = sg < 0.0f ? 0.0f : (sg > 1.0f ? 1.0f : sg);
+                    sb = sb < 0.0f ? 0.0f : (sb > 1.0f ? 1.0f : sb);
+                    sa = sa < 0.0f ? 0.0f : (sa > 1.0f ? 1.0f : sa);
+
+                    if (!cfg.alphaTest ||
+                        CompareFunc(cfg.alphaFunc, sa * 255.0f,
+                                     cfg.alphaRef))
+                    {
+                        uint8_t* const address =
+                            row + static_cast<size_t>(x) * 4u;
+                        float outR = sr;
+                        float outG = sg;
+                        float outB = sb;
+                        float outA = sa;
+                        if constexpr (Blend)
+                        {
+                            const float inv = 1.0f - sa;
+                            const float dstR =
+                                static_cast<float>(address[2]) *
+                                (1.0f / 255.0f);
+                            const float dstG =
+                                static_cast<float>(address[1]) *
+                                (1.0f / 255.0f);
+                            const float dstB =
+                                static_cast<float>(address[0]) *
+                                (1.0f / 255.0f);
+                            const float dstA = writeAlpha
+                                ? static_cast<float>(address[3]) *
+                                      (1.0f / 255.0f)
+                                : 1.0f;
+                            outR = sr * sa + dstR * inv;
+                            outG = sg * sa + dstG * inv;
+                            outB = sb * sa + dstB * inv;
+                            outA = sa * sa + dstA * inv;
+                        }
+                        address[0] = FastToByte(outB);
+                        address[1] = FastToByte(outG);
+                        address[2] = FastToByte(outR);
+                        address[3] = writeAlpha ? FastToByte(outA) : 255u;
+                    }
+                }
+
+                e0 += e0StepX;
+                e1 += e1StepX;
+                e2 += e2StepX;
+                if constexpr (Affine)
+                {
+                    u += du;
+                    v += dv;
+                    d0 += dd0;
+                    d1 += dd1;
+                    d2 += dd2;
+                    d3 += dd3;
+                }
+            }
+        }
+    }
+
+    template <bool Linear, bool Blend, uint32_t ColorMode, uint32_t AlphaMode>
+    __attribute__((noinline)) void RasterizeTriangleFastConst(
+        const RasterContext& ctx, const RasterVertex& a,
+        const RasterVertex& b, const RasterVertex& c, const float area,
+        const int minX, const int maxX, const int minY, const int maxY,
+        const FastConfig& cfg, const float diffR, const float diffG,
+        const float diffB, const float diffA)
+    {
+        const float invArea = 1.0f / area;
+        uint8_t* const base = ctx.pixels->data();
+        const size_t pitch = ctx.pitch;
+        const bool writeAlpha = ctx.format == kFormatA8R8G8B8;
+        const float e0StepX = -(c.sy - b.sy) * invArea;
+        const float e1StepX = -(a.sy - c.sy) * invArea;
+        const float e2StepX = -(b.sy - a.sy) * invArea;
+        const float uA = a.texcoord[0][0];
+        const float uB = b.texcoord[0][0] - uA;
+        const float uC = c.texcoord[0][0] - uA;
+        const float vA = a.texcoord[0][1];
+        const float vB = b.texcoord[0][1] - vA;
+        const float vC = c.texcoord[0][1] - vA;
+        const float du = uB * e1StepX + uC * e2StepX;
+        const float dv = vB * e1StepX + vC * e2StepX;
+        const float tfA = cfg.tfactor[3];
+        constexpr bool needsTexture =
+            ColorMode == kFastColorTexture ||
+            ColorMode == kFastColorModulateDiffuse ||
+            AlphaMode == kFastAlphaTexture ||
+            AlphaMode == kFastAlphaModulateDiffuse;
+
+        for (int y = minY; y <= maxY; ++y)
+        {
+            const float py = static_cast<float>(y) + 0.5f;
+            const float px0 = static_cast<float>(minX) + 0.5f;
+            float e0 = EdgeFunction(b, c, px0, py) * invArea;
+            float e1 = EdgeFunction(c, a, px0, py) * invArea;
+            float e2 = EdgeFunction(a, b, px0, py) * invArea;
+            float u = uA + uB * e1 + uC * e2;
+            float v = vA + vB * e1 + vC * e2;
+            uint8_t* const row = base + static_cast<size_t>(y) * pitch;
+            for (int x = minX; x <= maxX; ++x)
+            {
+                if (e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f)
+                {
+                    float tr = 1.0f;
+                    float tg = 1.0f;
+                    float tb = 1.0f;
+                    float ta = 1.0f;
+                    if constexpr (needsTexture)
+                        SampleFastTexel<Linear>(cfg, u, v, tr, tg, tb, ta);
+
+                    float sr;
+                    float sg;
+                    float sb;
+                    if constexpr (ColorMode == kFastColorTexture)
+                    {
+                        sr = tr; sg = tg; sb = tb;
+                    }
+                    else if constexpr (ColorMode == kFastColorDiffuse)
+                    {
+                        sr = diffR; sg = diffG; sb = diffB;
+                    }
+                    else if constexpr (ColorMode == kFastColorModulateDiffuse)
+                    {
+                        sr = tr * diffR; sg = tg * diffG; sb = tb * diffB;
+                    }
+                    else if constexpr (ColorMode == kFastColorTFactor)
+                    {
+                        sr = cfg.tfactor[0]; sg = cfg.tfactor[1];
+                        sb = cfg.tfactor[2];
+                    }
+                    else
+                    {
+                        sr = tr * cfg.tfactor[0];
+                        sg = tg * cfg.tfactor[1];
+                        sb = tb * cfg.tfactor[2];
+                    }
+
+                    float sa;
+                    if constexpr (AlphaMode == kFastAlphaDiffuse)
+                    {
+                        sa = diffA;
+                    }
+                    else if constexpr (AlphaMode == kFastAlphaTexture)
+                    {
+                        sa = ta;
+                    }
+                    else if constexpr (AlphaMode == kFastAlphaModulateDiffuse)
+                    {
+                        sa = ta * diffA;
+                    }
+                    else if constexpr (AlphaMode == kFastAlphaTFactor)
+                    {
+                        sa = tfA;
+                    }
+                    else
+                    {
+                        sa = ta * tfA;
+                    }
+
+                    sr = sr < 0.0f ? 0.0f : (sr > 1.0f ? 1.0f : sr);
+                    sg = sg < 0.0f ? 0.0f : (sg > 1.0f ? 1.0f : sg);
+                    sb = sb < 0.0f ? 0.0f : (sb > 1.0f ? 1.0f : sb);
+                    sa = sa < 0.0f ? 0.0f : (sa > 1.0f ? 1.0f : sa);
+
+                    if (!cfg.alphaTest ||
+                        CompareFunc(cfg.alphaFunc, sa * 255.0f,
+                                     cfg.alphaRef))
+                    {
+                        uint8_t* const address =
+                            row + static_cast<size_t>(x) * 4u;
+                        float outR = sr;
+                        float outG = sg;
+                        float outB = sb;
+                        float outA = sa;
+                        if constexpr (Blend)
+                        {
+                            const float inv = 1.0f - sa;
+                            const float dstR =
+                                static_cast<float>(address[2]) *
+                                (1.0f / 255.0f);
+                            const float dstG =
+                                static_cast<float>(address[1]) *
+                                (1.0f / 255.0f);
+                            const float dstB =
+                                static_cast<float>(address[0]) *
+                                (1.0f / 255.0f);
+                            const float dstA = writeAlpha
+                                ? static_cast<float>(address[3]) *
+                                      (1.0f / 255.0f)
+                                : 1.0f;
+                            outR = sr * sa + dstR * inv;
+                            outG = sg * sa + dstG * inv;
+                            outB = sb * sa + dstB * inv;
+                            outA = sa * sa + dstA * inv;
+                        }
+                        address[0] = FastToByte(outB);
+                        address[1] = FastToByte(outG);
+                        address[2] = FastToByte(outR);
+                        address[3] = writeAlpha ? FastToByte(outA) : 255u;
+                    }
+                }
+
+                e0 += e0StepX;
+                e1 += e1StepX;
+                e2 += e2StepX;
+                u += du;
+                v += dv;
+            }
+        }
+    }
+
+    template <bool Linear, bool Blend>
+    bool TryRasterizeTriangleFastConst(
+        const RasterContext& ctx, const RasterVertex& a,
+        const RasterVertex& b, const RasterVertex& c, const float area,
+        const int minX, const int maxX, const int minY, const int maxY,
+        const FastConfig& cfg)
+    {
+        const float dr = a.diffuse[0];
+        const float dg = a.diffuse[1];
+        const float db = a.diffuse[2];
+        const float da = a.diffuse[3];
+        const bool texMod = cfg.colorMode == kFastColorModulateDiffuse;
+        const bool texOnly = cfg.colorMode == kFastColorTexture;
+        const bool diffOnly = cfg.colorMode == kFastColorDiffuse;
+        const uint32_t alpha = cfg.alphaMode;
+        if (texMod && alpha == kFastAlphaDiffuse)
+        {
+            RasterizeTriangleFastConst<Linear, Blend,
+                kFastColorModulateDiffuse, kFastAlphaDiffuse>(
+                    ctx, a, b, c, area, minX, maxX, minY, maxY, cfg, dr, dg,
+                    db, da);
+            return true;
+        }
+        if (texMod && alpha == kFastAlphaModulateDiffuse)
+        {
+            RasterizeTriangleFastConst<Linear, Blend,
+                kFastColorModulateDiffuse, kFastAlphaModulateDiffuse>(
+                    ctx, a, b, c, area, minX, maxX, minY, maxY, cfg, dr, dg,
+                    db, da);
+            return true;
+        }
+        if (texMod && alpha == kFastAlphaTexture)
+        {
+            RasterizeTriangleFastConst<Linear, Blend,
+                kFastColorModulateDiffuse, kFastAlphaTexture>(
+                    ctx, a, b, c, area, minX, maxX, minY, maxY, cfg, dr, dg,
+                    db, da);
+            return true;
+        }
+        if (texMod && alpha == kFastAlphaModulateTFactor)
+        {
+            RasterizeTriangleFastConst<Linear, Blend,
+                kFastColorModulateDiffuse, kFastAlphaModulateTFactor>(
+                    ctx, a, b, c, area, minX, maxX, minY, maxY, cfg, dr, dg,
+                    db, da);
+            return true;
+        }
+        if (texOnly && alpha == kFastAlphaTexture)
+        {
+            RasterizeTriangleFastConst<Linear, Blend, kFastColorTexture,
+                kFastAlphaTexture>(
+                    ctx, a, b, c, area, minX, maxX, minY, maxY, cfg, dr, dg,
+                    db, da);
+            return true;
+        }
+        if (diffOnly && alpha == kFastAlphaModulateTFactor)
+        {
+            RasterizeTriangleFastConst<Linear, Blend, kFastColorDiffuse,
+                kFastAlphaModulateTFactor>(
+                    ctx, a, b, c, area, minX, maxX, minY, maxY, cfg, dr, dg,
+                    db, da);
+            return true;
+        }
+        if (diffOnly && alpha == kFastAlphaDiffuse)
+        {
+            RasterizeTriangleFastConst<Linear, Blend, kFastColorDiffuse,
+                kFastAlphaDiffuse>(
+                    ctx, a, b, c, area, minX, maxX, minY, maxY, cfg, dr, dg,
+                    db, da);
+            return true;
+        }
+        return false;
+    }
+
+    void RasterizeTriangleFast(const RasterContext& ctx,
+                                const RasterVertex& a,
+                                const RasterVertex& b,
+                                const RasterVertex& c, const float area,
+                                const int minX, const int maxX,
+                                const int minY, const int maxY,
+                                const FastConfig& cfg)
+    {
+        const bool affine = a.invW == b.invW && b.invW == c.invW;
+        const bool constDiffuse =
+            a.diffuse[0] == b.diffuse[0] && a.diffuse[0] == c.diffuse[0] &&
+            a.diffuse[1] == b.diffuse[1] && a.diffuse[1] == c.diffuse[1] &&
+            a.diffuse[2] == b.diffuse[2] && a.diffuse[2] == c.diffuse[2] &&
+            a.diffuse[3] == b.diffuse[3] && a.diffuse[3] == c.diffuse[3];
+        if (affine && constDiffuse)
+        {
+            bool done = false;
+            if (cfg.linear)
+            {
+                if (cfg.blend)
+                    done = TryRasterizeTriangleFastConst<true, true>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+                else
+                    done = TryRasterizeTriangleFastConst<true, false>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+            }
+            else
+            {
+                if (cfg.blend)
+                    done = TryRasterizeTriangleFastConst<false, true>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+                else
+                    done = TryRasterizeTriangleFastConst<false, false>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+            }
+            if (done)
+                return;
+        }
+        if (cfg.linear)
+        {
+            if (cfg.blend)
+            {
+                if (affine)
+                    RasterizeTriangleFastImpl<true, true, true>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+                else
+                    RasterizeTriangleFastImpl<false, true, true>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+            }
+            else
+            {
+                if (affine)
+                    RasterizeTriangleFastImpl<true, true, false>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+                else
+                    RasterizeTriangleFastImpl<false, true, false>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+            }
+        }
+        else
+        {
+            if (cfg.blend)
+            {
+                if (affine)
+                    RasterizeTriangleFastImpl<true, false, true>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+                else
+                    RasterizeTriangleFastImpl<false, false, true>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+            }
+            else
+            {
+                if (affine)
+                    RasterizeTriangleFastImpl<true, false, false>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+                else
+                    RasterizeTriangleFastImpl<false, false, false>(
+                        ctx, a, b, c, area, minX, maxX, minY, maxY, cfg);
+            }
+        }
+    }
+
+    void RasterizeTriangle(const RasterContext& ctx, RasterVertex a,
+                            RasterVertex b, RasterVertex c)
+    {
+        if (!a.visible || !b.visible || !c.visible)
+            return;
+        float area = EdgeFunction(a, b, c.sx, c.sy);
+        if (std::fabs(area) < 1.0e-7f)
+            return;
+
+        const bool clockwise = area > 0.0f;
+        if ((ctx.cullMode == 2u && clockwise) ||
+            (ctx.cullMode == 3u && !clockwise))
+            return;
+        if (area < 0.0f)
+        {
+            std::swap(b, c);
+            area = -area;
+        }
+
+        const float minXF = std::min({ a.sx, b.sx, c.sx });
+        const float maxXF = std::max({ a.sx, b.sx, c.sx });
+        const float minYF = std::min({ a.sy, b.sy, c.sy });
+        const float maxYF = std::max({ a.sy, b.sy, c.sy });
+        int minX = static_cast<int>(std::floor(minXF));
+        int maxX = static_cast<int>(std::ceil(maxXF));
+        int minY = static_cast<int>(std::floor(minYF));
+        int maxY = static_cast<int>(std::ceil(maxYF));
+        if (minX < ctx.clipMinX)
+            minX = ctx.clipMinX;
+        if (minY < ctx.clipMinY)
+            minY = ctx.clipMinY;
+        if (maxX > ctx.clipMaxX)
+            maxX = ctx.clipMaxX;
+        if (maxY > ctx.clipMaxY)
+            maxY = ctx.clipMaxY;
+        if (minX > maxX || minY > maxY)
+            return;
+
+        FastConfig fastConfig;
+        if (PrepareFastConfig(ctx, fastConfig))
+        {
+            RasterizeTriangleFast(ctx, a, b, c, area, minX, maxX, minY,
+                                   maxY, fastConfig);
+            return;
+        }
+
+        const float invArea = 1.0f / area;
+        const int stageCount = static_cast<int>(ctx.stageCount);
+        for (int y = minY; y <= maxY; ++y)
+        {
+            const float py = static_cast<float>(y) + 0.5f;
+            for (int x = minX; x <= maxX; ++x)
+            {
+                const float px = static_cast<float>(x) + 0.5f;
+                const float e0 = EdgeFunction(b, c, px, py) * invArea;
+                if (e0 < 0.0f)
+                    continue;
+                const float e1 = EdgeFunction(c, a, px, py) * invArea;
+                if (e1 < 0.0f)
+                    continue;
+                const float e2 = EdgeFunction(a, b, px, py) * invArea;
+                if (e2 < 0.0f)
+                    continue;
+
+                const float z = e0 * a.sz + e1 * b.sz + e2 * c.sz;
+                const float invW = e0 * a.invW + e1 * b.invW + e2 * c.invW;
+                const float correction =
+                    std::fabs(invW) > 1.0e-12f ? 1.0f / invW : 1.0f;
+                const float w0 = e0 * a.invW * correction;
+                const float w1 = e1 * b.invW * correction;
+                const float w2 = e2 * c.invW * correction;
+
+                float diffuse[4];
+                float specular[4];
+                float uvs[kMaxStages * 2];
+                for (int i = 0; i < 4; ++i)
+                {
+                    diffuse[i] = w0 * a.diffuse[i] + w1 * b.diffuse[i] +
+                                  w2 * c.diffuse[i];
+                    specular[i] = w0 * a.specular[i] + w1 * b.specular[i] +
+                                   w2 * c.specular[i];
+                }
+                for (int stage = 0; stage < stageCount; ++stage)
+                {
+                    uvs[stage * 2 + 0] =
+                        w0 * a.texcoord[stage][0] +
+                        w1 * b.texcoord[stage][0] +
+                        w2 * c.texcoord[stage][0];
+                    uvs[stage * 2 + 1] =
+                        w0 * a.texcoord[stage][1] +
+                        w1 * b.texcoord[stage][1] +
+                        w2 * c.texcoord[stage][1];
+                }
+                ShadeFragment(ctx, x, y, z, diffuse, specular, uvs);
+            }
+        }
+    }
+
+    void RasterizeLine(const RasterContext& ctx, const RasterVertex& a,
+                        const RasterVertex& b)
+    {
+        if (!a.visible || !b.visible)
+            return;
+        const float dx = b.sx - a.sx;
+        const float dy = b.sy - a.sy;
+        const int steps = static_cast<int>(std::ceil(std::max(std::fabs(dx),
+                                                               std::fabs(dy))));
+        if (steps <= 0)
+            return;
+        const int stageCount = static_cast<int>(ctx.stageCount);
+        for (int step = 0; step <= steps; ++step)
+        {
+            const float t = static_cast<float>(step) /
+                             static_cast<float>(steps);
+            const int x = static_cast<int>(std::floor(a.sx + dx * t));
+            const int y = static_cast<int>(std::floor(a.sy + dy * t));
+            if (x < ctx.clipMinX || x > ctx.clipMaxX ||
+                y < ctx.clipMinY || y > ctx.clipMaxY)
+                continue;
+            float diffuse[4];
+            float specular[4];
+            float uvs[kMaxStages * 2];
+            for (int i = 0; i < 4; ++i)
+            {
+                diffuse[i] = a.diffuse[i] + (b.diffuse[i] - a.diffuse[i]) * t;
+                specular[i] = a.specular[i] +
+                               (b.specular[i] - a.specular[i]) * t;
+            }
+            for (int stage = 0; stage < stageCount; ++stage)
+            {
+                uvs[stage * 2 + 0] =
+                    a.texcoord[stage][0] +
+                    (b.texcoord[stage][0] - a.texcoord[stage][0]) * t;
+                uvs[stage * 2 + 1] =
+                    a.texcoord[stage][1] +
+                    (b.texcoord[stage][1] - a.texcoord[stage][1]) * t;
+            }
+            ShadeFragment(ctx, x, y, a.sz + (b.sz - a.sz) * t, diffuse,
+                           specular, uvs);
+        }
+    }
+
+    inline uint32_t ReadIndexValue(const uint8_t* const data,
+                                    const uint32_t format, const uint32_t index)
+    {
+        if (format == 101u) // D3DFMT_INDEX16
+        {
+            uint16_t value = 0;
+            std::memcpy(&value, data + static_cast<size_t>(index) * 2u, 2);
+            return value;
+        }
+        uint32_t value = 0;
+        std::memcpy(&value, data + static_cast<size_t>(index) * 4u, 4);
+        return value;
+    }
+
+    Surface9* CurrentRenderTarget(Direct3DDevice9* device)
+    {
+        if (device->renderTargetCount && device->renderTargets[0])
+            return device->renderTargets[0];
+        if (!device->backBuffer)
+            device->backBuffer = CreateSurface(device, device->backWidth,
+                                                device->backHeight,
+                                                device->backFormat, 0);
+        return device->backBuffer;
+    }
+
+    std::vector<float>& EnsureSurfaceDepth(Surface9* surface)
+    {
+        const size_t needed =
+            static_cast<size_t>(surface->width) * surface->height;
+        if (surface->depth.size() != needed)
+            surface->depth.resize(needed, 1.0f);
+        return surface->depth;
+    }
+
+    uint32_t PrimitiveVertexCount(const uint32_t primitiveType,
+                                    const uint32_t primitiveCount)
+    {
+        switch (primitiveType)
+        {
+        case 1: return primitiveCount;          // POINTLIST
+        case 2: return primitiveCount * 2u;     // LINELIST
+        case 3: return primitiveCount + 1u;     // LINESTRIP
+        case 4: return primitiveCount * 3u;     // TRIANGLELIST
+        case 5: return primitiveCount + 2u;     // TRIANGLESTRIP
+        case 6: return primitiveCount + 2u;     // TRIANGLEFAN
+        default: return 0;
+        }
+    }
+
+    struct DrawStream
+    {
+        const uint8_t* data;
+        uint32_t stride;
+        size_t size;
+    };
+
+    void DrawPrimitives(Direct3DDevice9* const device,
+                         const uint32_t primitiveType,
+                         const uint32_t primitiveCount,
+                         const DrawStream& stream,
+                         const uint8_t* const indexData,
+                         const uint32_t indexFormat,
+                         const uint32_t startIndex,
+                         const uint32_t baseVertex,
+                         const uint32_t firstVertex)
+    {
+        if (primitiveCount == 0 || !stream.data || stream.stride == 0)
+            return;
+        const VertexLayout layout =
+            BuildVertexLayout(device->fvf, stream.stride);
+        if (!layout.valid)
+            return;
+
+        Surface9* const target = CurrentRenderTarget(device);
+        if (!target || target->width == 0 || target->height == 0)
+            return;
+        EnsureSurfacePixels(target);
+
+        RasterContext ctx = {};
+        ctx.target = target;
+        ctx.width = target->width;
+        ctx.height = target->height;
+        ctx.format = target->format;
+        ctx.pitch = TexturePitch(target->width, target->format);
+        ctx.pixels = &SurfacePixels(target);
+        ctx.depth = &EnsureSurfaceDepth(target);
+        ctx.layout = layout;
+        ctx.stageCount = BuildStageInfo(device, ctx.stages, ctx.tfactor);
+        ctx.alphaTest = device->renderState[kRsAlphaTestEnable] != 0;
+        ctx.alphaBlend = device->renderState[kRsAlphaBlendEnable] != 0;
+        ctx.zEnable = device->renderState[kRsZEnable] != 0;
+        ctx.zWrite = device->renderState[kRsZWriteEnable] != 0;
+        ctx.separateAlphaBlend =
+            device->renderState[kRsSeparateAlphaBlendEnable] != 0;
+        ctx.zFunc = device->renderState[kRsZFunc];
+        ctx.alphaFunc = device->renderState[kRsAlphaFunc];
+        ctx.alphaRef = device->renderState[kRsAlphaRef];
+        ctx.srcBlend = device->renderState[kRsSrcBlend];
+        ctx.destBlend = device->renderState[kRsDestBlend];
+        ctx.blendOp = device->renderState[kRsBlendOp];
+        ctx.srcBlendAlpha = device->renderState[kRsSrcBlendAlpha];
+        ctx.destBlendAlpha = device->renderState[kRsDestBlendAlpha];
+        ctx.blendOpAlpha = device->renderState[kRsBlendOpAlpha];
+        ctx.cullMode = device->renderState[kRsCullMode];
+        ctx.colorWrite = device->renderState[kRsColorWriteEnable];
+
+        int32_t clipX0 = static_cast<int32_t>(device->viewport.x);
+        int32_t clipY0 = static_cast<int32_t>(device->viewport.y);
+        int32_t clipX1 = clipX0 + static_cast<int32_t>(device->viewport.width);
+        int32_t clipY1 = clipY0 + static_cast<int32_t>(device->viewport.height);
+        if (device->viewport.width == 0 || device->viewport.height == 0)
+        {
+            clipX0 = 0;
+            clipY0 = 0;
+            clipX1 = static_cast<int32_t>(ctx.width);
+            clipY1 = static_cast<int32_t>(ctx.height);
+        }
+        if (device->renderState[kRsScissorTestEnable] != 0)
+        {
+            clipX0 = std::max(clipX0, device->scissorRect[0]);
+            clipY0 = std::max(clipY0, device->scissorRect[1]);
+            clipX1 = std::min(clipX1, device->scissorRect[2]);
+            clipY1 = std::min(clipY1, device->scissorRect[3]);
+        }
+        clipX0 = std::max(clipX0, 0);
+        clipY0 = std::max(clipY0, 0);
+        clipX1 = std::min(clipX1, static_cast<int32_t>(ctx.width));
+        clipY1 = std::min(clipY1, static_cast<int32_t>(ctx.height));
+        ctx.clipMinX = clipX0;
+        ctx.clipMinY = clipY0;
+        ctx.clipMaxX = clipX1 - 1;
+        ctx.clipMaxY = clipY1 - 1;
+        if (ctx.clipMinX > ctx.clipMaxX || ctx.clipMinY > ctx.clipMaxY)
+            return;
+
+        const uint32_t totalVertices =
+            PrimitiveVertexCount(primitiveType, primitiveCount);
+        if (totalVertices == 0)
+            return;
+
+        auto fetchVertex = [&](const uint32_t i, RasterVertex& out) -> bool
+        {
+            int64_t vertexIndex = 0;
+            if (indexData)
+            {
+                vertexIndex =
+                    static_cast<int64_t>(ReadIndexValue(indexData, indexFormat,
+                                                         startIndex + i)) +
+                    static_cast<int64_t>(baseVertex);
+            }
+            else
+            {
+                vertexIndex = static_cast<int64_t>(firstVertex) +
+                               static_cast<int64_t>(i);
+            }
+            if (vertexIndex < 0)
+                return false;
+            const uint64_t offset =
+                static_cast<uint64_t>(vertexIndex) *
+                static_cast<uint64_t>(layout.stride);
+            if (offset + layout.stride > stream.size)
+                return false;
+            DecodeVertex(device, layout, stream.data + offset, out);
+            return true;
+        };
+
+        switch (primitiveType)
+        {
+        case 1: // POINTLIST
+        {
+            for (uint32_t i = 0; i < totalVertices; ++i)
+            {
+                RasterVertex v;
+                if (!fetchVertex(i, v) || !v.visible)
+                    continue;
+                const int x = static_cast<int>(std::floor(v.sx));
+                const int y = static_cast<int>(std::floor(v.sy));
+                if (x < ctx.clipMinX || x > ctx.clipMaxX ||
+                    y < ctx.clipMinY || y > ctx.clipMaxY)
+                    continue;
+                float uvs[kMaxStages * 2];
+                for (uint32_t s = 0; s < kMaxStages; ++s)
+                {
+                    uvs[s * 2 + 0] = v.texcoord[s][0];
+                    uvs[s * 2 + 1] = v.texcoord[s][1];
+                }
+                ShadeFragment(ctx, x, y, v.sz, v.diffuse, v.specular, uvs);
+            }
+            break;
+        }
+        case 2: // LINELIST
+        {
+            for (uint32_t i = 0; i + 1 < totalVertices; i += 2)
+            {
+                RasterVertex a;
+                RasterVertex b;
+                if (fetchVertex(i, a) && fetchVertex(i + 1, b))
+                    RasterizeLine(ctx, a, b);
+            }
+            break;
+        }
+        case 3: // LINESTRIP
+        {
+            RasterVertex a;
+            if (!fetchVertex(0, a))
+                break;
+            for (uint32_t i = 1; i < totalVertices; ++i)
+            {
+                RasterVertex b;
+                if (!fetchVertex(i, b))
+                    break;
+                RasterizeLine(ctx, a, b);
+                a = b;
+            }
+            break;
+        }
+        case 4: // TRIANGLELIST
+        {
+            for (uint32_t i = 0; i + 2 < totalVertices; i += 3)
+            {
+                RasterVertex a;
+                RasterVertex b;
+                RasterVertex c;
+                if (fetchVertex(i, a) && fetchVertex(i + 1, b) &&
+                    fetchVertex(i + 2, c))
+                    RasterizeTriangle(ctx, a, b, c);
+            }
+            break;
+        }
+        case 5: // TRIANGLESTRIP
+        {
+            RasterVertex a;
+            RasterVertex b;
+            if (!fetchVertex(0, a) || !fetchVertex(1, b))
+                break;
+            for (uint32_t i = 2; i < totalVertices; ++i)
+            {
+                RasterVertex c;
+                if (!fetchVertex(i, c))
+                    break;
+                if ((i & 1u) == 0u)
+                    RasterizeTriangle(ctx, a, b, c);
+                else
+                    RasterizeTriangle(ctx, b, a, c);
+                a = b;
+                b = c;
+            }
+            break;
+        }
+        case 6: // TRIANGLEFAN
+        {
+            RasterVertex a;
+            if (!fetchVertex(0, a))
+                break;
+            RasterVertex b;
+            if (!fetchVertex(1, b))
+                break;
+            for (uint32_t i = 2; i < totalVertices; ++i)
+            {
+                RasterVertex c;
+                if (!fetchVertex(i, c))
+                    break;
+                RasterizeTriangle(ctx, a, b, c);
+                b = c;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_DrawPrimitive(
+        Direct3DDevice9* self, uint32_t primitiveType, uint32_t startVertex,
+        uint32_t primitiveCount)
+    {
+        TraceLog("d3d9: DrawPrimitive(type=%u, start=%u, count=%u) fvf=0x%08X\n",
+                 primitiveType, startVertex, primitiveCount, self->fvf);
+        VertexBuffer9* const buffer = self->streams[0];
+        if (!buffer)
+            return S_OK;
+        const DrawStream stream = { buffer->data.data(), self->streamStrides[0],
+                                     buffer->data.size() };
+        DrawPrimitives(self, primitiveType, primitiveCount, stream, nullptr, 0,
+                         0, 0, startVertex);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_DrawIndexedPrimitive(
+        Direct3DDevice9* self, uint32_t primitiveType, int32_t baseVertexIndex,
+        uint32_t minVertexIndex, uint32_t numVertices,
+        uint32_t startIndex, uint32_t primitiveCount)
+    {
+        TraceLog("d3d9: DrawIndexedPrimitive(type=%u, base=%d, min=%u, "
+                 "num=%u, start=%u, count=%u) fvf=0x%08X\n",
+                 primitiveType, baseVertexIndex, minVertexIndex, numVertices,
+                 startIndex, primitiveCount, self->fvf);
+        (void)minVertexIndex;
+        (void)numVertices;
+        VertexBuffer9* const buffer = self->streams[0];
+        IndexBuffer9* const indices = self->indices;
+        if (!buffer || !indices)
+            return S_OK;
+        const DrawStream stream = { buffer->data.data(), self->streamStrides[0],
+                                     buffer->data.size() };
+        DrawPrimitives(self, primitiveType, primitiveCount, stream,
+                        indices->data.data(), indices->format, startIndex,
+                        static_cast<uint32_t>(baseVertexIndex), 0);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_DrawPrimitiveUP(
+        Direct3DDevice9* self, uint32_t primitiveType, uint32_t primitiveCount,
+        const void* vertexStream, uint32_t stride)
+    {
+        TraceLog("d3d9: DrawPrimitiveUP(type=%u, count=%u, stride=%u) "
+                 "fvf=0x%08X\n",
+                 primitiveType, primitiveCount, stride, self->fvf);
+        if (!vertexStream)
+            return S_OK;
+        const uint32_t totalVertices =
+            PrimitiveVertexCount(primitiveType, primitiveCount);
+        const DrawStream stream = {
+            static_cast<const uint8_t*>(vertexStream), stride,
+            static_cast<size_t>(totalVertices) * stride
+        };
+        DrawPrimitives(self, primitiveType, primitiveCount, stream, nullptr, 0,
+                         0, 0, 0);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_DrawIndexedPrimitiveUP(
+        Direct3DDevice9* self, uint32_t primitiveType, uint32_t minVertexIndex,
+        uint32_t numVertices, uint32_t primitiveCount,
+        const void* indexData, uint32_t indexFormat, const void* vertexStream,
+        uint32_t stride)
+    {
+        TraceLog("d3d9: DrawIndexedPrimitiveUP(type=%u, min=%u, num=%u, "
+                 "count=%u, fmt=%u, stride=%u) fvf=0x%08X\n",
+                 primitiveType, minVertexIndex, numVertices, primitiveCount,
+                 indexFormat, stride, self->fvf);
+        (void)minVertexIndex;
+        (void)numVertices;
+        if (!vertexStream || !indexData)
+            return S_OK;
+        const uint32_t totalVertices =
+            PrimitiveVertexCount(primitiveType, primitiveCount);
+        const DrawStream stream = {
+            static_cast<const uint8_t*>(vertexStream), stride,
+            static_cast<size_t>(numVertices + 1) * stride
+        };
+        DrawPrimitives(self, primitiveType, primitiveCount, stream,
+                        static_cast<const uint8_t*>(indexData), indexFormat, 0,
+                        0, 0);
+        (void)totalVertices;
+        return S_OK;
     }
 
     // ----- D3D helper values ------------------------------------------------
@@ -910,12 +3854,12 @@ namespace
         static_cast<uint32_t>(sizeof(kModes) / sizeof(kModes[0]));
 
     // ----- IDirect3D9 methods ----------------------------------------------
-    uint32_t __attribute__((stdcall)) D3D9_GetAdapterCount(Direct3D9*)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_GetAdapterCount(Direct3D9*)
     {
         return 1;
     }
 
-    int32_t __attribute__((stdcall)) D3D9_GetAdapterIdentifier(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_GetAdapterIdentifier(
         Direct3D9*, uint32_t, uint32_t, D3DAdapterIdentifier9* identifier)
     {
         if (!identifier)
@@ -931,7 +3875,7 @@ namespace
         return S_OK;
     }
 
-    uint32_t __attribute__((stdcall)) D3D9_GetAdapterModeCount(
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_GetAdapterModeCount(
         Direct3D9*, uint32_t, uint32_t format)
     {
         if (format != kFormatX8R8G8B8 && format != kFormatA8R8G8B8)
@@ -939,7 +3883,7 @@ namespace
         return kModeCount;
     }
 
-    int32_t __attribute__((stdcall)) D3D9_EnumAdapterModes(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_EnumAdapterModes(
         Direct3D9*, uint32_t, uint32_t format, uint32_t mode,
         D3DDisplayMode* out)
     {
@@ -956,7 +3900,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) D3D9_GetAdapterDisplayMode(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_GetAdapterDisplayMode(
         Direct3D9*, uint32_t, D3DDisplayMode* out)
     {
         if (!out)
@@ -968,7 +3912,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) D3D9_CheckDeviceMultiSampleType(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_CheckDeviceMultiSampleType(
         Direct3D9*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
         uint32_t* qualityLevels)
     {
@@ -977,7 +3921,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) D3D9_GetDeviceCaps(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_GetDeviceCaps(
         Direct3D9*, uint32_t, uint32_t, D3DCaps9* caps)
     {
         if (!caps)
@@ -991,12 +3935,12 @@ namespace
         return S_OK;
     }
 
-    uint32_t __attribute__((stdcall)) D3D9_GetAdapterMonitor(Direct3D9*, uint32_t)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_GetAdapterMonitor(Direct3D9*, uint32_t)
     {
         return 0x00010001u;
     }
 
-    int32_t __attribute__((stdcall)) D3D9_CreateDevice(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_CreateDevice(
         Direct3D9* self, uint32_t, uint32_t deviceType, uint32_t hwnd,
         uint32_t behaviorFlags, D3DPresentParameters* params,
         Direct3DDevice9** out)
@@ -1030,6 +3974,7 @@ namespace
                                             device->backFormat, 0);
         device->depthStencil = CreateSurface(device, device->backWidth,
                                               device->backHeight, 75, 2);
+        InitDeviceState(device);
         *out = device;
         std::fprintf(stderr,
                      "d3d9: CreateDevice(adapter=0, type=%u, hwnd=0x%08X, "
@@ -1042,7 +3987,7 @@ namespace
     }
 
     // ----- IDirect3DDevice9 methods ----------------------------------------
-    int32_t __attribute__((stdcall)) Dev_GetDirect3D(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetDirect3D(
         Direct3DDevice9* self, Direct3D9** out)
     {
         if (!out)
@@ -1053,7 +3998,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetDeviceCaps(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetDeviceCaps(
         Direct3DDevice9*, D3DCaps9* caps)
     {
         if (!caps)
@@ -1062,7 +4007,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetDisplayMode(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetDisplayMode(
         Direct3DDevice9*, uint32_t, D3DDisplayMode* out)
     {
         if (!out)
@@ -1074,7 +4019,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetCreationParameters(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetCreationParameters(
         Direct3DDevice9* self, D3DDeviceCreationParameters* out)
     {
         if (!out)
@@ -1086,7 +4031,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_Reset(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_Reset(
         Direct3DDevice9* self, D3DPresentParameters* params)
     {
         if (params)
@@ -1101,20 +4046,255 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_Present(
-        Direct3DDevice9*, uint32_t, uint32_t, uint32_t, uint32_t)
+    struct D3DRect32
+    {
+        int32_t left;
+        int32_t top;
+        int32_t right;
+        int32_t bottom;
+    };
+
+    struct D3DPoint32
+    {
+        int32_t x;
+        int32_t y;
+    };
+
+    void BlitSurface(const Surface9* src, const D3DRect32* srcRect,
+                      Surface9* dst, const D3DRect32* dstRect)
+    {
+        if (!src || !dst)
+            return;
+        EnsureSurfacePixels(const_cast<Surface9*>(src));
+        EnsureSurfacePixels(dst);
+        const std::vector<uint8_t>& srcPixels = SurfacePixels(src);
+        std::vector<uint8_t>& dstPixels = SurfacePixels(dst);
+        const uint32_t srcPitch = TexturePitch(src->width, src->format);
+        const uint32_t dstPitch = TexturePitch(dst->width, dst->format);
+        const uint32_t srcBpp = BytesPerPixel(src->format);
+        const uint32_t dstBpp = BytesPerPixel(dst->format);
+        if (srcBpp == 0 || dstBpp == 0)
+            return;
+        int32_t sx0 = srcRect ? srcRect->left : 0;
+        int32_t sy0 = srcRect ? srcRect->top : 0;
+        int32_t sx1 = srcRect ? srcRect->right : static_cast<int32_t>(src->width);
+        int32_t sy1 = srcRect ? srcRect->bottom : static_cast<int32_t>(src->height);
+        int32_t dx0 = dstRect ? dstRect->left : 0;
+        int32_t dy0 = dstRect ? dstRect->top : 0;
+        int32_t dx1 = dstRect ? dstRect->right : static_cast<int32_t>(dst->width);
+        int32_t dy1 = dstRect ? dstRect->bottom : static_cast<int32_t>(dst->height);
+        sx0 = std::clamp(sx0, 0, static_cast<int32_t>(src->width));
+        sy0 = std::clamp(sy0, 0, static_cast<int32_t>(src->height));
+        sx1 = std::clamp(sx1, 0, static_cast<int32_t>(src->width));
+        sy1 = std::clamp(sy1, 0, static_cast<int32_t>(src->height));
+        dx0 = std::clamp(dx0, 0, static_cast<int32_t>(dst->width));
+        dy0 = std::clamp(dy0, 0, static_cast<int32_t>(dst->height));
+        dx1 = std::clamp(dx1, 0, static_cast<int32_t>(dst->width));
+        dy1 = std::clamp(dy1, 0, static_cast<int32_t>(dst->height));
+        const int32_t srcW = sx1 - sx0;
+        const int32_t srcH = sy1 - sy0;
+        const int32_t dstW = dx1 - dx0;
+        const int32_t dstH = dy1 - dy0;
+        if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0)
+            return;
+        if (src == dst && srcRect == nullptr && dstRect == nullptr)
+            return;
+        for (int32_t y = 0; y < dstH; ++y)
+        {
+            const int32_t sy =
+                sy0 + static_cast<int32_t>(static_cast<int64_t>(y) * srcH / dstH);
+            for (int32_t x = 0; x < dstW; ++x)
+            {
+                const int32_t sx = sx0 + static_cast<int32_t>(
+                    static_cast<int64_t>(x) * srcW / dstW);
+                uint8_t rgba[4] = { 0, 0, 0, 255 };
+                UnpackPixel(src->format,
+                             srcPixels.data() +
+                                 static_cast<size_t>(sy) * srcPitch +
+                                 static_cast<size_t>(sx) * srcBpp,
+                             rgba);
+                PackPixel(dst->format,
+                           dstPixels.data() +
+                               static_cast<size_t>(dy0 + y) * dstPitch +
+                               static_cast<size_t>(dx0 + x) * dstBpp,
+                           rgba[0], rgba[1], rgba[2], rgba[3]);
+            }
+        }
+        InvalidateTexture(dst->ownerTexture);
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_UpdateTexture(
+        Direct3DDevice9*, Texture9* src, Texture9* dst)
+    {
+        if (!src || !dst)
+            return D3DERR_INVALIDCALL;
+        EnsureTexturePixels(src);
+        EnsureTexturePixels(dst);
+        if (src->rgbaValid)
+        {
+            // keep pixels authoritative; invalidate destination cache below
+        }
+        dst->pixels = src->pixels;
+        dst->rgbaValid = false;
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_UpdateSurface(
+        Direct3DDevice9*, Surface9* src, const D3DRect32* srcRect,
+        Surface9* dst, const D3DPoint32* dstPoint)
+    {
+        if (!src || !dst)
+            return D3DERR_INVALIDCALL;
+        D3DRect32 dstRect = {};
+        dstRect.left = dstPoint ? dstPoint->x : 0;
+        dstRect.top = dstPoint ? dstPoint->y : 0;
+        const int32_t w = srcRect ? (srcRect->right - srcRect->left)
+                                   : static_cast<int32_t>(src->width);
+        const int32_t h = srcRect ? (srcRect->bottom - srcRect->top)
+                                   : static_cast<int32_t>(src->height);
+        dstRect.right = dstRect.left + w;
+        dstRect.bottom = dstRect.top + h;
+        BlitSurface(src, srcRect, dst, &dstRect);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetRenderTargetData(
+        Direct3DDevice9*, Surface9* renderTarget, Surface9* dst)
+    {
+        if (!renderTarget || !dst)
+            return D3DERR_INVALIDCALL;
+        BlitSurface(renderTarget, nullptr, dst, nullptr);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_StretchRect(
+        Direct3DDevice9*, Surface9* src, const D3DRect32* srcRect,
+        Surface9* dst, const D3DRect32* dstRect, uint32_t)
+    {
+        if (!src || !dst)
+            return D3DERR_INVALIDCALL;
+        BlitSurface(src, srcRect, dst, dstRect);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_ColorFill(
+        Direct3DDevice9*, Surface9* surface, const D3DRect32* rect,
+        uint32_t color)
+    {
+        if (!surface)
+            return D3DERR_INVALIDCALL;
+        EnsureSurfacePixels(surface);
+        std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        const uint32_t pitch = TexturePitch(surface->width, surface->format);
+        const uint32_t bpp = BytesPerPixel(surface->format);
+        if (bpp == 0)
+            return S_OK;
+        const int32_t x0 = rect ? rect->left : 0;
+        const int32_t y0 = rect ? rect->top : 0;
+        const int32_t x1 = rect ? rect->right
+                                 : static_cast<int32_t>(surface->width);
+        const int32_t y1 = rect ? rect->bottom
+                                 : static_cast<int32_t>(surface->height);
+        const uint8_t r = static_cast<uint8_t>((color >> 16) & 0xFFu);
+        const uint8_t g = static_cast<uint8_t>((color >> 8) & 0xFFu);
+        const uint8_t b = static_cast<uint8_t>(color & 0xFFu);
+        const uint8_t a = static_cast<uint8_t>((color >> 24) & 0xFFu);
+        for (int32_t y = std::max(0, y0);
+             y < std::min(y1, static_cast<int32_t>(surface->height)); ++y)
+        {
+            for (int32_t x = std::max(0, x0);
+                 x < std::min(x1, static_cast<int32_t>(surface->width)); ++x)
+            {
+                PackPixel(surface->format,
+                           pixels.data() + static_cast<size_t>(y) * pitch +
+                               static_cast<size_t>(x) * bpp,
+                           r, g, b, a);
+            }
+        }
+        InvalidateTexture(surface->ownerTexture);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_Present(
+        Direct3DDevice9* self, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         static uint32_t presentCount = 0;
         ++presentCount;
+        const Surface9* const target = CurrentRenderTarget(self);
+        DisplayPresent(target);
         if (presentCount <= 3 || (presentCount % 1000u) == 0)
         {
             std::fprintf(stderr, "d3d9: Present #%u\n", presentCount);
             std::fflush(stderr);
         }
+        TraceLog("d3d9: Present #%u\n", presentCount);
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetBackBuffer(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_Clear(
+        Direct3DDevice9* self, uint32_t count, const void* rects,
+        uint32_t flags, uint32_t color, float z, uint32_t stencil)
+    {
+        TraceLog("d3d9: Clear(flags=0x%X, color=0x%08X, z=%g, stencil=%u, "
+                 "rects=%u)\n",
+                 flags, color, z, stencil, count);
+        (void)rects;
+        (void)stencil;
+        Surface9* const target = CurrentRenderTarget(self);
+        if (!target)
+            return S_OK;
+        EnsureSurfacePixels(target);
+        if (flags & 2u) // D3DCLEAR_ZBUFFER
+        {
+            std::vector<float>& depth = EnsureSurfaceDepth(target);
+            std::fill(depth.begin(), depth.end(), z);
+        }
+        if (flags & 1u) // D3DCLEAR_TARGET
+        {
+            const uint8_t r = static_cast<uint8_t>((color >> 16) & 0xFFu);
+            const uint8_t g = static_cast<uint8_t>((color >> 8) & 0xFFu);
+            const uint8_t b = static_cast<uint8_t>(color & 0xFFu);
+            const uint8_t a = static_cast<uint8_t>((color >> 24) & 0xFFu);
+            std::vector<uint8_t>& pixels = SurfacePixels(target);
+            const uint32_t pitch =
+                TexturePitch(target->width, target->format);
+            if (target->format == kFormatX8R8G8B8 ||
+                target->format == kFormatA8R8G8B8)
+            {
+                const uint32_t pixel =
+                    target->format == kFormatX8R8G8B8
+                        ? (color | 0xFF000000u)
+                        : color;
+                for (uint32_t y = 0; y < target->height; ++y)
+                {
+                    uint32_t* const row = reinterpret_cast<uint32_t*>(
+                        pixels.data() + static_cast<size_t>(y) * pitch);
+                    for (uint32_t x = 0; x < target->width; ++x)
+                        row[x] = pixel;
+                }
+            }
+            else
+            {
+                const uint32_t bpp = BytesPerPixel(target->format);
+                if (bpp)
+                {
+                    for (uint32_t y = 0; y < target->height; ++y)
+                    {
+                        uint8_t* const row =
+                            pixels.data() + static_cast<size_t>(y) * pitch;
+                        for (uint32_t x = 0; x < target->width; ++x)
+                            PackPixel(target->format,
+                                      row + static_cast<size_t>(x) * bpp, r,
+                                      g, b, a);
+                    }
+                }
+            }
+            InvalidateTexture(target->ownerTexture);
+        }
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetBackBuffer(
         Direct3DDevice9* self, uint32_t, uint32_t, uint32_t, Surface9** out)
     {
         if (!out)
@@ -1128,7 +4308,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetRasterStatus(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetRasterStatus(
         Direct3DDevice9*, uint32_t, uint32_t* out)
     {
         if (out)
@@ -1139,9 +4319,9 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateTexture(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateTexture(
         Direct3DDevice9* self, uint32_t width, uint32_t height,
-        uint32_t levels, uint32_t, uint32_t format, uint32_t,
+        uint32_t levels, uint32_t usage, uint32_t format, uint32_t pool,
         Texture9** out, uint32_t*)
     {
         if (!out)
@@ -1154,13 +4334,18 @@ namespace
         texture->width = width ? width : 1;
         texture->height = height ? height : 1;
         texture->format = format ? format : kFormatX8R8G8B8;
-        texture->levels = levels ? levels : 1;
+        texture->levels = levels;
         texture->level0Surface = nullptr;
+        AllocateTextureLevels(texture);
         *out = texture;
+        TraceLog("d3d9: CreateTexture(%ux%u, levels=%u, usage=0x%X, "
+                 "format=%u, pool=%u) -> %p\n",
+                 texture->width, texture->height, texture->levels, usage,
+                 texture->format, pool, static_cast<void*>(texture));
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateVertexBuffer(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateVertexBuffer(
         Direct3DDevice9* self, uint32_t length, uint32_t, uint32_t fvf,
         uint32_t, VertexBuffer9** out, uint32_t*)
     {
@@ -1177,7 +4362,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateIndexBuffer(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateIndexBuffer(
         Direct3DDevice9* self, uint32_t length, uint32_t, uint32_t format,
         uint32_t, IndexBuffer9** out, uint32_t*)
     {
@@ -1194,7 +4379,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateRenderTarget(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateRenderTarget(
         Direct3DDevice9* self, uint32_t width, uint32_t height,
         uint32_t format, uint32_t, uint32_t, uint32_t,
         Surface9** out, uint32_t*)
@@ -1205,7 +4390,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateDepthStencilSurface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateDepthStencilSurface(
         Direct3DDevice9* self, uint32_t width, uint32_t height,
         uint32_t format, uint32_t, uint32_t, uint32_t,
         Surface9** out, uint32_t*)
@@ -1216,7 +4401,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateOffscreenPlainSurface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateOffscreenPlainSurface(
         Direct3DDevice9* self, uint32_t width, uint32_t height,
         uint32_t format, uint32_t, Surface9** out, uint32_t*)
     {
@@ -1226,11 +4411,32 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetRenderTarget(
-        Direct3DDevice9* self, uint32_t, Surface9** out)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetRenderTarget(
+        Direct3DDevice9* self, uint32_t index, Surface9* surface)
+    {
+        TraceLog("d3d9: SetRenderTarget(%u, %p)\n", index,
+                 static_cast<void*>(surface));
+        if (index >= 4)
+            return D3DERR_INVALIDCALL;
+        self->renderTargets[index] = surface;
+        if (index == 0)
+            self->renderTargetCount = surface ? 1u : 0u;
+        if (surface)
+            InvalidateTexture(surface->ownerTexture);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetRenderTarget(
+        Direct3DDevice9* self, uint32_t index, Surface9** out)
     {
         if (!out)
             return E_POINTER;
+        if (index < 4 && self->renderTargets[index])
+        {
+            ++self->renderTargets[index]->base.refCount;
+            *out = self->renderTargets[index];
+            return S_OK;
+        }
         if (!self->backBuffer)
             self->backBuffer = CreateSurface(self, self->backWidth,
                                               self->backHeight,
@@ -1240,48 +4446,107 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetDepthStencilSurface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetDepthStencilSurface(
+        Direct3DDevice9* self, Surface9* surface)
+    {
+        TraceLog("d3d9: SetDepthStencilSurface(%p)\n",
+                 static_cast<void*>(surface));
+        self->depthSurface = surface;
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetDepthStencilSurface(
         Direct3DDevice9* self, Surface9** out)
     {
         if (!out)
             return E_POINTER;
-        if (!self->depthStencil)
+        Surface9* surface = self->depthSurface ? self->depthSurface
+                                                : self->depthStencil;
+        if (!surface)
+        {
             self->depthStencil = CreateSurface(self, self->backWidth,
                                                 self->backHeight, 75, 2);
-        ++self->depthStencil->base.refCount;
-        *out = self->depthStencil;
+            surface = self->depthStencil;
+        }
+        ++surface->base.refCount;
+        *out = surface;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetTransform(
-        Direct3DDevice9*, uint32_t, void* matrix)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_BeginScene(Direct3DDevice9* self)
+    {
+        self->inScene = true;
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_EndScene(Direct3DDevice9* self)
+    {
+        self->inScene = false;
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_SetScissorRect(
+        Direct3DDevice9* self, const int32_t* rect)
+    {
+        if (!rect)
+            return E_POINTER;
+        self->scissorRect[0] = rect[0];
+        self->scissorRect[1] = rect[1];
+        self->scissorRect[2] = rect[2];
+        self->scissorRect[3] = rect[3];
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetScissorRect(
+        Direct3DDevice9* self, uint32_t* rect)
+    {
+        if (!rect)
+            return E_POINTER;
+        rect[0] = static_cast<uint32_t>(self->scissorRect[0]);
+        rect[1] = static_cast<uint32_t>(self->scissorRect[1]);
+        rect[2] = static_cast<uint32_t>(self->scissorRect[2]);
+        rect[3] = static_cast<uint32_t>(self->scissorRect[3]);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetTransform(
+        Direct3DDevice9* self, uint32_t state, void* matrix)
     {
         if (!matrix)
             return E_POINTER;
-        std::memset(matrix, 0, 16 * sizeof(float));
+        const float* source = nullptr;
+        if (state == 256)
+            source = self->worldMatrix;
+        else if (state == 2)
+            source = self->viewMatrix;
+        else if (state == 3)
+            source = self->projectionMatrix;
         float* const m = static_cast<float*>(matrix);
-        m[0] = 1.0f;
-        m[5] = 1.0f;
-        m[10] = 1.0f;
-        m[15] = 1.0f;
+        if (source)
+        {
+            std::memcpy(m, source, 16 * sizeof(float));
+        }
+        else
+        {
+            std::memset(m, 0, 16 * sizeof(float));
+            m[0] = 1.0f;
+            m[5] = 1.0f;
+            m[10] = 1.0f;
+            m[15] = 1.0f;
+        }
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetViewport(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetViewport(
         Direct3DDevice9* self, D3DViewport9* out)
     {
         if (!out)
             return E_POINTER;
-        out->x = 0;
-        out->y = 0;
-        out->width = self->backWidth;
-        out->height = self->backHeight;
-        out->minZ = 0.0f;
-        out->maxZ = 1.0f;
+        *out = self->viewport;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetMaterial(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetMaterial(
         Direct3DDevice9*, void* material)
     {
         if (!material)
@@ -1290,7 +4555,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetLight(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetLight(
         Direct3DDevice9*, uint32_t, void* light)
     {
         if (!light)
@@ -1299,7 +4564,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetLightEnable(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetLightEnable(
         Direct3DDevice9*, uint32_t, int32_t* enable)
     {
         if (enable)
@@ -1307,7 +4572,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetClipPlane(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetClipPlane(
         Direct3DDevice9*, uint32_t, float* plane)
     {
         if (plane)
@@ -1315,15 +4580,15 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetRenderState(
-        Direct3DDevice9*, uint32_t, uint32_t* value)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetRenderState(
+        Direct3DDevice9* self, uint32_t state, uint32_t* value)
     {
         if (value)
-            *value = 0;
+            *value = state < 256 ? self->renderState[state] : 0;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetClipStatus(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetClipStatus(
         Direct3DDevice9*, void* status)
     {
         if (status)
@@ -1331,31 +4596,36 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetTexture(
-        Direct3DDevice9*, uint32_t, void** out)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetTexture(
+        Direct3DDevice9* self, uint32_t stage, void** out)
     {
         if (out)
-            *out = nullptr;
+            *out = stage < kMaxStages ? static_cast<void*>(self->textures[stage])
+                                       : nullptr;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetTextureStageState(
-        Direct3DDevice9*, uint32_t, uint32_t, uint32_t* value)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetTextureStageState(
+        Direct3DDevice9* self, uint32_t stage, uint32_t state, uint32_t* value)
     {
         if (value)
-            *value = 0;
+            *value = (stage < kMaxStages && state < 36)
+                         ? self->texStageState[stage][state]
+                         : 0;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetSamplerState(
-        Direct3DDevice9*, uint32_t, uint32_t, uint32_t* value)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetSamplerState(
+        Direct3DDevice9* self, uint32_t stage, uint32_t state, uint32_t* value)
     {
         if (value)
-            *value = 0;
+            *value = (stage < kMaxStages && state < 16)
+                         ? self->samplerState[stage][state]
+                         : 0;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_ValidateDevice(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_ValidateDevice(
         Direct3DDevice9*, uint32_t* passes)
     {
         if (passes)
@@ -1363,7 +4633,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetCurrentTexturePalette(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetCurrentTexturePalette(
         Direct3DDevice9*, uint32_t* palette)
     {
         if (palette)
@@ -1371,20 +4641,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetScissorRect(
-        Direct3DDevice9* self, uint32_t* rect)
-    {
-        if (rect)
-        {
-            rect[0] = 0;
-            rect[1] = 0;
-            rect[2] = self->backWidth;
-            rect[3] = self->backHeight;
-        }
-        return S_OK;
-    }
-
-    int32_t __attribute__((stdcall)) Dev_CreateVertexDeclaration(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateVertexDeclaration(
         Direct3DDevice9* self, const void*, VertexDeclaration9** out)
     {
         if (!out)
@@ -1399,7 +4656,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetVertexDeclaration(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetVertexDeclaration(
         Direct3DDevice9*, void** out)
     {
         if (out)
@@ -1407,28 +4664,30 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetFVF(
-        Direct3DDevice9*, uint32_t* fvf)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetFVF(
+        Direct3DDevice9* self, uint32_t* fvf)
     {
         if (fvf)
-            *fvf = 0;
+            *fvf = self->fvf;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetStreamSource(
-        Direct3DDevice9*, uint32_t, void** stream, uint32_t* offset,
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetStreamSource(
+        Direct3DDevice9* self, uint32_t stream, void** out, uint32_t* offset,
         uint32_t* stride)
     {
-        if (stream)
-            *stream = nullptr;
+        if (out)
+            *out = stream < kMaxStreams
+                       ? static_cast<void*>(self->streams[stream])
+                       : nullptr;
         if (offset)
-            *offset = 0;
+            *offset = stream < kMaxStreams ? self->streamOffsets[stream] : 0;
         if (stride)
-            *stride = 0;
+            *stride = stream < kMaxStreams ? self->streamStrides[stream] : 0;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetStreamSourceFreq(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetStreamSourceFreq(
         Direct3DDevice9*, uint32_t, uint32_t* divider)
     {
         if (divider)
@@ -1436,7 +4695,15 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetIndices(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetIndices(
+        Direct3DDevice9* self, void** out)
+    {
+        if (out)
+            *out = static_cast<void*>(self->indices);
+        return S_OK;
+    }
+
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetVertexShader(
         Direct3DDevice9*, void** out)
     {
         if (out)
@@ -1444,7 +4711,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetVertexShader(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetPixelShader(
         Direct3DDevice9*, void** out)
     {
         if (out)
@@ -1452,15 +4719,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetPixelShader(
-        Direct3DDevice9*, void** out)
-    {
-        if (out)
-            *out = nullptr;
-        return S_OK;
-    }
-
-    int32_t __attribute__((stdcall)) Dev_CreateQuery(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateQuery(
         Direct3DDevice9* self, uint32_t type, Query9** out)
     {
         if (!out)
@@ -1475,7 +4734,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateAdditionalSwapChain(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateAdditionalSwapChain(
         Direct3DDevice9*, uint32_t, void** out)
     {
         if (out)
@@ -1483,7 +4742,7 @@ namespace
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) Dev_GetSwapChain(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_GetSwapChain(
         Direct3DDevice9*, uint32_t, void** out)
     {
         if (out)
@@ -1491,7 +4750,7 @@ namespace
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateStateBlock(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateStateBlock(
         Direct3DDevice9*, uint32_t, void** out)
     {
         if (out)
@@ -1499,7 +4758,7 @@ namespace
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) Dev_EndStateBlock(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_EndStateBlock(
         Direct3DDevice9*, void** out)
     {
         if (out)
@@ -1507,7 +4766,7 @@ namespace
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreateVertexShader(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreateVertexShader(
         Direct3DDevice9*, const void*, void** out)
     {
         if (out)
@@ -1515,7 +4774,7 @@ namespace
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) Dev_CreatePixelShader(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_CreatePixelShader(
         Direct3DDevice9*, const void*, void** out)
     {
         if (out)
@@ -1556,24 +4815,24 @@ namespace
             FunctionAddress(&Dev_CreateIndexBuffer),       // 27 CreateIndexBuffer
             FunctionAddress(&Dev_CreateRenderTarget),      // 28 CreateRenderTarget
             FunctionAddress(&Dev_CreateDepthStencilSurface), // 29 CreateDepthStencilSurface
-            FunctionAddress(&Ok5),                         // 30 UpdateSurface
-            FunctionAddress(&Ok3),                         // 31 UpdateTexture
-            FunctionAddress(&Ok3),                         // 32 GetRenderTargetData
+            FunctionAddress(&Dev_UpdateSurface),           // 30 UpdateSurface
+            FunctionAddress(&Dev_UpdateTexture),           // 31 UpdateTexture
+            FunctionAddress(&Dev_GetRenderTargetData),     // 32 GetRenderTargetData
             FunctionAddress(&Ok3),                         // 33 GetFrontBufferData
-            FunctionAddress(&Ok6),                         // 34 StretchRect
-            FunctionAddress(&Ok4),                         // 35 ColorFill
+            FunctionAddress(&Dev_StretchRect),             // 34 StretchRect
+            FunctionAddress(&Dev_ColorFill),               // 35 ColorFill
             FunctionAddress(&Dev_CreateOffscreenPlainSurface), // 36 CreateOffscreenPlainSurface
-            FunctionAddress(&Ok3),                         // 37 SetRenderTarget
+            FunctionAddress(&Dev_SetRenderTarget),         // 37 SetRenderTarget
             FunctionAddress(&Dev_GetRenderTarget),         // 38 GetRenderTarget
-            FunctionAddress(&Ok2),                         // 39 SetDepthStencilSurface
+            FunctionAddress(&Dev_SetDepthStencilSurface),  // 39 SetDepthStencilSurface
             FunctionAddress(&Dev_GetDepthStencilSurface),  // 40 GetDepthStencilSurface
-            FunctionAddress(&Ok1),                         // 41 BeginScene
-            FunctionAddress(&Ok1),                         // 42 EndScene
-            FunctionAddress(&Ok7),                         // 43 Clear
-            FunctionAddress(&Ok3),                         // 44 SetTransform
+            FunctionAddress(&Dev_BeginScene),              // 41 BeginScene
+            FunctionAddress(&Dev_EndScene),                // 42 EndScene
+            FunctionAddress(&Dev_Clear),                   // 43 Clear
+            FunctionAddress(&Dev_SetTransform),            // 44 SetTransform
             FunctionAddress(&Dev_GetTransform),             // 45 GetTransform
             FunctionAddress(&Ok3),                         // 46 MultiplyTransform
-            FunctionAddress(&Ok2),                         // 47 SetViewport
+            FunctionAddress(&Dev_SetViewport),             // 47 SetViewport
             FunctionAddress(&Dev_GetViewport),             // 48 GetViewport
             FunctionAddress(&Ok2),                         // 49 SetMaterial
             FunctionAddress(&Dev_GetMaterial),             // 50 GetMaterial
@@ -1583,7 +4842,7 @@ namespace
             FunctionAddress(&Dev_GetLightEnable),          // 54 GetLightEnable
             FunctionAddress(&Ok3),                         // 55 SetClipPlane
             FunctionAddress(&Dev_GetClipPlane),            // 56 GetClipPlane
-            FunctionAddress(&Ok3),                         // 57 SetRenderState
+            FunctionAddress(&Dev_SetRenderState),          // 57 SetRenderState
             FunctionAddress(&Dev_GetRenderState),          // 58 GetRenderState
             FunctionAddress(&Dev_CreateStateBlock),        // 59 CreateStateBlock
             FunctionAddress(&Ok1),                         // 60 BeginStateBlock
@@ -1591,31 +4850,31 @@ namespace
             FunctionAddress(&Ok2),                         // 62 SetClipStatus
             FunctionAddress(&Dev_GetClipStatus),           // 63 GetClipStatus
             FunctionAddress(&Dev_GetTexture),               // 64 GetTexture
-            FunctionAddress(&Ok3),                         // 65 SetTexture
+            FunctionAddress(&Dev_SetTexture),              // 65 SetTexture
             FunctionAddress(&Dev_GetTextureStageState),    // 66 GetTextureStageState
-            FunctionAddress(&Ok4),                         // 67 SetTextureStageState
+            FunctionAddress(&Dev_SetTextureStageState),    // 67 SetTextureStageState
             FunctionAddress(&Dev_GetSamplerState),         // 68 GetSamplerState
-            FunctionAddress(&Ok4),                         // 69 SetSamplerState
+            FunctionAddress(&Dev_SetSamplerState),         // 69 SetSamplerState
             FunctionAddress(&Dev_ValidateDevice),          // 70 ValidateDevice
             FunctionAddress(&Ok3),                         // 71 SetPaletteEntries
             FunctionAddress(&Ok3),                         // 72 GetPaletteEntries
             FunctionAddress(&Ok2),                         // 73 SetCurrentTexturePalette
             FunctionAddress(&Dev_GetCurrentTexturePalette), // 74 GetCurrentTexturePalette
-            FunctionAddress(&Ok2),                         // 75 SetScissorRect
+            FunctionAddress(&Dev_SetScissorRect),          // 75 SetScissorRect
             FunctionAddress(&Dev_GetScissorRect),          // 76 GetScissorRect
             FunctionAddress(&Ok2),                         // 77 SetSoftwareVertexProcessing
             FunctionAddress(&Bool0_1),                     // 78 GetSoftwareVertexProcessing
             FunctionAddress(&Ok2),                         // 79 SetNPatchMode
             FunctionAddress(&Float0_1),                    // 80 GetNPatchMode
-            FunctionAddress(&Ok4),                         // 81 DrawPrimitive
-            FunctionAddress(&Ok7),                         // 82 DrawIndexedPrimitive
-            FunctionAddress(&Ok5),                         // 83 DrawPrimitiveUP
-            FunctionAddress(&Ok9),                         // 84 DrawIndexedPrimitiveUP
+            FunctionAddress(&Dev_DrawPrimitive),           // 81 DrawPrimitive
+            FunctionAddress(&Dev_DrawIndexedPrimitive),    // 82 DrawIndexedPrimitive
+            FunctionAddress(&Dev_DrawPrimitiveUP),         // 83 DrawPrimitiveUP
+            FunctionAddress(&Dev_DrawIndexedPrimitiveUP),  // 84 DrawIndexedPrimitiveUP
             FunctionAddress(&Ok7),                         // 85 ProcessVertices
             FunctionAddress(&Dev_CreateVertexDeclaration),  // 86 CreateVertexDeclaration
             FunctionAddress(&Ok2),                         // 87 SetVertexDeclaration
             FunctionAddress(&Dev_GetVertexDeclaration),    // 88 GetVertexDeclaration
-            FunctionAddress(&Ok2),                         // 89 SetFVF
+            FunctionAddress(&Dev_SetFVF),                  // 89 SetFVF
             FunctionAddress(&Dev_GetFVF),                  // 90 GetFVF
             FunctionAddress(&Dev_CreateVertexShader),      // 91 CreateVertexShader
             FunctionAddress(&Ok2),                         // 92 SetVertexShader
@@ -1626,11 +4885,11 @@ namespace
             FunctionAddress(&Ok4),                         // 97 GetVertexShaderConstantI
             FunctionAddress(&Ok4),                         // 98 SetVertexShaderConstantB
             FunctionAddress(&Ok4),                         // 99 GetVertexShaderConstantB
-            FunctionAddress(&Ok5),                         // 100 SetStreamSource
+            FunctionAddress(&Dev_SetStreamSource),         // 100 SetStreamSource
             FunctionAddress(&Dev_GetStreamSource),         // 101 GetStreamSource
             FunctionAddress(&Ok3),                         // 102 SetStreamSourceFreq
             FunctionAddress(&Dev_GetStreamSourceFreq),     // 103 GetStreamSourceFreq
-            FunctionAddress(&Ok2),                         // 104 SetIndices
+            FunctionAddress(&Dev_SetIndices),              // 104 SetIndices
             FunctionAddress(&Dev_GetIndices),              // 105 GetIndices
             FunctionAddress(&Dev_CreatePixelShader),       // 106 CreatePixelShader
             FunctionAddress(&Ok2),                         // 107 SetPixelShader
@@ -1678,7 +4937,7 @@ namespace
     }
 
     // HRESULT WINAPI Direct3DCreate9(UINT SDKVersion).
-    int32_t __attribute__((stdcall)) Shim_Direct3DCreate9(uint32_t sdkVersion)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_Direct3DCreate9(uint32_t sdkVersion)
     {
         Direct3D9* const object = new Direct3D9();
         object->base.vtable = const_cast<void*>(Direct3D9Vtable());

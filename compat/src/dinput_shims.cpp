@@ -74,7 +74,7 @@ namespace
     void AttachVtable(DirectInputDevice8* device);
 
     // ----- IDirectInput8A methods ------------------------------------------
-    int32_t __attribute__((stdcall)) DI8_QueryInterface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_QueryInterface(
         DirectInput8* self, const void* riid, void** out)
     {
         if (!out)
@@ -89,12 +89,12 @@ namespace
         return E_NOINTERFACE;
     }
 
-    uint32_t __attribute__((stdcall)) DI8_AddRef(DirectInput8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_AddRef(DirectInput8* self)
     {
         return ++self->refCount;
     }
 
-    uint32_t __attribute__((stdcall)) DI8_Release(DirectInput8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_Release(DirectInput8* self)
     {
         if (--self->refCount == 0)
         {
@@ -104,7 +104,7 @@ namespace
         return self->refCount;
     }
 
-    int32_t __attribute__((stdcall)) DI8_CreateDevice(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_CreateDevice(
         DirectInput8*, const void* guid, void** out, uint32_t)
     {
         if (!out)
@@ -121,43 +121,43 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DI8_EnumDevices(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_EnumDevices(
         DirectInput8*, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         // No devices are enumerated; the engine creates GUID_SysMouse directly.
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DI8_GetDeviceStatus(DirectInput8*, const void*)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_GetDeviceStatus(DirectInput8*, const void*)
     {
         return static_cast<int32_t>(0x8007001Eu); // DIERR_INPUTLOST
     }
 
-    int32_t __attribute__((stdcall)) DI8_RunControlPanel(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_RunControlPanel(
         DirectInput8*, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DI8_Initialize(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_Initialize(
         DirectInput8*, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DI8_FindDevice(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_FindDevice(
         DirectInput8*, const void*, const char*, void*)
     {
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) DI8_EnumDevicesBySemantics(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_EnumDevicesBySemantics(
         DirectInput8*, const char*, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DI8_ConfigureDevices(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DI8_ConfigureDevices(
         DirectInput8*, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
@@ -165,17 +165,17 @@ namespace
 
     struct IDirectInput8AVtable
     {
-        int32_t (__attribute__((stdcall)) *QueryInterface)(DirectInput8*, const void*, void**);
-        uint32_t (__attribute__((stdcall)) *AddRef)(DirectInput8*);
-        uint32_t (__attribute__((stdcall)) *Release)(DirectInput8*);
-        int32_t (__attribute__((stdcall)) *CreateDevice)(DirectInput8*, const void*, void**, uint32_t);
-        int32_t (__attribute__((stdcall)) *EnumDevices)(DirectInput8*, uint32_t, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetDeviceStatus)(DirectInput8*, const void*);
-        int32_t (__attribute__((stdcall)) *RunControlPanel)(DirectInput8*, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *Initialize)(DirectInput8*, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *FindDevice)(DirectInput8*, const void*, const char*, void*);
-        int32_t (__attribute__((stdcall)) *EnumDevicesBySemantics)(DirectInput8*, const char*, uint32_t, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *ConfigureDevices)(DirectInput8*, uint32_t, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *QueryInterface)(DirectInput8*, const void*, void**);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *AddRef)(DirectInput8*);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *Release)(DirectInput8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *CreateDevice)(DirectInput8*, const void*, void**, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *EnumDevices)(DirectInput8*, uint32_t, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetDeviceStatus)(DirectInput8*, const void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *RunControlPanel)(DirectInput8*, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Initialize)(DirectInput8*, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *FindDevice)(DirectInput8*, const void*, const char*, void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *EnumDevicesBySemantics)(DirectInput8*, const char*, uint32_t, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *ConfigureDevices)(DirectInput8*, uint32_t, uint32_t, uint32_t, uint32_t);
     };
 
     const IDirectInput8AVtable g_DirectInput8AVtable = {
@@ -193,7 +193,7 @@ namespace
     };
 
     // ----- IDirectInputDevice8A methods ------------------------------------
-    int32_t __attribute__((stdcall)) DID8_QueryInterface(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_QueryInterface(
         DirectInputDevice8* self, const void* riid, void** out)
     {
         if (!out)
@@ -208,12 +208,12 @@ namespace
         return E_NOINTERFACE;
     }
 
-    uint32_t __attribute__((stdcall)) DID8_AddRef(DirectInputDevice8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_AddRef(DirectInputDevice8* self)
     {
         return ++self->refCount;
     }
 
-    uint32_t __attribute__((stdcall)) DID8_Release(DirectInputDevice8* self)
+    uint32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_Release(DirectInputDevice8* self)
     {
         if (--self->refCount == 0)
         {
@@ -223,7 +223,7 @@ namespace
         return self->refCount;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetCapabilities(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetCapabilities(
         DirectInputDevice8*, void* caps)
     {
         if (!caps)
@@ -244,13 +244,13 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_EnumObjects(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_EnumObjects(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetProperty(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetProperty(
         DirectInputDevice8*, const void* guid, void* header)
     {
         if (!header)
@@ -266,7 +266,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_SetProperty(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_SetProperty(
         DirectInputDevice8* self, const void* guid, const void* header)
     {
         if (!header)
@@ -279,19 +279,19 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_Acquire(DirectInputDevice8* self)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_Acquire(DirectInputDevice8* self)
     {
         self->acquired = 1;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_Unacquire(DirectInputDevice8* self)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_Unacquire(DirectInputDevice8* self)
     {
         self->acquired = 0;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetDeviceState(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetDeviceState(
         DirectInputDevice8*, uint32_t size, void* data)
     {
         if (!data)
@@ -303,7 +303,7 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetDeviceData(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetDeviceData(
         DirectInputDevice8*, uint32_t, void*, uint32_t* count, uint32_t)
     {
         if (count)
@@ -311,20 +311,20 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_SetDataFormat(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_SetDataFormat(
         DirectInputDevice8* self, uint32_t format)
     {
         self->dataFormat = format;
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_SetEventNotification(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_SetEventNotification(
         DirectInputDevice8*, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_SetCooperativeLevel(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_SetCooperativeLevel(
         DirectInputDevice8* self, uint32_t hwnd, uint32_t flags)
     {
         self->cooperativeHwnd = hwnd;
@@ -332,13 +332,13 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetObjectInfo(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetObjectInfo(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetDeviceInfo(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetDeviceInfo(
         DirectInputDevice8*, void* info)
     {
         if (!info)
@@ -358,37 +358,37 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_RunControlPanel(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_RunControlPanel(
         DirectInputDevice8*, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_Initialize(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_Initialize(
         DirectInputDevice8*, uint32_t, uint32_t, const void*)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_CreateEffect(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_CreateEffect(
         DirectInputDevice8*, const void*, uint32_t, uint32_t, uint32_t)
     {
         return StubNotImplemented("IDirectInputDevice8A::CreateEffect");
     }
 
-    int32_t __attribute__((stdcall)) DID8_EnumEffects(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_EnumEffects(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetEffectInfo(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetEffectInfo(
         DirectInputDevice8*, uint32_t, const void*)
     {
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetForceFeedbackState(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetForceFeedbackState(
         DirectInputDevice8*, uint32_t* out)
     {
         if (out)
@@ -396,59 +396,59 @@ namespace
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_SendForceFeedbackCommand(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_SendForceFeedbackCommand(
         DirectInputDevice8*, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_EnumCreatedEffectObjects(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_EnumCreatedEffectObjects(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_Escape(DirectInputDevice8*, uint32_t)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_Escape(DirectInputDevice8*, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_Poll(DirectInputDevice8*)
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_Poll(DirectInputDevice8*)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_SendDeviceData(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_SendDeviceData(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_EnumEffectsInFile(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_EnumEffectsInFile(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         return S_OK;
     }
 
-    int32_t __attribute__((stdcall)) DID8_WriteEffectToFile(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_WriteEffectToFile(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t)
     {
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) DID8_BuildActionMap(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_BuildActionMap(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t)
     {
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) DID8_SetActionMap(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_SetActionMap(
         DirectInputDevice8*, uint32_t, uint32_t, uint32_t)
     {
         return E_NOTIMPL;
     }
 
-    int32_t __attribute__((stdcall)) DID8_GetImageInfo(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) DID8_GetImageInfo(
         DirectInputDevice8*, uint32_t)
     {
         return E_NOTIMPL;
@@ -456,38 +456,38 @@ namespace
 
     struct IDirectInputDevice8AVtable
     {
-        int32_t (__attribute__((stdcall)) *QueryInterface)(DirectInputDevice8*, const void*, void**);
-        uint32_t (__attribute__((stdcall)) *AddRef)(DirectInputDevice8*);
-        uint32_t (__attribute__((stdcall)) *Release)(DirectInputDevice8*);
-        int32_t (__attribute__((stdcall)) *GetCapabilities)(DirectInputDevice8*, void*);
-        int32_t (__attribute__((stdcall)) *EnumObjects)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetProperty)(DirectInputDevice8*, const void*, void*);
-        int32_t (__attribute__((stdcall)) *SetProperty)(DirectInputDevice8*, const void*, const void*);
-        int32_t (__attribute__((stdcall)) *Acquire)(DirectInputDevice8*);
-        int32_t (__attribute__((stdcall)) *Unacquire)(DirectInputDevice8*);
-        int32_t (__attribute__((stdcall)) *GetDeviceState)(DirectInputDevice8*, uint32_t, void*);
-        int32_t (__attribute__((stdcall)) *GetDeviceData)(DirectInputDevice8*, uint32_t, void*, uint32_t*, uint32_t);
-        int32_t (__attribute__((stdcall)) *SetDataFormat)(DirectInputDevice8*, uint32_t);
-        int32_t (__attribute__((stdcall)) *SetEventNotification)(DirectInputDevice8*, uint32_t);
-        int32_t (__attribute__((stdcall)) *SetCooperativeLevel)(DirectInputDevice8*, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetObjectInfo)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetDeviceInfo)(DirectInputDevice8*, void*);
-        int32_t (__attribute__((stdcall)) *RunControlPanel)(DirectInputDevice8*, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *Initialize)(DirectInputDevice8*, uint32_t, uint32_t, const void*);
-        int32_t (__attribute__((stdcall)) *CreateEffect)(DirectInputDevice8*, const void*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *EnumEffects)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetEffectInfo)(DirectInputDevice8*, uint32_t, const void*);
-        int32_t (__attribute__((stdcall)) *GetForceFeedbackState)(DirectInputDevice8*, uint32_t*);
-        int32_t (__attribute__((stdcall)) *SendForceFeedbackCommand)(DirectInputDevice8*, uint32_t);
-        int32_t (__attribute__((stdcall)) *EnumCreatedEffectObjects)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *Escape)(DirectInputDevice8*, uint32_t);
-        int32_t (__attribute__((stdcall)) *Poll)(DirectInputDevice8*);
-        int32_t (__attribute__((stdcall)) *SendDeviceData)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *EnumEffectsInFile)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *WriteEffectToFile)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *BuildActionMap)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *SetActionMap)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
-        int32_t (__attribute__((stdcall)) *GetImageInfo)(DirectInputDevice8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *QueryInterface)(DirectInputDevice8*, const void*, void**);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *AddRef)(DirectInputDevice8*);
+        uint32_t (__attribute__((stdcall, force_align_arg_pointer)) *Release)(DirectInputDevice8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetCapabilities)(DirectInputDevice8*, void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *EnumObjects)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetProperty)(DirectInputDevice8*, const void*, void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetProperty)(DirectInputDevice8*, const void*, const void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Acquire)(DirectInputDevice8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Unacquire)(DirectInputDevice8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetDeviceState)(DirectInputDevice8*, uint32_t, void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetDeviceData)(DirectInputDevice8*, uint32_t, void*, uint32_t*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetDataFormat)(DirectInputDevice8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetEventNotification)(DirectInputDevice8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetCooperativeLevel)(DirectInputDevice8*, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetObjectInfo)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetDeviceInfo)(DirectInputDevice8*, void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *RunControlPanel)(DirectInputDevice8*, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Initialize)(DirectInputDevice8*, uint32_t, uint32_t, const void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *CreateEffect)(DirectInputDevice8*, const void*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *EnumEffects)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetEffectInfo)(DirectInputDevice8*, uint32_t, const void*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetForceFeedbackState)(DirectInputDevice8*, uint32_t*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SendForceFeedbackCommand)(DirectInputDevice8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *EnumCreatedEffectObjects)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Escape)(DirectInputDevice8*, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *Poll)(DirectInputDevice8*);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SendDeviceData)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *EnumEffectsInFile)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *WriteEffectToFile)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *BuildActionMap)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *SetActionMap)(DirectInputDevice8*, uint32_t, uint32_t, uint32_t);
+        int32_t (__attribute__((stdcall, force_align_arg_pointer)) *GetImageInfo)(DirectInputDevice8*, uint32_t);
     };
 
     const IDirectInputDevice8AVtable g_DirectInputDevice8AVtable = {
@@ -534,7 +534,7 @@ namespace
 
     // HRESULT WINAPI DirectInput8Create(HINSTANCE hinst, DWORD dwVersion,
     //   REFIID riidltf, LPVOID *ppvOut, LPUNKNOWN punkOuter).
-    int32_t __attribute__((stdcall)) Shim_DirectInput8Create(
+    int32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_DirectInput8Create(
         const uint32_t, const uint32_t, const void* riid,
         void** out, const uint32_t)
     {
