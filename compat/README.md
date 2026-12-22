@@ -63,9 +63,13 @@ The compatibility layer now includes:
   `Control::GetStateInfo MOUSE_BUTTON[0] pressed=1` and causes the player to
   fire (`Bullet::Shoot_Impl`). The tutorial prompt shown at mission start
   (`Press [Mouse 1] to fire weapon / Use the mouse to look around / Press
-  [Space] to skip`) is a collision-triggered hint page; in the observed runs
-  it did not change after firing, and `Space` (delivered as `DIK_SPACE`) did
-  not change its text box slot. See "Tutorial prompt investigation" below.
+  [Space] to skip`) is a collision-triggered hint page. In a visual trace,
+  the prompt was drawn while the mission was in its initial paused state and
+  was gone as soon as gameplay resumed (before any player shot); its text box
+  slots remained 8/68 and firing then worked. A manual playthrough also
+  continued to the warehouse after the prompt cleared (reported by the user).
+  `Space` (delivered as `DIK_SPACE`) did not change its text box slot in the
+  observed run. See "Tutorial prompt investigation" below.
 - **Software Direct3D 9 rendering:** the device records render state, texture
   stages, sampler state, transforms, vertex/index streams, render targets,
   viewports and scissor rectangles, and rasterizes triangles and lines into
@@ -258,14 +262,37 @@ The first mission's on-screen prompt (`Press [Mouse 1] to fire weapon`,
   `Node::CallPropertySetter ... prop=0x7C9` write followed the shots.
 - Static inspection of the hooked/called functions in `TOD-GOG.exe`
   (`HUD_tutorial` methods/dispatcher/callbacks at `0x70a920`, `0x70aac0`,
-  `0x70b1a0`, `0x70bc00`, `0x70bf80`, `0x70c1f0`, `0x70cea0`, `0x70cf30`,
-  `0x70e070`, `0x70e510`, `0x70e8f0`; `Trigger_Activate_Tutorial` handlers
-  `0x7f1580`, `0x7f16b0`, `0x7f1ab0`, callbacks `0x7f1b30`-`0x7f1cc0`) found
-  no check for firing or for `MOUSE_BUTTON[0]`; the page is a timed/paused
-  hint display that is refreshed by method `0x3d2` (`0x70cea0`) and torn down
-  by method `0x442` (`0x70b180`). The `tutorial_root` completion property
-  `0x7C9` belongs to the separate `tutorial_01.mission` script tree, which is
-  not loaded here.
+  `0x70b1a0`, `0x70bc00`, `0x70be00`, `0x70bf80`, `0x70c1f0`, `0x70cea0`,
+  `0x70cf30`, `0x70e070`, `0x70e510`, `0x70e8f0`; `Trigger_Activate_Tutorial`
+  handlers `0x7f1580`, `0x7f16b0`, `0x7f1ab0`, callbacks
+  `0x7f1b30`-`0x7f1cc0`) found no check for firing or for `MOUSE_BUTTON[0]`.
+  The page is a hint display whose typewriter state machines are driven by
+  script timers and properties; `HUD_tutorial` methods `0x1ee`/`0x443` use
+  the line-display state machines `0x70b1a0`/`0x70c1f0` with callbacks
+  `0x70bc00`/`0x70be00` (and `0x70cde0`/`0x70bf60`), method `0x3d2` refreshes
+  the text slot (`0x70cea0`) and method `0x442` (`0x70b180`) resets the script
+  params. The `tutorial_root` completion property `0x7C9` belongs to the
+  separate `tutorial_01.mission` script tree, which is not loaded here.
+- Clearing during progression: a manual playthrough continued past the
+  prompt, saw it clear and reached the warehouse (reported by the user).
+  Visual trace runs confirm that the prompt is not permanently stuck:
+  - In the run where `Return` was pressed after the prompt appeared, the game
+    resumed (`-- NEW FRAME 80 (real time is 7273, game time is 3832)--`) and
+    a capture taken 3 s later, **before any player mouse-down**, no longer
+    showed the prompt; it showed the normal objective banner
+    `Get to the plane on the airstrip`. Subsequent mouse clicks produced
+    `Control::GetStateInfo MOUSE_BUTTON[0] ... pressure=1.0 pressed=1` and
+    player `Bullet::Shoot_Impl` calls. The text box slots remained 8/68, so
+    the prompt is hidden by HUD visibility/state rather than by resetting its
+    text slot.
+  - In control runs that did not resume the mission, the game clock stayed
+    frozen (for example at game time 182), the prompt remained visible, and
+    mouse clicks reached DirectInput without producing `MOUSE_BUTTON`
+    control state or player bullets.
+  - The exact function that hides the prompt was not isolated; the earlier
+    conclusion that the prompt never cleared was an artifact of monitoring
+    only `TextBox::SetTextSlotIndex` (the slot binding is retained while the
+    HUD element is hidden).
 - Sending `Space` produced `dinput: keyboard GetDeviceData[0] ofs=57
   data=0x00000080` (`DIK_SPACE`) but no change to the prompt slots within
   the following 6 seconds in the observed run.
