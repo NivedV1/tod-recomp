@@ -81,3 +81,127 @@ bool CompatConvertBgraFrame(const uint8_t* src, uint32_t srcWidth,
                              uint32_t srcHeight, uint32_t srcPitch,
                              uint8_t* dst, uint32_t dstWidth,
                              uint32_t dstHeight, bool targetFormatIsBgra);
+
+// ----- GPU D3D9 draw path (OpenGL backend) --------------------------------
+//
+// The D3D9 shim keeps its COM/state machine and can either rasterize on the
+// CPU (software) or feed normalized vertices and render state to the OpenGL
+// backend below.  GPU render targets are RGBA8 textures with an attached
+// depth renderbuffer; textures are RGBA8 and are sampled by the fixed
+// function shader.  Handles are opaque to the D3D9 shim and owned by the
+// presenter.
+struct CompatGpuTexture;
+struct CompatGpuTarget;
+
+struct CompatGpuVertex
+{
+    float position[3];
+    float diffuse[4];
+    float specular[4];
+    float texcoord[2][2];
+};
+
+struct CompatGpuStage
+{
+    uint32_t colorOp;
+    uint32_t colorArg1;
+    uint32_t colorArg2;
+    uint32_t alphaOp;
+    uint32_t alphaArg1;
+    uint32_t alphaArg2;
+    uint32_t coordSet;
+    uint32_t addressU;
+    uint32_t addressV;
+    uint32_t magFilter;
+    uint32_t minFilter;
+    bool hasTexture;
+    CompatGpuTexture* texture;
+};
+
+struct CompatGpuDrawState
+{
+    uint32_t primitiveType; // D3DPRIMITIVETYPE (1..6)
+    bool pretransformed;
+    float world[16];
+    float view[16];
+    float projection[16];
+    uint32_t viewportX;
+    uint32_t viewportY;
+    uint32_t viewportWidth;
+    uint32_t viewportHeight;
+    float minZ;
+    float maxZ;
+    bool scissor;
+    int32_t scissorX0;
+    int32_t scissorY0;
+    int32_t scissorX1;
+    int32_t scissorY1;
+    uint32_t stageCount;
+    CompatGpuStage stages[2];
+    float textureFactor[4];
+    bool alphaTest;
+    uint32_t alphaFunc;
+    uint32_t alphaRef;
+    bool alphaBlend;
+    bool separateAlphaBlend;
+    uint32_t srcBlend;
+    uint32_t destBlend;
+    uint32_t blendOp;
+    uint32_t srcBlendAlpha;
+    uint32_t destBlendAlpha;
+    uint32_t blendOpAlpha;
+    bool zEnable;
+    bool zWrite;
+    uint32_t zFunc;
+    uint32_t cullMode;
+    uint32_t colorWrite;
+};
+
+// Allocates a GPU sampler texture handle (no GL object until uploaded).
+CompatGpuTexture* CompatGpuTextureCreate();
+// Uploads a tightly packed RGBA8 image of width x height.  Returns false and
+// fills *error on failure.
+bool CompatGpuTextureUpload(CompatHardwarePresenter* presenter,
+                             CompatGpuTexture* texture, uint32_t width,
+                             uint32_t height, const uint8_t* rgba,
+                             std::string* error);
+// Allocates a GPU render target handle (no GL object until ensured).
+CompatGpuTarget* CompatGpuTargetCreate();
+// Returns the sampler view of a render target's color attachment.  It is
+// valid once CompatGpuTargetEnsure has succeeded.
+CompatGpuTexture* CompatGpuTargetTexture(CompatGpuTarget* target);
+// (Re)creates the color texture + FBO + depth renderbuffer for a target.
+// The initial content is undefined; call Clear or UploadBgra before drawing.
+bool CompatGpuTargetEnsure(CompatHardwarePresenter* presenter,
+                            CompatGpuTarget* target, uint32_t width,
+                            uint32_t height, std::string* error);
+// Uploads BGRA/BGRX rows (the D3D9 surface layout) into a target's color
+// texture, converting to RGBA8.
+bool CompatGpuTargetUploadBgra(CompatHardwarePresenter* presenter,
+                                CompatGpuTarget* target,
+                                const uint8_t* bgra, uint32_t width,
+                                uint32_t height, uint32_t pitch,
+                                std::string* error);
+// Clears a target.  color is a D3DCOLOR (0xAARRGGBB).
+bool CompatGpuTargetClear(CompatHardwarePresenter* presenter,
+                           CompatGpuTarget* target, bool clearColor,
+                           uint32_t color, bool clearDepth, float depth,
+                           std::string* error);
+// Reads a target back as BGRA rows (top row first).
+bool CompatGpuTargetReadBgra(CompatHardwarePresenter* presenter,
+                              const CompatGpuTarget* target, uint8_t* bgra,
+                              uint32_t width, uint32_t height, uint32_t pitch,
+                              std::string* error);
+// Issues one GPU draw into target.  vertices must contain the already
+// expanded vertex sequence for primitiveType.
+bool CompatGpuDraw(CompatHardwarePresenter* presenter,
+                    CompatGpuTarget* target, const CompatGpuDrawState* state,
+                    const CompatGpuVertex* vertices, uint32_t vertexCount,
+                    std::string* error);
+// Presents a GPU render target to the window (full-window textured quad).
+// overlayRgba, when non-null, is a tightly packed RGBA8 overlay of
+// overlayWidth x overlayHeight pixels composited over the top-left corner.
+bool CompatGpuPresent(CompatHardwarePresenter* presenter,
+                       CompatGpuTarget* target, const uint8_t* overlayRgba,
+                       uint32_t overlayWidth, uint32_t overlayHeight,
+                       std::string* error);

@@ -133,5 +133,147 @@ int main()
     CompatFpsOverlayDrawArgb8888(buffer.data(), width, height, 4, 1.0);
     check(true, "draw ignores invalid arguments");
 
+    // GPU-compositable RGBA8 overlay.
+    const uint8_t* rgba = nullptr;
+    uint32_t rgbaWidth = 0;
+    uint32_t rgbaHeight = 0;
+    check(CompatFpsOverlayBuildRgba(320, 240, 123.4, &rgba, &rgbaWidth,
+                                     &rgbaHeight),
+          "rgba build succeeds");
+    // "FPS: 123.4" is 10 chars; at scale 2:
+    // text = 10*10 + 9*2 = 118, box = 118+8 x 14+8 = 126x22,
+    // image = box + 3px border on each side = 132x28.
+    check(rgba != nullptr && rgbaWidth == 132 && rgbaHeight == 28,
+          "rgba dimensions match scale-2 layout plus border");
+
+    bool borderTransparent = rgba != nullptr;
+    if (rgba)
+    {
+        for (uint32_t x = 0; x < rgbaWidth; ++x)
+        {
+            for (uint32_t y = 0; y < rgbaHeight; ++y)
+            {
+                const bool onBorder =
+                    x < 3 || y < 3 || x >= rgbaWidth - 3 ||
+                    y >= rgbaHeight - 3;
+                if (!onBorder)
+                    continue;
+                const uint8_t* const p =
+                    rgba + (static_cast<size_t>(y) * rgbaWidth + x) * 4;
+                if (p[0] != 0 || p[1] != 0 || p[2] != 0 || p[3] != 0)
+                    borderTransparent = false;
+            }
+        }
+    }
+    check(borderTransparent, "rgba image has transparent border");
+
+    bool boxPixelOk = false;
+    if (rgba)
+    {
+        const uint8_t* const p =
+            rgba + (3 * static_cast<size_t>(rgbaWidth) + 3) * 4;
+        boxPixelOk = p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 160;
+    }
+    check(boxPixelOk, "rgba dark box starts at (3,3) with alpha 160");
+
+    bool foundOpaqueWhite = false;
+    if (rgba)
+    {
+        for (uint32_t y = 3; y < rgbaHeight - 3 && !foundOpaqueWhite; ++y)
+        {
+            for (uint32_t x = 3; x < rgbaWidth - 3; ++x)
+            {
+                const uint8_t* const p =
+                    rgba + (static_cast<size_t>(y) * rgbaWidth + x) * 4;
+                if (p[0] == 255 && p[1] == 255 && p[2] == 255 &&
+                    p[3] == 255)
+                {
+                    foundOpaqueWhite = true;
+                    break;
+                }
+            }
+        }
+    }
+    check(foundOpaqueWhite, "rgba image contains opaque white glyphs");
+
+    std::vector<uint8_t> firstImage;
+    if (rgba)
+        firstImage.assign(rgba, rgba + static_cast<size_t>(rgbaWidth) *
+                                            rgbaHeight * 4);
+    const uint8_t* changedRgba = nullptr;
+    uint32_t changedWidth = 0;
+    uint32_t changedHeight = 0;
+    check(CompatFpsOverlayBuildRgba(320, 240, 999.9, &changedRgba,
+                                     &changedWidth, &changedHeight),
+          "rgba rebuild with different fps succeeds");
+    bool imageChanged = changedRgba != nullptr &&
+                         changedWidth == rgbaWidth &&
+                         changedHeight == rgbaHeight &&
+                         firstImage.size() ==
+                             static_cast<size_t>(changedWidth) *
+                                 changedHeight * 4;
+    if (imageChanged)
+    {
+        bool different = false;
+        for (size_t i = 0; i < firstImage.size(); ++i)
+        {
+            if (firstImage[i] != changedRgba[i])
+            {
+                different = true;
+                break;
+            }
+        }
+        imageChanged = different;
+    }
+    check(imageChanged, "rgba image changes with fps text");
+
+    const uint8_t* smallRgba = nullptr;
+    uint32_t smallWidth = 0;
+    uint32_t smallHeight = 0;
+    check(CompatFpsOverlayBuildRgba(320, 239, 123.4, &smallRgba,
+                                     &smallWidth, &smallHeight),
+          "rgba build with height below 240 succeeds");
+    // At scale 1: text = 10*5 + 9*1 = 59, box = 67x15, image = 73x21.
+    check(smallRgba != nullptr && smallWidth == 73 && smallHeight == 21,
+          "rgba dimensions follow scale rule at height 239");
+
+    const uint8_t* sentinel =
+        reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(1));
+    const uint8_t* invalidRgba = sentinel;
+    uint32_t invalidWidth = 7;
+    uint32_t invalidHeight = 7;
+    check(!CompatFpsOverlayBuildRgba(320, 240, 123.4, nullptr,
+                                      &invalidWidth, &invalidHeight) &&
+              invalidWidth == 0 && invalidHeight == 0,
+          "rgba rejects null pixels and zeroes outputs");
+    invalidRgba = sentinel;
+    invalidHeight = 7;
+    check(!CompatFpsOverlayBuildRgba(320, 240, 123.4, &invalidRgba,
+                                      nullptr, &invalidHeight) &&
+              invalidRgba == nullptr && invalidHeight == 0,
+          "rgba rejects null width and zeroes outputs");
+    invalidRgba = sentinel;
+    invalidWidth = 7;
+    check(!CompatFpsOverlayBuildRgba(320, 240, 123.4, &invalidRgba,
+                                      &invalidWidth, nullptr) &&
+              invalidRgba == nullptr && invalidWidth == 0,
+          "rgba rejects null height and zeroes outputs");
+    invalidRgba = sentinel;
+    invalidWidth = 7;
+    invalidHeight = 7;
+    check(!CompatFpsOverlayBuildRgba(0, 240, 123.4, &invalidRgba,
+                                      &invalidWidth, &invalidHeight) &&
+              invalidRgba == nullptr && invalidWidth == 0 &&
+              invalidHeight == 0,
+          "rgba rejects zero frame width");
+    invalidRgba = sentinel;
+    invalidWidth = 7;
+    invalidHeight = 7;
+    check(!CompatFpsOverlayBuildRgba(320, 0, 123.4, &invalidRgba,
+                                      &invalidWidth, &invalidHeight) &&
+              invalidRgba == nullptr && invalidWidth == 0 &&
+              invalidHeight == 0,
+          "rgba rejects zero frame height");
+
     return failures == 0 ? 0 : 1;
 }

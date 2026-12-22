@@ -42,3 +42,14 @@ void CompatFpsOverlayDrawArgb8888(uint8_t* pixels, uint32_t width,
 // Convenience overload using the latest FPS estimate.
 void CompatFpsOverlayDrawArgb8888(uint8_t* pixels, uint32_t width,
                                    uint32_t height, uint32_t pitchBytes);
+
+// Builds a tightly packed RGBA8 overlay image for GPU compositing, aligned so
+// that drawing it at the top-left of a frameWidth x frameHeight frame matches
+// the layout of CompatFpsOverlayDrawArgb8888.  The image has a transparent
+// background except for the semi-transparent dark box behind the text and the
+// opaque white glyphs.  On success returns true and sets *pixels (internal
+// storage valid until the next call), *width and *height.  Returns false and
+// zeroes the outputs for invalid arguments.
+bool CompatFpsOverlayBuildRgba(uint32_t frameWidth, uint32_t frameHeight,
+                                double fps, const uint8_t** pixels,
+                                uint32_t* width, uint32_t* height);

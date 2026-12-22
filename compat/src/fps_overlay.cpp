@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <vector>
 
 namespace
 {
@@ -75,6 +76,52 @@ namespace
         }
         return nullptr;
     }
+
+    struct OverlayLayout
+    {
+        char text[64];
+        size_t length;
+        int scale;
+        int glyphWidth;
+        int glyphHeight;
+        int spacing;
+        int padding;
+        int border;
+        int textWidth;
+        int backgroundX;
+        int backgroundY;
+        int backgroundWidth;
+        int backgroundHeight;
+    };
+
+    OverlayLayout ComputeOverlayLayout(const uint32_t frameHeight,
+                                        const double fps)
+    {
+        OverlayLayout layout = {};
+        layout.length =
+            CompatFpsOverlayFormatText(layout.text, sizeof(layout.text), fps);
+        layout.scale = frameHeight >= 240 ? 2 : 1;
+        layout.glyphWidth = 5 * layout.scale;
+        layout.glyphHeight = 7 * layout.scale;
+        layout.spacing = layout.scale;
+        layout.padding = 4;
+        layout.border = 3;
+        layout.textWidth = 0;
+        if (layout.length > 0)
+        {
+            layout.textWidth = static_cast<int>(layout.length) *
+                                    layout.glyphWidth +
+                                static_cast<int>(layout.length - 1) *
+                                    layout.spacing;
+        }
+        layout.backgroundX = layout.border;
+        layout.backgroundY = layout.border;
+        layout.backgroundWidth = layout.textWidth + layout.padding * 2;
+        layout.backgroundHeight = layout.glyphHeight + layout.padding * 2;
+        return layout;
+    }
+
+    std::vector<uint8_t> g_OverlayRgba;
 
     double MonotonicSeconds()
     {
@@ -229,37 +276,21 @@ void CompatFpsOverlayDrawArgb8888(uint8_t* const pixels, const uint32_t width,
     if (!pixels || width == 0 || height == 0 || pitchBytes < width * 4u)
         return;
 
-    char text[64];
-    const size_t length = CompatFpsOverlayFormatText(text, sizeof(text), fps);
-    const int scale = height >= 240 ? 2 : 1;
-    const int glyphWidth = 5 * scale;
-    const int glyphHeight = 7 * scale;
-    const int spacing = scale;
-    const int padding = 4;
-    const int border = 3;
+    const OverlayLayout layout = ComputeOverlayLayout(height, fps);
 
-    int textWidth = 0;
-    if (length > 0)
+    BlendBackground(pixels, width, height, pitchBytes, layout.backgroundX,
+                     layout.backgroundY, layout.backgroundWidth,
+                     layout.backgroundHeight);
+
+    for (size_t i = 0; i < layout.length; ++i)
     {
-        textWidth = static_cast<int>(length) * glyphWidth +
-                     static_cast<int>(length - 1) * spacing;
-    }
-    const int backgroundX = border;
-    const int backgroundY = border;
-    const int backgroundWidth = textWidth + padding * 2;
-    const int backgroundHeight = glyphHeight + padding * 2;
-
-    BlendBackground(pixels, width, height, pitchBytes, backgroundX,
-                     backgroundY, backgroundWidth, backgroundHeight);
-
-    for (size_t i = 0; i < length; ++i)
-    {
-        const Glyph* const glyph = FindGlyph(text[i]);
+        const Glyph* const glyph = FindGlyph(layout.text[i]);
         if (!glyph)
             continue;
-        const int glyphX = backgroundX + padding +
-                            static_cast<int>(i) * (glyphWidth + spacing);
-        const int glyphY = backgroundY + padding;
+        const int glyphX = layout.backgroundX + layout.padding +
+                            static_cast<int>(i) *
+                                (layout.glyphWidth + layout.spacing);
+        const int glyphY = layout.backgroundY + layout.padding;
         for (int row = 0; row < 7; ++row)
         {
             const uint8_t bits = glyph->rows[row];
@@ -268,8 +299,9 @@ void CompatFpsOverlayDrawArgb8888(uint8_t* const pixels, const uint32_t width,
                 if ((bits & (1u << (4 - column))) == 0)
                     continue;
                 FillWhiteRect(pixels, width, height, pitchBytes,
-                               glyphX + column * scale, glyphY + row * scale,
-                               scale, scale);
+                               glyphX + column * layout.scale,
+                               glyphY + row * layout.scale, layout.scale,
+                               layout.scale);
             }
         }
     }
@@ -281,4 +313,89 @@ void CompatFpsOverlayDrawArgb8888(uint8_t* const pixels, const uint32_t width,
 {
     CompatFpsOverlayDrawArgb8888(pixels, width, height, pitchBytes,
                                   CompatFpsOverlayCurrentFps());
+}
+
+bool CompatFpsOverlayBuildRgba(const uint32_t frameWidth,
+                                const uint32_t frameHeight, const double fps,
+                                const uint8_t** const pixels,
+                                uint32_t* const width, uint32_t* const height)
+{
+    if (pixels)
+        *pixels = nullptr;
+    if (width)
+        *width = 0;
+    if (height)
+        *height = 0;
+    if (!pixels || !width || !height || frameWidth == 0 || frameHeight == 0)
+        return false;
+
+    const OverlayLayout layout = ComputeOverlayLayout(frameHeight, fps);
+    const uint32_t imageWidth = static_cast<uint32_t>(
+        layout.backgroundWidth + layout.border * 2);
+    const uint32_t imageHeight = static_cast<uint32_t>(
+        layout.backgroundHeight + layout.border * 2);
+
+    g_OverlayRgba.assign(
+        static_cast<size_t>(imageWidth) * imageHeight * 4u, 0);
+
+    // Semi-transparent black box: alpha 160 retains 95/255 of the destination
+    // under standard SRC_ALPHA / ONE_MINUS_SRC_ALPHA blending, matching the
+    // CPU path's multiply by 95/255.
+    for (int y = layout.backgroundY;
+         y < layout.backgroundY + layout.backgroundHeight; ++y)
+    {
+        for (int x = layout.backgroundX;
+             x < layout.backgroundX + layout.backgroundWidth; ++x)
+        {
+            uint8_t* const p =
+                g_OverlayRgba.data() +
+                (static_cast<size_t>(y) * imageWidth +
+                 static_cast<size_t>(x)) * 4u;
+            p[0] = 0;
+            p[1] = 0;
+            p[2] = 0;
+            p[3] = 160;
+        }
+    }
+
+    for (size_t i = 0; i < layout.length; ++i)
+    {
+        const Glyph* const glyph = FindGlyph(layout.text[i]);
+        if (!glyph)
+            continue;
+        const int glyphX = layout.backgroundX + layout.padding +
+                            static_cast<int>(i) *
+                                (layout.glyphWidth + layout.spacing);
+        const int glyphY = layout.backgroundY + layout.padding;
+        for (int row = 0; row < 7; ++row)
+        {
+            const uint8_t bits = glyph->rows[row];
+            for (int column = 0; column < 5; ++column)
+            {
+                if ((bits & (1u << (4 - column))) == 0)
+                    continue;
+                for (int dy = 0; dy < layout.scale; ++dy)
+                {
+                    for (int dx = 0; dx < layout.scale; ++dx)
+                    {
+                        const int px = glyphX + column * layout.scale + dx;
+                        const int py = glyphY + row * layout.scale + dy;
+                        uint8_t* const p =
+                            g_OverlayRgba.data() +
+                            (static_cast<size_t>(py) * imageWidth +
+                             static_cast<size_t>(px)) * 4u;
+                        p[0] = 255;
+                        p[1] = 255;
+                        p[2] = 255;
+                        p[3] = 255;
+                    }
+                }
+            }
+        }
+    }
+
+    *pixels = g_OverlayRgba.data();
+    *width = imageWidth;
+    *height = imageHeight;
+    return true;
 }

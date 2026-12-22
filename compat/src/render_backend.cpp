@@ -22,6 +22,23 @@ typedef uint64_t VkSurfaceKHR;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
 
+struct CompatGpuTexture
+{
+    uint32_t glTexture = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    bool uploaded = false;
+};
+
+struct CompatGpuTarget
+{
+    CompatGpuTexture color;
+    uint32_t fbo = 0;
+    uint32_t depth = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
 namespace
 {
     // ----- Renderer selection ----------------------------------------------
@@ -68,6 +85,56 @@ namespace
     constexpr uint32_t kGlTextureWrapT = 0x2803;
     constexpr int32_t kGlLinear = 0x2601;
     constexpr int32_t kGlClampToEdge = 0x812F;
+    constexpr uint32_t kGlEnableState = 0x0B71; // GL_DEPTH_TEST, reused below
+    constexpr uint32_t kGlDepthTest = 0x0B71;
+    constexpr uint32_t kGlAlphaTest = 0x0BC0;
+    constexpr uint32_t kGlBlend = 0x0BE2;
+    constexpr uint32_t kGlCullFace = 0x0B44;
+    constexpr uint32_t kGlScissorTest = 0x0C11;
+    constexpr uint32_t kGlDepthBufferBit = 0x00000100;
+    constexpr uint32_t kGlNever = 0x0200;
+    constexpr uint32_t kGlZero = 0;
+    constexpr uint32_t kGlOne = 1;
+    constexpr uint32_t kGlSrcColor = 0x0300;
+    constexpr uint32_t kGlOneMinusSrcColor = 0x0301;
+    constexpr uint32_t kGlSrcAlpha = 0x0302;
+    constexpr uint32_t kGlOneMinusSrcAlpha = 0x0303;
+    constexpr uint32_t kGlDstAlpha = 0x0304;
+    constexpr uint32_t kGlOneMinusDstAlpha = 0x0305;
+    constexpr uint32_t kGlDstColor = 0x0306;
+    constexpr uint32_t kGlOneMinusDstColor = 0x0307;
+    constexpr uint32_t kGlSrcAlphaSaturate = 0x0308;
+    constexpr uint32_t kGlConstantColor = 0x8001;
+    constexpr uint32_t kGlOneMinusConstantColor = 0x8002;
+    constexpr uint32_t kGlConstantAlpha = 0x8003;
+    constexpr uint32_t kGlOneMinusConstantAlpha = 0x8004;
+    constexpr uint32_t kGlFuncAdd = 0x8006;
+    constexpr uint32_t kGlFuncSubtract = 0x800A;
+    constexpr uint32_t kGlFuncReverseSubtract = 0x800B;
+    constexpr uint32_t kGlMin = 0x8007;
+    constexpr uint32_t kGlMax = 0x8008;
+    constexpr uint32_t kGlMinusOne = 0xFFFFFFFFu;
+    constexpr uint32_t kGlCw = 0x0900;
+    constexpr uint32_t kGlFront = 0x0404;
+    constexpr uint32_t kGlBack = 0x0405;
+    constexpr uint32_t kGlNearest = 0x2600;
+    constexpr uint32_t kGlRepeat = 0x2901;
+    constexpr uint32_t kGlMirroredRepeat = 0x8370;
+    constexpr uint32_t kGlTexture1 = 0x84C1;
+    constexpr uint32_t kGlStreamDraw = 0x88E0;
+    constexpr uint32_t kGlFramebuffer = 0x8D40;
+    constexpr uint32_t kGlColorAttachment0 = 0x8CE0;
+    constexpr uint32_t kGlDepthAttachment = 0x8D00;
+    constexpr uint32_t kGlRenderbuffer = 0x8D41;
+    constexpr uint32_t kGlDepthComponent24 = 0x81A6;
+    constexpr uint32_t kGlFramebufferComplete = 0x8CD5;
+    constexpr uint32_t kGlPackAlignment = 0x0D05;
+    constexpr uint32_t kGlUnpackAlignment = 0x0CF5;
+    constexpr uint32_t kGlPoints = 0x0000;
+    constexpr uint32_t kGlLines = 0x0001;
+    constexpr uint32_t kGlLineStrip = 0x0003;
+    constexpr uint32_t kGlTriangleStrip = 0x0005;
+    constexpr uint32_t kGlTriangleFan = 0x0006;
     constexpr uint32_t kGlVertexShader = 0x8B31;
     constexpr uint32_t kGlFragmentShader = 0x8B30;
     constexpr uint32_t kGlCompileStatus = 0x8B81;
@@ -118,6 +185,67 @@ namespace
                                      int32_t, const void*) = nullptr;
         void (*DrawArrays)(uint32_t, int32_t, int32_t) = nullptr;
         const uint8_t* (*GetString)(uint32_t) = nullptr;
+        void (*Enable)(uint32_t) = nullptr;
+        void (*Disable)(uint32_t) = nullptr;
+        void (*DepthMask)(uint8_t) = nullptr;
+        void (*DepthFunc)(uint32_t) = nullptr;
+        void (*DepthRange)(double, double) = nullptr;
+        void (*ColorMask)(uint8_t, uint8_t, uint8_t, uint8_t) = nullptr;
+        void (*CullFace)(uint32_t) = nullptr;
+        void (*FrontFace)(uint32_t) = nullptr;
+        void (*BlendFunc)(uint32_t, uint32_t) = nullptr;
+        void (*BlendFuncSeparate)(uint32_t, uint32_t, uint32_t, uint32_t) = nullptr;
+        void (*BlendEquation)(uint32_t) = nullptr;
+        void (*BlendEquationSeparate)(uint32_t, uint32_t) = nullptr;
+        void (*BlendColor)(float, float, float, float) = nullptr;
+        void (*AlphaFunc)(uint32_t, float) = nullptr;
+        void (*Scissor)(int32_t, int32_t, int32_t, int32_t) = nullptr;
+        void (*PixelStorei)(uint32_t, int32_t) = nullptr;
+        void (*ReadPixels)(int32_t, int32_t, int32_t, int32_t, uint32_t,
+                            uint32_t, void*) = nullptr;
+        void (*GenFramebuffers)(int32_t, uint32_t*) = nullptr;
+        void (*DeleteFramebuffers)(int32_t, const uint32_t*) = nullptr;
+        void (*BindFramebuffer)(uint32_t, uint32_t) = nullptr;
+        void (*FramebufferTexture2D)(uint32_t, uint32_t, uint32_t, uint32_t,
+                                       int32_t) = nullptr;
+        void (*GenRenderbuffers)(int32_t, uint32_t*) = nullptr;
+        void (*DeleteRenderbuffers)(int32_t, const uint32_t*) = nullptr;
+        void (*BindRenderbuffer)(uint32_t, uint32_t) = nullptr;
+        void (*RenderbufferStorage)(uint32_t, uint32_t, int32_t,
+                                      int32_t) = nullptr;
+        void (*FramebufferRenderbuffer)(uint32_t, uint32_t, uint32_t,
+                                          uint32_t) = nullptr;
+        uint32_t (*CheckFramebufferStatus)(uint32_t) = nullptr;
+        void (*UniformMatrix4fv)(int32_t, int32_t, uint8_t,
+                                   const float*) = nullptr;
+        void (*Uniform1f)(int32_t, float) = nullptr;
+        void (*Uniform2f)(int32_t, float, float) = nullptr;
+        void (*Uniform4f)(int32_t, float, float, float, float) = nullptr;
+        void (*ClearDepth)(double) = nullptr;
+        void (*DisableVertexAttribArray)(uint32_t) = nullptr;
+    };
+
+    struct GlDrawUniforms
+    {
+        int32_t wvp = -1;
+        int32_t pretransformed = -1;
+        int32_t targetSize = -1;
+        int32_t tex0 = -1;
+        int32_t tex1 = -1;
+        int32_t hasTex0 = -1;
+        int32_t hasTex1 = -1;
+        int32_t stageCount = -1;
+        int32_t coordSet[2] = { -1, -1 };
+        int32_t colorOp[2] = { -1, -1 };
+        int32_t colorArg1[2] = { -1, -1 };
+        int32_t colorArg2[2] = { -1, -1 };
+        int32_t alphaOp[2] = { -1, -1 };
+        int32_t alphaArg1[2] = { -1, -1 };
+        int32_t alphaArg2[2] = { -1, -1 };
+        int32_t tfactor = -1;
+        int32_t alphaTest = -1;
+        int32_t alphaFunc = -1;
+        int32_t alphaRef = -1;
     };
 
     const char* const kGlVertexSource =
@@ -138,6 +266,191 @@ namespace
         "    gl_FragColor = texture2D(uTex, vTex);\n"
         "}\n";
 
+    // Fixed-function D3D9 draw path: vertices are normalized by the D3D9 shim
+    // and transformed by the same world/view/projection matrices the software
+    // rasterizer uses.  The Y axis is flipped when rendering into FBOs so
+    // texture row 0 is the D3D top row for both sampling and presentation.
+    const char* const kGlDrawVertexSource =
+        "#version 120\n"
+        "attribute vec3 aPos;\n"
+        "attribute vec4 aDiffuse;\n"
+        "attribute vec4 aSpecular;\n"
+        "attribute vec2 aTex0;\n"
+        "attribute vec2 aTex1;\n"
+        "uniform mat4 uWVP;\n"
+        "uniform int uPretransformed;\n"
+        "uniform vec2 uTargetSize;\n"
+        "varying vec4 vDiffuse;\n"
+        "varying vec4 vSpecular;\n"
+        "varying vec2 vTex0;\n"
+        "varying vec2 vTex1;\n"
+        "void main() {\n"
+        "    vDiffuse = aDiffuse;\n"
+        "    vSpecular = aSpecular;\n"
+        "    vTex0 = aTex0;\n"
+        "    vTex1 = aTex1;\n"
+        "    if (uPretransformed != 0) {\n"
+        "        vec2 ndc = vec2(aPos.x / uTargetSize.x * 2.0 - 1.0,\n"
+        "                         aPos.y / uTargetSize.y * 2.0 - 1.0);\n"
+        "        gl_Position = vec4(ndc, aPos.z * 2.0 - 1.0, 1.0);\n"
+        "    } else {\n"
+        "        vec4 clip = uWVP * vec4(aPos, 1.0);\n"
+        "        gl_Position = vec4(clip.x, -clip.y,\n"
+        "                            clip.z * 2.0 - clip.w, clip.w);\n"
+        "    }\n"
+        "}\n";
+
+    const char* const kGlDrawFragmentSource =
+        "#version 120\n"
+        "uniform sampler2D uTex0;\n"
+        "uniform sampler2D uTex1;\n"
+        "uniform int uHasTex0;\n"
+        "uniform int uHasTex1;\n"
+        "uniform int uStageCount;\n"
+        "uniform int uCoord0;\n"
+        "uniform int uCoord1;\n"
+        "uniform int uColorOp0;\n"
+        "uniform int uColorArg10;\n"
+        "uniform int uColorArg20;\n"
+        "uniform int uAlphaOp0;\n"
+        "uniform int uAlphaArg10;\n"
+        "uniform int uAlphaArg20;\n"
+        "uniform int uColorOp1;\n"
+        "uniform int uColorArg11;\n"
+        "uniform int uColorArg21;\n"
+        "uniform int uAlphaOp1;\n"
+        "uniform int uAlphaArg11;\n"
+        "uniform int uAlphaArg21;\n"
+        "uniform vec4 uTFactor;\n"
+        "uniform int uAlphaTest;\n"
+        "uniform int uAlphaFunc;\n"
+        "uniform float uAlphaRef;\n"
+        "varying vec4 vDiffuse;\n"
+        "varying vec4 vSpecular;\n"
+        "varying vec2 vTex0;\n"
+        "varying vec2 vTex1;\n"
+        "vec4 getArg(int code, vec4 diffuse, vec4 specular, vec4 texel,\n"
+        "             vec4 tfactor, vec4 current) {\n"
+        "    int src = code - (code / 16) * 16;\n"
+        "    int complement = code / 16 - (code / 32) * 2;\n"
+        "    int alphaRep = code / 32 - (code / 64) * 2;\n"
+        "    vec4 v = current;\n"
+        "    if (src == 0) v = diffuse;\n"
+        "    else if (src == 1) v = current;\n"
+        "    else if (src == 2) v = texel;\n"
+        "    else if (src == 3) v = tfactor;\n"
+        "    else if (src == 4) v = specular;\n"
+        "    if (complement != 0) v = vec4(1.0) - v;\n"
+        "    if (alphaRep != 0) v = vec4(v.a);\n"
+        "    return v;\n"
+        "}\n"
+        "vec3 combineColor(int op, vec4 a1, vec4 a2, vec4 diffuse,\n"
+        "                   vec4 texel, vec4 current, vec4 tfactor) {\n"
+        "    vec3 x = a1.rgb;\n"
+        "    vec3 y = a2.rgb;\n"
+        "    vec3 v = x * y;\n"
+        "    if (op == 2) v = x;\n"
+        "    else if (op == 3) v = y;\n"
+        "    else if (op == 4) v = x * y;\n"
+        "    else if (op == 5) v = 2.0 * x * y;\n"
+        "    else if (op == 6) v = 4.0 * x * y;\n"
+        "    else if (op == 7) v = x + y;\n"
+        "    else if (op == 8) v = x + y - 0.5;\n"
+        "    else if (op == 9) v = 2.0 * (x + y - 0.5);\n"
+        "    else if (op == 10) v = x - y;\n"
+        "    else if (op == 12) v = x + (y - x) * diffuse.a;\n"
+        "    else if (op == 13) v = x + (y - x) * texel.a;\n"
+        "    else if (op == 14) v = x + (y - x) * tfactor.a;\n"
+        "    else if (op == 15) v = x + y * (1.0 - texel.a);\n"
+        "    else if (op == 16) v = x + (y - x) * current.a;\n"
+        "    else if (op == 17) v = x * texel.a;\n"
+        "    else if (op == 26) v = x + (y - x) * current.a;\n"
+        "    return v;\n"
+        "}\n"
+        "float combineAlpha(int op, float a1, float a2, float dA, float tA,\n"
+        "                    float cA, float fA) {\n"
+        "    float v = a1 * a2;\n"
+        "    if (op == 2) v = a1;\n"
+        "    else if (op == 3) v = a2;\n"
+        "    else if (op == 5) v = 2.0 * a1 * a2;\n"
+        "    else if (op == 6) v = 4.0 * a1 * a2;\n"
+        "    else if (op == 7) v = a1 + a2;\n"
+        "    else if (op == 8) v = a1 + a2 - 0.5;\n"
+        "    else if (op == 9) v = 2.0 * (a1 + a2 - 0.5);\n"
+        "    else if (op == 10) v = a1 - a2;\n"
+        "    else if (op == 12) v = a1 + (a2 - a1) * dA;\n"
+        "    else if (op == 13) v = a1 + (a2 - a1) * tA;\n"
+        "    else if (op == 14) v = a1 + (a2 - a1) * fA;\n"
+        "    else if (op == 16) v = a1 + (a2 - a1) * cA;\n"
+        "    return v;\n"
+        "}\n"
+        "bool compareFunc(int func, float value, float reference) {\n"
+        "    if (func == 1) return false;\n"
+        "    if (func == 2) return value < reference;\n"
+        "    if (func == 3) return value == reference;\n"
+        "    if (func == 4) return value <= reference;\n"
+        "    if (func == 5) return value > reference;\n"
+        "    if (func == 6) return value != reference;\n"
+        "    if (func == 7) return value >= reference;\n"
+        "    return true;\n"
+        "}\n"
+        "void main() {\n"
+        "    vec4 diffuse = vDiffuse;\n"
+        "    vec4 specular = vSpecular;\n"
+        "    vec4 current = diffuse;\n"
+        "    vec4 tex0 = vec4(1.0);\n"
+        "    vec4 tex1 = vec4(1.0);\n"
+        "    if (uHasTex0 != 0) {\n"
+        "        vec2 uv = (uCoord0 == 0) ? vTex0 : vTex1;\n"
+        "        tex0 = texture2D(uTex0, uv);\n"
+        "    }\n"
+        "    if (uHasTex1 != 0) {\n"
+        "        vec2 uv = (uCoord1 == 0) ? vTex0 : vTex1;\n"
+        "        tex1 = texture2D(uTex1, uv);\n"
+        "    }\n"
+        "    if (uStageCount > 0) {\n"
+        "        vec4 a1 = getArg(uColorArg10, diffuse, specular, tex0,\n"
+        "                         uTFactor, current);\n"
+        "        vec4 a2 = getArg(uColorArg20, diffuse, specular, tex0,\n"
+        "                         uTFactor, current);\n"
+        "        vec3 color = combineColor(uColorOp0, a1, a2, diffuse, tex0,\n"
+        "                                   current, uTFactor);\n"
+        "        float alpha = current.a;\n"
+        "        if (uAlphaOp0 != 0 && uAlphaOp0 != 1) {\n"
+        "            vec4 aa1 = getArg(uAlphaArg10, diffuse, specular, tex0,\n"
+        "                              uTFactor, current);\n"
+        "            vec4 aa2 = getArg(uAlphaArg20, diffuse, specular, tex0,\n"
+        "                              uTFactor, current);\n"
+        "            alpha = combineAlpha(uAlphaOp0, aa1.a, aa2.a, diffuse.a,\n"
+        "                                  tex0.a, current.a, uTFactor.a);\n"
+        "        }\n"
+        "        current = vec4(color, alpha);\n"
+        "    }\n"
+        "    if (uStageCount > 1) {\n"
+        "        vec4 b1 = getArg(uColorArg11, diffuse, specular, tex1,\n"
+        "                         uTFactor, current);\n"
+        "        vec4 b2 = getArg(uColorArg21, diffuse, specular, tex1,\n"
+        "                         uTFactor, current);\n"
+        "        vec3 color = combineColor(uColorOp1, b1, b2, diffuse, tex1,\n"
+        "                                   current, uTFactor);\n"
+        "        float alpha = current.a;\n"
+        "        if (uAlphaOp1 != 0 && uAlphaOp1 != 1) {\n"
+        "            vec4 ba1 = getArg(uAlphaArg11, diffuse, specular, tex1,\n"
+        "                              uTFactor, current);\n"
+        "            vec4 ba2 = getArg(uAlphaArg21, diffuse, specular, tex1,\n"
+        "                              uTFactor, current);\n"
+        "            alpha = combineAlpha(uAlphaOp1, ba1.a, ba2.a, diffuse.a,\n"
+        "                                  tex1.a, current.a, uTFactor.a);\n"
+        "        }\n"
+        "        current = vec4(color, alpha);\n"
+        "    }\n"
+        "    current = clamp(current, 0.0, 1.0);\n"
+        "    if (uAlphaTest != 0 &&\n"
+        "        !compareFunc(uAlphaFunc, current.a * 255.0, uAlphaRef))\n"
+        "        discard;\n"
+        "    gl_FragColor = current;\n"
+        "}\n";
+
     struct GlPresenter
     {
         SDL_Window* window = nullptr;
@@ -154,6 +467,20 @@ namespace
         bool textureAllocated = false;
         std::vector<uint8_t> rgba;
         std::string description;
+
+        // GPU D3D9 draw path resources.
+        uint32_t drawProgram = 0;
+        uint32_t drawVbo = 0;
+        int32_t drawAttribPos = -1;
+        int32_t drawAttribDiffuse = -1;
+        int32_t drawAttribSpecular = -1;
+        int32_t drawAttribTex0 = -1;
+        int32_t drawAttribTex1 = -1;
+        GlDrawUniforms drawU;
+        uint32_t overlayTexture = 0;
+        uint32_t overlayVbo = 0;
+        uint32_t overlayWidth = 0;
+        uint32_t overlayHeight = 0;
     };
 
     bool LoadGlApi(GlApi& gl, std::string* error)
@@ -210,6 +537,39 @@ namespace
         load(gl.VertexAttribPointer, "glVertexAttribPointer");
         load(gl.DrawArrays, "glDrawArrays");
         load(gl.GetString, "glGetString");
+        load(gl.Enable, "glEnable");
+        load(gl.Disable, "glDisable");
+        load(gl.DepthMask, "glDepthMask");
+        load(gl.DepthFunc, "glDepthFunc");
+        load(gl.DepthRange, "glDepthRange");
+        load(gl.ColorMask, "glColorMask");
+        load(gl.CullFace, "glCullFace");
+        load(gl.FrontFace, "glFrontFace");
+        load(gl.BlendFunc, "glBlendFunc");
+        load(gl.BlendFuncSeparate, "glBlendFuncSeparate");
+        load(gl.BlendEquation, "glBlendEquation");
+        load(gl.BlendEquationSeparate, "glBlendEquationSeparate");
+        load(gl.BlendColor, "glBlendColor");
+        load(gl.AlphaFunc, "glAlphaFunc");
+        load(gl.Scissor, "glScissor");
+        load(gl.PixelStorei, "glPixelStorei");
+        load(gl.ReadPixels, "glReadPixels");
+        load(gl.GenFramebuffers, "glGenFramebuffers");
+        load(gl.DeleteFramebuffers, "glDeleteFramebuffers");
+        load(gl.BindFramebuffer, "glBindFramebuffer");
+        load(gl.FramebufferTexture2D, "glFramebufferTexture2D");
+        load(gl.GenRenderbuffers, "glGenRenderbuffers");
+        load(gl.DeleteRenderbuffers, "glDeleteRenderbuffers");
+        load(gl.BindRenderbuffer, "glBindRenderbuffer");
+        load(gl.RenderbufferStorage, "glRenderbufferStorage");
+        load(gl.FramebufferRenderbuffer, "glFramebufferRenderbuffer");
+        load(gl.CheckFramebufferStatus, "glCheckFramebufferStatus");
+        load(gl.UniformMatrix4fv, "glUniformMatrix4fv");
+        load(gl.Uniform1f, "glUniform1f");
+        load(gl.Uniform2f, "glUniform2f");
+        load(gl.Uniform4f, "glUniform4f");
+        load(gl.ClearDepth, "glClearDepth");
+        load(gl.DisableVertexAttribArray, "glDisableVertexAttribArray");
         if (!ok && error)
             *error = "missing OpenGL entry point: " + missing;
         return ok;
@@ -430,16 +790,417 @@ namespace
                 gl.gl.DeleteTextures(1, &gl.texture);
             if (gl.vbo)
                 gl.gl.DeleteBuffers(1, &gl.vbo);
+            if (gl.drawVbo)
+                gl.gl.DeleteBuffers(1, &gl.drawVbo);
             if (gl.program)
                 gl.gl.DeleteProgram(gl.program);
+            if (gl.drawProgram)
+                gl.gl.DeleteProgram(gl.drawProgram);
             SDL_GL_DeleteContext(gl.context);
             gl.context = nullptr;
         }
         gl.texture = 0;
         gl.vbo = 0;
+        gl.drawVbo = 0;
         gl.program = 0;
+        gl.drawProgram = 0;
         gl.description.clear();
     }
+
+    // ----- GPU fixed-function draw path -------------------------------------
+    bool InitGlDrawProgram(GlPresenter& gl, std::string* error)
+    {
+        if (gl.drawProgram)
+            return true;
+        uint32_t vert = 0;
+        uint32_t frag = 0;
+        if (!CompileGlShader(gl, kGlVertexShader, kGlDrawVertexSource, &vert,
+                              error))
+            return false;
+        if (!CompileGlShader(gl, kGlFragmentShader, kGlDrawFragmentSource,
+                              &frag, error))
+        {
+            gl.gl.DeleteShader(vert);
+            return false;
+        }
+        const uint32_t program = gl.gl.CreateProgram();
+        if (!program)
+        {
+            gl.gl.DeleteShader(vert);
+            gl.gl.DeleteShader(frag);
+            if (error)
+                *error = "glCreateProgram failed for draw shader";
+            return false;
+        }
+        gl.gl.AttachShader(program, vert);
+        gl.gl.AttachShader(program, frag);
+        gl.gl.LinkProgram(program);
+        gl.gl.DeleteShader(vert);
+        gl.gl.DeleteShader(frag);
+        int32_t status = 0;
+        gl.gl.GetProgramiv(program, kGlLinkStatus, &status);
+        if (!status)
+        {
+            char log[512] = {};
+            int32_t length = 0;
+            gl.gl.GetProgramInfoLog(program, sizeof(log), &length, log);
+            gl.gl.DeleteProgram(program);
+            if (error)
+                *error = std::string("GLSL draw link failed: ") + log;
+            return false;
+        }
+        gl.drawProgram = program;
+        gl.drawAttribPos =
+            gl.gl.GetAttribLocation(program, "aPos");
+        gl.drawAttribDiffuse =
+            gl.gl.GetAttribLocation(program, "aDiffuse");
+        gl.drawAttribSpecular =
+            gl.gl.GetAttribLocation(program, "aSpecular");
+        gl.drawAttribTex0 =
+            gl.gl.GetAttribLocation(program, "aTex0");
+        gl.drawAttribTex1 =
+            gl.gl.GetAttribLocation(program, "aTex1");
+        GlDrawUniforms& u = gl.drawU;
+        u.wvp = gl.gl.GetUniformLocation(program, "uWVP");
+        u.pretransformed =
+            gl.gl.GetUniformLocation(program, "uPretransformed");
+        u.targetSize = gl.gl.GetUniformLocation(program, "uTargetSize");
+        u.tex0 = gl.gl.GetUniformLocation(program, "uTex0");
+        u.tex1 = gl.gl.GetUniformLocation(program, "uTex1");
+        u.hasTex0 = gl.gl.GetUniformLocation(program, "uHasTex0");
+        u.hasTex1 = gl.gl.GetUniformLocation(program, "uHasTex1");
+        u.stageCount = gl.gl.GetUniformLocation(program, "uStageCount");
+        u.tfactor = gl.gl.GetUniformLocation(program, "uTFactor");
+        u.alphaTest = gl.gl.GetUniformLocation(program, "uAlphaTest");
+        u.alphaFunc = gl.gl.GetUniformLocation(program, "uAlphaFunc");
+        u.alphaRef = gl.gl.GetUniformLocation(program, "uAlphaRef");
+        const char* const names[2][7] = {
+            { "uCoord0", "uColorOp0", "uColorArg10", "uColorArg20",
+              "uAlphaOp0", "uAlphaArg10", "uAlphaArg20" },
+            { "uCoord1", "uColorOp1", "uColorArg11", "uColorArg21",
+              "uAlphaOp1", "uAlphaArg11", "uAlphaArg21" },
+        };
+        for (int i = 0; i < 2; ++i)
+        {
+            u.coordSet[i] = gl.gl.GetUniformLocation(program, names[i][0]);
+            u.colorOp[i] = gl.gl.GetUniformLocation(program, names[i][1]);
+            u.colorArg1[i] = gl.gl.GetUniformLocation(program, names[i][2]);
+            u.colorArg2[i] = gl.gl.GetUniformLocation(program, names[i][3]);
+            u.alphaOp[i] = gl.gl.GetUniformLocation(program, names[i][4]);
+            u.alphaArg1[i] = gl.gl.GetUniformLocation(program, names[i][5]);
+            u.alphaArg2[i] = gl.gl.GetUniformLocation(program, names[i][6]);
+        }
+        if (gl.drawAttribPos < 0 || gl.drawAttribDiffuse < 0 ||
+            gl.drawAttribSpecular < 0 || gl.drawAttribTex0 < 0 ||
+            gl.drawAttribTex1 < 0 || u.wvp < 0 ||
+            u.pretransformed < 0 || u.targetSize < 0 || u.tex0 < 0 ||
+            u.tex1 < 0 || u.hasTex0 < 0 || u.hasTex1 < 0 ||
+            u.stageCount < 0 || u.tfactor < 0 || u.alphaTest < 0 ||
+            u.alphaFunc < 0 || u.alphaRef < 0)
+        {
+            if (error)
+                *error = "draw shader is missing expected attributes/uniforms";
+            return false;
+        }
+        for (int i = 0; i < 2; ++i)
+        {
+            if (u.coordSet[i] < 0 || u.colorOp[i] < 0 ||
+                u.colorArg1[i] < 0 || u.colorArg2[i] < 0 ||
+                u.alphaOp[i] < 0 || u.alphaArg1[i] < 0 ||
+                u.alphaArg2[i] < 0)
+            {
+                if (error)
+                    *error = "draw shader is missing stage uniforms";
+                return false;
+            }
+        }
+        gl.gl.GenBuffers(1, &gl.drawVbo);
+        if (!gl.drawVbo)
+        {
+            if (error)
+                *error = "glGenBuffers failed for draw VBO";
+            return false;
+        }
+        return true;
+    }
+
+    void MultiplyMatrix(const float* a, const float* b, float* out)
+    {
+        float result[16];
+        for (int i = 0; i < 4; ++i)
+        {
+            for (int j = 0; j < 4; ++j)
+            {
+                float sum = 0.0f;
+                for (int k = 0; k < 4; ++k)
+                    sum += a[i * 4 + k] * b[k * 4 + j];
+                result[i * 4 + j] = sum;
+            }
+        }
+        std::memcpy(out, result, sizeof(result));
+    }
+
+    uint32_t ToGlAddress(const uint32_t d3d)
+    {
+        if (d3d == 3u) // CLAMP
+            return kGlClampToEdge;
+        if (d3d == 2u) // MIRROR
+            return kGlMirroredRepeat;
+        return kGlRepeat;
+    }
+
+    uint32_t ToGlFilter(const uint32_t d3d)
+    {
+        return d3d == 1u ? kGlNearest : kGlLinear;
+    }
+
+    uint32_t ToGlBlend(const uint32_t d3d)
+    {
+        switch (d3d)
+        {
+        case 1: return kGlZero;
+        case 2: return kGlOne;
+        case 3: return kGlSrcColor;
+        case 4: return kGlOneMinusSrcColor;
+        case 5: return kGlSrcAlpha;
+        case 6: return kGlOneMinusSrcAlpha;
+        case 7: return kGlDstAlpha;
+        case 8: return kGlOneMinusDstAlpha;
+        case 9: return kGlDstColor;
+        case 10: return kGlOneMinusDstColor;
+        case 11: return kGlSrcAlphaSaturate;
+        case 14: return kGlConstantColor;
+        case 15: return kGlOneMinusConstantColor;
+        default: return kGlOne;
+        }
+    }
+
+    uint32_t ToGlBlendOp(const uint32_t d3d)
+    {
+        switch (d3d)
+        {
+        case 2: return kGlFuncSubtract;
+        case 3: return kGlFuncReverseSubtract;
+        case 4: return kGlMin;
+        case 5: return kGlMax;
+        case 1:
+        default: return kGlFuncAdd;
+        }
+    }
+
+    bool ConvertBgraToRgba(const uint8_t* bgra, uint32_t width,
+                            uint32_t height, uint32_t pitch,
+                            std::vector<uint8_t>& out)
+    {
+        if (!bgra || width == 0 || height == 0 ||
+            pitch < static_cast<uint64_t>(width) * 4u)
+            return false;
+        out.resize(static_cast<size_t>(width) * height * 4u);
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            const uint8_t* const src =
+                bgra + static_cast<size_t>(y) * pitch;
+            uint8_t* const dst =
+                out.data() + static_cast<size_t>(y) * width * 4u;
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                dst[x * 4 + 0] = src[x * 4 + 2];
+                dst[x * 4 + 1] = src[x * 4 + 1];
+                dst[x * 4 + 2] = src[x * 4 + 0];
+                dst[x * 4 + 3] = src[x * 4 + 3];
+            }
+        }
+        return true;
+    }
+
+    bool EnsureDrawTarget(GlPresenter& gl, CompatGpuTarget* target,
+                           uint32_t width, uint32_t height,
+                           std::string* error)
+    {
+        if (!target || width == 0 || height == 0)
+        {
+            if (error)
+                *error = "invalid GPU target size";
+            return false;
+        }
+        if (target->fbo && target->width == width && target->height == height)
+            return true;
+        if (target->fbo)
+        {
+            gl.gl.DeleteFramebuffers(1, &target->fbo);
+            target->fbo = 0;
+        }
+        if (target->depth)
+        {
+            gl.gl.DeleteRenderbuffers(1, &target->depth);
+            target->depth = 0;
+        }
+        if (target->color.glTexture)
+        {
+            gl.gl.DeleteTextures(1, &target->color.glTexture);
+            target->color.glTexture = 0;
+        }
+        gl.gl.GenTextures(1, &target->color.glTexture);
+        if (!target->color.glTexture)
+        {
+            if (error)
+                *error = "glGenTextures failed for GPU target";
+            return false;
+        }
+        gl.gl.BindTexture(kGlTexture2D, target->color.glTexture);
+        gl.gl.TexParameteri(kGlTexture2D, kGlTextureMinFilter, kGlNearest);
+        gl.gl.TexParameteri(kGlTexture2D, kGlTextureMagFilter, kGlNearest);
+        gl.gl.TexParameteri(kGlTexture2D, kGlTextureWrapS, kGlClampToEdge);
+        gl.gl.TexParameteri(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
+        gl.gl.TexImage2D(kGlTexture2D, 0, static_cast<int32_t>(kGlRgba8),
+                          static_cast<int32_t>(width),
+                          static_cast<int32_t>(height), 0, kGlRgba,
+                          kGlUnsignedByte, nullptr);
+        gl.gl.GenFramebuffers(1, &target->fbo);
+        if (!target->fbo)
+        {
+            if (error)
+                *error = "glGenFramebuffers failed for GPU target";
+            return false;
+        }
+        gl.gl.BindFramebuffer(kGlFramebuffer, target->fbo);
+        gl.gl.FramebufferTexture2D(kGlFramebuffer, kGlColorAttachment0,
+                                    kGlTexture2D,
+                                    target->color.glTexture, 0);
+        gl.gl.GenRenderbuffers(1, &target->depth);
+        if (!target->depth)
+        {
+            if (error)
+                *error = "glGenRenderbuffers failed for GPU target";
+            return false;
+        }
+        gl.gl.BindRenderbuffer(kGlRenderbuffer, target->depth);
+        gl.gl.RenderbufferStorage(kGlRenderbuffer, kGlDepthComponent24,
+                                   static_cast<int32_t>(width),
+                                   static_cast<int32_t>(height));
+        gl.gl.FramebufferRenderbuffer(kGlFramebuffer, kGlDepthAttachment,
+                                       kGlRenderbuffer, target->depth);
+        const uint32_t status = gl.gl.CheckFramebufferStatus(kGlFramebuffer);
+        if (status != kGlFramebufferComplete)
+        {
+            if (error)
+            {
+                char text[96];
+                std::snprintf(text, sizeof(text),
+                              "GPU target framebuffer incomplete (0x%X)",
+                              status);
+                *error = text;
+            }
+            return false;
+        }
+        gl.gl.BindFramebuffer(kGlFramebuffer, 0);
+        target->width = width;
+        target->height = height;
+        target->color.width = width;
+        target->color.height = height;
+        target->color.uploaded = true;
+        return true;
+    }
+
+    // ----- Fixed-function draw path public API ------------------------------
+    bool EnsureDrawReady(GlPresenter& gl, std::string* error)
+    {
+        if (!gl.context)
+        {
+            if (error)
+                *error = "no OpenGL context";
+            return false;
+        }
+        SDL_GL_MakeCurrent(gl.window, gl.context);
+        return InitGlDrawProgram(gl, error);
+    }
+
+    void DrawStateToGl(GlPresenter& gl, const CompatGpuDrawState* state,
+                        const uint32_t targetHeight)
+    {
+        GlApi& g = gl.gl;
+        // Depth test / write / range.
+        if (state->zEnable)
+        {
+            g.Enable(kGlDepthTest);
+            const uint32_t zfunc =
+                state->zFunc >= 1 && state->zFunc <= 8 ? state->zFunc : 4;
+            g.DepthFunc(0x0200 + (zfunc - 1));
+            g.DepthMask(state->zWrite ? 1 : 0);
+        }
+        else
+        {
+            g.Disable(kGlDepthTest);
+            g.DepthMask(0);
+        }
+        g.DepthRange(static_cast<double>(state->minZ),
+                      static_cast<double>(state->maxZ));
+
+        // Color write mask: D3D bits are R=1, G=2, B=4, A=8.
+        g.ColorMask(state->colorWrite & 1u,
+                     (state->colorWrite >> 1) & 1u,
+                     (state->colorWrite >> 2) & 1u,
+                     (state->colorWrite >> 3) & 1u);
+
+        // Culling: the Y flip in the vertex shader maps D3D front faces
+        // (clockwise in screen space) onto OpenGL front faces (CCW).
+        if (state->cullMode == 1u) // D3DCULL_NONE
+        {
+            g.Disable(kGlCullFace);
+        }
+        else
+        {
+            g.Enable(kGlCullFace);
+            g.FrontFace(0x0901); // GL_CCW
+            g.CullFace(state->cullMode == 2u ? kGlFront : kGlBack);
+        }
+
+        // Alpha blending.
+        if (state->alphaBlend)
+        {
+            g.Enable(kGlBlend);
+            g.BlendColor(1.0f, 1.0f, 1.0f, 1.0f);
+            if (state->separateAlphaBlend)
+            {
+                g.BlendFuncSeparate(ToGlBlend(state->srcBlend),
+                                     ToGlBlend(state->destBlend),
+                                     ToGlBlend(state->srcBlendAlpha),
+                                     ToGlBlend(state->destBlendAlpha));
+                g.BlendEquationSeparate(ToGlBlendOp(state->blendOp),
+                                          ToGlBlendOp(state->blendOpAlpha));
+            }
+            else
+            {
+                g.BlendFunc(ToGlBlend(state->srcBlend),
+                             ToGlBlend(state->destBlend));
+                g.BlendEquation(ToGlBlendOp(state->blendOp));
+            }
+        }
+        else
+        {
+            g.Disable(kGlBlend);
+        }
+
+        if (state->scissor)
+        {
+            g.Enable(kGlScissorTest);
+            const int32_t x0 = state->scissorX0;
+            const int32_t y0 = state->scissorY0;
+            const int32_t x1 = state->scissorX1;
+            const int32_t y1 = state->scissorY1;
+            const int32_t w = x1 - x0;
+            const int32_t h = y1 - y0;
+            if (w > 0 && h > 0)
+                g.Scissor(x0, static_cast<int32_t>(targetHeight) - y1, w, h);
+            else
+                g.Scissor(0, 0, 0, 0);
+        }
+        else
+        {
+            g.Disable(kGlScissorTest);
+        }
+    }
+
 
     // ----- Vulkan present backend -------------------------------------------
     // Minimal Vulkan 1.0 API subset.  The loader is opened with dlopen so the
@@ -1745,6 +2506,524 @@ struct CompatHardwarePresenter
     GlPresenter gl;
     VulkanPresenter vulkan;
 };
+
+COMPAT_ALIGNED_STACK CompatGpuTexture* CompatGpuTextureCreate()
+{
+    return new CompatGpuTexture();
+}
+
+COMPAT_ALIGNED_STACK CompatGpuTarget* CompatGpuTargetCreate()
+{
+    return new CompatGpuTarget();
+}
+
+COMPAT_ALIGNED_STACK CompatGpuTexture* CompatGpuTargetTexture(
+    CompatGpuTarget* target)
+{
+    return target ? &target->color : nullptr;
+}
+
+COMPAT_ALIGNED_STACK bool CompatGpuTextureUpload(
+    CompatHardwarePresenter* presenter, CompatGpuTexture* texture,
+    const uint32_t width, const uint32_t height, const uint8_t* rgba,
+    std::string* error)
+{
+    if (!presenter || presenter->kind != CompatRendererKind::OpenGL)
+    {
+        if (error)
+            *error = "OpenGL presenter required for GPU texture upload";
+        return false;
+    }
+    if (!texture || !rgba || width == 0 || height == 0)
+    {
+        if (error)
+            *error = "invalid GPU texture upload arguments";
+        return false;
+    }
+    GlPresenter& gl = presenter->gl;
+    if (!EnsureDrawReady(gl, error))
+        return false;
+    GlApi& g = gl.gl;
+    if (!texture->glTexture)
+        g.GenTextures(1, &texture->glTexture);
+    if (!texture->glTexture)
+    {
+        if (error)
+            *error = "glGenTextures failed for GPU sampler texture";
+        return false;
+    }
+    g.ActiveTexture(kGlTexture0);
+    g.BindTexture(kGlTexture2D, texture->glTexture);
+    g.PixelStorei(kGlUnpackAlignment, 1);
+    if (texture->width == width && texture->height == height &&
+        texture->uploaded)
+    {
+        g.TexSubImage2D(kGlTexture2D, 0, 0, 0, static_cast<int32_t>(width),
+                         static_cast<int32_t>(height), kGlRgba,
+                         kGlUnsignedByte, rgba);
+    }
+    else
+    {
+        g.TexImage2D(kGlTexture2D, 0, static_cast<int32_t>(kGlRgba8),
+                      static_cast<int32_t>(width),
+                      static_cast<int32_t>(height), 0, kGlRgba,
+                      kGlUnsignedByte, rgba);
+    }
+    texture->width = width;
+    texture->height = height;
+    texture->uploaded = true;
+    return true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatGpuTargetEnsure(
+    CompatHardwarePresenter* presenter, CompatGpuTarget* target,
+    const uint32_t width, const uint32_t height, std::string* error)
+{
+    if (!presenter || presenter->kind != CompatRendererKind::OpenGL)
+    {
+        if (error)
+            *error = "OpenGL presenter required for GPU target";
+        return false;
+    }
+    if (!target || width == 0 || height == 0)
+    {
+        if (error)
+            *error = "invalid GPU target";
+        return false;
+    }
+    GlPresenter& gl = presenter->gl;
+    if (!EnsureDrawReady(gl, error))
+        return false;
+    if (!EnsureDrawTarget(gl, target, width, height, error))
+        return false;
+    return true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatGpuTargetUploadBgra(
+    CompatHardwarePresenter* presenter, CompatGpuTarget* target,
+    const uint8_t* bgra, const uint32_t width, const uint32_t height,
+    const uint32_t pitch, std::string* error)
+{
+    if (!presenter || presenter->kind != CompatRendererKind::OpenGL)
+    {
+        if (error)
+            *error = "OpenGL presenter required for GPU target upload";
+        return false;
+    }
+    if (!target || !bgra || width == 0 || height == 0)
+    {
+        if (error)
+            *error = "invalid GPU target upload arguments";
+        return false;
+    }
+    GlPresenter& gl = presenter->gl;
+    if (!EnsureDrawReady(gl, error))
+        return false;
+    if (!target->fbo || target->width != width || target->height != height)
+    {
+        if (!EnsureDrawTarget(gl, target, width, height, error))
+            return false;
+    }
+    std::vector<uint8_t> rgba;
+    if (!ConvertBgraToRgba(bgra, width, height, pitch, rgba))
+    {
+        if (error)
+            *error = "invalid BGRA source for GPU target upload";
+        return false;
+    }
+    gl.gl.ActiveTexture(kGlTexture0);
+    gl.gl.BindTexture(kGlTexture2D, target->color.glTexture);
+    gl.gl.PixelStorei(kGlUnpackAlignment, 1);
+    gl.gl.TexSubImage2D(kGlTexture2D, 0, 0, 0, static_cast<int32_t>(width),
+                         static_cast<int32_t>(height), kGlRgba,
+                         kGlUnsignedByte, rgba.data());
+    target->color.uploaded = true;
+    return true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatGpuTargetClear(
+    CompatHardwarePresenter* presenter, CompatGpuTarget* target,
+    const bool clearColor, const uint32_t color, const bool clearDepth,
+    const float depth, std::string* error)
+{
+    if (!presenter || presenter->kind != CompatRendererKind::OpenGL)
+    {
+        if (error)
+            *error = "OpenGL presenter required for GPU clear";
+        return false;
+    }
+    if (!target || !target->fbo)
+    {
+        if (error)
+            *error = "GPU target is not initialized";
+        return false;
+    }
+    GlPresenter& gl = presenter->gl;
+    if (!EnsureDrawReady(gl, error))
+        return false;
+    GlApi& g = gl.gl;
+    g.BindFramebuffer(kGlFramebuffer, target->fbo);
+    g.Disable(kGlScissorTest);
+    g.ColorMask(1, 1, 1, 1);
+    g.DepthMask(clearDepth ? 1 : 0);
+    if (clearColor)
+    {
+        g.ClearColor(static_cast<float>((color >> 16) & 0xFFu) / 255.0f,
+                      static_cast<float>((color >> 8) & 0xFFu) / 255.0f,
+                      static_cast<float>(color & 0xFFu) / 255.0f,
+                      static_cast<float>((color >> 24) & 0xFFu) / 255.0f);
+    }
+    if (clearDepth)
+        g.ClearDepth(static_cast<double>(depth));
+    uint32_t mask = 0;
+    if (clearColor)
+        mask |= kGlColorBufferBit;
+    if (clearDepth)
+        mask |= kGlDepthBufferBit;
+    if (mask)
+        g.Clear(mask);
+    g.BindFramebuffer(kGlFramebuffer, 0);
+    return true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatGpuTargetReadBgra(
+    CompatHardwarePresenter* presenter, const CompatGpuTarget* target,
+    uint8_t* bgra, const uint32_t width, const uint32_t height,
+    const uint32_t pitch, std::string* error)
+{
+    if (!presenter || presenter->kind != CompatRendererKind::OpenGL)
+    {
+        if (error)
+            *error = "OpenGL presenter required for GPU readback";
+        return false;
+    }
+    if (!target || !target->fbo || !bgra || width == 0 || height == 0 ||
+        pitch < width * 4u)
+    {
+        if (error)
+            *error = "invalid GPU readback arguments";
+        return false;
+    }
+    if (target->width != width || target->height != height)
+    {
+        if (error)
+            *error = "GPU readback size does not match the render target";
+        return false;
+    }
+    GlPresenter& gl = presenter->gl;
+    if (!gl.context)
+    {
+        if (error)
+            *error = "no OpenGL context";
+        return false;
+    }
+    SDL_GL_MakeCurrent(gl.window, gl.context);
+    GlApi& g = gl.gl;
+    std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * 4u);
+    g.BindFramebuffer(kGlFramebuffer, target->fbo);
+    g.PixelStorei(kGlPackAlignment, 1);
+    g.ReadPixels(0, 0, static_cast<int32_t>(width),
+                  static_cast<int32_t>(height), kGlRgba, kGlUnsignedByte,
+                  rgba.data());
+    g.BindFramebuffer(kGlFramebuffer, 0);
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        const uint8_t* const src = rgba.data() +
+                                    static_cast<size_t>(y) * width * 4u;
+        uint8_t* const dst = bgra + static_cast<size_t>(y) * pitch;
+        for (uint32_t x = 0; x < width; ++x)
+        {
+            dst[x * 4 + 0] = src[x * 4 + 2];
+            dst[x * 4 + 1] = src[x * 4 + 1];
+            dst[x * 4 + 2] = src[x * 4 + 0];
+            dst[x * 4 + 3] = src[x * 4 + 3];
+        }
+    }
+    return true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatGpuDraw(
+    CompatHardwarePresenter* presenter, CompatGpuTarget* target,
+    const CompatGpuDrawState* state, const CompatGpuVertex* vertices,
+    const uint32_t vertexCount, std::string* error)
+{
+    if (!presenter || presenter->kind != CompatRendererKind::OpenGL)
+    {
+        if (error)
+            *error = "OpenGL presenter required for GPU draw";
+        return false;
+    }
+    if (!target || !target->fbo || !state || !vertices || vertexCount == 0)
+    {
+        if (error)
+            *error = "invalid GPU draw arguments";
+        return false;
+    }
+    GlPresenter& gl = presenter->gl;
+    if (!EnsureDrawReady(gl, error))
+        return false;
+    GlApi& g = gl.gl;
+
+    uint32_t glPrimitive = kGlTriangles;
+    switch (state->primitiveType)
+    {
+    case 1: glPrimitive = kGlPoints; break;
+    case 2: glPrimitive = kGlLines; break;
+    case 3: glPrimitive = kGlLineStrip; break;
+    case 4: glPrimitive = kGlTriangles; break;
+    case 5: glPrimitive = kGlTriangleStrip; break;
+    case 6: glPrimitive = kGlTriangleFan; break;
+    default:
+        if (error)
+            *error = "unsupported primitive type";
+        return false;
+    }
+
+    g.BindFramebuffer(kGlFramebuffer, target->fbo);
+    if (state->pretransformed)
+    {
+        g.Viewport(0, 0, static_cast<int32_t>(target->width),
+                    static_cast<int32_t>(target->height));
+    }
+    else
+    {
+        const uint32_t vx = state->viewportX;
+        const uint32_t vy = state->viewportY;
+        const uint32_t vw = state->viewportWidth ? state->viewportWidth
+                                                 : target->width;
+        const uint32_t vh = state->viewportHeight ? state->viewportHeight
+                                                   : target->height;
+        g.Viewport(static_cast<int32_t>(vx),
+                    static_cast<int32_t>(target->height) -
+                        static_cast<int32_t>(vy + vh),
+                    static_cast<int32_t>(vw), static_cast<int32_t>(vh));
+    }
+
+    DrawStateToGl(gl, state, target->height);
+
+    g.UseProgram(gl.drawProgram);
+    const GlDrawUniforms& u = gl.drawU;
+    float wv[16];
+    float wvp[16];
+    MultiplyMatrix(state->world, state->view, wv);
+    MultiplyMatrix(wv, state->projection, wvp);
+    g.UniformMatrix4fv(u.wvp, 1, 0, wvp);
+    g.Uniform1i(u.pretransformed, state->pretransformed ? 1 : 0);
+    g.Uniform2f(u.targetSize, static_cast<float>(target->width),
+                 static_cast<float>(target->height));
+    g.Uniform4f(u.tfactor, state->textureFactor[0],
+                 state->textureFactor[1], state->textureFactor[2],
+                 state->textureFactor[3]);
+    g.Uniform1i(u.alphaTest, state->alphaTest ? 1 : 0);
+    g.Uniform1i(u.alphaFunc, static_cast<int32_t>(state->alphaFunc));
+    g.Uniform1f(u.alphaRef, static_cast<float>(state->alphaRef));
+    const uint32_t stageCount = state->stageCount > 2 ? 2 : state->stageCount;
+    g.Uniform1i(u.stageCount, static_cast<int32_t>(stageCount));
+
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        const CompatGpuStage& stage = state->stages[i];
+        const bool active = i < stageCount;
+        const bool hasTex = active && stage.hasTexture && stage.texture;
+        g.Uniform1i(u.coordSet[i], static_cast<int32_t>(stage.coordSet));
+        g.Uniform1i(u.colorOp[i], static_cast<int32_t>(stage.colorOp));
+        g.Uniform1i(u.colorArg1[i], static_cast<int32_t>(stage.colorArg1));
+        g.Uniform1i(u.colorArg2[i], static_cast<int32_t>(stage.colorArg2));
+        g.Uniform1i(u.alphaOp[i], static_cast<int32_t>(stage.alphaOp));
+        g.Uniform1i(u.alphaArg1[i], static_cast<int32_t>(stage.alphaArg1));
+        g.Uniform1i(u.alphaArg2[i], static_cast<int32_t>(stage.alphaArg2));
+        g.ActiveTexture(i == 0 ? kGlTexture0 : kGlTexture1);
+        if (hasTex)
+        {
+            g.BindTexture(kGlTexture2D, stage.texture->glTexture);
+            g.TexParameteri(kGlTexture2D, kGlTextureWrapS,
+                             static_cast<int32_t>(
+                                 ToGlAddress(stage.addressU)));
+            g.TexParameteri(kGlTexture2D, kGlTextureWrapT,
+                             static_cast<int32_t>(
+                                 ToGlAddress(stage.addressV)));
+            g.TexParameteri(kGlTexture2D, kGlTextureMagFilter,
+                             static_cast<int32_t>(
+                                 ToGlFilter(stage.magFilter)));
+            g.TexParameteri(kGlTexture2D, kGlTextureMinFilter,
+                             static_cast<int32_t>(
+                                 ToGlFilter(stage.minFilter)));
+        }
+        else
+        {
+            g.BindTexture(kGlTexture2D, 0);
+        }
+    }
+    g.Uniform1i(u.tex0, 0);
+    g.Uniform1i(u.tex1, 1);
+    g.Uniform1i(u.hasTex0,
+                 (stageCount > 0 && state->stages[0].hasTexture &&
+                  state->stages[0].texture) ? 1 : 0);
+    g.Uniform1i(u.hasTex1,
+                 (stageCount > 1 && state->stages[1].hasTexture &&
+                  state->stages[1].texture) ? 1 : 0);
+
+    // Upload the expanded vertex stream.
+    g.BindBuffer(kGlArrayBuffer, gl.drawVbo);
+    g.BufferData(kGlArrayBuffer,
+                  static_cast<intptr_t>(vertexCount *
+                                         sizeof(CompatGpuVertex)),
+                  vertices, kGlStreamDraw);
+    for (int32_t attr = 0; attr < 8; ++attr)
+        g.DisableVertexAttribArray(static_cast<uint32_t>(attr));
+    const int32_t stride = static_cast<int32_t>(sizeof(CompatGpuVertex));
+    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribPos));
+    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribPos), 3,
+                           kGlFloat, 0, stride, nullptr);
+    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribDiffuse));
+    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribDiffuse), 4,
+                           kGlFloat, 0, stride,
+                           reinterpret_cast<const void*>(12));
+    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribSpecular));
+    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribSpecular), 4,
+                           kGlFloat, 0, stride,
+                           reinterpret_cast<const void*>(28));
+    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribTex0));
+    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribTex0), 2,
+                           kGlFloat, 0, stride,
+                           reinterpret_cast<const void*>(44));
+    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribTex1));
+    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribTex1), 2,
+                           kGlFloat, 0, stride,
+                           reinterpret_cast<const void*>(52));
+    g.DrawArrays(glPrimitive, 0, static_cast<int32_t>(vertexCount));
+    g.BindFramebuffer(kGlFramebuffer, 0);
+    return true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatGpuPresent(
+    CompatHardwarePresenter* presenter, CompatGpuTarget* target,
+    const uint8_t* overlayRgba, const uint32_t overlayWidth,
+    const uint32_t overlayHeight, std::string* error)
+{
+    if (!presenter || presenter->kind != CompatRendererKind::OpenGL)
+    {
+        if (error)
+            *error = "OpenGL presenter required for GPU present";
+        return false;
+    }
+    if (!target || !target->fbo)
+    {
+        if (error)
+            *error = "GPU target is not initialized";
+        return false;
+    }
+    GlPresenter& gl = presenter->gl;
+    if (!gl.context || !gl.program)
+    {
+        if (error)
+            *error = "OpenGL presenter is not initialized";
+        return false;
+    }
+    SDL_GL_MakeCurrent(gl.window, gl.context);
+    GlApi& g = gl.gl;
+    int drawableWidth = static_cast<int>(gl.width);
+    int drawableHeight = static_cast<int>(gl.height);
+    SDL_GL_GetDrawableSize(gl.window, &drawableWidth, &drawableHeight);
+    if (drawableWidth <= 0 || drawableHeight <= 0)
+    {
+        drawableWidth = static_cast<int>(gl.width);
+        drawableHeight = static_cast<int>(gl.height);
+    }
+    g.BindFramebuffer(kGlFramebuffer, 0);
+    g.Viewport(0, 0, drawableWidth, drawableHeight);
+    g.Disable(kGlDepthTest);
+    g.Disable(kGlBlend);
+    g.Disable(kGlCullFace);
+    g.Disable(kGlScissorTest);
+    g.ColorMask(1, 1, 1, 1);
+    g.DepthMask(0);
+    g.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    g.Clear(kGlColorBufferBit);
+
+    g.ActiveTexture(kGlTexture0);
+    g.BindTexture(kGlTexture2D, target->color.glTexture);
+    g.TexParameteri(kGlTexture2D, kGlTextureMagFilter, kGlLinear);
+    g.TexParameteri(kGlTexture2D, kGlTextureMinFilter, kGlLinear);
+    g.TexParameteri(kGlTexture2D, kGlTextureWrapS, kGlClampToEdge);
+    g.TexParameteri(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
+    g.UseProgram(gl.program);
+    g.Uniform1i(gl.uniformTex, 0);
+    g.BindBuffer(kGlArrayBuffer, gl.vbo);
+    for (int32_t attr = 0; attr < 8; ++attr)
+        g.DisableVertexAttribArray(static_cast<uint32_t>(attr));
+    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.attribPos));
+    g.VertexAttribPointer(static_cast<uint32_t>(gl.attribPos), 2, kGlFloat,
+                           0, 16, nullptr);
+    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.attribTex));
+    g.VertexAttribPointer(static_cast<uint32_t>(gl.attribTex), 2, kGlFloat,
+                           0, 16, reinterpret_cast<const void*>(8));
+    g.DrawArrays(kGlTriangles, 0, 6);
+
+    if (overlayRgba && overlayWidth && overlayHeight)
+    {
+        if (!gl.overlayTexture)
+            g.GenTextures(1, &gl.overlayTexture);
+        g.ActiveTexture(kGlTexture0);
+        g.BindTexture(kGlTexture2D, gl.overlayTexture);
+        g.PixelStorei(kGlUnpackAlignment, 1);
+        if (gl.overlayWidth == overlayWidth &&
+            gl.overlayHeight == overlayHeight)
+        {
+            g.TexSubImage2D(kGlTexture2D, 0, 0, 0,
+                             static_cast<int32_t>(overlayWidth),
+                             static_cast<int32_t>(overlayHeight), kGlRgba,
+                             kGlUnsignedByte, overlayRgba);
+        }
+        else
+        {
+            g.TexImage2D(kGlTexture2D, 0, static_cast<int32_t>(kGlRgba8),
+                          static_cast<int32_t>(overlayWidth),
+                          static_cast<int32_t>(overlayHeight), 0, kGlRgba,
+                          kGlUnsignedByte, overlayRgba);
+            gl.overlayWidth = overlayWidth;
+            gl.overlayHeight = overlayHeight;
+        }
+        g.TexParameteri(kGlTexture2D, kGlTextureMagFilter, kGlNearest);
+        g.TexParameteri(kGlTexture2D, kGlTextureMinFilter, kGlNearest);
+        g.TexParameteri(kGlTexture2D, kGlTextureWrapS, kGlClampToEdge);
+        g.TexParameteri(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
+        if (!gl.overlayVbo)
+            g.GenBuffers(1, &gl.overlayVbo);
+        const float x0 = -1.0f;
+        const float x1 = -1.0f + 2.0f * static_cast<float>(overlayWidth) /
+                                       static_cast<float>(drawableWidth);
+        const float y1 = 1.0f;
+        const float y0 = 1.0f - 2.0f * static_cast<float>(overlayHeight) /
+                                       static_cast<float>(drawableHeight);
+        const float quad[] = {
+            x0, y0, 0.0f, 1.0f,
+            x1, y0, 1.0f, 1.0f,
+            x1, y1, 1.0f, 0.0f,
+            x0, y0, 0.0f, 1.0f,
+            x1, y1, 1.0f, 0.0f,
+            x0, y1, 0.0f, 0.0f,
+        };
+        g.BindBuffer(kGlArrayBuffer, gl.overlayVbo);
+        g.BufferData(kGlArrayBuffer, sizeof(quad), quad, kGlStreamDraw);
+        for (int32_t attr = 0; attr < 8; ++attr)
+            g.DisableVertexAttribArray(static_cast<uint32_t>(attr));
+        g.EnableVertexAttribArray(static_cast<uint32_t>(gl.attribPos));
+        g.VertexAttribPointer(static_cast<uint32_t>(gl.attribPos), 2,
+                               kGlFloat, 0, 16, nullptr);
+        g.EnableVertexAttribArray(static_cast<uint32_t>(gl.attribTex));
+        g.VertexAttribPointer(static_cast<uint32_t>(gl.attribTex), 2,
+                               kGlFloat, 0, 16,
+                               reinterpret_cast<const void*>(8));
+        g.Enable(kGlBlend);
+        g.BlendFunc(kGlSrcAlpha, kGlOneMinusSrcAlpha);
+        g.DrawArrays(kGlTriangles, 0, 6);
+        g.Disable(kGlBlend);
+    }
+
+    SDL_GL_SwapWindow(gl.window);
+    return true;
+}
 
 // Exposed for unit tests.
 bool CompatConvertBgraFrame(const uint8_t* src, uint32_t srcWidth,

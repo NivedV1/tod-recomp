@@ -47,8 +47,9 @@ The compatibility layer now includes:
 - **Display backend:** an SDL2 window (`"Total Overdose"`) presents the
   current D3D9 render target through a selectable present backend: the
   original SDL2 renderer/streaming-texture path (`software`), an OpenGL
-  presenter (`opengl`) or a Vulkan presenter (`vulkan`). See "Present
-  backends" below.
+  presenter (`opengl`) or a Vulkan presenter (`vulkan`). With the OpenGL
+  backend, D3D9 draws are also executed on the GPU (see "GPU draw path"
+  below). See "Present backends" below.
 - **Input:** SDL2 keyboard and mouse events are pumped during presentation and
   exposed through the DirectInput 8 shims. Keyboard state follows DirectInput
   semantics (256-byte `DIK_*` state with `0x80` for held keys; buffered
@@ -135,6 +136,9 @@ decoding). See `compat/src/win32_shims.cpp`,
   without rasterizing. The game logic, input, script and audio still run, so
   this is useful for fast logic/trace runs; frames are blank. Do not combine
   with presentation checks that need the rendered scene.
+- `TOD_COMPAT_NO_GPU_DRAW=1` — keep the selected present backend (for
+  example `opengl`) but force all D3D9 draws through the CPU software
+  rasterizer. Useful for A/B measurements of the GPU draw path.
 - `TOD_COMPAT_GAME_TRACE=1` — install optional inline hooks into the loaded
   game image and log:
   - `TextBox::SetText` (`game: [<epoch>] TextBox::SetText 0x... (caller
@@ -215,9 +219,120 @@ Selection order is `--renderer`/`--renderer=<name>`, then
 software. The chosen backend is logged as `render: backend=... (requested=...)`;
 if hardware presentation cannot be initialized or fails, the shim logs the
 error and falls back to the SDL2 software renderer. Unknown `--renderer`
-values are rejected with exit status 2. The OpenGL and Vulkan paths present
-the same software-rasterized image, so they use the GPU for presentation
-(scaling/upload/flip) while triangle rasterization remains on the CPU.
+values are rejected with exit status 2.
+
+## GPU draw path
+
+When the active backend is OpenGL, the D3D9 shim executes fixed-function
+draws on the GPU instead of the CPU software rasterizer
+(`CompatGpu*` in `compat/include/render_backend.h` /
+`compat/src/render_backend.cpp`, wired into `DrawPrimitives`, `Dev_Clear`,
+`Dev_Present` and the resource lock/readback paths in
+`compat/src/d3d9_shims.cpp`):
+
+- **Render targets:** each D3D9 surface used as a render target (including
+  the 800x600 back buffer) gets a lazily created RGBA8 GL texture with an FBO
+  and a 24-bit depth renderbuffer (`CompatGpuTargetEnsure`). D3D9 `Clear`
+  clears the GPU target (`CompatGpuTargetClear`), and `SetRenderTarget`
+  switches which FBO draws and presents use.
+- **Textures:** textures are lazily uploaded as RGBA8 GL textures on first
+  use and re-uploaded after `LockRect`/`UnlockRect`, `UpdateTexture` or
+  `UpdateSurface` invalidate them (`CompatGpuTextureUpload`). Textures also
+  used as render targets are sampled directly from their GPU target texture
+  (`CompatGpuTargetTexture`), so the game's 800x600/400x300 post-process
+  render targets stay on the GPU.
+- **Draws:** `DrawPrimitives` expands the vertex/index stream into
+  `CompatGpuVertex` records (position, diffuse, specular, two texture
+  coordinate sets), builds a `CompatGpuDrawState` from the recorded D3D9
+  device state (world/view/projection matrices, viewport, scissor, texture
+  stage states for two stages, texture factor, alpha test, alpha blend, Z
+  test/write, cull mode, colour write) and calls `CompatGpuDraw`. A GLSL 120
+  vertex shader transforms by the same row-vector world*view*projection
+  matrix as the software rasterizer and flips Y for the D3D convention; a
+  GLSL 120 fragment shader evaluates the two fixed-function texture stages
+  (argument source, complement, alpha-replicate, colour/alpha ops),
+  diffuse/specular modulation, texture factor, alpha test and texture
+  wrapping/filtering.
+- **Presentation:** `Dev_Present` presents the GPU target directly on a
+  fullscreen quad (`CompatGpuPresent`), compositing the FPS overlay from an
+  RGBA8 texture when enabled, without reading the frame back to the CPU.
+- **Readback and CPU interop:** `SaveScreenshot`, `Surface_LockRect`,
+  `Texture_LockRect`, `GetRenderTargetData`, `StretchRect`/source blits,
+  `UpdateTexture` and `UpdateSurface` read GPU-rendered content back into the
+  CPU surface (`CompatGpuTargetReadBgra`) when needed; CPU-side writes mark
+  the GPU target/texture dirty so the next GPU use re-uploads it.
+- **Fallback:** only the OpenGL backend has a GPU draw path. `software`,
+  `vulkan` (present-only) and any case where the GPU path cannot initialize
+  keep using the CPU software rasterizer and CPU presentation upload.
+  `TOD_COMPAT_NO_GPU_DRAW=1` forces the CPU rasterizer even with OpenGL.
+  If a GPU draw fails mid-run, the layer logs it, synchronizes the CPU surface
+  from the GPU target and permanently falls back to the software path.
+
+### Measured performance
+
+Controlled comparison on this machine (Intel HD Graphics P4600/P4700 on
+`DISPLAY=:0`), using the same scripted launch: `Return` presses to reach the
+mission, wait for `TextBox::SetTextSlotIndex ... slot=8`, then sample the
+`compat: [<epoch>] fps:` log lines for the following N seconds. Both runs use
+the same `compat/src/d3d9_shims.cpp` binary and differ only in
+`--renderer`:
+
+```bash
+# helper: launch with TOD_COMPAT_BINK_FAST=1 TOD_COMPAT_DEBUG_OUTPUT=1
+# TOD_COMPAT_GAME_TRACE=1 TOD_COMPAT_SHOW_FPS=1, send the scripted Return
+# presses, wait for slot=8, then sample fps for N seconds.
+bash /tmp/opencode/bench_mission.sh final_hw_software software :0 20
+bash /tmp/opencode/bench_mission.sh final_hw_opengl   opengl   :0 20
+bash /tmp/opencode/bench_mission.sh final_hw_vulkan   vulkan   :0 10
+```
+
+Raw output (hardware OpenGL):
+
+```
+tag=final_hw_opengl renderer=opengl display=:0 sample=20
+render: backend=opengl (OpenGL 4.6 (Compatibility Profile) Mesa 25.2.8-0ubuntu0.24.04.5 | Mesa Intel(R) HD Graphics P4600/P4700 (HSW GT2) | Intel) (requested=opengl)
+fps: 71.0 73.0 72.4 63.4 60.9 62.7 154.6 206.7 88.5 81.0 81.6 67.0 61.3 76.9 83.5 85.3 84.6 81.7 83.2
+samples=19 mean=86.28
+```
+
+Raw output (software rasterizer):
+
+```
+tag=final_hw_software renderer=software display=:0 sample=20
+fps: 2.2 2.2 2.3 2.3 2.3 2.3 2.3 2.2 2.2 2.3 2.3 2.2 2.2 2.2 2.2
+samples=15 mean=2.25
+```
+
+Raw output (Vulkan backend; present-only, CPU rasterization):
+
+```
+tag=final_hw_vulkan renderer=vulkan display=:0 sample=10
+render: backend=vulkan (Vulkan Intel(R) HD Graphics P4600/P4700 (HSW GT2) (integrated GPU)) (requested=vulkan)
+fps: 2.2 2.3 2.3 2.3 2.3 2.3 2.2 2.3
+samples=8 mean=2.27
+```
+
+OpenGL with `TOD_COMPAT_NO_GPU_DRAW=1` (OpenGL present, CPU rasterization):
+`samples=6 mean=2.30` (`fps: 2.3 2.3 2.3 2.3 2.3 2.3`). On Xvfb with Mesa
+llvmpipe (software OpenGL), the same harness gave software
+`samples=9 mean=2.29` and OpenGL `samples=11 mean=40.46` (individual samples
+`18.0 17.2 17.1 16.9 15.0 15.2 35.7 84.8 86.0 86.5 52.7`), confirming the
+gain comes from the GPU draw path rather than the presenter. The per-sample
+FPS varies with the scene being drawn (for example the interior warehouse is
+much lighter than the initial jungle view), which is why the sample series is
+included alongside the mean. On the same hardware, the intro cutscene with
+`--renderer=opengl` logged `compat: [1797955359.079] fps: 23.6`,
+`compat: [1797955360.086] fps: 44.7`, `compat: [1797955361.093] fps: 42.7`,
+`compat: [1797955362.108] fps: 44.4`, `compat: [1797955363.117] fps: 38.6`,
+`compat: [1797955364.120] fps: 43.9`, `compat: [1797955365.133] fps: 44.4`
+(Xvfb llvmpipe).
+
+Derived summary: on this test scenario the OpenGL GPU draw path improved the
+mean in-mission frame rate from **2.25 FPS** (software) / **2.27 FPS**
+(Vulkan present-only) / **2.30 FPS** (OpenGL present + CPU draws) to
+**86.28 FPS** — about a **38x** increase over software rendering. This is a
+measured result for the 800x600 mission run on the integrated Intel GPU, not
+a general guarantee.
 
 ## Tutorial prompt investigation
 

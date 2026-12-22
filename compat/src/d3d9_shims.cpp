@@ -454,6 +454,14 @@ namespace
         Texture9* ownerTexture = nullptr;
         // Software depth buffer for the surface (float depth per pixel).
         std::vector<float> depth;
+
+        // GPU draw-path state (OpenGL backend only).  A target is created
+        // lazily the first time the surface is used as a render target.
+        CompatGpuTarget* gpuTarget = nullptr;
+        bool gpuTargetHasData = false;
+        bool gpuTargetCpuDirty = false;
+        uint32_t gpuTargetWidth = 0;
+        uint32_t gpuTargetHeight = 0;
     };
 
     struct Texture9
@@ -471,6 +479,10 @@ namespace
         bool rgbaValid = false;
         // Byte offset of each mip level inside `pixels`.
         std::vector<uint32_t> levelOffsets;
+        // GPU sampler texture (OpenGL backend only), lazily uploaded from
+        // TextureRgba() whenever the CPU-side pixels change.
+        CompatGpuTexture* gpuTexture = nullptr;
+        bool gpuTextureValid = false;
     };
 
     struct VertexBuffer9
@@ -590,7 +602,10 @@ namespace
     void InvalidateTexture(Texture9* texture)
     {
         if (texture)
+        {
             texture->rgbaValid = false;
+            texture->gpuTextureValid = false;
+        }
     }
 
     void EnsureSurfacePixels(Surface9* surface)
@@ -967,11 +982,240 @@ namespace
 
     DisplayBackend g_Display;
 
+    COMPAT_ALIGNED_STACK bool DisplayEnsure(const uint32_t width,
+                                             const uint32_t height);
+
+    bool g_GpuDrawDisabled = false;
+
+    bool GpuDrawsAllowed()
+    {
+        static const bool disabled = EnvFlag("TOD_COMPAT_NO_GPU_DRAW");
+        return !disabled && !g_GpuDrawDisabled;
+    }
+
+    bool GpuPresenterReady()
+    {
+        return g_Display.active == CompatRendererKind::OpenGL &&
+               g_Display.presenter != nullptr;
+    }
+
+    bool IsRenderableSurfaceFormat(const uint32_t format)
+    {
+        return format == kFormatA8R8G8B8 || format == kFormatX8R8G8B8;
+    }
+
+    // Initializes the display (and therefore the OpenGL presenter) on first
+    // use, and reports whether the GPU draw path is available.
+    bool EnsureGpuDrawAvailable(Direct3DDevice9* device)
+    {
+        if (!GpuDrawsAllowed())
+            return false;
+        if (GpuPresenterReady())
+            return true;
+        if (g_Display.attempted)
+            return false;
+        if (!device)
+            return false;
+        if (!DisplayEnsure(device->backWidth ? device->backWidth : 800u,
+                            device->backHeight ? device->backHeight : 600u))
+            return false;
+        return GpuPresenterReady();
+    }
+
+    bool EnsureSurfaceGpuTarget(Surface9* surface)
+    {
+        if (!surface || !GpuPresenterReady())
+            return false;
+        const bool created = surface->gpuTarget == nullptr;
+        if (created)
+        {
+            surface->gpuTarget = CompatGpuTargetCreate();
+            if (!surface->gpuTarget)
+                return false;
+        }
+        std::string error;
+        if (!CompatGpuTargetEnsure(g_Display.presenter, surface->gpuTarget,
+                                    surface->width, surface->height, &error))
+        {
+            static bool reported = false;
+            if (!reported)
+            {
+                reported = true;
+                std::fprintf(stderr,
+                             "render: GPU target ensure failed (%s); using "
+                             "software rasterizer\n",
+                             error.empty() ? "unknown error" : error.c_str());
+                std::fflush(stderr);
+            }
+            return false;
+        }
+        if (surface->gpuTargetWidth != surface->width ||
+            surface->gpuTargetHeight != surface->height)
+        {
+            surface->gpuTargetWidth = surface->width;
+            surface->gpuTargetHeight = surface->height;
+            if (!SurfacePixels(surface).empty())
+                surface->gpuTargetCpuDirty = true;
+        }
+        else if (created && !SurfacePixels(surface).empty())
+        {
+            surface->gpuTargetCpuDirty = true;
+        }
+        return true;
+    }
+
+    // Makes sure the target's GPU content reflects any pending CPU-side
+    // writes.  Only A8R8G8B8/X8R8G8B8 targets are supported by the GPU path.
+    bool PrepareSurfaceGpuTarget(Surface9* surface)
+    {
+        if (!surface || !EnsureSurfaceGpuTarget(surface))
+            return false;
+        if (surface->gpuTargetCpuDirty)
+        {
+            if (!IsRenderableSurfaceFormat(surface->format))
+                return false;
+            EnsureSurfacePixels(surface);
+            const std::vector<uint8_t>& pixels = SurfacePixels(surface);
+            if (pixels.empty())
+            {
+                surface->gpuTargetCpuDirty = false;
+                return true;
+            }
+            const uint32_t pitch =
+                TexturePitch(surface->width, surface->format);
+            std::string error;
+            if (!CompatGpuTargetUploadBgra(
+                    g_Display.presenter, surface->gpuTarget, pixels.data(),
+                    surface->width, surface->height, pitch, &error))
+            {
+                static bool reported = false;
+                if (!reported)
+                {
+                    reported = true;
+                    std::fprintf(stderr,
+                                 "render: GPU target upload failed (%s)\n",
+                                 error.empty() ? "unknown error"
+                                                : error.c_str());
+                    std::fflush(stderr);
+                }
+                return false;
+            }
+            surface->gpuTargetCpuDirty = false;
+            surface->gpuTargetHasData = true;
+        }
+        return true;
+    }
+
+    void MarkSurfaceCpuDirty(Surface9* surface)
+    {
+        if (!surface)
+            return;
+        if (surface->gpuTarget)
+            surface->gpuTargetCpuDirty = true;
+        if (surface->ownerTexture)
+        {
+            InvalidateTexture(surface->ownerTexture);
+            Surface9* const level0 = surface->ownerTexture->level0Surface;
+            if (level0 && level0 != surface && level0->gpuTarget)
+                level0->gpuTargetCpuDirty = true;
+        }
+    }
+
+    void MarkTextureCpuDirty(Texture9* texture)
+    {
+        if (!texture)
+            return;
+        InvalidateTexture(texture);
+        if (texture->level0Surface && texture->level0Surface->gpuTarget)
+            texture->level0Surface->gpuTargetCpuDirty = true;
+    }
+
+    // Reads GPU-rendered target content back into the CPU surface pixels.
+    bool SyncSurfaceFromGpu(Surface9* surface)
+    {
+        if (!surface || !GpuPresenterReady())
+            return false;
+        if (!surface->gpuTarget || !surface->gpuTargetHasData ||
+            surface->gpuTargetCpuDirty)
+            return false;
+        if (!IsRenderableSurfaceFormat(surface->format))
+            return false;
+        EnsureSurfacePixels(surface);
+        std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        const uint32_t pitch = TexturePitch(surface->width, surface->format);
+        if (pixels.size() < static_cast<size_t>(pitch) * surface->height)
+            return false;
+        std::string error;
+        if (!CompatGpuTargetReadBgra(g_Display.presenter, surface->gpuTarget,
+                                      pixels.data(), surface->width,
+                                      surface->height, pitch, &error))
+        {
+            static bool reported = false;
+            if (!reported)
+            {
+                reported = true;
+                std::fprintf(stderr,
+                             "render: GPU readback failed (%s)\n",
+                             error.empty() ? "unknown error" : error.c_str());
+                std::fflush(stderr);
+            }
+            return false;
+        }
+        InvalidateTexture(surface->ownerTexture);
+        return true;
+    }
+
+    CompatGpuTexture* GpuSamplerForTexture(Texture9* texture)
+    {
+        if (!texture || !GpuPresenterReady())
+            return nullptr;
+        // A texture used as a render target is sampled from its GPU color
+        // texture so GPU-rendered content stays on the GPU.
+        Surface9* const level0 = texture->level0Surface;
+        if (level0 && level0->gpuTarget && level0->gpuTargetHasData)
+        {
+            if (!PrepareSurfaceGpuTarget(level0))
+                return nullptr;
+            return CompatGpuTargetTexture(level0->gpuTarget);
+        }
+        if (!texture->gpuTexture)
+            texture->gpuTexture = CompatGpuTextureCreate();
+        if (!texture->gpuTexture)
+            return nullptr;
+        if (!texture->gpuTextureValid)
+        {
+            const uint8_t* const rgba = TextureRgba(texture);
+            if (!rgba)
+                return nullptr;
+            std::string error;
+            if (!CompatGpuTextureUpload(g_Display.presenter,
+                                         texture->gpuTexture, texture->width,
+                                         texture->height, rgba, &error))
+            {
+                static bool reported = false;
+                if (!reported)
+                {
+                    reported = true;
+                    std::fprintf(stderr,
+                                 "render: GPU texture upload failed (%s)\n",
+                                 error.empty() ? "unknown error"
+                                                : error.c_str());
+                    std::fflush(stderr);
+                }
+                return nullptr;
+            }
+            texture->gpuTextureValid = true;
+        }
+        return texture->gpuTexture;
+    }
+
     COMPAT_ALIGNED_STACK void SaveScreenshot(const Surface9* surface, const uint32_t index)
     {
         const char* const directory = std::getenv("TOD_COMPAT_SCREENSHOT_DIR");
         if (!directory || !*directory || !surface)
             return;
+        if (surface->gpuTarget && surface->gpuTargetHasData)
+            SyncSurfaceFromGpu(const_cast<Surface9*>(surface));
         char path[1024];
         std::snprintf(path, sizeof(path), "%s/frame-%04u.ppm", directory, index);
         FILE* const file = std::fopen(path, "wb");
@@ -1224,6 +1468,55 @@ namespace
         return true;
     }
 
+    COMPAT_ALIGNED_STACK bool DisplayPresentGpu(Surface9* surface,
+                                                  const bool showFps,
+                                                  const double currentFps,
+                                                  std::string* error)
+    {
+        if (!GpuPresenterReady() || !surface ||
+            !IsRenderableSurfaceFormat(surface->format))
+            return false;
+        if (!PrepareSurfaceGpuTarget(surface))
+            return false;
+        if (!surface->gpuTargetHasData)
+        {
+            if (!SurfacePixels(surface).empty())
+            {
+                surface->gpuTargetCpuDirty = true;
+                if (!PrepareSurfaceGpuTarget(surface))
+                    return false;
+            }
+            else
+            {
+                const uint32_t clearColor =
+                    surface->format == kFormatX8R8G8B8 ? 0xFF000000u : 0u;
+                if (!CompatGpuTargetClear(g_Display.presenter,
+                                           surface->gpuTarget, true,
+                                           clearColor, true, 1.0f, error))
+                    return false;
+                surface->gpuTargetHasData = true;
+            }
+        }
+        const uint8_t* overlayRgba = nullptr;
+        uint32_t overlayWidth = 0;
+        uint32_t overlayHeight = 0;
+        if (showFps)
+        {
+            // Filled in by the FPS overlay RGBA helper when available.
+            if (!CompatFpsOverlayBuildRgba(surface->width, surface->height,
+                                            currentFps, &overlayRgba,
+                                            &overlayWidth, &overlayHeight))
+            {
+                overlayRgba = nullptr;
+                overlayWidth = 0;
+                overlayHeight = 0;
+            }
+        }
+        return CompatGpuPresent(g_Display.presenter, surface->gpuTarget,
+                                 overlayRgba, overlayWidth, overlayHeight,
+                                 error);
+    }
+
     // Builds a BGRA/BGRX frame (with the optional FPS overlay) and presents it
     // through the active OpenGL or Vulkan presenter.
     COMPAT_ALIGNED_STACK bool DisplayPresentHardware(const Surface9* surface,
@@ -1358,6 +1651,8 @@ namespace
     {
         if (!surface)
             return;
+        Surface9* const mutableSurface =
+            const_cast<Surface9*>(surface);
         // Count this present for FPS accounting (and periodic stderr logging)
         // even when no window/display is available, e.g. headless runs or
         // TOD_COMPAT_DISABLE_DISPLAY=1.
@@ -1380,8 +1675,32 @@ namespace
             CompatPumpSdlInput();
 
             bool presented = false;
-            if (g_Display.active != CompatRendererKind::Software &&
-                g_Display.presenter)
+            if (GpuPresenterReady() && GpuDrawsAllowed() &&
+                mutableSurface->gpuTarget &&
+                mutableSurface->gpuTargetHasData)
+            {
+                std::string error;
+                if (DisplayPresentGpu(mutableSurface, showFps, currentFps,
+                                       &error))
+                {
+                    presented = true;
+                }
+                else
+                {
+                    SyncSurfaceFromGpu(mutableSurface);
+                    std::fprintf(
+                        stderr,
+                        "render: %s GPU present failed (%s); falling back "
+                        "to software\n",
+                        CompatRenderBackendName(g_Display.active),
+                        error.empty() ? "unknown error" : error.c_str());
+                    std::fflush(stderr);
+                    DisplayFallbackToSoftware();
+                    DisplayEnsure(surface->width, surface->height);
+                }
+            }
+            else if (g_Display.active != CompatRendererKind::Software &&
+                     g_Display.presenter)
             {
                 std::string error;
                 presented = DisplayPresentHardware(
@@ -1454,6 +1773,9 @@ namespace
     {
         if (!locked)
             return E_POINTER;
+        if (self->gpuTarget && self->gpuTargetHasData &&
+            !self->gpuTargetCpuDirty)
+            SyncSurfaceFromGpu(self);
         EnsureSurfacePixels(self);
         std::vector<uint8_t>& pixels = SurfacePixels(self);
         InvalidateTexture(self->ownerTexture);
@@ -1465,7 +1787,7 @@ namespace
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) Surface_UnlockRect(Surface9* self)
     {
-        InvalidateTexture(self->ownerTexture);
+        MarkSurfaceCpuDirty(self);
         return S_OK;
     }
 
@@ -1550,6 +1872,8 @@ namespace
     {
         if (!locked)
             return E_POINTER;
+        if (level == 0 && self->level0Surface)
+            SyncSurfaceFromGpu(self->level0Surface);
         if (self->levelOffsets.empty())
             AllocateTextureLevels(self);
         EnsureTexturePixels(self);
@@ -1566,14 +1890,17 @@ namespace
         locked->bits = (self->pixels.empty() || offset >= self->pixels.size())
                             ? nullptr
                             : self->pixels.data() + offset;
-        self->rgbaValid = false;
+        InvalidateTexture(self);
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) Texture_UnlockRect(
-        Texture9* self, uint32_t)
+        Texture9* self, uint32_t level)
     {
-        self->rgbaValid = false;
+        if (level == 0)
+            MarkTextureCpuDirty(self);
+        else
+            InvalidateTexture(self);
         return S_OK;
     }
 
@@ -3751,6 +4078,217 @@ namespace
         size_t size;
     };
 
+    void DecodeGpuVertex(const VertexLayout& layout, const uint8_t* raw,
+                          CompatGpuVertex& out)
+    {
+        std::memset(&out, 0, sizeof(out));
+        const float* const pos =
+            reinterpret_cast<const float*>(raw + layout.positionOffset);
+        out.position[0] = pos[0];
+        out.position[1] = pos[1];
+        out.position[2] = pos[2];
+        if (layout.diffuseOffset >= 0)
+        {
+            uint32_t color = 0;
+            std::memcpy(&color, raw + layout.diffuseOffset, 4);
+            DecodeColor(color, out.diffuse);
+        }
+        else
+        {
+            out.diffuse[0] = out.diffuse[1] = out.diffuse[2] =
+                out.diffuse[3] = 1.0f;
+        }
+        if (layout.specularOffset >= 0)
+        {
+            uint32_t color = 0;
+            std::memcpy(&color, raw + layout.specularOffset, 4);
+            DecodeColor(color, out.specular);
+        }
+        for (uint32_t stage = 0; stage < 2; ++stage)
+        {
+            if (layout.texOffset[stage] >= 0)
+            {
+                const float* const uv =
+                    reinterpret_cast<const float*>(raw +
+                                                    layout.texOffset[stage]);
+                out.texcoord[stage][0] = uv[0];
+                out.texcoord[stage][1] = uv[1];
+            }
+        }
+    }
+
+    bool TryGpuDraw(Direct3DDevice9* const device,
+                     const uint32_t primitiveType,
+                     const uint32_t primitiveCount,
+                     const DrawStream& stream,
+                     const uint8_t* const indexData,
+                     const uint32_t indexFormat,
+                     const uint32_t startIndex,
+                     const uint32_t baseVertex,
+                     const uint32_t firstVertex,
+                     const VertexLayout& layout, Surface9* const target)
+    {
+        if (!target || !IsRenderableSurfaceFormat(target->format))
+            return false;
+        if (!EnsureGpuDrawAvailable(device))
+            return false;
+        if (!PrepareSurfaceGpuTarget(target))
+            return false;
+        const uint32_t totalVertices =
+            PrimitiveVertexCount(primitiveType, primitiveCount);
+        if (totalVertices == 0)
+            return true;
+
+        static std::vector<CompatGpuVertex> vertices;
+        vertices.resize(totalVertices);
+        for (uint32_t i = 0; i < totalVertices; ++i)
+        {
+            int64_t vertexIndex = 0;
+            if (indexData)
+            {
+                vertexIndex =
+                    static_cast<int64_t>(ReadIndexValue(indexData, indexFormat,
+                                                         startIndex + i)) +
+                    static_cast<int64_t>(baseVertex);
+            }
+            else
+            {
+                vertexIndex = static_cast<int64_t>(firstVertex) +
+                               static_cast<int64_t>(i);
+            }
+            if (vertexIndex < 0)
+                return true;
+            const uint64_t offset =
+                static_cast<uint64_t>(vertexIndex) *
+                static_cast<uint64_t>(layout.stride);
+            if (offset + layout.stride > stream.size)
+                return true;
+            DecodeGpuVertex(layout, stream.data + offset, vertices[i]);
+        }
+
+        CompatGpuDrawState state = {};
+        state.primitiveType = primitiveType;
+        state.pretransformed = layout.pretransformed;
+        std::memcpy(state.world, device->worldMatrix, sizeof(state.world));
+        std::memcpy(state.view, device->viewMatrix, sizeof(state.view));
+        std::memcpy(state.projection, device->projectionMatrix,
+                    sizeof(state.projection));
+
+        const D3DViewport9& vp = device->viewport;
+        if (vp.width == 0 || vp.height == 0)
+        {
+            state.viewportX = 0;
+            state.viewportY = 0;
+            state.viewportWidth = target->width;
+            state.viewportHeight = target->height;
+        }
+        else
+        {
+            state.viewportX = vp.x;
+            state.viewportY = vp.y;
+            state.viewportWidth = vp.width;
+            state.viewportHeight = vp.height;
+        }
+        state.minZ = vp.minZ;
+        state.maxZ = vp.maxZ;
+        if (state.maxZ <= state.minZ)
+        {
+            state.minZ = 0.0f;
+            state.maxZ = 1.0f;
+        }
+        state.scissor = device->renderState[kRsScissorTestEnable] != 0;
+        state.scissorX0 = device->scissorRect[0];
+        state.scissorY0 = device->scissorRect[1];
+        state.scissorX1 = device->scissorRect[2];
+        state.scissorY1 = device->scissorRect[3];
+
+        const uint32_t tf = device->renderState[kRsTextureFactor];
+        state.textureFactor[0] =
+            static_cast<float>((tf >> 16) & 0xFFu) / 255.0f;
+        state.textureFactor[1] =
+            static_cast<float>((tf >> 8) & 0xFFu) / 255.0f;
+        state.textureFactor[2] =
+            static_cast<float>(tf & 0xFFu) / 255.0f;
+        state.textureFactor[3] =
+            static_cast<float>((tf >> 24) & 0xFFu) / 255.0f;
+
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            const uint32_t colorOp = device->texStageState[i][kTsColorOp];
+            if (colorOp == 0 || colorOp == 1)
+                break;
+            CompatGpuStage& stage = state.stages[i];
+            stage.colorOp = colorOp;
+            stage.colorArg1 = device->texStageState[i][kTsColorArg1];
+            stage.colorArg2 = device->texStageState[i][kTsColorArg2];
+            stage.alphaOp = device->texStageState[i][kTsAlphaOp];
+            stage.alphaArg1 = device->texStageState[i][kTsAlphaArg1];
+            stage.alphaArg2 = device->texStageState[i][kTsAlphaArg2];
+            // Match the software rasterizer, which samples texture stage i
+            // with texture coordinate set i.
+            stage.coordSet = i;
+            stage.addressU = device->samplerState[i][kSampAddressU];
+            stage.addressV = device->samplerState[i][kSampAddressV];
+            stage.magFilter = device->samplerState[i][kSampMagFilter];
+            stage.minFilter = device->samplerState[i][kSampMinFilter];
+            Texture9* const texture = device->textures[i];
+            CompatGpuTexture* const gpuTexture =
+                texture ? GpuSamplerForTexture(texture) : nullptr;
+            stage.hasTexture = gpuTexture != nullptr;
+            stage.texture = gpuTexture;
+            ++state.stageCount;
+        }
+
+        state.alphaTest = device->renderState[kRsAlphaTestEnable] != 0;
+        state.alphaFunc = device->renderState[kRsAlphaFunc];
+        state.alphaRef = device->renderState[kRsAlphaRef];
+        state.alphaBlend = device->renderState[kRsAlphaBlendEnable] != 0;
+        state.separateAlphaBlend =
+            device->renderState[kRsSeparateAlphaBlendEnable] != 0;
+        state.srcBlend = device->renderState[kRsSrcBlend];
+        state.destBlend = device->renderState[kRsDestBlend];
+        state.blendOp = device->renderState[kRsBlendOp];
+        state.srcBlendAlpha = device->renderState[kRsSrcBlendAlpha];
+        state.destBlendAlpha = device->renderState[kRsDestBlendAlpha];
+        state.blendOpAlpha = device->renderState[kRsBlendOpAlpha];
+        state.zEnable = device->renderState[kRsZEnable] != 0;
+        state.zWrite = device->renderState[kRsZWriteEnable] != 0;
+        state.zFunc = device->renderState[kRsZFunc];
+        state.cullMode = device->renderState[kRsCullMode];
+        state.colorWrite = device->renderState[kRsColorWriteEnable];
+
+        std::string error;
+        if (!CompatGpuDraw(g_Display.presenter, target->gpuTarget, &state,
+                            vertices.data(), totalVertices, &error))
+        {
+            static bool reported = false;
+            if (!reported)
+            {
+                reported = true;
+                std::fprintf(stderr,
+                             "render: GPU draw failed (%s); using software "
+                             "rasterizer\\n",
+                             error.empty() ? "unknown error" : error.c_str());
+                std::fflush(stderr);
+            }
+            // Keep the CPU surface in sync with whatever was drawn on the GPU
+            // so far, then permanently disable the GPU draw path so the
+            // software rasterizer and the presenter stay consistent.
+            if (target->gpuTargetHasData)
+            {
+                SyncSurfaceFromGpu(target);
+                target->gpuTargetHasData = false;
+            }
+            g_GpuDrawDisabled = true;
+            return false;
+        }
+        target->gpuTargetHasData = true;
+        target->gpuTargetCpuDirty = false;
+        if (target->ownerTexture)
+            InvalidateTexture(target->ownerTexture);
+        return true;
+    }
+
     void DrawPrimitives(Direct3DDevice9* const device,
                          const uint32_t primitiveType,
                          const uint32_t primitiveCount,
@@ -3773,6 +4311,10 @@ namespace
 
         Surface9* const target = CurrentRenderTarget(device);
         if (!target || target->width == 0 || target->height == 0)
+            return;
+        if (TryGpuDraw(device, primitiveType, primitiveCount, stream,
+                        indexData, indexFormat, startIndex, baseVertex,
+                        firstVertex, layout, target))
             return;
         EnsureSurfacePixels(target);
 
@@ -4339,7 +4881,11 @@ namespace
     {
         if (!src || !dst)
             return;
-        EnsureSurfacePixels(const_cast<Surface9*>(src));
+        Surface9* const mutableSrc = const_cast<Surface9*>(src);
+        if (mutableSrc->gpuTarget && mutableSrc->gpuTargetHasData &&
+            !mutableSrc->gpuTargetCpuDirty)
+            SyncSurfaceFromGpu(mutableSrc);
+        EnsureSurfacePixels(mutableSrc);
         EnsureSurfacePixels(dst);
         const std::vector<uint8_t>& srcPixels = SurfacePixels(src);
         std::vector<uint8_t>& dstPixels = SurfacePixels(dst);
@@ -4394,7 +4940,7 @@ namespace
                            rgba[0], rgba[1], rgba[2], rgba[3]);
             }
         }
-        InvalidateTexture(dst->ownerTexture);
+        MarkSurfaceCpuDirty(dst);
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_UpdateTexture(
@@ -4402,14 +4948,14 @@ namespace
     {
         if (!src || !dst)
             return D3DERR_INVALIDCALL;
+        if (src->level0Surface && src->level0Surface->gpuTarget &&
+            src->level0Surface->gpuTargetHasData &&
+            !src->level0Surface->gpuTargetCpuDirty)
+            SyncSurfaceFromGpu(src->level0Surface);
         EnsureTexturePixels(src);
         EnsureTexturePixels(dst);
-        if (src->rgbaValid)
-        {
-            // keep pixels authoritative; invalidate destination cache below
-        }
         dst->pixels = src->pixels;
-        dst->rgbaValid = false;
+        MarkTextureCpuDirty(dst);
         return S_OK;
     }
 
@@ -4485,7 +5031,7 @@ namespace
                            r, g, b, a);
             }
         }
-        InvalidateTexture(surface->ownerTexture);
+        MarkSurfaceCpuDirty(surface);
         return S_OK;
     }
 
@@ -4505,6 +5051,46 @@ namespace
         return S_OK;
     }
 
+    bool TryGpuClear(Direct3DDevice9* const device, const uint32_t flags,
+                      const uint32_t color, const float z)
+    {
+        if (!EnsureGpuDrawAvailable(device))
+            return false;
+        Surface9* const target = CurrentRenderTarget(device);
+        if (!target || !IsRenderableSurfaceFormat(target->format))
+            return false;
+        if (!PrepareSurfaceGpuTarget(target))
+            return false;
+        uint32_t clearColor = color;
+        if (target->format == kFormatX8R8G8B8)
+            clearColor |= 0xFF000000u;
+        std::string error;
+        if (!CompatGpuTargetClear(
+                g_Display.presenter, target->gpuTarget, (flags & 1u) != 0,
+                clearColor, (flags & 2u) != 0, z, &error))
+        {
+            static bool reported = false;
+            if (!reported)
+            {
+                reported = true;
+                std::fprintf(stderr,
+                             "render: GPU clear failed (%s); using software "
+                             "rasterizer\n",
+                             error.empty() ? "unknown error" : error.c_str());
+                std::fflush(stderr);
+            }
+            return false;
+        }
+        if (flags & 1u)
+        {
+            target->gpuTargetHasData = true;
+            target->gpuTargetCpuDirty = false;
+            if (target->ownerTexture)
+                InvalidateTexture(target->ownerTexture);
+        }
+        return true;
+    }
+
     int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_Clear(
         Direct3DDevice9* self, uint32_t count, const void* rects,
         uint32_t flags, uint32_t color, float z, uint32_t stencil)
@@ -4514,6 +5100,8 @@ namespace
                  flags, color, z, stencil, count);
         (void)rects;
         (void)stencil;
+        if (TryGpuClear(self, flags, color, z))
+            return S_OK;
         Surface9* const target = CurrentRenderTarget(self);
         if (!target)
             return S_OK;

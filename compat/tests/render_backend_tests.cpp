@@ -166,6 +166,65 @@ int main()
     check(std::strcmp(CompatHardwarePresenterDescription(presenter), "") ==
               0,
           "presenter description empty before ensure");
+    // GPU draw-path API validation (no OpenGL context required).
+    CompatGpuTexture* const gpuTexture = CompatGpuTextureCreate();
+    check(gpuTexture != nullptr, "GPU texture handle created");
+    CompatGpuTarget* const gpuTarget = CompatGpuTargetCreate();
+    check(gpuTarget != nullptr, "GPU target handle created");
+    check(CompatGpuTargetTexture(gpuTarget) != nullptr,
+          "GPU target exposes a sampler texture handle");
+    check(CompatGpuTargetTexture(nullptr) == nullptr,
+          "null GPU target has no sampler texture");
+
+    std::string error;
+    const uint8_t pixel[4] = {1, 2, 3, 255};
+    check(!CompatGpuTextureUpload(nullptr, gpuTexture, 1, 1, pixel, &error),
+          "GPU texture upload requires an OpenGL presenter");
+    check(error.find("OpenGL presenter required") != std::string::npos,
+          "GPU texture upload reports missing OpenGL presenter");
+    check(!CompatGpuTextureUpload(
+               presenter, nullptr, 1, 1, pixel, &error),
+          "GPU texture upload rejects null texture");
+    check(!CompatGpuTextureUpload(
+               presenter, gpuTexture, 0, 1, pixel, &error),
+          "GPU texture upload rejects zero width");
+    check(!CompatGpuTextureUpload(
+               presenter, gpuTexture, 1, 1, nullptr, &error),
+          "GPU texture upload rejects null pixels");
+
+    check(!CompatGpuTargetEnsure(nullptr, gpuTarget, 1, 1, &error),
+          "GPU target ensure requires an OpenGL presenter");
+    check(!CompatGpuTargetEnsure(presenter, nullptr, 1, 1, &error),
+          "GPU target ensure rejects null target");
+    check(!CompatGpuTargetUploadBgra(nullptr, gpuTarget, pixel, 1, 1, 4,
+                                      &error),
+          "GPU target upload requires an OpenGL presenter");
+    check(!CompatGpuTargetClear(nullptr, gpuTarget, true, 0, true, 1.0f,
+                                 &error),
+          "GPU target clear requires an OpenGL presenter");
+    uint8_t readback[4] = {};
+    check(!CompatGpuTargetReadBgra(nullptr, gpuTarget, readback, 1, 1, 4,
+                                    &error),
+          "GPU target readback requires an OpenGL presenter");
+    check(!CompatGpuPresent(nullptr, gpuTarget, nullptr, 0, 0, &error),
+          "GPU present requires an OpenGL presenter");
+
+    CompatGpuDrawState state = {};
+    state.primitiveType = 4;
+    state.viewportWidth = 1;
+    state.viewportHeight = 1;
+    CompatGpuVertex vertex = {};
+    check(!CompatGpuDraw(nullptr, gpuTarget, &state, &vertex, 1, &error),
+          "GPU draw requires an OpenGL presenter");
+    check(!CompatGpuDraw(presenter, nullptr, &state, &vertex, 1, &error),
+          "GPU draw rejects null target");
+    check(!CompatGpuDraw(presenter, gpuTarget, nullptr, &vertex, 1, &error),
+          "GPU draw rejects null state");
+    check(!CompatGpuDraw(presenter, gpuTarget, &state, nullptr, 1, &error),
+          "GPU draw rejects null vertex data");
+    check(!CompatGpuDraw(presenter, gpuTarget, &state, &vertex, 0, &error),
+          "GPU draw rejects zero vertex count");
+
     CompatHardwarePresenterDestroy(presenter);
     CompatHardwarePresenterDestroy(nullptr);
     check(true, "presenter destroy is safe");
