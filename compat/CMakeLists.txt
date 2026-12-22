@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.20)
+project(tod_compat LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# The original image and every pointer in it are 32-bit.
+add_compile_options(-m32 -Wall -Wextra -Wpedantic)
+add_link_options(-m32)
+
+add_library(pe_loader STATIC
+    src/pe_image.cpp
+)
+target_include_directories(pe_loader PUBLIC include)
+
+add_executable(tod_compat
+    src/main.cpp
+)
+target_link_libraries(tod_compat PRIVATE pe_loader)
+
+add_executable(pe_loader_tests
+    tests/pe_image_tests.cpp
+)
+target_link_libraries(pe_loader_tests PRIVATE pe_loader)
+
+enable_testing()
+add_test(NAME pe_loader_tests COMMAND pe_loader_tests)

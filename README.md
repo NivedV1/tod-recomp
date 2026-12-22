@@ -2,6 +2,11 @@
 
 Research and tooling for a **native Linux port** of *Total Overdose* (2005, Eidos / Deadline Games). This repository contains notes, analysis reports and build scaffolding only — **no game binaries, archives, extracted assets or DRM-circumvention material.**
 
+> **Option B branch:** `compat/` starts a standalone 32-bit Linux compatibility layer that
+> loads the original `TOD.exe` PE image and will provide the Win32/Direct3D 9 surface for
+> executing the original game code. The existing reimplementation research is preserved.
+> See [`compat/README.md`](compat/README.md).
+
 > **Pull requests are welcome!** Contributions, fixes and suggestions are appreciated.
 
 <!-- PROGRESS:START -->
