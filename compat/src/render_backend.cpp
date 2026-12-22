@@ -2403,6 +2403,8 @@ namespace
         void* presentVboMapped = nullptr;
 
         bool batchRecording = false;
+        bool batchRenderPassOpen = false;
+        CompatGpuTarget* batchRenderTarget = nullptr;
         uint64_t batchVertexOffset = 0;
         uint64_t batchUniformOffset = 0;
         uint32_t batchDrawCount = 0;
@@ -3585,10 +3587,21 @@ namespace
     }
 
     // ----- Vulkan GPU fixed-function draw path ----------------------------
+    void CloseVulkanDrawPass(VulkanPresenter& v)
+    {
+        if (v.batchRenderPassOpen && v.batchRecording)
+        {
+            v.cmdEndRenderPass(v.batchCommandBuffer);
+            v.batchRenderPassOpen = false;
+            v.batchRenderTarget = nullptr;
+        }
+    }
+
     bool FlushVulkanBatch(VulkanPresenter& v, std::string* error)
     {
         if (!v.batchRecording)
             return true;
+        CloseVulkanDrawPass(v);
         vk::VkResult result = v.endCommandBuffer(v.batchCommandBuffer);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkEndCommandBuffer failed (" +
@@ -3606,6 +3619,8 @@ namespace
             return SetVulkanError(error, "vkQueueWaitIdle failed (" +
                                               std::to_string(result) + ")");
         v.batchRecording = false;
+        v.batchRenderPassOpen = false;
+        v.batchRenderTarget = nullptr;
         v.batchVertexOffset = 0;
         v.batchUniformOffset = 0;
         v.batchDrawCount = 0;
@@ -3653,6 +3668,43 @@ namespace
         return true;
     }
 
+    bool RecordUploadVulkanImageData(VulkanPresenter& v,
+                                      const vk::VkCommandBuffer cb,
+                                      const vk::VkImage image,
+                                      uint32_t* layout, const uint32_t width,
+                                      const uint32_t height,
+                                      const uint8_t* rgba,
+                                      std::string* error)
+    {
+        if (!image || !rgba || width == 0 || height == 0)
+            return SetVulkanError(error, "invalid Vulkan image upload");
+        const uint64_t bytes =
+            static_cast<uint64_t>(width) * height * 4u;
+        if (!EnsureHostBuffer(v, &v.uploadBuffer, &v.uploadMemory,
+                               &v.uploadMapped, &v.uploadBufferSize, bytes,
+                               vk::VK_BUFFER_USAGE_TRANSFER_SRC_BIT, error))
+            return false;
+        std::memcpy(v.uploadMapped, rgba, static_cast<size_t>(bytes));
+
+        CmdEnsureImageLayout(v, cb, image, layout,
+                               vk::VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               vk::VK_IMAGE_ASPECT_COLOR_BIT);
+        vk::VkBufferImageCopy region{};
+        region.bufferOffset = 0;
+        region.bufferRowLength = 0;
+        region.bufferImageHeight = 0;
+        region.imageSubresource.aspectMask = vk::VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.layerCount = 1;
+        region.imageExtent = { width, height, 1 };
+        v.cmdCopyBufferToImage(
+            cb, v.uploadBuffer, image,
+            vk::VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        CmdEnsureImageLayout(v, cb, image, layout,
+                               vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               vk::VK_IMAGE_ASPECT_COLOR_BIT);
+        return true;
+    }
+
     bool UploadVulkanImageData(VulkanPresenter& v, const vk::VkImage image,
                                  uint32_t* layout, const uint32_t width,
                                  const uint32_t height, const uint8_t* rgba,
@@ -3662,14 +3714,6 @@ namespace
             return SetVulkanError(error, "invalid Vulkan image upload");
         if (!FlushVulkanBatch(v, error))
             return false;
-        const uint64_t bytes =
-            static_cast<uint64_t>(width) * height * 4u;
-        if (!EnsureHostBuffer(v, &v.uploadBuffer, &v.uploadMemory,
-                               &v.uploadMapped, &v.uploadBufferSize, bytes,
-                               vk::VK_BUFFER_USAGE_TRANSFER_SRC_BIT, error))
-            return false;
-        std::memcpy(v.uploadMapped, rgba, static_cast<size_t>(bytes));
-
         vk::VkResult result = v.resetCommandBuffer(v.commandBuffer, 0);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkResetCommandBuffer failed (" +
@@ -3681,23 +3725,9 @@ namespace
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkBeginCommandBuffer failed (" +
                                               std::to_string(result) + ")");
-
-        CmdEnsureImageLayout(v, v.commandBuffer, image, layout,
-                               vk::VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               vk::VK_IMAGE_ASPECT_COLOR_BIT);
-        vk::VkBufferImageCopy region{};
-        region.bufferOffset = 0;
-        region.bufferRowLength = 0;
-        region.bufferImageHeight = 0;
-        region.imageSubresource.aspectMask = vk::VK_IMAGE_ASPECT_COLOR_BIT;
-        region.imageSubresource.layerCount = 1;
-        region.imageExtent = { width, height, 1 };
-        v.cmdCopyBufferToImage(
-            v.commandBuffer, v.uploadBuffer, image,
-            vk::VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-        CmdEnsureImageLayout(v, v.commandBuffer, image, layout,
-                               vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                               vk::VK_IMAGE_ASPECT_COLOR_BIT);
+        if (!RecordUploadVulkanImageData(v, v.commandBuffer, image, layout,
+                                           width, height, rgba, error))
+            return false;
         return SubmitOneTimeCommands(v, error);
     }
 
@@ -4387,6 +4417,8 @@ namespace
         v.overlayHeight = 0;
         v.overlayLayout = 0;
         v.batchRecording = false;
+        v.batchRenderPassOpen = false;
+        v.batchRenderTarget = nullptr;
         v.batchVertexOffset = 0;
         v.batchUniformOffset = 0;
         v.batchDrawCount = 0;
@@ -4444,6 +4476,8 @@ namespace
             return SetVulkanError(error, "vkBeginCommandBuffer failed (" +
                                               std::to_string(result) + ")");
         v.batchRecording = true;
+        v.batchRenderPassOpen = false;
+        v.batchRenderTarget = nullptr;
         v.batchVertexOffset = 0;
         v.batchUniformOffset = 0;
         v.batchDrawCount = 0;
@@ -4597,6 +4631,7 @@ namespace
             return true;
         if (!EnsureDrawBatch(v, error))
             return false;
+        CloseVulkanDrawPass(v);
         CmdEnsureImageLayout(
             v, v.batchCommandBuffer, target->color.vkImage,
             &target->color.vkLayout,
@@ -4959,17 +4994,22 @@ namespace
         }
         if (!v.batchRecording)
         {
-            if (v.vertexBufferSize < vertexBytes)
+            // Pre-size for a typical mission frame (roughly 100k vertices and
+            // several hundred draws) so a frame is recorded in one batch.
+            const uint64_t minVertex = 8u * 1024u * 1024u;
+            const uint64_t neededVertex =
+                std::max<uint64_t>(minVertex, vertexBytes);
+            if (v.vertexBufferSize < neededVertex)
             {
                 const uint64_t wantV = std::max<uint64_t>(
-                    v.vertexBufferSize * 2u, vertexBytes);
+                    v.vertexBufferSize * 2u, neededVertex);
                 if (!EnsureHostBuffer(
                         v, &v.vertexBuffer, &v.vertexMemory,
                         &v.vertexMapped, &v.vertexBufferSize, wantV,
                         vk::VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, error))
                     return false;
             }
-            const uint64_t minUniform = uniformStride * 512u;
+            const uint64_t minUniform = uniformStride * 16384u;
             if (v.uniformBufferSize < minUniform)
             {
                 const uint64_t wantU = std::max<uint64_t>(
@@ -5007,7 +5047,9 @@ namespace
 
         for (uint32_t i = 0; i < 2; ++i)
         {
-            if (hasTex[i] && state->stages[i].texture != &target->color)
+            if (hasTex[i] && state->stages[i].texture != &target->color &&
+                state->stages[i].texture->vkLayout !=
+                    vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
             {
                 CmdEnsureImageLayout(
                     v, v.batchCommandBuffer,
@@ -5017,16 +5059,6 @@ namespace
                     vk::VK_IMAGE_ASPECT_COLOR_BIT);
             }
         }
-        CmdEnsureImageLayout(
-            v, v.batchCommandBuffer, target->color.vkImage,
-            &target->color.vkLayout,
-            vk::VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            vk::VK_IMAGE_ASPECT_COLOR_BIT);
-        CmdEnsureImageLayout(
-            v, v.batchCommandBuffer, target->vkDepthImage,
-            &target->vkDepthLayout,
-            vk::VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-            vk::VK_IMAGE_ASPECT_DEPTH_BIT);
 
         const uint64_t vertexOffset = v.batchVertexOffset;
         const uint64_t uniformOffset = v.batchUniformOffset;
@@ -5160,13 +5192,30 @@ namespace
             scissor.extent = { target->width, target->height };
         }
 
-        vk::VkRenderPassBeginInfo begin{};
-        begin.sType = vk::VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-        begin.renderPass = v.targetDrawPass;
-        begin.framebuffer = target->vkFramebuffers[0];
-        begin.renderArea.offset = { 0, 0 };
-        begin.renderArea.extent = { target->width, target->height };
-        v.cmdBeginRenderPass(v.batchCommandBuffer, &begin, 0);
+        if (!v.batchRenderPassOpen ||
+            v.batchRenderTarget != target)
+        {
+            CloseVulkanDrawPass(v);
+            CmdEnsureImageLayout(
+                v, v.batchCommandBuffer, target->color.vkImage,
+                &target->color.vkLayout,
+                vk::VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                vk::VK_IMAGE_ASPECT_COLOR_BIT);
+            CmdEnsureImageLayout(
+                v, v.batchCommandBuffer, target->vkDepthImage,
+                &target->vkDepthLayout,
+                vk::VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                vk::VK_IMAGE_ASPECT_DEPTH_BIT);
+            vk::VkRenderPassBeginInfo begin{};
+            begin.sType = vk::VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+            begin.renderPass = v.targetDrawPass;
+            begin.framebuffer = target->vkFramebuffers[0];
+            begin.renderArea.offset = { 0, 0 };
+            begin.renderArea.extent = { target->width, target->height };
+            v.cmdBeginRenderPass(v.batchCommandBuffer, &begin, 0);
+            v.batchRenderPassOpen = true;
+            v.batchRenderTarget = target;
+        }
         v.cmdBindPipeline(v.batchCommandBuffer,
                            vk::VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         v.cmdBindDescriptorSets(
@@ -5178,7 +5227,6 @@ namespace
         v.cmdSetViewport(v.batchCommandBuffer, 0, 1, &viewport);
         v.cmdSetScissor(v.batchCommandBuffer, 0, 1, &scissor);
         v.cmdDraw(v.batchCommandBuffer, vertexCount, 1, 0, 0);
-        v.cmdEndRenderPass(v.batchCommandBuffer);
 
         v.batchVertexOffset += vertexBytes;
         v.batchUniformOffset += uniformStride;
@@ -5195,8 +5243,6 @@ namespace
         if (!target || !target->color.vkImage)
             return SetVulkanError(error, "GPU target is not initialized");
         if (!EnsureVulkanGpu(v, error))
-            return false;
-        if (!FlushVulkanBatch(v, error))
             return false;
         if (!EnsureVulkan(v, target->width, target->height, error))
             return false;
@@ -5227,10 +5273,6 @@ namespace
                 v.overlayWidth = overlayWidth;
                 v.overlayHeight = overlayHeight;
             }
-            if (!UploadVulkanImageData(v, v.overlayImage, &v.overlayLayout,
-                                         overlayWidth, overlayHeight,
-                                         overlayRgba, error))
-                return false;
         }
 
         uint32_t imageIndex = 0;
@@ -5256,9 +5298,39 @@ namespace
             return SetVulkanError(error, "vkAcquireNextImageKHR failed (" +
                                               std::to_string(result) + ")");
 
+        // Record the overlay upload and presentation in the same command
+        // buffer as the frame's draw batch, so the whole frame is submitted
+        // once.
+        if (!EnsureDrawBatch(v, error))
+            return false;
+        CloseVulkanDrawPass(v);
+        auto resetBatch = [&v]() {
+            v.batchRecording = false;
+            v.batchRenderPassOpen = false;
+            v.batchRenderTarget = nullptr;
+            v.batchVertexOffset = 0;
+            v.batchUniformOffset = 0;
+            v.batchDrawCount = 0;
+        };
+
+        if (hasOverlay)
+        {
+            if (!RecordUploadVulkanImageData(
+                    v, v.batchCommandBuffer, v.overlayImage,
+                    &v.overlayLayout, overlayWidth, overlayHeight, overlayRgba,
+                    error))
+            {
+                resetBatch();
+                return false;
+            }
+        }
+
         vk::VkSampler targetSampler = GetVulkanSampler(v, 3, 3, 2, 2);
         if (!targetSampler)
+        {
+            resetBatch();
             return SetVulkanError(error, "vkCreateSampler failed");
+        }
         vk::VkDescriptorImageInfo targetInfo{};
         targetInfo.sampler = targetSampler;
         targetInfo.imageView = target->color.vkView;
@@ -5276,7 +5348,10 @@ namespace
         {
             vk::VkSampler overlaySampler = GetVulkanSampler(v, 3, 3, 1, 1);
             if (!overlaySampler)
+            {
+                resetBatch();
                 return SetVulkanError(error, "vkCreateSampler failed");
+            }
             vk::VkDescriptorImageInfo overlayInfo{};
             overlayInfo.sampler = overlaySampler;
             overlayInfo.imageView = v.overlayView;
@@ -5287,20 +5362,8 @@ namespace
             v.updateDescriptorSets(v.device, 1, &write, 0, nullptr);
         }
 
-        result = v.resetCommandBuffer(v.commandBuffer, 0);
-        if (result != vk::VK_SUCCESS)
-            return SetVulkanError(error, "vkResetCommandBuffer failed (" +
-                                              std::to_string(result) + ")");
-        vk::VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = vk::VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = vk::VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        result = v.beginCommandBuffer(v.commandBuffer, &beginInfo);
-        if (result != vk::VK_SUCCESS)
-            return SetVulkanError(error, "vkBeginCommandBuffer failed (" +
-                                              std::to_string(result) + ")");
-
         CmdEnsureImageLayout(
-            v, v.commandBuffer, target->color.vkImage,
+            v, v.batchCommandBuffer, target->color.vkImage,
             &target->color.vkLayout,
             vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             vk::VK_IMAGE_ASPECT_COLOR_BIT);
@@ -5318,7 +5381,7 @@ namespace
         begin.renderArea.extent = { v.swapchainWidth, v.swapchainHeight };
         begin.clearValueCount = 1;
         begin.pClearValues = &clear;
-        v.cmdBeginRenderPass(v.commandBuffer, &begin, 0);
+        v.cmdBeginRenderPass(v.batchCommandBuffer, &begin, 0);
 
         vk::VkViewport viewport{};
         viewport.x = 0.0f;
@@ -5330,18 +5393,19 @@ namespace
         vk::VkRect2D scissor{};
         scissor.offset = { 0, 0 };
         scissor.extent = { v.swapchainWidth, v.swapchainHeight };
-        v.cmdSetViewport(v.commandBuffer, 0, 1, &viewport);
-        v.cmdSetScissor(v.commandBuffer, 0, 1, &scissor);
-        v.cmdBindPipeline(v.commandBuffer, vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
+        v.cmdSetViewport(v.batchCommandBuffer, 0, 1, &viewport);
+        v.cmdSetScissor(v.batchCommandBuffer, 0, 1, &scissor);
+        v.cmdBindPipeline(v.batchCommandBuffer,
+                           vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                            v.presentPipeline);
         const vk::VkBuffer vb = v.presentVbo;
         const uint64_t vbOffset = 0;
-        v.cmdBindVertexBuffers(v.commandBuffer, 0, 1, &vb, &vbOffset);
-        v.cmdBindDescriptorSets(v.commandBuffer,
+        v.cmdBindVertexBuffers(v.batchCommandBuffer, 0, 1, &vb, &vbOffset);
+        v.cmdBindDescriptorSets(v.batchCommandBuffer,
                                  vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                                  v.presentPipelineLayout, 0, 1,
                                  &v.presentTargetSet, 0, nullptr);
-        v.cmdDraw(v.commandBuffer, 6, 1, 0, 0);
+        v.cmdDraw(v.batchCommandBuffer, 6, 1, 0, 0);
 
         if (hasOverlay)
         {
@@ -5355,23 +5419,26 @@ namespace
             vk::VkRect2D overlayScissor{};
             overlayScissor.offset = { 0, 0 };
             overlayScissor.extent = { overlayWidth, overlayHeight };
-            v.cmdSetViewport(v.commandBuffer, 0, 1, &overlayViewport);
-            v.cmdSetScissor(v.commandBuffer, 0, 1, &overlayScissor);
-            v.cmdBindPipeline(v.commandBuffer,
+            v.cmdSetViewport(v.batchCommandBuffer, 0, 1, &overlayViewport);
+            v.cmdSetScissor(v.batchCommandBuffer, 0, 1, &overlayScissor);
+            v.cmdBindPipeline(v.batchCommandBuffer,
                                vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                                v.presentOverlayPipeline);
             v.cmdBindDescriptorSets(
-                v.commandBuffer, vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
+                v.batchCommandBuffer, vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                 v.presentPipelineLayout, 0, 1, &v.presentOverlaySet, 0,
                 nullptr);
-            v.cmdDraw(v.commandBuffer, 6, 1, 0, 0);
+            v.cmdDraw(v.batchCommandBuffer, 6, 1, 0, 0);
         }
-        v.cmdEndRenderPass(v.commandBuffer);
+        v.cmdEndRenderPass(v.batchCommandBuffer);
 
-        result = v.endCommandBuffer(v.commandBuffer);
+        result = v.endCommandBuffer(v.batchCommandBuffer);
         if (result != vk::VK_SUCCESS)
+        {
+            resetBatch();
             return SetVulkanError(error, "vkEndCommandBuffer failed (" +
                                               std::to_string(result) + ")");
+        }
 
         const uint32_t waitStage =
             vk::VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -5381,13 +5448,16 @@ namespace
         submit.pWaitSemaphores = &v.imageAvailable;
         submit.pWaitDstStageMask = &waitStage;
         submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &v.commandBuffer;
+        submit.pCommandBuffers = &v.batchCommandBuffer;
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &v.renderFinished;
         result = v.queueSubmit(v.queue, 1, &submit, 0);
         if (result != vk::VK_SUCCESS)
+        {
+            resetBatch();
             return SetVulkanError(error, "vkQueueSubmit failed (" +
                                               std::to_string(result) + ")");
+        }
 
         vk::VkPresentInfoKHR present{};
         present.sType = vk::VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -5398,6 +5468,7 @@ namespace
         present.pImageIndices = &imageIndex;
         result = v.queuePresentKHR(v.queue, &present);
         v.queueWaitIdle(v.queue);
+        resetBatch();
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
             result == vk::VK_SUBOPTIMAL_KHR)
         {

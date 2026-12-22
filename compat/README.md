@@ -267,6 +267,9 @@ fixed-function draws on the GPU instead of the CPU software rasterizer
 - **Presentation:** `Dev_Present` presents the GPU target directly on a
   fullscreen quad (`CompatGpuPresent`), compositing the FPS overlay from an
   RGBA8 texture when enabled, without reading the frame back to the CPU.
+  The Vulkan backend records the frame's draw batch, overlay upload and
+  presentation into one command buffer submission and keeps a render pass
+  open per target across consecutive draws.
 - **Readback and CPU interop:** `SaveScreenshot`, `Surface_LockRect`,
   `Texture_LockRect`, `GetRenderTargetData`, `StretchRect`/source blits,
   `UpdateTexture` and `UpdateSurface` read GPU-rendered content back into the
@@ -353,8 +356,8 @@ Vega 8 Graphics, RADV RAVEN, Vulkan 1.0; 20-second intro/title run from
 `SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy DISPLAY=:0 TOD_COMPAT_BINK_FAST=1
 TOD_COMPAT_SHOW_FPS=1 timeout -s KILL 20 ../build-option-b/tod_compat --run
 --renderer=<backend> /home/Development/TOD/Tod_recomp/unpacked_no_dvd/TOD_full.exe`,
-no screenshots): `--renderer=vulkan` gave `samples=18 mean=53.34 min=24.7
-max=62.5`; `--renderer=opengl` gave `samples=18 mean=154.49 min=45.2
+no screenshots): `--renderer=vulkan` gave `samples=19 mean=58.84 min=52.1
+max=63.4`; `--renderer=opengl` gave `samples=18 mean=154.49 min=45.2
 max=225.9`; `--renderer=vulkan` with `TOD_COMPAT_NO_GPU_DRAW=1` gave
 `samples=9 mean=10.58 min=4.6 max=13.7`; `--renderer=opengl` with
 `TOD_COMPAT_NO_GPU_DRAW=1` gave `samples=8 mean=10.31 min=5.2 max=13.3`;
