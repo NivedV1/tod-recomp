@@ -14,6 +14,9 @@ struct CompatInputEvent
     uint32_t sequence;
 };
 
+// Returns true when TOD_COMPAT_INPUT_TRACE is set (non-empty, not "0").
+bool CompatInputTraceEnabled();
+
 // Drains every pending SDL event into the input state.  Safe to call when SDL
 // video has not been initialised yet (it then does nothing).
 void CompatPumpSdlInput();

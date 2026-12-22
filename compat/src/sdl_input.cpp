@@ -14,16 +14,6 @@ namespace
 {
     constexpr uint32_t kMaxQueuedEvents = 4096;
 
-    bool InputTraceEnabled()
-    {
-        static const bool enabled = []
-        {
-            const char* const value = std::getenv("TOD_COMPAT_INPUT_TRACE");
-            return value && *value && std::strcmp(value, "0") != 0;
-        }();
-        return enabled;
-    }
-
     pthread_mutex_t g_InputMutex = PTHREAD_MUTEX_INITIALIZER;
     uint8_t g_KeyboardState[256];
     uint8_t g_MouseButtons[8];
@@ -196,7 +186,7 @@ namespace
             g_KeyboardState[dik] = down ? 0x80u : 0x00u;
             PushEvent(g_KeyboardEvents, dik, down ? 0x80 : 0x00,
                       event.key.timestamp);
-            if (InputTraceEnabled())
+            if (CompatInputTraceEnabled())
             {
                 std::fprintf(stderr,
                              "input: key scancode=%d DIK=0x%02X %s\n",
@@ -209,6 +199,13 @@ namespace
         case SDL_MOUSEMOTION:
             g_MouseDeltaX += event.motion.xrel;
             g_MouseDeltaY += event.motion.yrel;
+            if (CompatInputTraceEnabled() && (event.motion.xrel || event.motion.yrel))
+            {
+                std::fprintf(stderr, "input: mouse motion dx=%d dy=%d\n",
+                             static_cast<int>(event.motion.xrel),
+                             static_cast<int>(event.motion.yrel));
+                std::fflush(stderr);
+            }
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
@@ -222,7 +219,7 @@ namespace
             // Data-format button objects start at offset 12 in c_dfDIMouse.
             PushEvent(g_MouseEvents, static_cast<uint32_t>(12 + index),
                       down ? 0x80 : 0x00, event.button.timestamp);
-            if (InputTraceEnabled())
+            if (CompatInputTraceEnabled())
             {
                 std::fprintf(stderr, "input: mouse button %d %s\n", index,
                              down ? "down" : "up");
@@ -238,7 +235,7 @@ namespace
             {
                 g_MouseDeltaZ += delta;
                 PushEvent(g_MouseEvents, 8, delta, event.wheel.timestamp);
-                if (InputTraceEnabled())
+                if (CompatInputTraceEnabled())
                 {
                     std::fprintf(stderr, "input: mouse wheel %d\n", delta);
                     std::fflush(stderr);
@@ -250,6 +247,16 @@ namespace
             break;
         }
     }
+}
+
+bool CompatInputTraceEnabled()
+{
+    static const bool enabled = []
+    {
+        const char* const value = std::getenv("TOD_COMPAT_INPUT_TRACE");
+        return value && *value && std::strcmp(value, "0") != 0;
+    }();
+    return enabled;
 }
 
 COMPAT_ALIGNED_STACK void CompatPumpSdlInput()

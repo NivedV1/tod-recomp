@@ -53,9 +53,12 @@ The compatibility layer now includes:
   `lX`/`lY`/`lZ` deltas and four buttons, and `GetDeviceState`/`GetDeviceData`
   match the devices the game creates (`GUID_SysKeyboard` =
   256 bytes/1 object, `GUID_SysMouse` = 20 bytes/7 objects). With this input
-  path the title screen's "PRESS ENTER TO START" advances to the main menu and
-  the first mission (`MM010_ErnestoCruz`, map `MAINMAP_Map09_Jungle`) loads and
-  renders.
+  path the title screen's "PRESS ENTER TO START" advances to the main menu, the
+  first mission (`MM010_ErnestoCruz`, map `MAINMAP_Map09_Jungle`) loads and
+  renders, and in-mission input is consumed: `W` is delivered as `DIK_W`,
+  mouse motion turns the camera, `[Mouse 1]` fires (and completes the fire
+  tutorial prompt), and `Space` skips the tutorial (see the observed flow in
+  the `TOD_COMPAT_INPUT_TRACE` output below).
 - **Software Direct3D 9 rendering:** the device records render state, texture
   stages, sampler state, transforms, vertex/index streams, render targets,
   viewports and scissor rectangles, and rasterizes triangles and lines into
@@ -99,8 +102,11 @@ Bink Video (FFmpeg-backed decoding). See `compat/src/win32_shims.cpp`,
 - `TOD_COMPAT_BINK_FAST=1` — disable Bink real-time frame pacing (useful for
   fast-forwarding cutscenes in automated runs; unset/`0` keeps natural pacing).
 - `TOD_COMPAT_DISABLE_DISPLAY=1` — skip SDL window creation and presentation.
-- `TOD_COMPAT_INPUT_TRACE=1` — log SDL key and mouse events (including mapped
-  DirectInput `DIK_*` codes) to stderr.
+- `TOD_COMPAT_INPUT_TRACE=1` — log SDL key, mouse motion, mouse button and
+  wheel events (including mapped DirectInput `DIK_*` codes) to stderr, plus
+  the events delivered to the game through `IDirectInputDevice8A`:
+  `dinput: keyboard GetDeviceData[...]`, `dinput: mouse GetDeviceData[...]`
+  and `dinput: mouse GetDeviceState dx=... dy=... buttons=...`.
 
 ## Build
 

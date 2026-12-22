@@ -370,6 +370,17 @@ namespace
                 const uint32_t buttonBytes = size - 12 < 4 ? size - 12 : 4;
                 std::memcpy(out + 12, buttons, buttonBytes);
             }
+            if (CompatInputTraceEnabled() &&
+                (deltaX || deltaY || deltaZ || buttons[0] || buttons[1] ||
+                 buttons[2] || buttons[3]))
+            {
+                std::fprintf(stderr,
+                             "dinput: mouse GetDeviceState dx=%d dy=%d dz=%d "
+                             "buttons=0x%02X%02X%02X%02X\n",
+                             deltaX, deltaY, deltaZ, buttons[0], buttons[1],
+                             buttons[2], buttons[3]);
+                std::fflush(stderr);
+            }
             return S_OK;
         }
 
@@ -405,6 +416,7 @@ namespace
             received = CompatDrainKeyboardEvents(events, requested);
 
         uint8_t* const out = static_cast<uint8_t*>(data);
+        const bool trace = CompatInputTraceEnabled();
         for (uint32_t i = 0; i < received; ++i)
         {
             uint8_t* const entry = out + i * objectSize;
@@ -415,6 +427,18 @@ namespace
                 std::memcpy(entry + 8, &events[i].timestamp, sizeof(uint32_t));
             if (objectSize >= 16)
                 std::memcpy(entry + 12, &events[i].sequence, sizeof(uint32_t));
+            if (trace)
+            {
+                std::fprintf(stderr,
+                             "dinput: %s GetDeviceData[%u] ofs=%u data=0x%08X\n",
+                             self && self->deviceType == kDeviceMouse ? "mouse"
+                             : self && self->deviceType == kDeviceKeyboard
+                                 ? "keyboard"
+                                 : "other",
+                             i, events[i].offset,
+                             static_cast<uint32_t>(events[i].data));
+                std::fflush(stderr);
+            }
         }
         *count = received;
         return S_OK;
