@@ -455,7 +455,7 @@ namespace
         // Software depth buffer for the surface (float depth per pixel).
         std::vector<float> depth;
 
-        // GPU draw-path state (OpenGL backend only).  A target is created
+        // GPU draw-path state (OpenGL or Vulkan backend).  A target is created
         // lazily the first time the surface is used as a render target.
         CompatGpuTarget* gpuTarget = nullptr;
         bool gpuTargetHasData = false;
@@ -479,7 +479,7 @@ namespace
         bool rgbaValid = false;
         // Byte offset of each mip level inside `pixels`.
         std::vector<uint32_t> levelOffsets;
-        // GPU sampler texture (OpenGL backend only), lazily uploaded from
+        // GPU sampler texture (OpenGL or Vulkan backend), lazily uploaded from
         // TextureRgba() whenever the CPU-side pixels change.
         CompatGpuTexture* gpuTexture = nullptr;
         bool gpuTextureValid = false;
@@ -995,7 +995,8 @@ namespace
 
     bool GpuPresenterReady()
     {
-        return g_Display.active == CompatRendererKind::OpenGL &&
+        return (g_Display.active == CompatRendererKind::OpenGL ||
+                g_Display.active == CompatRendererKind::Vulkan) &&
                g_Display.presenter != nullptr;
     }
 
@@ -1004,7 +1005,7 @@ namespace
         return format == kFormatA8R8G8B8 || format == kFormatX8R8G8B8;
     }
 
-    // Initializes the display (and therefore the OpenGL presenter) on first
+    // Initializes the display (and therefore the GPU presenter) on first
     // use, and reports whether the GPU draw path is available.
     bool EnsureGpuDrawAvailable(Direct3DDevice9* device)
     {

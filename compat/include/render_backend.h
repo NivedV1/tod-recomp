@@ -3,14 +3,18 @@
 #include <cstdint>
 #include <string>
 
-// Selectable present backends for the compatibility layer's Direct3D 9 shim.
+// Selectable rendering/present backends for the compatibility layer's
+// Direct3D 9 shim.
 //
-// The software D3D9 rasterizer still produces a CPU-side BGRA surface; the
-// present backend only decides how that surface reaches the window:
+// The software D3D9 rasterizer produces a CPU-side BGRA surface; the present
+// backend decides how that surface reaches the window:
 //   - software: SDL2 renderer/streaming texture (the original path)
-//   - opengl:   OpenGL context (via SDL) and a fullscreen textured quad
-//   - vulkan:   Vulkan swapchain (loaded with dlopen("libvulkan.so.1")) with a
-//                staging-buffer copy into the acquired swapchain image
+//   - opengl:   OpenGL context (via SDL); D3D9 draws run on the GPU through
+//                an FBO/GLSL fixed-function path and a fullscreen textured quad
+//   - vulkan:   Vulkan swapchain (loaded with dlopen("libvulkan.so.1"));
+//                D3D9 draws run on the GPU through Vulkan images/render passes
+//                and embedded SPIR-V shaders, then a fullscreen quad presents
+//                the target into the swapchain image
 //
 // Selection order: --renderer / --renderer=<name> command line option, then
 // the TOD_COMPAT_RENDERER environment variable, then "auto" (try OpenGL,
@@ -82,12 +86,12 @@ bool CompatConvertBgraFrame(const uint8_t* src, uint32_t srcWidth,
                              uint8_t* dst, uint32_t dstWidth,
                              uint32_t dstHeight, bool targetFormatIsBgra);
 
-// ----- GPU D3D9 draw path (OpenGL backend) --------------------------------
+// ----- GPU D3D9 draw path (OpenGL and Vulkan backends) ---------------------
 //
 // The D3D9 shim keeps its COM/state machine and can either rasterize on the
 // CPU (software) or feed normalized vertices and render state to the OpenGL
-// backend below.  GPU render targets are RGBA8 textures with an attached
-// depth renderbuffer; textures are RGBA8 and are sampled by the fixed
+// or Vulkan backend below.  GPU render targets are RGBA8 textures with an
+// attached depth attachment; textures are RGBA8 and are sampled by the fixed
 // function shader.  Handles are opaque to the D3D9 shim and owned by the
 // presenter.
 struct CompatGpuTexture;
@@ -157,7 +161,7 @@ struct CompatGpuDrawState
     uint32_t colorWrite;
 };
 
-// Allocates a GPU sampler texture handle (no GL object until uploaded).
+// Allocates a GPU sampler texture handle (no GPU object until uploaded).
 CompatGpuTexture* CompatGpuTextureCreate();
 // Uploads a tightly packed RGBA8 image of width x height.  Returns false and
 // fills *error on failure.
@@ -165,12 +169,12 @@ bool CompatGpuTextureUpload(CompatHardwarePresenter* presenter,
                              CompatGpuTexture* texture, uint32_t width,
                              uint32_t height, const uint8_t* rgba,
                              std::string* error);
-// Allocates a GPU render target handle (no GL object until ensured).
+// Allocates a GPU render target handle (no GPU object until ensured).
 CompatGpuTarget* CompatGpuTargetCreate();
 // Returns the sampler view of a render target's color attachment.  It is
 // valid once CompatGpuTargetEnsure has succeeded.
 CompatGpuTexture* CompatGpuTargetTexture(CompatGpuTarget* target);
-// (Re)creates the color texture + FBO + depth renderbuffer for a target.
+// (Re)creates the color image/FBO + depth attachment for a target.
 // The initial content is undefined; call Clear or UploadBgra before drawing.
 bool CompatGpuTargetEnsure(CompatHardwarePresenter* presenter,
                             CompatGpuTarget* target, uint32_t width,

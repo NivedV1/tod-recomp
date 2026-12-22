@@ -47,9 +47,9 @@ The compatibility layer now includes:
 - **Display backend:** an SDL2 window (`"Total Overdose"`) presents the
   current D3D9 render target through a selectable present backend: the
   original SDL2 renderer/streaming-texture path (`software`), an OpenGL
-  presenter (`opengl`) or a Vulkan presenter (`vulkan`). With the OpenGL
-  backend, D3D9 draws are also executed on the GPU (see "GPU draw path"
-  below). See "Present backends" below.
+  presenter (`opengl`) or a Vulkan presenter (`vulkan`). With the OpenGL or
+  Vulkan backend, D3D9 draws are also executed on the GPU (see "GPU draw
+  path" below). See "Present backends" below.
 - **Input:** SDL2 keyboard and mouse events are pumped during presentation and
   exposed through the DirectInput 8 shims. Keyboard state follows DirectInput
   semantics (256-byte `DIK_*` state with `0x80` for held keys; buffered
@@ -95,8 +95,8 @@ string conversion/classification, process/time, thread and synchronisation
 objects, PSAPI, Windows registry, window classes/windows/message pump,
 GDI/USER32 helpers, file I/O and directory enumeration, dynamic PE32 DLL
 loading (`LoadLibraryA`/`GetProcAddress`/`GetModuleHandleA`), DirectInput 8,
-DirectSound 8, Direct3D 9 (software rasterizer plus an OpenGL GPU draw
-path, with selectable software/OpenGL/Vulkan presentation), and Bink Video
+DirectSound 8, Direct3D 9 (software rasterizer plus OpenGL and Vulkan GPU
+draw paths, with selectable software/OpenGL/Vulkan presentation), and Bink Video
 (FFmpeg-backed
 decoding). See `compat/src/win32_shims.cpp`,
 `compat/src/dinput_shims.cpp`, `compat/src/dsound_shims.cpp`,
@@ -198,9 +198,9 @@ to `--show-fps`; both are ORed). It is implemented in
 ## Present backends
 
 The Direct3D 9 shim keeps its CPU software rasterizer and produces a
-CPU-side BGRA (A8R8G8B8 byte order) frame for the `software` and `vulkan`
-backends. With the `opengl` backend the D3D9 draws themselves are rendered on
-the GPU and presented directly (see "GPU draw path" below). The
+CPU-side BGRA (A8R8G8B8 byte order) frame for the `software` backend. With
+the `opengl` or `vulkan` backend the D3D9 draws themselves are rendered on the
+GPU and presented directly (see "GPU draw path" below). The
 `compat/include/render_backend.h` / `compat/src/render_backend.cpp` backend
 layer provides:
 
@@ -212,9 +212,13 @@ layer provides:
   `SDL_GL_GetProcAddress`.
 - `vulkan` (alias `vk`) — an SDL Vulkan window; the Vulkan 1.0 API is
   resolved at runtime with `dlopen("libvulkan.so.1")` (no Vulkan headers are
-  required at build time). A host-visible coherent staging buffer is copied
-  into the acquired swapchain image with `vkCmdCopyBufferToImage`. Devices
-  are scored discrete > integrated > other, and
+  required at build time). The GPU draw path renders into offscreen
+  `VK_FORMAT_R8G8B8A8_UNORM` render targets with `VK_FORMAT_D32_SFLOAT`
+  depth using SPIR-V shaders embedded in `compat/src/vulkan_shaders.h`, then
+  presents the target with a fullscreen quad render pass into the acquired
+  swapchain image. The CPU present path remains as a fallback (a
+  host-visible coherent staging buffer copied with `vkCmdCopyBufferToImage`).
+  Devices are scored discrete > integrated > other, and
   `VK_FORMAT_B8G8R8A8_UNORM` is preferred, then `VK_FORMAT_R8G8B8A8_UNORM`.
 
 Selection order is `--renderer`/`--renderer=<name>`, then
@@ -226,19 +230,21 @@ values are rejected with exit status 2.
 
 ## GPU draw path
 
-When the active backend is OpenGL, the D3D9 shim executes fixed-function
-draws on the GPU instead of the CPU software rasterizer
+When the active backend is OpenGL or Vulkan, the D3D9 shim executes
+fixed-function draws on the GPU instead of the CPU software rasterizer
 (`CompatGpu*` in `compat/include/render_backend.h` /
 `compat/src/render_backend.cpp`, wired into `DrawPrimitives`, `Dev_Clear`,
 `Dev_Present` and the resource lock/readback paths in
 `compat/src/d3d9_shims.cpp`):
 
 - **Render targets:** each D3D9 surface used as a render target (including
-  the 800x600 back buffer) gets a lazily created RGBA8 GL texture with an FBO
-  and a 24-bit depth renderbuffer (`CompatGpuTargetEnsure`). D3D9 `Clear`
-  clears the GPU target (`CompatGpuTargetClear`), and `SetRenderTarget`
-  switches which FBO draws and presents use.
-- **Textures:** textures are lazily uploaded as RGBA8 GL textures on first
+  the 800x600 back buffer) gets a lazily created RGBA8 GPU color image with an
+  attached depth attachment (`CompatGpuTargetEnsure`): an FBO + 24-bit depth
+  renderbuffer on OpenGL, or `VK_FORMAT_R8G8B8A8_UNORM` +
+  `VK_FORMAT_D32_SFLOAT` framebuffers on Vulkan. D3D9 `Clear` clears the GPU
+  target (`CompatGpuTargetClear`), and `SetRenderTarget` switches which target
+  draws and presents use.
+- **Textures:** textures are lazily uploaded as RGBA8 GPU textures on first
   use and re-uploaded after `LockRect`/`UnlockRect`, `UpdateTexture` or
   `UpdateSurface` invalidate them (`CompatGpuTextureUpload`). Textures also
   used as render targets are sampled directly from their GPU target texture
@@ -249,13 +255,15 @@ draws on the GPU instead of the CPU software rasterizer
   coordinate sets), builds a `CompatGpuDrawState` from the recorded D3D9
   device state (world/view/projection matrices, viewport, scissor, texture
   stage states for two stages, texture factor, alpha test, alpha blend, Z
-  test/write, cull mode, colour write) and calls `CompatGpuDraw`. A GLSL 120
-  vertex shader transforms by the same row-vector world*view*projection
-  matrix as the software rasterizer and flips Y for the D3D convention; a
-  GLSL 120 fragment shader evaluates the two fixed-function texture stages
-  (argument source, complement, alpha-replicate, colour/alpha ops),
-  diffuse/specular modulation, texture factor, alpha test and texture
-  wrapping/filtering.
+  test/write, cull mode, colour write) and calls `CompatGpuDraw`. The OpenGL
+  backend uses GLSL 120 shaders; the Vulkan backend uses the equivalent GLSL
+  450/SPIR-V shaders from `compat/shaders/` embedded by
+  `compat/tools/embed_vulkan_shaders.py` into
+  `compat/src/vulkan_shaders.h`. Both transform by the same row-vector
+  world*view*projection matrix as the software rasterizer and evaluate the
+  two fixed-function texture stages (argument source, complement,
+  alpha-replicate, colour/alpha ops), diffuse/specular modulation, texture
+  factor, alpha test and texture wrapping/filtering.
 - **Presentation:** `Dev_Present` presents the GPU target directly on a
   fullscreen quad (`CompatGpuPresent`), compositing the FPS overlay from an
   RGBA8 texture when enabled, without reading the frame back to the CPU.
@@ -264,12 +272,12 @@ draws on the GPU instead of the CPU software rasterizer
   `UpdateTexture` and `UpdateSurface` read GPU-rendered content back into the
   CPU surface (`CompatGpuTargetReadBgra`) when needed; CPU-side writes mark
   the GPU target/texture dirty so the next GPU use re-uploads it.
-- **Fallback:** only the OpenGL backend has a GPU draw path. `software`,
-  `vulkan` (present-only) and any case where the GPU path cannot initialize
+- **Fallback:** `software` and any case where the GPU path cannot initialize
   keep using the CPU software rasterizer and CPU presentation upload.
-  `TOD_COMPAT_NO_GPU_DRAW=1` forces the CPU rasterizer even with OpenGL.
-  If a GPU draw fails mid-run, the layer logs it, synchronizes the CPU surface
-  from the GPU target and permanently falls back to the software path.
+  `TOD_COMPAT_NO_GPU_DRAW=1` forces the CPU rasterizer even with OpenGL or
+  Vulkan. If a GPU draw fails mid-run, the layer logs it, synchronizes the CPU
+  surface from the GPU target and permanently falls back to the software
+  path.
 
 ### Measured performance
 
@@ -306,7 +314,9 @@ fps: 2.2 2.2 2.3 2.3 2.3 2.3 2.3 2.2 2.2 2.3 2.3 2.2 2.2 2.2 2.2
 samples=15 mean=2.25
 ```
 
-Raw output (Vulkan backend; present-only, CPU rasterization):
+Raw output (Vulkan backend at the time of this earlier measurement, when it
+was present-only with CPU rasterization; the current Vulkan backend also has
+the GPU draw path):
 
 ```
 tag=final_hw_vulkan renderer=vulkan display=:0 sample=10
@@ -332,10 +342,27 @@ included alongside the mean. On the same hardware, the intro cutscene with
 
 Derived summary: on this test scenario the OpenGL GPU draw path improved the
 mean in-mission frame rate from **2.25 FPS** (software) / **2.27 FPS**
-(Vulkan present-only) / **2.30 FPS** (OpenGL present + CPU draws) to
-**86.28 FPS** — about a **38x** increase over software rendering. This is a
-measured result for the 800x600 mission run on the integrated Intel GPU, not
-a general guarantee.
+(Vulkan present-only at that time) / **2.30 FPS** (OpenGL present + CPU
+draws) to **86.28 FPS** — about a **38x** increase over software rendering.
+This is a measured result for the 800x600 mission run on the integrated Intel
+GPU, not a general guarantee.
+
+Vulkan GPU draw path smoke measurement on the current machine (AMD Radeon
+Vega 8 Graphics, RADV RAVEN, Vulkan 1.0; 20-second intro/title run from
+`Program Files/Eidos/Total Overdose` with
+`SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy DISPLAY=:0 TOD_COMPAT_BINK_FAST=1
+TOD_COMPAT_SHOW_FPS=1 timeout -s KILL 20 ../build-option-b/tod_compat --run
+--renderer=<backend> /home/Development/TOD/Tod_recomp/unpacked_no_dvd/TOD_full.exe`,
+no screenshots): `--renderer=vulkan` gave `samples=18 mean=53.34 min=24.7
+max=62.5`; `--renderer=opengl` gave `samples=18 mean=154.49 min=45.2
+max=225.9`; `--renderer=vulkan` with `TOD_COMPAT_NO_GPU_DRAW=1` gave
+`samples=9 mean=10.58 min=4.6 max=13.7`; `--renderer=opengl` with
+`TOD_COMPAT_NO_GPU_DRAW=1` gave `samples=8 mean=10.31 min=5.2 max=13.3`;
+`--renderer=vulkan` with `TOD_COMPAT_SKIP_RASTER=1` gave `samples=9
+mean=58.44 min=50.8 max=61.9`. The Vulkan run presented frames through the
+GPU path with no fallback messages, and saved frames matched the OpenGL
+frames pixel-for-pixel on identical intro frames (`mad=0.000`). These are
+intro/title numbers on this machine, not the scripted mission benchmark.
 
 ## Tutorial prompt investigation
 
