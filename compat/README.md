@@ -8,18 +8,33 @@ It is deliberately separate from the reimplementation work at the repository
 root. On x86-64 Linux no CPU recompiler is needed for the original 32-bit x86
 code; the missing piece is a PE loader and the Windows API surface.
 
-## Current milestone (M1)
+## Current milestone (M2)
 
 `tod_compat` currently:
 
-- reads a PE32 image;
-- validates the DOS/NT headers and optional header;
-- maps the section headers into an image-shaped buffer;
+- reads a PE32 image, validates headers and maps sections;
 - enumerates imports and base relocations;
-- reports the entry point, image size and sections.
+- maps the image at its preferred base (`0x400000`) and patches the IAT: every
+  import resolves to an implemented Win32 shim or to a logging trap stub;
+- installs a Windows TEB/PEB on `%fs` (SEH chain at `fs:0`, self at `fs:0x18`,
+  PEB at `fs:0x30`);
+- jumps to the PE entry point (`0x005536C0` in `TOD-GOG.exe`) and runs the
+  original MSVC CRT startup and the engine's early initialisation.
 
-It does **not** execute the image yet. M2 adds the Win32 runtime and the first
-entry-point run.
+With the current shims the original code runs the CRT startup, prints
+`-- NEW FRAME 0 --` and `Creating menu with ID: 0`, registers/creates its
+window, and reaches `DINPUT8.dll!DirectInput8Create` before stopping on the
+next unimplemented import.
+
+`./build-option-b/tod_compat --run /path/to/TOD.exe` reports the first
+unimplemented import as `unimplemented import: <module>!<symbol> (index N)` and
+exits with status 127.
+
+Implemented shim families so far: version/last-error/module lookup, heap,
+critical sections, TLS, standard handles and console I/O, command line and
+environment, string conversion/classification, process/time, PSAPI, Windows
+registry, window classes/windows/message pump, and the start of GDI/USER32
+helpers. See `compat/src/win32_shims.cpp` for the exact list.
 
 ## Build
 
@@ -35,7 +50,8 @@ Prerequisites: `cmake`, `ninja-build`, `g++-multilib`.
 ## Run
 
 ```bash
-./build-option-b/tod_compat /path/to/TOD.exe
+./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image
+./build-option-b/tod_compat --run /path/to/TOD.exe    # execute it
 ```
 
 Use a copy of the game that you own. Game binaries and data are never committed

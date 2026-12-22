@@ -262,6 +262,7 @@ bool PeImage::ParseImports(std::string& error)
         }
 
         const uint32_t thunkRva = originalFirstThunk ? originalFirstThunk : firstThunk;
+        const uint32_t iatBase = firstThunk ? firstThunk : thunkRva;
         if (thunkRva && !InImage(thunkRva, 4))
         {
             error = "import thunk outside the image";
@@ -271,7 +272,7 @@ bool PeImage::ParseImports(std::string& error)
         for (uint32_t index = 0; thunkRva && index < 65536; ++index)
         {
             const uint32_t thunkAt = thunkRva + index * 4;
-            if (!InImage(thunkAt, 4))
+            if (!InImage(thunkAt, 4) || !InImage(iatBase + index * 4, 4))
             {
                 error = "truncated import thunk table";
                 return false;
@@ -283,6 +284,7 @@ bool PeImage::ParseImports(std::string& error)
 
             PeImport imported;
             imported.module = moduleName;
+            imported.iatRva = iatBase + index * 4;
             if (thunk & 0x80000000u)
             {
                 imported.byOrdinal = true;

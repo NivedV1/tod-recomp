@@ -23,6 +23,7 @@ struct PeImport
     std::string symbol;
     uint16_t ordinal = 0;
     bool byOrdinal = false;
+    uint32_t iatRva = 0; // Import address table slot in the mapped image.
 };
 
 // A minimal PE32 reader used by the Linux compatibility layer. It maps headers

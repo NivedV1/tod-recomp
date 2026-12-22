@@ -1,19 +1,33 @@
+#include "executor.h"
 #include "pe_image.h"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 int main(int argc, char** argv)
 {
-    if (argc != 2)
+    bool runImage = false;
+    const char* imagePath = nullptr;
+    for (int i = 1; i < argc; ++i)
     {
-        std::fprintf(stderr, "usage: %s <TOD.exe>\n", argv[0]);
+        if (std::strcmp(argv[i], "--run") == 0)
+            runImage = true;
+        else if (!imagePath)
+            imagePath = argv[i];
+        else
+            imagePath = nullptr;
+    }
+
+    if (!imagePath)
+    {
+        std::fprintf(stderr, "usage: %s [--run] <TOD.exe>\n", argv[0]);
         return 2;
     }
 
     PeImage image;
     std::string error;
-    if (!image.LoadAndParse(argv[1], error))
+    if (!image.LoadAndParse(imagePath, error))
     {
         std::fprintf(stderr, "load failed: %s\n", error.c_str());
         return 1;
@@ -25,7 +39,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    std::printf("image: %s\n", argv[1]);
+    std::printf("image: %s\n", imagePath);
     std::printf("  base:        0x%08X\n", image.ImageBase());
     std::printf("  entry:       0x%08X\n", image.EntryPoint());
     std::printf("  size:        0x%08X\n", image.SizeOfImage());
@@ -59,6 +73,19 @@ int main(int argc, char** argv)
             std::printf("  import %s!%s\n", imported.module.c_str(), imported.symbol.c_str());
     }
 
-    std::printf("M1 loader completed without executing the image.\n");
+    if (runImage)
+    {
+        std::fflush(stdout);
+
+        if (!ExecuteImage(image, imagePath, error))
+        {
+            std::fprintf(stderr, "execution failed: %s\n", error.c_str());
+            return 1;
+        }
+        std::printf("entry point returned.\n");
+    }
+    else
+        std::printf("M1 loader completed without executing the image.\n");
+
     return 0;
 }

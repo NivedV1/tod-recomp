@@ -124,6 +124,7 @@ int main()
         const PeImport& imported = image.Imports()[0];
         check(imported.module == "TEST.dll" && !imported.byOrdinal &&
               imported.symbol == "Foo", "import name resolved");
+        check(imported.iatRva == 0x1150, "import IAT slot retained");
     }
 
     error.clear();

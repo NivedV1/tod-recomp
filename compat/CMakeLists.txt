@@ -14,10 +14,14 @@ add_library(pe_loader STATIC
 )
 target_include_directories(pe_loader PUBLIC include)
 
+find_package(Threads REQUIRED)
+
 add_executable(tod_compat
     src/main.cpp
+    src/executor.cpp
+    src/win32_shims.cpp
 )
-target_link_libraries(tod_compat PRIVATE pe_loader)
+target_link_libraries(tod_compat PRIVATE pe_loader Threads::Threads)
 
 add_executable(pe_loader_tests
     tests/pe_image_tests.cpp
