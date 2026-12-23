@@ -19,9 +19,14 @@ namespace
     constexpr uint32_t kTextBoxSetTextRva = 0x4FD8F0;
     constexpr uint32_t kTextBoxSetTextresModeRva = 0x4FFD70;
     constexpr uint32_t kBuiltinSetScreenResolutionRva = 0x853F0;
+    // Camera::UpdateCameraMatrix reads this 4:3 constant while building the
+    // camera frustum used for model/character culling.  It is kept equal to
+    // the active back-buffer aspect so culling matches the rendered viewport.
+    constexpr uint32_t kCameraAspectRva = 0x5B38EC; // 0x009B38EC
 
     Resolution g_UiModes[kUiResolutionCount];
     uint32_t g_ImageBase = 0;
+    float g_LastProjectionAspect = 0.f;
 
     __attribute__((noinline)) uint32_t CallThiscall0Raw(const uint32_t fn,
                                                          const uint32_t self)
@@ -208,6 +213,23 @@ namespace
         }
         return true;
     }
+}
+
+void CompatResolutionSetAspect(const uint32_t width, const uint32_t height)
+{
+    if (!g_ImageBase || !width || !height)
+        return;
+    const float aspect = CompatResolutionAspect(width, height);
+    if (aspect == g_LastProjectionAspect)
+        return;
+    float* const destination = reinterpret_cast<float*>(
+        static_cast<uintptr_t>(g_ImageBase + kCameraAspectRva));
+    std::memcpy(destination, &aspect, sizeof(aspect));
+    g_LastProjectionAspect = aspect;
+    std::fprintf(stderr,
+                 "resolution: projection aspect %.6f (%ux%u)\n",
+                 static_cast<double>(aspect), width, height);
+    std::fflush(stderr);
 }
 
 void CompatResolutionInstall(const uint32_t imageBase)

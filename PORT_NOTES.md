@@ -8251,3 +8251,64 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     the correct mission scene, HUD and textures.
   - `ctest --test-dir /home/Development/TOD/Tod_recomp/build-option-b
     --output-on-failure` -> `100% tests passed, 0 tests failed out of 10`.
+
+## 301. Option B widescreen edge culling (projection aspect)
+
+- **Symptom:** in widescreen modes objects and characters near the left/right
+  screen edges disappeared even though the wider viewport should still show
+  them.
+- **Observed static evidence (TOD-GOG.exe, PE32, base 0x00400000):**
+  - `Camera::UpdateCameraMatrix` (`0x0087DE40`) reads the widescreen getter
+    `0x00420120` and selects `0x009CC950` (`1.7777778`) when the flag is set,
+    otherwise `0x009B38EC` (`1.3333334`), then passes the resulting horizontal
+    FOV to `CameraMatrix::SetupMatrix` (`0x00406E60`), which builds the
+    camera frustum planes. REA: `ev_cb974cd4f9803fd27a42c1f34bd956ea9277dea904d93c1aadfb730f2707ab17`
+    (assembly), `ev_fc2ae3b03d1078a9bd43188c419f92797d9a4d043ff979574cd17d612fad7c98`
+    (`SetupMatrix` assembly), `ev_31c71f90f5b2ca5fdbbbd5438b2059f042f09ef116357830a7fb83382039334e`
+    (xrefs to `0x009B38EC`: only `0x0041AA51` and `0x0087E050`).
+  - `GfxInternal_Dx9::SetProjection` (`0x0044E580`) uses a fixed 16:9
+    (`0x3FE38E39`) projection when the widescreen flag is set, and otherwise
+    uses `(float)m_ViewportResolution.x / (float)m_ViewportResolution.y /
+    aspectratio` (default `aspectratio`/`RatioXY` = `1.0`). REA:
+    `ev_80d27b8975efeaf951d03167b1d5d4edce5a6af26a5dcc926bc6d38bac318958`.
+  - The renderer's scene draw paths (`0x004540E0`, `0x00454660`) load the
+    active `CameraMatrix*` from renderer offset `0x96CC` and test each object's
+    bounding sphere through `0x004086A0` against its five frustum planes.
+    REA: `ev_f487a091d060d9e83ce3a3e98c358f2bb27ea296f6ba735bd8bde22b2b18a773`
+    (load at `0x4541F7`, call at `0x45432F`),
+    `ev_9d9c51457d6798104fe6eb192743ad159a124f61e17bcf1a0ca69ef7826e6bfc`
+    (plane test loop over 5 planes), plus `ev_de8d042d15f308771a6b22e7bf131ff1cb762c82a683638988c226e59bada822`
+    (Scene::Render calls the draw traversal) and
+    `ev_278ae94c57dcec80b44b5237bc8703c752320b94fd4984d875ed2e7c02ac50a4`
+    (`SetGameCameraMatrix` stores the pointer at `0x96CC`).
+- **Derived root cause:** at 1920x1080 the renderer uses a 16:9 projection
+  (~82.5 degrees horizontal FOV for the default 70 degree camera), but the
+  culling frustum was built with the hard-coded 4:3 constant (~66.6 degrees).
+  Objects in the outer side bands were clipped by the culling test before a
+  D3D9 draw was submitted, even though they were inside the presented viewport.
+- **Fix:** `CompatResolutionSetAspect` in `compat/src/resolution_compat.cpp`
+  writes `float(width) / float(height)` to the game float at RVA `0x5B38EC`
+  (`0x009B38EC`) whenever `D3D9_CreateDevice` or `Dev_Reset` establishes a
+  back buffer (`compat/src/d3d9_shims.cpp`). The 16:9 constant at `0x009CC950`
+  is left at its original 16:9 value for the optional `WideScreen` mode.
+  Added `CompatResolutionAspect` in `compat/include/resolution.h` and aspect
+  tests in `compat/tests/resolution_tests.cpp`.
+- **Verification (observed):**
+  - `ctest --test-dir /tmp/opencode/build-wide --output-on-failure` ->
+    `100% tests passed, 0 tests failed out of 10`.
+  - Real `TOD-GOG.exe` run with `--run --renderer=opengl
+    --resolution=1920x1080 --mission=MM010_ErnestoCruz` logged
+    `resolution: projection aspect 1.777778 (1920x1080)` and
+    `d3d9: CreateDevice(... 1920x1080 ...)`; the mission loaded and rendered.
+    A GDB attach during the mission read `0x9b38ec: 1.77777779`; the pre-fix
+    build read `0x9b38ec: 1.33333337`.
+  - The active `m_CameraMatrix` side-plane normals changed with the same
+    camera orientation; the angle between the side planes moved from 116.0
+    degrees (pre-fix) to 100.4 degrees (fixed), i.e. the missing ~15.6 degrees
+    of horizontal coverage was restored.
+  - `--resolution=800x600` logs `resolution: projection aspect 1.333333
+    (800x600)`, preserving the original 4:3 frustum; `--resolution=1366x768`
+    logs `1.778646 (1366x768)`. Vulkan at 1920x1080 logged the same aspect and
+    reached `MM010_ErnestoCruz`.
+- **Remaining:** HUD proportions and framing at each aspect ratio still need an
+  interactive visual pass; this change fixes the world culling mismatch only.

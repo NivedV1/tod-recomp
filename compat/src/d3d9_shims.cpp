@@ -2,6 +2,7 @@
 #include "fps_overlay.h"
 #include "render_backend.h"
 #include "resolution.h"
+#include "resolution_compat.h"
 #include "sdl_input.h"
 #include "stack_align.h"
 #include "texture_combiner.h"
@@ -4740,6 +4741,7 @@ namespace
             device->backHeight = 600;
             device->backFormat = kFormatX8R8G8B8;
         }
+        CompatResolutionSetAspect(device->backWidth, device->backHeight);
         device->backBuffer = nullptr;
         device->depthStencil = nullptr;
         device->backBuffer = CreateSurface(device, device->backWidth,
@@ -4841,6 +4843,7 @@ namespace
         self->backWidth = width;
         self->backHeight = height;
         self->backFormat = format;
+        CompatResolutionSetAspect(width, height);
         if (!self->backBuffer)
             self->backBuffer = CreateSurface(self, width, height, format, 0);
         else

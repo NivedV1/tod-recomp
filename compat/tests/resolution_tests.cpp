@@ -34,6 +34,21 @@ int main()
               mode.width == 2560 && mode.height == 1440,
           "parse 2560x1440");
 
+    check(CompatResolutionAspect(640, 480) == 640.0f / 480.0f,
+          "aspect 640x480 is 4:3");
+    check(CompatResolutionAspect(800, 600) == 800.0f / 600.0f,
+          "aspect 800x600 is 4:3");
+    check(CompatResolutionAspect(1366, 768) == 1366.0f / 768.0f,
+          "aspect 1366x768 is its exact viewport ratio");
+    check(CompatResolutionAspect(1920, 1080) == 1920.0f / 1080.0f,
+          "aspect 1920x1080 is 16:9");
+    check(CompatResolutionAspect(1920, 1200) == 1920.0f / 1200.0f,
+          "aspect 1920x1200 is 16:10");
+    check(CompatResolutionAspect(0, 1080) == 0.0f,
+          "aspect rejects zero width");
+    check(CompatResolutionAspect(1920, 0) == 0.0f,
+          "aspect rejects zero height");
+
     check(!CompatResolutionParse("1025x700", &mode),
           "reject unsupported 1025x700");
     check(!CompatResolutionParse("1920X1080", &mode),

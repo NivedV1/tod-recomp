@@ -52,6 +52,14 @@ inline bool CompatResolutionEqual(const Resolution& a, const Resolution& b)
     return a.width == b.width && a.height == b.height;
 }
 
+inline float CompatResolutionAspect(const uint32_t width,
+                                     const uint32_t height)
+{
+    if (!width || !height)
+        return 0.f;
+    return static_cast<float>(width) / static_cast<float>(height);
+}
+
 inline bool CompatResolutionIsSupported(const uint32_t width,
                                          const uint32_t height)
 {

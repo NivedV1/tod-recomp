@@ -301,8 +301,12 @@ example `--resolution=1366x768` or `--resolution=1920x1080`. The launch flag
 takes precedence over in-game resolution changes for the whole session, and the
 settings label shows the active launch mode. Omit the flag to change
 resolutions normally in the settings menu. OpenGL and Vulkan startup and
-in-settings changes were verified up to `1920x1080`; HUD proportions and camera
-framing in actual missions at each aspect ratio still need visual review.
+in-settings changes were verified up to `1920x1080`. The engine's fixed 4:3
+camera/culling aspect constant (`0x009B38EC`) is kept equal to the active
+back-buffer aspect on device creation and reset (`CompatResolutionSetAspect`
+in `compat/src/resolution_compat.cpp`), so objects and characters near the
+left/right edges are no longer culled at widescreen resolutions. HUD proportions
+and framing in actual missions at each aspect ratio still need visual review.
 
 Add `--fullscreen` to create the window as a borderless fullscreen desktop
 window (`SDL_WINDOW_FULLSCREEN_DESKTOP`). The backbuffer resolution is still

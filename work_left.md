@@ -44,6 +44,12 @@
   `MM030_SmashTheStash` under Vulkan on `TOD-GOG.exe`; both missions render
   with correct textures (confirming the `MULTIPLYADD` fix applies across
   missions).
+- **Objects/characters popped out at the edges of widescreen views.** The
+  engine's frustum culling used the fixed 4:3 constant `0x009B38EC` while the
+  rendered projection used the full widescreen viewport aspect. The active
+  back-buffer aspect is now written to that constant on D3D9 device creation
+  and reset (`compat/src/resolution_compat.cpp`, `compat/src/d3d9_shims.cpp`).
+  See `PORT_NOTES.md` section 301.
 - **Saves/autosaves could not be written.** `SHGetFolderPathA(CSIDL_PERSONAL)`
   returned `C:\Documents and Settings\User\My Documents`, mapping to an
   unwritable `/Documents and Settings/...` path. Now mapped to
@@ -143,8 +149,15 @@ seconds after selecting New Game at 800x600).
 
 - `1366x768` and `1920x1080` settings selection and device/window/swapchain
   resizing are verified in OpenGL and Vulkan (commit `1aa8b09`).
-- Still needs interactive review in actual missions: HUD proportions, camera
-  aspect ratio, and framing at each widescreen mode.
+- Resolved: objects/characters at the left/right screen edges were culled
+  because the game's camera frustum used a fixed 4:3 aspect constant
+  (`0x009B38EC`) while the renderer projected at the 16:9 viewport aspect.
+  `CompatResolutionSetAspect` now writes the active back-buffer aspect into
+  that constant on D3D9 device creation/reset (PORT_NOTES section 301).
+  Verified at 800x600, 1366x768 and 1920x1080 (OpenGL and Vulkan mission
+  startup, plus a GDB read of the patched constant and camera matrix planes).
+- Still needs interactive review in actual missions: HUD proportions and
+  framing at each widescreen mode.
 - The software rasterizer at `1366x768` and above was extremely slow in tests
   (one black frame in 12 seconds), so high-resolution software fallback is
   functional for device creation but not performance-validated.
