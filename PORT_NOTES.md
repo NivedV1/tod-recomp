@@ -7996,3 +7996,67 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   `statx("/home/nived/Documents/Total Overdose/") = 0` with zero `EACCES`
   errors (previously `mkdir("/Documents and Settings/") = -1 EACCES`).
   Interactive autosave confirmation is still outstanding.
+
+## 295. Option B DirectSound output and relative mouse capture
+
+- **Observed (audio):** `compat/src/dsound_shims.cpp` previously copied
+  `Lock()` data into one shared in-memory array and never submitted it to an
+  audio device, so the game was silent even though `DieselPowerImplementation.dll`
+  ("Diesel Power Level One, v.1.2.16.") and the engine created and played
+  DirectSound buffers. A host SDL2 audio probe opened the default `pipewire`
+  device at 44100 Hz stereo S16.
+- **Implemented (audio):** new `compat/include/audio_mixer.h` and
+  `compat/src/audio_mixer.cpp` implement a software mixer and lazy SDL2 audio
+  device (44100 Hz stereo S16, 1024 samples). `dsound_shims.cpp` now gives
+  every non-primary buffer its own PCM storage and implements
+  `DSBLOCK_ENTIREBUFFER`/`DSBLOCK_FROMWRITECURSOR` `Lock`/`Unlock`, looping and
+  one-shot `Play`, `Stop`, `SetCurrentPosition`, advancing `GetCurrentPosition`
+  play/write cursors, `GetStatus`, `SetVolume` (hundredths of dB),
+  `SetPan`, `SetFrequency`, `GetFormat`/`SetFormat`, and returns the real
+  buffer pointer/size to the game. The callback mixes all playing buffers and
+  clears `PLAYING` on non-looping buffers at end of stream. If SDL audio cannot
+  be opened, the error is logged once and the game keeps running silently.
+  Added `compat/tests/audio_mixer_tests.cpp` (volume/pan math, stereo/mono/8-bit
+  conversion, looping, non-looping end, frequency resampling, summing/clipping,
+  mute, unregister, recursive lock).
+- **Observed (mouse):** DirectInput mouse `SetCooperativeLevel` is called with
+  `0x5` (`DISCL_EXCLUSIVE | DISCL_FOREGROUND`), and `Platform::SetCursorReleased(false)`
+  calls `ShowCursor(0)` and `ClipCursor(&windowRect)`. The previous shims
+  ignored `ClipCursor` and never enabled relative mouse mode, so
+  `SDL_MOUSEMOTION` `xrel`/`yrel` stopped when the cursor left the window or hit
+  the screen edge, limiting camera rotation.
+- **Implemented (mouse):** `compat/src/sdl_input.cpp` now exposes
+  `CompatSetMouseCapture`/`CompatGetMouseCapture`. `win32_shims.cpp` maps
+  `ClipCursor(rect != NULL)` to mouse capture and `ClipCursor(NULL)` to release;
+  while captured and focused, the window uses `SDL_SetRelativeMouseMode(SDL_TRUE)`
+  (hiding the cursor and producing unbounded DirectInput deltas). Focus loss
+  releases the mouse and focus gain recaptures it. Added
+  `compat/tests/input_tests.cpp` covering capture enable/release, focus
+  loss/gain, large unclamped motion accumulation, buttons, wheel and keyboard
+  mapping.
+- **Runtime verification (observed):**
+  - Clean configure/build/test in `/tmp/opencode/build-final`:
+    `ctest --test-dir /tmp/opencode/build-final --output-on-failure` ->
+    `100% tests passed, 0 tests failed out of 10` (including
+    `audio_mixer_tests` and `input_tests`).
+  - Audio capture on `TOD-GOG.exe`:
+    `SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE=/tmp/opencode/capture_verify.raw
+    TOD_COMPAT_BINK_FAST=1 tod_compat --run --renderer=opengl
+    --mission=MM020_ContactMarco TOD-GOG.exe` produced a 1,372,160-byte
+    (7.78 s) capture with peak 29509, RMS 2881.9 and 438,530 non-zero samples;
+    an earlier 11.73 s mission capture had continuous non-zero audio after the
+    intro transition (50 ms RMS windows varied between ~200 and ~5000).
+  - Default audio driver run on `TOD-GOG.exe` logged
+    `audio: SDL2 device opened (pipewire, 44100 Hz, 2 ch, 1024 samples)` and
+    `input: relative mouse capture enabled`, then kept rendering
+    (`d3d9: Present`).
+  - With unavailable audio (`SDL_AUDIODRIVER=alsa`) the game logged
+    `audio: SDL_OpenAudioDevice failed: ALSA: Couldn't open audio device: ...
+    ` once and kept running/rendering.
+- **Limitations / unknowns:** the Xwayland `:0` display in this session does not
+  accept synthetic pointer motion from `xdotool` (even in a plain SDL probe),
+  so actual unbounded physical mouse rotation was verified at the SDL state
+  level (`SDL_SetRelativeMouseMode(SDL_TRUE)` accepted on X11, unit-tested via
+  SDL's dummy video driver) rather than with a live physical pointer.
+  DirectSound 3D effects (reverb/3D panning/occlusion) and buffer
+  notifications are not implemented.

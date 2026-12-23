@@ -1,8 +1,10 @@
 #include "com_shims.h"
+#include "audio_mixer.h"
 #include "game_trace.h"
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 
@@ -12,6 +14,12 @@ namespace
     constexpr int32_t E_NOINTERFACE = static_cast<int32_t>(0x80004002u);
     constexpr int32_t E_POINTER = static_cast<int32_t>(0x80004003u);
     constexpr int32_t E_INVALIDARG = static_cast<int32_t>(0x80070057u);
+    constexpr int32_t E_OUTOFMEMORY = static_cast<int32_t>(0x8007000Eu);
+
+    constexpr uint32_t DSBCAPS_PRIMARYBUFFER = 0x00000001u;
+    constexpr uint32_t DSBLOCK_FROMWRITECURSOR = 0x00000001u;
+    constexpr uint32_t DSBLOCK_ENTIREBUFFER = 0x00000002u;
+    constexpr uint32_t DSBPLAY_LOOPING = 0x00000001u;
 
     // IID_IUnknown: {00000000-0000-0000-C000-000000000046}.
     const uint8_t kIidUnknown[16] = {
@@ -62,23 +70,30 @@ namespace
         void* vtable;
         uint32_t refCount;
         uint32_t flags;
-        uint32_t bufferBytes;
         uint32_t formatTag;
-        uint32_t channels;
-        uint32_t samplesPerSec;
-        uint32_t bitsPerSample;
-        uint32_t volume;
-        uint32_t pan;
-        uint32_t frequency;
-        uint32_t playCursor;
-        uint32_t status;
+        uint32_t lockDepth;
+        bool isPrimary;
+        CompatAudioBuffer audio;
     };
 
-    // Backing store for Lock()/Unlock(): the audio is not consumed, so the
-    // engine just needs a writable buffer of the size it asked for.
-    uint8_t g_AudioBuffer[1024 * 1024];
-
     const void* DirectSoundBufferVtable();
+
+    void ApplyBufferFormat(DirectSoundBuffer8* const buffer,
+                            const uint16_t formatTag,
+                            const uint16_t channels,
+                            const uint32_t sampleRate,
+                            const uint16_t bitsPerSample)
+    {
+        const uint32_t previousRate =
+            buffer->audio.sampleRate ? buffer->audio.sampleRate : 44100u;
+        buffer->formatTag = formatTag ? formatTag : 1u;
+        buffer->audio.channels = channels ? channels : 2u;
+        buffer->audio.sampleRate = sampleRate ? sampleRate : 44100u;
+        buffer->audio.bitsPerSample = bitsPerSample ? bitsPerSample : 16u;
+        if (!buffer->audio.frequency ||
+            buffer->audio.frequency == previousRate)
+            buffer->audio.frequency = buffer->audio.sampleRate;
+    }
 
     // ----- IDirectSound8 methods -------------------------------------------
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DS_QueryInterface(
@@ -125,34 +140,52 @@ namespace
         std::memset(buffer, 0, sizeof(*buffer));
         buffer->refCount = 1;
         buffer->flags = desc[1];
-        buffer->bufferBytes = desc[2];
-        buffer->volume = 0;
-        buffer->pan = 0;
-        buffer->frequency = 22050;
+        buffer->formatTag = 1;
+        buffer->isPrimary = (desc[1] & DSBCAPS_PRIMARYBUFFER) != 0;
+
+        uint16_t tag = 1, channels = 2, bits = 16;
+        uint32_t rate = 44100;
         if (desc[4])
         {
             const uint8_t* const format =
                 reinterpret_cast<const uint8_t*>(
                     static_cast<uintptr_t>(desc[4]));
-            uint16_t tag = 0, channels = 0, blockAlign = 0, bits = 0;
-            uint32_t rate = 0;
             std::memcpy(&tag, format + 0, 2);
             std::memcpy(&channels, format + 2, 2);
             std::memcpy(&rate, format + 4, 4);
-            std::memcpy(&blockAlign, format + 12, 2);
             std::memcpy(&bits, format + 14, 2);
-            buffer->formatTag = tag;
-            buffer->channels = channels;
-            buffer->samplesPerSec = rate;
-            buffer->bitsPerSample = bits;
-            buffer->frequency = rate ? rate : 22050;
-            (void)blockAlign;
+        }
+        buffer->formatTag = tag ? tag : 1u;
+        buffer->audio.sampleRate = rate ? rate : 44100u;
+        buffer->audio.channels = channels ? channels : 2u;
+        buffer->audio.bitsPerSample = bits ? bits : 16u;
+        buffer->audio.frequency = buffer->audio.sampleRate;
+        buffer->audio.volume = 0;
+        buffer->audio.pan = 0;
+        buffer->audio.status = 0;
+        buffer->audio.position = 0.0;
+
+        const uint32_t bufferBytes = buffer->isPrimary ? 0u : desc[2];
+        if (!buffer->isPrimary && bufferBytes)
+        {
+            uint8_t* const data = static_cast<uint8_t*>(
+                std::calloc(bufferBytes, 1));
+            if (!data)
+            {
+                delete buffer;
+                return E_OUTOFMEMORY;
+            }
+            buffer->audio.data = data;
+            buffer->audio.byteLength = bufferBytes;
         }
         buffer->vtable = const_cast<void*>(DirectSoundBufferVtable());
+        if (!buffer->isPrimary && buffer->audio.byteLength)
+            CompatAudioMixerRegister(&buffer->audio);
+
         *out = buffer;
         std::fprintf(stderr, "dsound: CreateSoundBuffer -> %p (%u bytes, %u Hz)\n",
-                     static_cast<void*>(buffer), buffer->bufferBytes,
-                     buffer->samplesPerSec);
+                     static_cast<void*>(buffer), buffer->audio.byteLength,
+                     buffer->audio.sampleRate);
         std::fflush(stderr);
         return S_OK;
     }
@@ -294,6 +327,12 @@ namespace
     {
         if (--self->refCount == 0)
         {
+            if (self->audio.registered)
+                CompatAudioMixerUnregister(&self->audio);
+            if (self->audio.data)
+                std::free(self->audio.data);
+            self->audio.data = nullptr;
+            self->audio.byteLength = 0;
             delete self;
             return 0;
         }
@@ -310,17 +349,41 @@ namespace
             return E_INVALIDARG;
         std::memset(caps, 0, size);
         caps[0] = size;
-        caps[1] = 0x000000C0u; // DSBCAPS_LOCHARDWARE | DSBCAPS_LOCSOFTWARE
+        caps[1] = 0x000000C0u; // DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetCurrentPosition(
         DirectSoundBuffer8* self, uint32_t* play, uint32_t* write)
     {
+        uint32_t position = 0;
+        uint32_t writePosition = 0;
+        if (self && self->audio.byteLength)
+        {
+            CompatAudioMixerLock();
+            const uint32_t length = self->audio.byteLength;
+            const double raw = self->audio.position;
+            position = raw <= 0.0
+                ? 0u
+                : static_cast<uint32_t>(raw) % length;
+            writePosition = position;
+            if (self->audio.status & kCompatDsbStatusPlaying)
+            {
+                const uint32_t bytesPerSecond =
+                    self->audio.sampleRate * self->audio.channels *
+                    (self->audio.bitsPerSample / 8u);
+                uint32_t latency = bytesPerSecond / 64u; // ~15 ms
+                if (latency == 0)
+                    latency = self->audio.channels *
+                              (self->audio.bitsPerSample / 8u);
+                writePosition = (position + latency) % length;
+            }
+            CompatAudioMixerUnlock();
+        }
         if (play)
-            *play = self->playCursor;
+            *play = position;
         if (write)
-            *write = self->playCursor;
+            *write = writePosition;
         return S_OK;
     }
 
@@ -333,16 +396,17 @@ namespace
         if (size < 18)
             return E_INVALIDARG;
         std::memset(format, 0, size);
-        uint16_t tag = static_cast<uint16_t>(self->formatTag);
-        uint16_t channels = static_cast<uint16_t>(self->channels);
-        uint16_t blockAlign = static_cast<uint16_t>(
-            self->channels * (self->bitsPerSample / 8));
-        uint16_t bits = static_cast<uint16_t>(self->bitsPerSample);
-        uint32_t avg = self->samplesPerSec * blockAlign;
+        const uint16_t tag = static_cast<uint16_t>(self->formatTag);
+        const uint16_t channels = static_cast<uint16_t>(self->audio.channels);
+        const uint16_t bits =
+            static_cast<uint16_t>(self->audio.bitsPerSample);
+        const uint16_t blockAlign = static_cast<uint16_t>(
+            channels * (bits / 8u));
+        const uint32_t rate = self->audio.sampleRate;
+        const uint32_t avg = rate * blockAlign;
         std::memcpy(reinterpret_cast<uint8_t*>(format) + 0, &tag, 2);
         std::memcpy(reinterpret_cast<uint8_t*>(format) + 2, &channels, 2);
-        std::memcpy(reinterpret_cast<uint8_t*>(format) + 4,
-                    &self->samplesPerSec, 4);
+        std::memcpy(reinterpret_cast<uint8_t*>(format) + 4, &rate, 4);
         std::memcpy(reinterpret_cast<uint8_t*>(format) + 8, &avg, 4);
         std::memcpy(reinterpret_cast<uint8_t*>(format) + 12, &blockAlign, 2);
         std::memcpy(reinterpret_cast<uint8_t*>(format) + 14, &bits, 2);
@@ -354,32 +418,46 @@ namespace
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetVolume(
         DirectSoundBuffer8* self, int32_t* volume)
     {
+        CompatAudioMixerLock();
+        const int32_t value = self->audio.volume;
+        CompatAudioMixerUnlock();
         if (volume)
-            *volume = static_cast<int32_t>(self->volume);
+            *volume = value;
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetPan(
         DirectSoundBuffer8* self, int32_t* pan)
     {
+        CompatAudioMixerLock();
+        const int32_t value = self->audio.pan;
+        CompatAudioMixerUnlock();
         if (pan)
-            *pan = static_cast<int32_t>(self->pan);
+            *pan = value;
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetFrequency(
         DirectSoundBuffer8* self, uint32_t* frequency)
     {
+        CompatAudioMixerLock();
+        const uint32_t value = self->audio.frequency
+            ? self->audio.frequency
+            : self->audio.sampleRate;
+        CompatAudioMixerUnlock();
         if (frequency)
-            *frequency = self->frequency;
+            *frequency = value;
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_GetStatus(
         DirectSoundBuffer8* self, uint32_t* status)
     {
+        CompatAudioMixerLock();
+        const uint32_t value = self->audio.status;
+        CompatAudioMixerUnlock();
         if (status)
-            *status = self->status;
+            *status = value;
         return S_OK;
     }
 
@@ -392,23 +470,37 @@ namespace
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Lock(
         DirectSoundBuffer8* self, uint32_t offset, uint32_t bytes,
         void** audio1, uint32_t* bytes1, void** audio2, uint32_t* bytes2,
-        uint32_t)
+        uint32_t flags)
     {
         if (!audio1 || !bytes1)
             return E_POINTER;
-        const uint32_t total = self->bufferBytes ? self->bufferBytes
-                                                  : sizeof(g_AudioBuffer);
-        if (offset >= sizeof(g_AudioBuffer))
-            offset = 0;
-        if (bytes > sizeof(g_AudioBuffer) - offset)
-            bytes = sizeof(g_AudioBuffer) - offset;
-        (void)total;
-        *audio1 = g_AudioBuffer + offset;
-        *bytes1 = bytes;
+        *audio1 = nullptr;
+        *bytes1 = 0;
         if (audio2)
             *audio2 = nullptr;
         if (bytes2)
             *bytes2 = 0;
+        if (!self || !self->audio.data || self->audio.byteLength == 0)
+            return E_INVALIDARG;
+
+        const uint32_t length = self->audio.byteLength;
+        if (flags & DSBLOCK_ENTIREBUFFER)
+        {
+            offset = 0;
+            bytes = length;
+        }
+        else
+        {
+            if (flags & DSBLOCK_FROMWRITECURSOR)
+                offset = static_cast<uint32_t>(self->audio.position) % length;
+            if (offset >= length)
+                return E_INVALIDARG;
+            if (bytes == 0 || bytes > length - offset)
+                bytes = length - offset;
+        }
+        ++self->lockDepth;
+        *audio1 = self->audio.data + offset;
+        *bytes1 = bytes;
         return S_OK;
     }
 
@@ -416,8 +508,33 @@ namespace
         DirectSoundBuffer8* self, uint32_t reserved, uint32_t priority,
         uint32_t flags)
     {
-        self->status |= 0x00000001u; // DSBSTATUS_PLAYING
-        if (CompatGameTraceEnabled())
+        if (!self)
+            return E_INVALIDARG;
+        if (!self->isPrimary)
+            CompatAudioMixerStart();
+        CompatAudioMixerLock();
+        if (!self->isPrimary)
+        {
+            if (self->audio.byteLength &&
+                self->audio.position >=
+                    static_cast<double>(self->audio.byteLength))
+                self->audio.position = 0.0;
+            self->audio.status |= kCompatDsbStatusPlaying;
+            if (flags & DSBPLAY_LOOPING)
+                self->audio.status |= kCompatDsbStatusLooping;
+            else
+                self->audio.status &= ~kCompatDsbStatusLooping;
+        }
+        uint32_t bufferBytes = 0, sampleRate = 0, channels = 0, bits = 0;
+        if (!self->isPrimary)
+        {
+            bufferBytes = self->audio.byteLength;
+            sampleRate = self->audio.sampleRate;
+            channels = self->audio.channels;
+            bits = self->audio.bitsPerSample;
+        }
+        CompatAudioMixerUnlock();
+        if (!self->isPrimary && CompatGameTraceEnabled())
         {
             struct timespec ts = {};
             clock_gettime(CLOCK_REALTIME, &ts);
@@ -426,9 +543,9 @@ namespace
             std::fprintf(stderr,
                          "dsound: [%.3f] Play self=%p bytes=%u rate=%u ch=%u "
                          "bits=%u flags=0x%X priority=%u reserved=0x%X\n",
-                         now, static_cast<void*>(self), self->bufferBytes,
-                         self->samplesPerSec, self->channels,
-                         self->bitsPerSample, flags, priority, reserved);
+                         now, static_cast<void*>(self), bufferBytes,
+                         sampleRate, channels, bits, flags, priority,
+                         reserved);
             std::fflush(stderr);
         }
         return S_OK;
@@ -437,14 +554,20 @@ namespace
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetCurrentPosition(
         DirectSoundBuffer8* self, uint32_t position)
     {
-        self->playCursor = position;
+        if (!self)
+            return E_INVALIDARG;
+        CompatAudioMixerLock();
+        if (self->audio.byteLength && position > self->audio.byteLength)
+            position = self->audio.byteLength;
+        self->audio.position = static_cast<double>(position);
+        CompatAudioMixerUnlock();
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetFormat(
         DirectSoundBuffer8* self, const uint32_t* format)
     {
-        if (!format)
+        if (!format || !self)
             return E_POINTER;
         const uint8_t* const bytes = reinterpret_cast<const uint8_t*>(format);
         uint16_t tag = 0, channels = 0, bits = 0;
@@ -453,44 +576,62 @@ namespace
         std::memcpy(&channels, bytes + 2, 2);
         std::memcpy(&rate, bytes + 4, 4);
         std::memcpy(&bits, bytes + 14, 2);
-        self->formatTag = tag;
-        self->channels = channels;
-        self->samplesPerSec = rate;
-        self->bitsPerSample = bits;
+        CompatAudioMixerLock();
+        ApplyBufferFormat(self, tag, channels, rate, bits);
+        CompatAudioMixerUnlock();
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetVolume(
         DirectSoundBuffer8* self, int32_t volume)
     {
-        self->volume = static_cast<uint32_t>(volume);
+        if (!self)
+            return E_INVALIDARG;
+        CompatAudioMixerLock();
+        self->audio.volume = volume;
+        CompatAudioMixerUnlock();
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetPan(
         DirectSoundBuffer8* self, int32_t pan)
     {
-        self->pan = static_cast<uint32_t>(pan);
+        if (!self)
+            return E_INVALIDARG;
+        CompatAudioMixerLock();
+        self->audio.pan = pan;
+        CompatAudioMixerUnlock();
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_SetFrequency(
         DirectSoundBuffer8* self, uint32_t frequency)
     {
-        self->frequency = frequency;
+        if (!self)
+            return E_INVALIDARG;
+        CompatAudioMixerLock();
+        self->audio.frequency = frequency;
+        CompatAudioMixerUnlock();
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Stop(DirectSoundBuffer8* self)
     {
-        self->status &= ~0x00000001u;
+        if (!self)
+            return E_INVALIDARG;
+        CompatAudioMixerLock();
+        self->audio.status &=
+            ~(kCompatDsbStatusPlaying | kCompatDsbStatusLooping);
+        CompatAudioMixerUnlock();
         return S_OK;
     }
 
     int32_t __attribute__((stdcall, force_align_arg_pointer)) DSB_Unlock(
-        DirectSoundBuffer8*, void* audio1, uint32_t, void*, uint32_t)
+        DirectSoundBuffer8* self, void* audio1, uint32_t, void*, uint32_t)
     {
         (void)audio1;
+        if (self && self->lockDepth > 0)
+            --self->lockDepth;
         return S_OK;
     }
 
@@ -617,8 +758,7 @@ namespace
         const void*, const uint16_t*, const uint16_t*, void*);
 
     // HRESULT WINAPI DirectSoundEnumerateA(LPDSENUMCALLBACKA, LPVOID).
-    // DSOUND.dll ordinal 2. DieselPowerImplementation.dll uses this to scan the
-    // DirectSound device descriptions for Creative "Live!"/"Audigy" cards.
+    // DSOUND.dll ordinal 2.
     int32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_DirectSoundEnumerateA(
         DSEnumCallbackA callback, void* context)
     {

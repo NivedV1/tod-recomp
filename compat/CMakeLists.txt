@@ -25,6 +25,7 @@ add_executable(tod_compat
     src/dinput_shims.cpp
     src/sdl_input.cpp
     src/dsound_shims.cpp
+    src/audio_mixer.cpp
     src/d3d9_shims.cpp
     src/render_backend.cpp
     src/fps_overlay.cpp
@@ -86,6 +87,20 @@ add_executable(mission_tests
 )
 target_include_directories(mission_tests PRIVATE include)
 
+add_executable(audio_mixer_tests
+    tests/audio_mixer_tests.cpp
+    src/audio_mixer.cpp
+)
+target_include_directories(audio_mixer_tests PRIVATE include ${SDL2_INCLUDE_DIRS})
+target_link_libraries(audio_mixer_tests PRIVATE ${SDL2_LIBRARIES} Threads::Threads)
+
+add_executable(input_tests
+    tests/input_tests.cpp
+    src/sdl_input.cpp
+)
+target_include_directories(input_tests PRIVATE include ${SDL2_INCLUDE_DIRS})
+target_link_libraries(input_tests PRIVATE ${SDL2_LIBRARIES} Threads::Threads)
+
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
 add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
@@ -94,6 +109,8 @@ add_test(NAME resolution_tests COMMAND resolution_tests)
 add_test(NAME texture_combiner_tests COMMAND texture_combiner_tests)
 add_test(NAME win32_path_tests COMMAND win32_path_tests)
 add_test(NAME mission_tests COMMAND mission_tests)
+add_test(NAME audio_mixer_tests COMMAND audio_mixer_tests)
+add_test(NAME input_tests COMMAND input_tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

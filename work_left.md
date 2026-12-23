@@ -2,6 +2,18 @@
 
 ## Resolved in the latest round
 
+- **Game audio did not work.** The DirectSound shim never submitted PCM to an
+  audio device. Added a software mixer (`compat/include/audio_mixer.h`,
+  `compat/src/audio_mixer.cpp`) backed by SDL2 audio, per-buffer PCM storage,
+  correct `DSBLOCK_ENTIREBUFFER` `Lock`/`Unlock`, looping/one-shot `Play`,
+  play/write cursors, volume/pan/frequency and format getters/setters.
+  Verified with `SDL_AUDIODRIVER=disk` capture (non-zero PCM) and the default
+  `pipewire` device; covered by `audio_mixer_tests`.
+- **Mouse stopped at the window/screen edge (no full 360).** `ClipCursor` now
+  drives SDL relative mouse mode (`CompatSetMouseCapture` in
+  `compat/src/sdl_input.cpp`), giving unbounded DirectInput mouse deltas while
+  captured and focused, releasing on focus loss or `ClipCursor(NULL)`. Covered
+  by `input_tests`.
 - **Rewind pickup appeared as a black ellipse (environment-map lighting/texture
   stage).** Root cause: stage 1 uses `D3DTOP_MULTIPLYADD` (25) with
   `COLORARG0=CURRENT`, `COLORARG1=TEXTURE`, `COLORARG2=TFACTOR` and a dark

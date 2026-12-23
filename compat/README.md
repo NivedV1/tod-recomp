@@ -71,6 +71,24 @@ The compatibility layer now includes:
   continued to the warehouse after the prompt cleared (reported by the user).
   `Space` (delivered as `DIK_SPACE`) did not change its text box slot in the
   observed run. See "Tutorial prompt investigation" below.
+  While the game requests cursor capture (`ClipCursor` with a non-null rect,
+  called by `Platform::SetCursorReleased(false)`), the SDL2 window enables
+  relative mouse mode: the cursor is hidden and DirectInput `lX`/`lY` deltas
+  are unbounded, so mouselook can turn a full 360 degrees instead of stopping
+  when the pointer reaches the window or screen edge. Focus loss releases the
+  mouse, regaining focus recaptures it, and `ClipCursor(NULL)` releases it.
+- **Audio:** DirectSound 8 buffers are mixed by a software mixer
+  (`compat/include/audio_mixer.h`, `compat/src/audio_mixer.cpp`) into an SDL2
+  audio device (44.1 kHz stereo S16, 1024-sample callback). `Lock`/`Unlock`
+  (including `DSBLOCK_ENTIREBUFFER`), `Play` (with looping), `Stop`,
+  `SetCurrentPosition`, `GetCurrentPosition`, `GetStatus`, `SetVolume`,
+  `SetPan`, `SetFrequency`, `GetFormat` and `SetFormat` are implemented. Both
+  the engine's streamed buffers and the buffers created by
+  `DieselPowerImplementation.dll` are played through this mixer. The device is
+  opened lazily on the first non-primary `Play`; if no audio device is
+  available the error is logged once and the game keeps running silently.
+  `SDL_AUDIODRIVER=disk` with `SDL_DISKAUDIOFILE=/path/out.raw` captures the
+  mixed PCM for testing.
 - **Software Direct3D 9 rendering:** the device records render state, texture
   stages, sampler state, transforms, vertex/index streams, render targets,
   viewports and scissor rectangles, and rasterizes triangles and lines into
@@ -99,12 +117,13 @@ string conversion/classification, process/time, thread and synchronisation
 objects, PSAPI, Windows registry, window classes/windows/message pump,
 GDI/USER32 helpers, file I/O and directory enumeration, dynamic PE32 DLL
 loading (`LoadLibraryA`/`GetProcAddress`/`GetModuleHandleA`), DirectInput 8,
-DirectSound 8, Direct3D 9 (software rasterizer plus OpenGL and Vulkan GPU
-draw paths, with selectable software/OpenGL/Vulkan presentation), and Bink Video
-(FFmpeg-backed
-decoding). See `compat/src/win32_shims.cpp`,
-`compat/src/dinput_shims.cpp`, `compat/src/dsound_shims.cpp`,
-`compat/src/d3d9_shims.cpp` and `compat/src/bink_shims.cpp` for the exact list.
+DirectSound 8 (software mixer to an SDL2 audio device), Direct3D 9 (software
+rasterizer plus OpenGL and Vulkan GPU draw paths, with selectable
+software/OpenGL/Vulkan presentation), and Bink Video (FFmpeg-backed
+decoding). See `compat/src/win32_shims.cpp`, `compat/src/dinput_shims.cpp`,
+`compat/src/dsound_shims.cpp`, `compat/src/audio_mixer.cpp`,
+`compat/src/sdl_input.cpp`, `compat/src/d3d9_shims.cpp` and
+`compat/src/bink_shims.cpp` for the exact list.
 
 ## Environment variables
 
@@ -128,7 +147,9 @@ options take precedence where noted (`--renderer` overrides
   wheel events (including mapped DirectInput `DIK_*` codes) to stderr, plus
   the events delivered to the game through `IDirectInputDevice8A`:
   `dinput: keyboard GetDeviceData[...]`, `dinput: mouse GetDeviceData[...]`
-  and `dinput: mouse GetDeviceState dx=... dy=... buttons=...`.
+  and `dinput: mouse GetDeviceState dx=... dy=... buttons=...`. Also logs
+  `input: relative mouse capture enabled` when the window enters relative
+  mouse mode.
 - `TOD_COMPAT_SHOW_FPS=1` — draw a real-time FPS counter (`FPS: 123.4`)
   in the top-left corner of the presented frame and log the averaged frame
   rate to stderr about once per second as

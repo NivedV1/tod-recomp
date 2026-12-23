@@ -2355,8 +2355,13 @@ namespace
     }
 
     // BOOL WINAPI ClipCursor(const RECT*).
-    extern "C" int __attribute__((stdcall, force_align_arg_pointer)) Shim_ClipCursor(const uint32_t)
+    extern "C" int __attribute__((stdcall, force_align_arg_pointer)) Shim_ClipCursor(const uint32_t rect)
     {
+        // The game clips the cursor to its window while the mouse is
+        // captured (Platform::SetCursorReleased(false)) and passes NULL to
+        // release it.  Map that to SDL relative mouse mode so mouselook gets
+        // unbounded deltas instead of stopping at the screen/window edge.
+        CompatSetMouseCapture(rect != 0);
         return 1;
     }
 

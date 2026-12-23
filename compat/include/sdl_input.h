@@ -36,3 +36,9 @@ uint32_t CompatDrainMouseEvents(CompatInputEvent* out, uint32_t maxCount);
 
 // Returns the global mouse position when SDL video is initialised.
 bool CompatGetSdlCursorPosition(int32_t* x, int32_t* y);
+
+// Requests relative mouse capture (unbounded DirectInput-style deltas with the
+// cursor hidden) while the game window is focused.  Disabling it releases the
+// mouse back to the desktop.  Driven by the game's ClipCursor calls.
+void CompatSetMouseCapture(bool captured);
+bool CompatGetMouseCapture();

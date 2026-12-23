@@ -23,6 +23,48 @@ namespace
     uint32_t g_Sequence = 0;
     std::deque<CompatInputEvent> g_KeyboardEvents;
     std::deque<CompatInputEvent> g_MouseEvents;
+    bool g_MouseCaptured = false;
+    bool g_RelativeMouseActive = false;
+    bool g_WindowFocused = true;
+    bool g_RelativeMouseErrorLogged = false;
+
+    // Caller must hold g_InputMutex.
+    void ApplyMouseCaptureLocked()
+    {
+        if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
+            return;
+        if (!g_MouseCaptured)
+        {
+            if (g_RelativeMouseActive)
+            {
+                SDL_SetRelativeMouseMode(SDL_FALSE);
+                g_RelativeMouseActive = false;
+                SDL_ShowCursor(SDL_ENABLE);
+            }
+            return;
+        }
+        if (g_RelativeMouseActive)
+            return;
+        if (SDL_SetRelativeMouseMode(SDL_TRUE) == 0)
+        {
+            g_RelativeMouseActive = true;
+            g_RelativeMouseErrorLogged = false;
+            SDL_ShowCursor(SDL_DISABLE);
+            if (CompatInputTraceEnabled())
+            {
+                std::fprintf(stderr, "input: relative mouse capture enabled\n");
+                std::fflush(stderr);
+            }
+        }
+        else if (!g_RelativeMouseErrorLogged)
+        {
+            g_RelativeMouseErrorLogged = true;
+            std::fprintf(stderr,
+                         "input: relative mouse capture unavailable: %s\n",
+                         SDL_GetError());
+            std::fflush(stderr);
+        }
+    }
 
     void PushEvent(std::deque<CompatInputEvent>& queue, const uint32_t offset,
                     const int32_t data, const uint32_t timestamp)
@@ -229,8 +271,11 @@ namespace
         }
         case SDL_MOUSEWHEEL:
         {
-            const int32_t delta = event.wheel.y > 0 ? 120
-                                 : event.wheel.y < 0 ? -120 : 0;
+            double wheel = static_cast<double>(event.wheel.y);
+            if (wheel == 0.0)
+                wheel = static_cast<double>(event.wheel.preciseY);
+            const int32_t delta = wheel > 0.0 ? 120
+                                 : wheel < 0.0 ? -120 : 0;
             if (delta)
             {
                 g_MouseDeltaZ += delta;
@@ -243,6 +288,23 @@ namespace
             }
             break;
         }
+        case SDL_WINDOWEVENT:
+            if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+            {
+                g_WindowFocused = false;
+                if (g_RelativeMouseActive)
+                {
+                    SDL_SetRelativeMouseMode(SDL_FALSE);
+                    g_RelativeMouseActive = false;
+                    SDL_ShowCursor(SDL_ENABLE);
+                }
+            }
+            else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
+            {
+                g_WindowFocused = true;
+                ApplyMouseCaptureLocked();
+            }
+            break;
         default:
             break;
         }
@@ -267,6 +329,8 @@ COMPAT_ALIGNED_STACK void CompatPumpSdlInput()
     SDL_Event event;
     while (SDL_PollEvent(&event))
         ProcessSdlEvent(event);
+    if (g_MouseCaptured && g_WindowFocused && !g_RelativeMouseActive)
+        ApplyMouseCaptureLocked();
     pthread_mutex_unlock(&g_InputMutex);
 }
 
@@ -346,4 +410,35 @@ COMPAT_ALIGNED_STACK bool CompatGetSdlCursorPosition(int32_t* x, int32_t* y)
     if (y)
         *y = mouseY;
     return true;
+}
+
+COMPAT_ALIGNED_STACK void CompatSetMouseCapture(const bool captured)
+{
+    pthread_mutex_lock(&g_InputMutex);
+    g_MouseCaptured = captured;
+    if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
+    {
+        pthread_mutex_unlock(&g_InputMutex);
+        return;
+    }
+    if (captured)
+    {
+        ApplyMouseCaptureLocked();
+    }
+    else
+    {
+        if (g_RelativeMouseActive || SDL_GetRelativeMouseMode())
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+        g_RelativeMouseActive = false;
+        SDL_ShowCursor(SDL_ENABLE);
+    }
+    pthread_mutex_unlock(&g_InputMutex);
+}
+
+COMPAT_ALIGNED_STACK bool CompatGetMouseCapture()
+{
+    pthread_mutex_lock(&g_InputMutex);
+    const bool captured = g_MouseCaptured;
+    pthread_mutex_unlock(&g_InputMutex);
+    return captured;
 }
