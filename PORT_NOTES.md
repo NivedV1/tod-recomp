@@ -7741,3 +7741,29 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   judged non-blocking for mission entry (MoveCtrl handled).
   Player spawn/scene-switch after tailClear remains the
   frontier (graphical check pending user presence).
+
+## 289. Option B widescreen menu investigation (2026-12-23)
+
+- Observed user report: after adapter modes 1366x768 and 1920x1080 were
+  appended in commit 666f452, neither appeared in settings. That change alone
+  is insufficient; no selectable widescreen support is claimed.
+- REA CLI recovery: fresh Ghidra import exceeded its 330000 ms startup
+  deadline. The existing `../rea_proj/TOD.gpr` worked through REA's private,
+  read-only project-copy workflow and matched reference executable SHA-256
+  `d0335df01150f56d4cc01d390ebc618da2d5a6bb138129f58431fb6f4c3ffab1`.
+  Prior project analysis completeness/settings remain unknown.
+- Observed static structure: enumerator 0x4508F0 walks candidate pointers at
+  object+0x18, count at +0x1C. It marks matching dimensions available and
+  updates refresh/format; it does not append candidates. Evidence:
+  `ev_f49bf3e3172b245d676a1afa94547581b51852b948a8b0e373fb86d7837f2c08`.
+- Constructor analysis at 0x45E620 covers only 195 bytes before a continuation
+  at 0x12F0736; this result does not recover the candidate initialization or
+  establish a safe append/allocation mechanism. Evidence:
+  `ev_47d0d49dcb743c77677fa0c5a86b858a0b958d734a529933bacc50d554bfddaf`.
+  No continuation decoding or engine memory patch was attempted.
+- Bounded xrefs query for builtin 0x485460 returned only 0x487904 in this
+  project: `ev_a0d22c37b1260cf4ab3ac9b4ee024bcf62f4f4d513d323fd8b0e904ed8b82122`.
+  This does not establish absence of indirect script callers. Menu population,
+  engine-list extension and widescreen rendering remain unresolved.
+- Complete REA bundles remain local under `/tmp/tod-resolution-*.json`,
+  outside the research repository. No executable or game data was changed.

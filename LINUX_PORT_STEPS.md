@@ -12,6 +12,10 @@ Last updated 2026-12-05.
 Option B compatibility follow-up (2026-12-23):
 - [x] Advertise 1366x768 and 1920x1080 through the D3D9 adapter mode list,
       retaining the existing mode indices.
+- [ ] Extend the engine's separate candidate list: the user confirmed that
+      advertising the adapter modes alone does not expose them in settings.
+      REA confirms matching-only enumeration; constructor initialization is
+      only partially recovered (PORT_NOTES section 289).
 - [ ] Verify selection, rendered resolution, HUD layout and camera aspect
       ratio interactively in both widescreen modes.
 
