@@ -4349,17 +4349,18 @@ namespace
     {
         if (!CompatGhostRiderRequested() || !target)
             return;
-        bool usesGhostTexture = false;
+        bool usesPlayerTexture = false;
+        bool usesVehicleTexture = false;
         for (uint32_t i = 0; i < kMaxStages; ++i)
         {
-            if (device->textures[i] &&
-                device->textures[i]->ghostRiderOverride == 2u)
-            {
-                usesGhostTexture = true;
-                break;
-            }
+            if (!device->textures[i])
+                continue;
+            if (device->textures[i]->ghostRiderOverride == 2u)
+                usesPlayerTexture = true;
+            else if (device->textures[i]->ghostRiderOverride == 3u)
+                usesVehicleTexture = true;
         }
-        if (!usesGhostTexture)
+        if (!usesPlayerTexture && !usesVehicleTexture)
             return;
         const uint32_t totalVertices =
             PrimitiveVertexCount(primitiveType, primitiveCount);
@@ -4406,8 +4407,17 @@ namespace
             maxY = std::max(maxY, vertex.sy);
             any = true;
         }
-        if (any)
+        if (!any)
+            return;
+        if (usesPlayerTexture)
             CompatGhostRiderRecordScreenRect(minX, minY, maxX, maxY);
+        if (usesVehicleTexture)
+        {
+            const float drawWidth = maxX - minX;
+            const float drawHeight = maxY - minY;
+            if (drawWidth >= 48.0f && drawHeight >= 24.0f)
+                CompatGhostRiderRecordVehicleRect(minX, minY, maxX, maxY);
+        }
     }
 
     void DrawPrimitives(Direct3DDevice9* const device,

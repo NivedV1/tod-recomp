@@ -410,8 +410,8 @@ What the first version does:
     `ram_shoes` (128x64).
   - Generic vehicle effect maps: `vehicle_body` (64x64, used by
     `Car_Body_Standard.bmp` / `StandardCar.bmp`) and `vehicle_detail`
-    (32x32, used by `Car_Detail_Standard.bmp` / `CarSparkle.bmp`).
-    Existing vehicles therefore become the charred/fiery Hellcycle.
+    (32x32, used by `Car_Detail_Standard.bmp` / `CarSparkle.bmp`). Existing
+    vehicles using these maps get the charred/fiery Hellcycle look.
   - If no custom image is present, the replacement textures are generated
     procedurally (bone-white skull/arm texture with hellfire cracks, black
     leather with embers, charred vehicle maps).
@@ -430,9 +430,11 @@ What the first version does:
 - **Hellfire overlay**: draws animated flame tongues, a soft aura and embers
   around the player character. To find the player, draws are checked for the
   player's overridden textures; vertex positions are projected with the D3D9
-  world/view/projection matrices to a screen-space bounding box. The overlay
-  is composited during present in the OpenGL/Vulkan GPU path and combined with
-  the `--show-fps` overlay if both are enabled.
+  world/view/projection matrices to a screen-space bounding box. Draws using
+  the overridden vehicle textures are tracked separately and get wheel/exhaust
+  flames plus a fading Hellfire trail as the Hellcycle moves. The overlay is
+  composited during present in the OpenGL/Vulkan GPU path and combined with the
+  `--show-fps` overlay if both are enabled.
 
 Logs:
 
@@ -446,8 +448,9 @@ ghost-rider: texture override matched ...
 First-version limitations:
 
 - The Hellcycle is an existing vehicle using the generic vehicle maps; there is
-  no new motorcycle model, no bike spawn/teleport, no wheel/exhaust particle
-  emitters, and no physics/collision changes.
+  no new motorcycle model, no bike spawn/teleport, no 3D particle emitters, and
+  no physics/collision changes. Vehicle flame/trail positioning depends on the
+  game drawing vehicles with the overridden generic vehicle maps.
 - There is no Flame Chain, Hellfire Nova, fire immunity, or combat logic yet.
 - Hellfire overlay is drawn in the GPU present path (OpenGL or Vulkan);
   the pure software presenter only gets the texture overrides.

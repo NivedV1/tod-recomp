@@ -8491,6 +8491,13 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     shows the player with bone-white cracked skull/arms, black ember-patterned
     clothing, and animated flame tongues above the player, with the FPS overlay
     still visible at top-left.
+  - Vehicle/Hellcycle follow-up: `TrackGhostRiderDraw()` now tracks draws using
+    the overridden vehicle textures separately from the player textures
+    (`ghostRiderOverride == 3`), `CompatGhostRiderRecordVehicleRect()` drives
+    wheel/exhaust flame tongues around that screen-space rectangle, and
+    `CompatGhostRiderEndFrame()` keeps a 45-frame fading Hellfire trail for
+    moving vehicles. `ghost_rider_tests` checks the vehicle overlay, the
+    one-frame trail persistence and the trail fade-out.
   - Target-surface capture `/tmp/opencode/gr_shots2/frame-0021.png` shows the
     transformed player model without the present-time overlay (as expected,
     `SaveScreenshot` captures the pre-present target), confirming the texture

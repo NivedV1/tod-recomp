@@ -8,10 +8,12 @@
 //   and replaces the player's four RAM textures (and the generic car
 //   effect-map textures) with Ghost Rider-styled textures.  Custom PNG/BMP/JPG
 //   images can be dropped into mods/ghost_rider/textures/<name>.<ext>.
-// - Screen-space Hellfire overlay: draws animated additive-looking flames
-//   around the player character's projected on-screen bounding box.
+// - Screen-space Hellfire overlay: draws animated flames around the player
+//   character's projected on-screen bounding box.
 // - Uses the game's existing vehicles as the Hellcycle: the generic vehicle
-//   body/detail textures are overridden with charred/fiery versions.
+//   body/detail textures are overridden with charred/fiery versions, draws
+//   using them get wheel/exhaust flames, and a moving vehicle leaves a fading
+//   Hellfire trail.
 
 void CompatGhostRiderRequest();
 bool CompatGhostRiderRequested();
@@ -30,6 +32,11 @@ bool CompatGhostRiderOverrideTexture(uint32_t width, uint32_t height,
 // Screen-space rectangle of the player draws seen during the current frame.
 void CompatGhostRiderRecordScreenRect(float minX, float minY, float maxX,
                                        float maxY);
+
+// Screen-space rectangle of draws using the overridden vehicle textures seen
+// during the current frame (the existing-vehicle Hellcycle).
+void CompatGhostRiderRecordVehicleRect(float minX, float minY, float maxX,
+                                        float maxY);
 
 // Builds a full-frame RGBA overlay containing the Hellfire effect around the
 // recorded player rectangle.  Returns nullptr when no player draw was seen.

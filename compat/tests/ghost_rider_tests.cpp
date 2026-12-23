@@ -70,6 +70,31 @@ int main()
     check(CompatGhostRiderBuildOverlay(320, 240, &width, &height) == nullptr,
           "end of frame clears the recorded player rect");
 
+    // Existing-vehicle Hellcycle overlay and fading fire trail.
+    CompatGhostRiderRecordVehicleRect(60.0f, 100.0f, 140.0f, 160.0f);
+    overlay = CompatGhostRiderBuildOverlay(320, 240, &width, &height);
+    check(overlay != nullptr,
+          "vehicle overlay is built after recording a vehicle draw");
+    bool vehicleAlpha = false;
+    if (overlay)
+    {
+        for (uint32_t y = 100; y <= 160 && !vehicleAlpha; ++y)
+            for (uint32_t x = 60; x <= 140 && !vehicleAlpha; ++x)
+                if (overlay[(static_cast<size_t>(y) * width + x) * 4u + 3u])
+                    vehicleAlpha = true;
+    }
+    check(vehicleAlpha,
+          "vehicle flames appear inside the recorded vehicle rect");
+
+    CompatGhostRiderEndFrame();
+    overlay = CompatGhostRiderBuildOverlay(320, 240, &width, &height);
+    check(overlay != nullptr,
+          "fire trail persists for a frame after the vehicle draw");
+    for (int i = 0; i < 50; ++i)
+        CompatGhostRiderEndFrame();
+    check(CompatGhostRiderBuildOverlay(320, 240, &width, &height) == nullptr,
+          "fire trail fades out");
+
     if (failures == 0)
         std::printf("all ghost rider tests passed\n");
     else

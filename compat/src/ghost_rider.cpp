@@ -40,10 +40,21 @@ namespace
         bool valid = false;
     };
 
+    struct TrailPoint
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float radius = 6.0f;
+        uint64_t frame = 0;
+    };
+
     bool g_Requested = false;
     bool g_Initialized = false;
+    bool g_VehicleLogged = false;
     uint64_t g_Frame = 0;
     Bounds g_Bounds;
+    Bounds g_VehicleBounds;
+    std::vector<TrailPoint> g_Trail;
     std::vector<uint8_t> g_Overlay;
 
     // FNV-1a 64-bit, matching the precomputed texture hashes.
@@ -450,6 +461,58 @@ void CompatGhostRiderRecordScreenRect(const float minX, const float minY,
     g_Bounds.maxY = std::max(g_Bounds.maxY, maxY);
 }
 
+void CompatGhostRiderRecordVehicleRect(const float minX, const float minY,
+                                        const float maxX, const float maxY)
+{
+    if (!g_Requested)
+        return;
+    if (!g_VehicleBounds.valid)
+    {
+        g_VehicleBounds = { minX, minY, maxX, maxY, true };
+        return;
+    }
+    g_VehicleBounds.minX = std::min(g_VehicleBounds.minX, minX);
+    g_VehicleBounds.minY = std::min(g_VehicleBounds.minY, minY);
+    g_VehicleBounds.maxX = std::max(g_VehicleBounds.maxX, maxX);
+    g_VehicleBounds.maxY = std::max(g_VehicleBounds.maxY, maxY);
+}
+
+namespace
+{
+    void DrawFlameTongue(const uint32_t frameWidth,
+                          const uint32_t frameHeight,
+                          const float baseX, const float baseY,
+                          const float radiusX, const float radiusY,
+                          const float alphaScale)
+    {
+        const int y0 = static_cast<int>(baseY - radiusY * 2.0f);
+        const int y1 = static_cast<int>(baseY + radiusY * 0.6f);
+        const int x0 = static_cast<int>(baseX - radiusX);
+        const int x1 = static_cast<int>(baseX + radiusX);
+        for (int y = y0; y <= y1; ++y)
+        {
+            for (int x = x0; x <= x1; ++x)
+            {
+                const float dx = (static_cast<float>(x) - baseX) /
+                                  (radiusX * (1.0f -
+                                    0.45f * std::max(0.0f,
+                                        (baseY - static_cast<float>(y)) /
+                                        std::max(1.0f, radiusY * 2.0f))));
+                const float dy = (static_cast<float>(y) - baseY) / radiusY;
+                const float d = dx * dx + dy * dy;
+                if (d >= 1.0f)
+                    continue;
+                const float core = 1.0f - d;
+                const float alpha =
+                    std::min(0.9f, (0.25f + core * 0.8f) * alphaScale);
+                SetOverlayPixel(frameWidth, frameHeight, x, y, 255.0f,
+                                 70.0f + core * 175.0f,
+                                 10.0f + core * core * 120.0f, alpha);
+            }
+        }
+    }
+}
+
 uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
                                        const uint32_t frameHeight,
                                        uint32_t* width, uint32_t* height)
@@ -458,24 +521,40 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
         *width = 0;
     if (height)
         *height = 0;
-    if (!g_Requested || !g_Bounds.valid || frameWidth == 0 || frameHeight == 0)
+    if (!g_Requested || frameWidth == 0 || frameHeight == 0)
+        return nullptr;
+    const bool hasPlayer = g_Bounds.valid;
+    if (!hasPlayer && !g_VehicleBounds.valid && g_Trail.empty())
         return nullptr;
 
-    const float left = std::max(0.0f, g_Bounds.minX);
-    const float top = std::max(0.0f, g_Bounds.minY);
-    const float right = std::min(static_cast<float>(frameWidth - 1u),
-                                  g_Bounds.maxX);
-    const float bottom = std::min(static_cast<float>(frameHeight - 1u),
-                                   g_Bounds.maxY);
-    if (right < left || bottom < top)
-        return nullptr;
-    const float boxWidth = std::max(4.0f, right - left);
-    const float boxHeight = std::max(4.0f, bottom - top);
-    const float scale = std::max(boxWidth, boxHeight);
-    const float cx = (left + right) * 0.5f;
+    float left = 0.0f;
+    float top = 0.0f;
+    float right = -1.0f;
+    float bottom = -1.0f;
+    float boxWidth = 0.0f;
+    float boxHeight = 0.0f;
+    float scale = 1.0f;
+    float cx = 0.0f;
+    if (hasPlayer)
+    {
+        left = std::max(0.0f, g_Bounds.minX);
+        top = std::max(0.0f, g_Bounds.minY);
+        right = std::min(static_cast<float>(frameWidth - 1u),
+                          g_Bounds.maxX);
+        bottom = std::min(static_cast<float>(frameHeight - 1u),
+                           g_Bounds.maxY);
+        if (right < left || bottom < top)
+            return nullptr;
+        boxWidth = std::max(4.0f, right - left);
+        boxHeight = std::max(4.0f, bottom - top);
+        scale = std::max(boxWidth, boxHeight);
+        cx = (left + right) * 0.5f;
+    }
 
     g_Overlay.assign(static_cast<size_t>(frameWidth) * frameHeight * 4u, 0);
 
+    if (hasPlayer)
+    {
     // A soft orange aura around the whole player.
     const float auraRadiusX = boxWidth * 0.9f + 12.0f;
     const float auraRadiusY = boxHeight * 0.75f + 12.0f;
@@ -561,6 +640,95 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
         SetOverlayPixel(frameWidth, frameHeight, px, py + 1, 255.0f, 140.0f,
                          30.0f, 0.7f);
     }
+    }
+
+    // Hellfire on the existing vehicle used as the Hellcycle (draws that used
+    // the overridden generic vehicle textures).
+    if (g_VehicleBounds.valid)
+    {
+        const float vLeft = std::max(0.0f, g_VehicleBounds.minX);
+        const float vTop = std::max(0.0f, g_VehicleBounds.minY);
+        const float vRight =
+            std::min(static_cast<float>(frameWidth - 1u),
+                      g_VehicleBounds.maxX);
+        const float vBottom =
+            std::min(static_cast<float>(frameHeight - 1u),
+                      g_VehicleBounds.maxY);
+        if (vRight >= vLeft && vBottom >= vTop)
+        {
+            const float vWidth = std::max(4.0f, vRight - vLeft);
+            const float vHeight = std::max(4.0f, vBottom - vTop);
+            const float vcx = (vLeft + vRight) * 0.5f;
+            // Soft orange aura around the vehicle.
+            const float vAuraX = vWidth * 0.70f + 10.0f;
+            const float vAuraY = vHeight * 0.65f + 10.0f;
+            const int vx0 = static_cast<int>(vcx - vAuraX);
+            const int vx1 = static_cast<int>(vcx + vAuraX);
+            const int vy0 = static_cast<int>(vTop + vHeight * 0.5f - vAuraY);
+            const int vy1 = static_cast<int>(vTop + vHeight * 0.5f + vAuraY);
+            for (int y = vy0; y <= vy1; ++y)
+            {
+                for (int x = vx0; x <= vx1; ++x)
+                {
+                    const float dx = (static_cast<float>(x) - vcx) / vAuraX;
+                    const float dy = (static_cast<float>(y) -
+                                       (vTop + vHeight * 0.5f)) / vAuraY;
+                    const float d = dx * dx + dy * dy;
+                    if (d >= 1.0f)
+                        continue;
+                    SetOverlayPixel(frameWidth, frameHeight, x, y, 255.0f,
+                                     90.0f, 14.0f, (1.0f - d) * 0.16f);
+                }
+            }
+            // Wheel/exhaust flames along the bottom of the vehicle.
+            const float tongueRadiusX = std::max(3.0f, vWidth * 0.07f);
+            const float tongueRadiusY = std::max(5.0f, vHeight * 0.16f);
+            for (int i = 0; i < 5; ++i)
+            {
+                const float u = (static_cast<float>(i) - 2.0f) * 0.21f;
+                const float phase =
+                    static_cast<float>(g_Frame) * 0.31f +
+                    static_cast<float>(i) * 1.13f;
+                const float fx =
+                    vcx + u * vWidth +
+                    std::sin(phase) * tongueRadiusX * 0.4f;
+                const float fy = vBottom + std::cos(phase) * 2.0f;
+                DrawFlameTongue(frameWidth, frameHeight, fx, fy,
+                                 tongueRadiusX, tongueRadiusY, 0.85f);
+            }
+        }
+    }
+
+    // Fading Hellfire trail left by a moving Hellcycle.
+    for (const TrailPoint& point : g_Trail)
+    {
+        if (g_Frame <= point.frame)
+            continue;
+        const uint64_t age = g_Frame - point.frame;
+        if (age >= 45)
+            continue;
+        const float fade = 1.0f - static_cast<float>(age) / 45.0f;
+        const float radius = point.radius * (0.4f + 0.6f * fade);
+        const int r = static_cast<int>(radius);
+        const int px = static_cast<int>(point.x);
+        const int py = static_cast<int>(point.y);
+        for (int y = py - r; y <= py + r; ++y)
+        {
+            for (int x = px - r; x <= px + r; ++x)
+            {
+                const float dx = static_cast<float>(x - px) / radius;
+                const float dy = static_cast<float>(y - py) / radius;
+                const float d = dx * dx + dy * dy;
+                if (d >= 1.0f)
+                    continue;
+                const float core = 1.0f - d;
+                SetOverlayPixel(frameWidth, frameHeight, x, y, 255.0f,
+                                 80.0f + core * 130.0f,
+                                 10.0f + core * 40.0f,
+                                 fade * (0.25f + core * 0.5f));
+            }
+        }
+    }
 
     if (width)
         *width = frameWidth;
@@ -571,6 +739,30 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
 
 void CompatGhostRiderEndFrame()
 {
+    if (g_VehicleBounds.valid)
+    {
+        const float x = (g_VehicleBounds.minX + g_VehicleBounds.maxX) * 0.5f;
+        const float y = g_VehicleBounds.maxY;
+        const float vehicleWidth =
+            std::max(4.0f, g_VehicleBounds.maxX - g_VehicleBounds.minX);
+        const float radius =
+            std::max(5.0f, std::min(48.0f, vehicleWidth * 0.12f));
+        bool add = true;
+        if (!g_Trail.empty())
+        {
+            const float dx = x - g_Trail.back().x;
+            const float dy = y - g_Trail.back().y;
+            if (dx * dx + dy * dy < 4.0f)
+                add = false;
+        }
+        if (add)
+            g_Trail.push_back(TrailPoint{ x, y, radius, g_Frame });
+    }
+    while (!g_Trail.empty() && g_Frame - g_Trail.front().frame >= 45)
+        g_Trail.erase(g_Trail.begin());
+    if (g_Trail.size() > 80)
+        g_Trail.erase(g_Trail.begin());
     g_Bounds = Bounds{};
+    g_VehicleBounds = Bounds{};
     ++g_Frame;
 }
