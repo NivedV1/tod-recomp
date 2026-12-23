@@ -94,3 +94,8 @@ add_test(NAME resolution_tests COMMAND resolution_tests)
 add_test(NAME texture_combiner_tests COMMAND texture_combiner_tests)
 add_test(NAME win32_path_tests COMMAND win32_path_tests)
 add_test(NAME mission_tests COMMAND mission_tests)
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME debug_launcher_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/debug_launcher.py --selftest)
+endif()

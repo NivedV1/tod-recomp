@@ -228,6 +228,32 @@ to `--show-fps`; both are ORed). It is implemented in
 `compat/include/fps_overlay.h` / `compat/src/fps_overlay.cpp` and applied in
 `DisplayPresent` so it does not depend on the rasterizer being active.
 
+### Debug launcher (GUI)
+
+A small Tkinter GUI for choosing the paths, command-line options and
+`TOD_COMPAT_*` environment variables, previewing the exact command, and
+launching the game with a live log window:
+
+```bash
+python3 compat/tools/debug_launcher.py
+```
+
+It exposes every launch option listed above (`--run`, `--show-fps`,
+`--renderer`, `--resolution`, `--mission`, extra arguments and the
+`TOD_COMPAT_*` / SDL environment variables), removes inherited managed
+variables before applying the GUI choices, saves the form to
+`~/.config/tod_debug_launcher.json`, and starts the game from the configured
+working directory. The launcher also supports:
+
+```bash
+python3 compat/tools/debug_launcher.py --print-command
+python3 compat/tools/debug_launcher.py --config /path/to/launcher.json
+python3 compat/tools/debug_launcher.py --selftest
+```
+
+`--print-command` prints the command line that would be executed and exits;
+`--selftest` runs the command/environment-building self-tests.
+
 ### Supported `--resolution` values
 
 `640x480`, `800x600`, `1024x768`, `1280x1024`, `1600x1200`, `1280x720`,
