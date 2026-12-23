@@ -108,6 +108,10 @@ decoding). See `compat/src/win32_shims.cpp`,
 
 ## Environment variables
 
+These are all the environment variables read by `tod_compat`. Command-line
+options take precedence where noted (`--renderer` overrides
+`TOD_COMPAT_RENDERER`; `--show-fps` and `TOD_COMPAT_SHOW_FPS` are ORed).
+
 - `TOD_COMPAT_DEBUG_OUTPUT=1` — write `OutputDebugStringA` messages to stderr.
   By default they are only written when a debugger is attached (matching
   Windows); set to `0` to force them off.
@@ -186,6 +190,50 @@ stdcall/cdecl shim uses `COMPAT_ALIGNED_STACK` (`force_align_arg_pointer`, see
 
 ## Run
 
+### Command-line options
+
+`tod_compat` accepts the following options, in any order, followed by exactly
+one path to the Windows executable:
+
+| Option | Argument | Description |
+| --- | --- | --- |
+| `--run` | none | Execute the loaded image. Without `--run` the layer only loads, relocates and prints image/import information, then exits. Required to start the game. |
+| `--show-fps` | none | Enable the FPS overlay (`FPS: 123.4`) and the once-per-second `compat: [<epoch>] fps: ...` stderr log. Equivalent to `TOD_COMPAT_SHOW_FPS=1`; either source enables it. |
+| `--renderer <name>` or `--renderer=<name>` | `auto` (default), `software` (aliases `sdl`, `sdl2`), `opengl` (alias `gl`), `vulkan` (alias `vk`); case-insensitive | Select the present backend and, for `opengl`/`vulkan`, the GPU draw path. Overrides `TOD_COMPAT_RENDERER`. If omitted, `TOD_COMPAT_RENDERER` is used; otherwise `auto`. Invalid values print an error and exit with status 2. |
+| `--resolution=WIDTHxHEIGHT` | see the list below | Override the launch resolution. Must use a lowercase `x` and match one of the supported modes exactly. Rejected values exit with status 2. Omit the option to use the game's normal resolution handling (800x600 default, changeable in SETTINGS). |
+| `--mission=NAME\|INDEX` | a mission name (case-insensitive) or a decimal `Start_Mission` index | Load that mission directly when its start script runs instead of following the New Game tutorial/next-mission sequence. Invalid values exit with status 2. Omit the option for normal New Game/load-game behavior. |
+| `<TOD.exe>` | path (required, exactly one positional argument) | The Windows PE32 image to load and run, for example `/path/to/TOD-GOG.exe` or `../unpacked_no_dvd/TOD_full.exe`. A missing image path or more than one positional argument prints the usage line and exits with status 2; an unreadable image path reports `load failed` and exits with status 1. |
+
+Examples:
+
+```bash
+./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image
+./build-option-b/tod_compat --run /path/to/TOD.exe    # execute it
+./build-option-b/tod_compat --run --show-fps /path/to/TOD.exe  # with FPS overlay
+./build-option-b/tod_compat --run --renderer=opengl /path/to/TOD.exe
+./build-option-b/tod_compat --run --renderer=vulkan /path/to/TOD.exe
+./build-option-b/tod_compat --run --renderer=opengl \
+  --resolution=1366x768 --mission=MM020_ContactMarco /path/to/TOD-GOG.exe
+./build-option-b/tod_compat --run --renderer=software \
+  --resolution=800x600 --mission=5 /path/to/TOD-GOG.exe
+```
+
+Invalid `--resolution` or `--mission` values are reported on stderr and cause
+exit status 2; an unknown `--renderer` value is also an error (status 2), while
+an invalid `TOD_COMPAT_RENDERER` environment value is reported and falls back
+to `auto`.
+
+The FPS overlay can also be enabled with `TOD_COMPAT_SHOW_FPS=1` (equivalent
+to `--show-fps`; both are ORed). It is implemented in
+`compat/include/fps_overlay.h` / `compat/src/fps_overlay.cpp` and applied in
+`DisplayPresent` so it does not depend on the rasterizer being active.
+
+### Supported `--resolution` values
+
+`640x480`, `800x600`, `1024x768`, `1280x1024`, `1600x1200`, `1280x720`,
+`1366x768`, `1440x900`, `1600x900`, `1920x1080`, `1920x1200`, `2560x1440`
+(defined in `compat/include/resolution.h`).
+
 The SETTINGS menu's SCREEN RESOLUTION row offers five modes: `640x480`,
 `800x600` (default), `1024x768`, `1366x768` and `1920x1080`. The compatibility
 layer rewrites the game's five display-mode list entries before enumeration
@@ -195,19 +243,20 @@ the D3D9 back buffer, depth-stencil, SDL window and the OpenGL/Vulkan
 presenter/swapchain through `IDirect3DDevice9::Reset`.
 
 Launch with `--resolution=WIDTHxHEIGHT` to override the mode at startup, for
-example `--resolution=1366x768` or `--resolution=1920x1080`. Supported modes
-are `640x480`, `800x600`, `1024x768`, `1280x1024`, `1600x1200`, `1280x720`,
-`1366x768`, `1440x900`, `1600x900`, `1920x1080`, `1920x1200` and
-`2560x1440`. The launch flag takes precedence over in-game resolution changes
-for the whole session, and the settings label shows the active launch mode.
-Omit the flag to change resolutions normally in the settings menu. OpenGL and
-Vulkan startup and in-settings changes were verified up to `1920x1080`; HUD
-proportions and camera framing in actual missions at each aspect ratio still
-need visual review.
+example `--resolution=1366x768` or `--resolution=1920x1080`. The launch flag
+takes precedence over in-game resolution changes for the whole session, and the
+settings label shows the active launch mode. Omit the flag to change
+resolutions normally in the settings menu. OpenGL and Vulkan startup and
+in-settings changes were verified up to `1920x1080`; HUD proportions and camera
+framing in actual missions at each aspect ratio still need visual review.
+
+### Save location
 
 Save games and the profile are written under `$HOME/Documents/Total Overdose/`
 (`savegames/SlotNN` for saves). `SHGetFolderPathA(CSIDL_PERSONAL)` is mapped
 to `$HOME/Documents`; other CSIDLs map under `$HOME` as well.
+
+### Direct mission selection (`--mission`)
 
 Use `--mission=NAME` or `--mission=INDEX` to load a specific mission directly
 instead of starting the New Game tutorial. For example:
@@ -217,28 +266,50 @@ instead of starting the New Game tutorial. For example:
   --mission=MM020_ContactMarco /path/to/TOD-GOG.exe
 ```
 
-The value is the mission name from `Missions.fragment` (for example
-`MM010_ErnestoCruz`, `MM013_TommyCruz`, `InterMission_AFTER_Tommy`,
-`MM020_ContactMarco`, `MM030_SmashTheStash`, `MM120_RunawayTrain`,
-`ARCADE_CHALLENGE_01`, `Tutorial_01`) or its numeric `Start_Mission` index.
-The compatibility layer writes that index into the `MissionCtrl` script's
-`Start_Mission` variable when its mission-start script (`0x2ED`) runs, so the
-engine loads the matching map/submap/mission blocks (`compat/src/mission_compat.cpp`,
-`compat/include/mission.h`). The full name/index table and the observed
-map/mission sequence are in `PORT_NOTES.md` section 294.
+The value is the mission name from `Missions.fragment` or its numeric
+`Start_Mission` index. The compatibility layer writes that index into the
+`MissionCtrl` script's `Start_Mission` variable when its mission-start script
+(`0x2ED`) runs, so the engine loads the matching map/submap/mission blocks
+(`compat/src/mission_compat.cpp`, `compat/include/mission.h`). Full findings
+and the observed map/mission sequence are in `PORT_NOTES.md` section 294.
 
-```bash
-./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image
-./build-option-b/tod_compat --run /path/to/TOD.exe    # execute it
-./build-option-b/tod_compat --run --show-fps /path/to/TOD.exe  # with FPS overlay
-./build-option-b/tod_compat --run --renderer=opengl /path/to/TOD.exe
-./build-option-b/tod_compat --run --renderer=vulkan /path/to/TOD.exe
-```
+Story missions and intermissions (names from
+`/data/Overdose_THE_GAME/Missions/Missions.fragment`):
 
-The FPS overlay can also be enabled with `TOD_COMPAT_SHOW_FPS=1` (equivalent
-to `--show-fps`; both are ORed). It is implemented in
-`compat/include/fps_overlay.h` / `compat/src/fps_overlay.cpp` and applied in
-`DisplayPresent` so it does not depend on the rasterizer being active.
+| Index | Mission name |
+| --- | --- |
+| 0 | `MM010_ErnestoCruz` |
+| 1 | `MM013_TommyCruz` |
+| 2 | `InterMission_AFTER_Tommy` |
+| 3 | `MM020_ContactMarco` |
+| 4 | `InterMission_AFTER_Marco` |
+| 5 | `MM030_SmashTheStash` |
+| 6 | `MM032_GetTheCar` |
+| 7 | `InterMission_AFTER_GetTheCar` |
+| 8 | `MM040_GetTheTrucks` |
+| 9 | `InterMission_AFTER_GetTheTrucks` |
+| 10 | `MM050_EscortTheTrucks` |
+| 11 | `MM055_Ambush` |
+| 12 | `MM058_Escape` |
+| 13 | `InterMission_AFTER_Escape` |
+| 14 | `MM061_ElMachoBarMeeting` |
+| 16 | `MM066_BrakeIntoSafe` |
+| 17 | `InterMission_AFTER_BreakIntoSafe` |
+| 18 | `MM070_ElvezCardealer` |
+| 19 | `InterMission_AFTER_Elvez` |
+| 20 | `MM075_Hacienda` |
+| 21 | `MM080_HighwayBridge` |
+| 22 | `InterMission_AFTER_Bridge` |
+| 23 | `MM090_GetMilitaryInfo` |
+| 24 | `MM092_EscapeJungle` |
+| 25 | `InterMission_AFTER_Jungle` |
+| 26 | `MM100_GetToTheDEAHQ` |
+| 27 | `MM110_DEAHQVault` |
+| 28 | `MM120_RunawayTrain` |
+
+`ARCADE_CHALLENGE_01` through `ARCADE_CHALLENGE_34` and `Tutorial_01` are
+also accepted by name; their (non-contiguous) numeric indices are listed in
+`compat/include/mission.h`.
 
 ## Present backends
 
