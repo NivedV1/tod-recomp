@@ -7778,3 +7778,14 @@ Four-second offscreen OpenGL runs confirmed device and PPM sizes of
 1920x1080, 1366x768 and 800x600 (default). The harness stopped each run.
 Menu labels and gameplay framing remain open. Static enumerator evidence
 `ev_f49bf3e3172b245d676a1afa94547581b51852b948a8b0e373fb86d7837f2c08`.
+
+## 291. Keep the launch resolution during gameplay
+
+Reproduced an 800x600 gameplay rectangle over stale loading artwork at
+1366x768. REA static analysis of the setter at 0x45BF90 shows that it
+compares dimensions at +0x328/+0x32c and updates HUD metrics even for
+unchanged sizes (ev_2ee1abb79590f5967ce7c0268051aed0d211312ac20c843171cbf227a9577e05).
+Option B passes the explicit launch dimensions to that setter throughout
+the session. Xvfb OpenGL runs logged an 800x600 request at both sizes.
+MM010 screenshots showed gameplay filling each window with the objective
+and radar visible. Distant terrain still has streaks. FOV parity is unknown.

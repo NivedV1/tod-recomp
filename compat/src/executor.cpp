@@ -39,11 +39,28 @@ namespace
         enumerateOriginal(renderer);
     }
 
+    using SetMode = uint32_t (__attribute__((thiscall)) *)(void*, uint32_t, uint32_t);
+    SetMode setOriginal = nullptr;
+
+    // The settings script reapplies its saved mode after the intro. Let the
+    // engine update HUD metrics using the launch dimensions on every call.
+    uint32_t __attribute__((thiscall, force_align_arg_pointer))
+    SetLaunchMode(void* renderer, uint32_t width, uint32_t height)
+    {
+        if (width != requestedMode.width || height != requestedMode.height)
+            std::fprintf(stderr, "Keeping --resolution=%ux%u over game request %ux%u\n",
+                         requestedMode.width, requestedMode.height, width, height);
+        return setOriginal(renderer, requestedMode.width, requestedMode.height);
+    }
+
     bool InstallResolution(const PeImage& image, uint32_t base, std::string& error)
     {
         constexpr uint32_t offset = 0x508f0;
         constexpr uint8_t signature[] = {0x83,0xec,0x18,0x56,0x57,0x8b,0xf1,0x8b,0x46,0x40};
-        if (image.Mapped().size() < offset + sizeof(signature) ||
+        constexpr uint32_t setter = 0x5bf90;
+        constexpr uint8_t setterSignature[] = {0x83,0xec,0x08,0x53,0x8b,0x5c,0x24,0x14};
+        if (image.Mapped().size() < setter + sizeof(setterSignature) ||
+            std::memcmp(image.Mapped().data() + setter, setterSignature, sizeof(setterSignature)) ||
             std::memcmp(image.Mapped().data() + offset, signature, sizeof(signature)))
         {
             error = "Unsupported executable for --resolution";
@@ -54,6 +71,10 @@ namespace
                                      7, &trampoline, &error))
             return false;
         enumerateOriginal = reinterpret_cast<EnumModes>(trampoline);
+        if (!CompatInstallInlineHook(base + setter, reinterpret_cast<uint32_t>(&SetLaunchMode),
+                                     sizeof(setterSignature), &trampoline, &error))
+            return false;
+        setOriginal = reinterpret_cast<SetMode>(trampoline);
         return true;
     }
 

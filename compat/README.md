@@ -185,9 +185,9 @@ stdcall/cdecl shim uses `COMPAT_ALIGNED_STACK` (`force_align_arg_pointer`, see
 Launch with `--resolution=1920x1080` or `--resolution=1366x768` to select
 widescreen at startup on the tested TOD.exe build. This temporarily reuses
 the engine's 1600x1200 slot. Omit the flag to restore normal behavior.
-The settings menu may still show legacy labels. Changing resolution there
-can override the launch choice. OpenGL intro frame dimensions were verified
-for both sizes. HUD proportions and camera framing remain unverified.
+The settings menu may still show legacy labels. The launch flag takes precedence
+over in-game resolution changes for the whole session. OpenGL gameplay filled the window
+in first-mission tests at both sizes. HUD proportions and camera framing remain unverified.
 
 ```bash
 ./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image

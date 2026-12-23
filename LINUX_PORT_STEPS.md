@@ -13,6 +13,7 @@ Option B compatibility follow-up (2026-12-23):
 - [x] Advertise 1366x768 and 1920x1080 through the D3D9 adapter mode list,
       retaining the existing mode indices.
 - [x] Verify both widescreen launch overrides with OpenGL intro captures.
+- [x] Keep both launch resolutions through the first mission (PORT_NOTES §291).
 - [ ] Extend the engine's separate candidate list: the user confirmed that
       advertising the adapter modes alone does not expose them in settings.
       REA confirms matching-only enumeration; constructor initialization is
