@@ -19,14 +19,28 @@ namespace
     constexpr uint32_t kTextBoxSetTextRva = 0x4FD8F0;
     constexpr uint32_t kTextBoxSetTextresModeRva = 0x4FFD70;
     constexpr uint32_t kBuiltinSetScreenResolutionRva = 0x853F0;
-    // Camera::UpdateCameraMatrix reads this 4:3 constant while building the
-    // camera frustum used for model/character culling.  It is kept equal to
-    // the active back-buffer aspect so culling matches the rendered viewport.
+    // Camera::UpdateCameraMatrix reads the 4:3 constant at 0x009B38EC for
+    // normal mode and the 16:9 constant at 0x009CC950 for WideScreen mode while
+    // building the camera frustum used for model/character culling.  Both are
+    // kept equal to the active back-buffer aspect so culling matches the
+    // rendered viewport at every supported resolution.
     constexpr uint32_t kCameraAspectRva = 0x5B38EC; // 0x009B38EC
+    constexpr uint32_t kWideCameraAspectRva = 0x5CC950; // 0x009CC950
+    // Immediate operand of `push 0x3fe38e39` (16:9) at 0x0044E631 in
+    // GfxInternal_Dx9::SetProjection.  WideScreen mode uses this aspect for
+    // the D3D projection matrix; patch it so 16:10 (and other widescreen
+    // modes) are not stretched when wide HUD layout is active.
+    constexpr uint32_t kProjectionWideAspectRva = 0x4E632; // 0x0044E632
+    constexpr uint32_t kWideScreenFlagRva = 0x639F12; // 0x00A39F12
+    constexpr uint8_t kProjectionPushOpcode = 0x68;
 
     Resolution g_UiModes[kUiResolutionCount];
     uint32_t g_ImageBase = 0;
     float g_LastProjectionAspect = 0.f;
+    uint8_t g_LastWideScreenFlag = 0;
+    bool g_ProjectionAspectInitialized = false;
+    bool g_WideScreenInitialized = false;
+    bool g_ProjectionWidePatchReady = false;
 
     __attribute__((noinline)) uint32_t CallThiscall0Raw(const uint32_t fn,
                                                          const uint32_t self)
@@ -220,16 +234,60 @@ void CompatResolutionSetAspect(const uint32_t width, const uint32_t height)
     if (!g_ImageBase || !width || !height)
         return;
     const float aspect = CompatResolutionAspect(width, height);
-    if (aspect == g_LastProjectionAspect)
-        return;
-    float* const destination = reinterpret_cast<float*>(
-        static_cast<uintptr_t>(g_ImageBase + kCameraAspectRva));
-    std::memcpy(destination, &aspect, sizeof(aspect));
-    g_LastProjectionAspect = aspect;
-    std::fprintf(stderr,
-                 "resolution: projection aspect %.6f (%ux%u)\n",
-                 static_cast<double>(aspect), width, height);
-    std::fflush(stderr);
+    const uint8_t wideScreen = CompatResolutionUsesWideHud(width, height) ? 1 : 0;
+
+    if (!g_ProjectionAspectInitialized || aspect != g_LastProjectionAspect)
+    {
+        float* const cameraAspect = reinterpret_cast<float*>(
+            static_cast<uintptr_t>(g_ImageBase + kCameraAspectRva));
+        float* const wideCameraAspect = reinterpret_cast<float*>(
+            static_cast<uintptr_t>(g_ImageBase + kWideCameraAspectRva));
+        std::memcpy(cameraAspect, &aspect, sizeof(aspect));
+        std::memcpy(wideCameraAspect, &aspect, sizeof(aspect));
+
+        // Only touch the projection instruction after confirming it is the
+        // expected `push imm32` at 0x0044E631.
+        if (!g_ProjectionWidePatchReady)
+        {
+            const uint8_t* const instruction =
+                reinterpret_cast<const uint8_t*>(
+                    static_cast<uintptr_t>(g_ImageBase +
+                                            kProjectionWideAspectRva - 1));
+            g_ProjectionWidePatchReady =
+                instruction[0] == kProjectionPushOpcode;
+        }
+        if (g_ProjectionWidePatchReady)
+        {
+            uint8_t* const immediate = reinterpret_cast<uint8_t*>(
+                static_cast<uintptr_t>(g_ImageBase +
+                                        kProjectionWideAspectRva));
+            std::memcpy(immediate, &aspect, sizeof(aspect));
+        }
+        g_LastProjectionAspect = aspect;
+        g_ProjectionAspectInitialized = true;
+    }
+
+    if (!g_WideScreenInitialized || wideScreen != g_LastWideScreenFlag)
+    {
+        uint8_t* const flag = reinterpret_cast<uint8_t*>(
+            static_cast<uintptr_t>(g_ImageBase + kWideScreenFlagRva));
+        *flag = wideScreen;
+        g_LastWideScreenFlag = wideScreen;
+        g_WideScreenInitialized = true;
+    }
+
+    static uint32_t lastLoggedWidth = 0;
+    static uint32_t lastLoggedHeight = 0;
+    if (width != lastLoggedWidth || height != lastLoggedHeight)
+    {
+        lastLoggedWidth = width;
+        lastLoggedHeight = height;
+        std::fprintf(stderr,
+                     "resolution: projection aspect %.6f (%ux%u), wide HUD %s\n",
+                     static_cast<double>(aspect), width, height,
+                     wideScreen ? "enabled" : "disabled");
+        std::fflush(stderr);
+    }
 }
 
 void CompatResolutionInstall(const uint32_t imageBase)

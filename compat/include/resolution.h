@@ -60,6 +60,12 @@ inline float CompatResolutionAspect(const uint32_t width,
     return static_cast<float>(width) / static_cast<float>(height);
 }
 
+inline bool CompatResolutionUsesWideHud(const uint32_t width,
+                                         const uint32_t height)
+{
+    return CompatResolutionAspect(width, height) > 1.5f;
+}
+
 inline bool CompatResolutionIsSupported(const uint32_t width,
                                          const uint32_t height)
 {

@@ -49,6 +49,21 @@ int main()
     check(CompatResolutionAspect(1920, 0) == 0.0f,
           "aspect rejects zero height");
 
+    check(!CompatResolutionUsesWideHud(640, 480),
+          "640x480 keeps 4:3 HUD layout");
+    check(!CompatResolutionUsesWideHud(800, 600),
+          "800x600 keeps 4:3 HUD layout");
+    check(!CompatResolutionUsesWideHud(1280, 1024),
+          "1280x1024 keeps non-wide HUD layout");
+    check(CompatResolutionUsesWideHud(1366, 768),
+          "1366x768 enables wide HUD layout");
+    check(CompatResolutionUsesWideHud(1920, 1080),
+          "1920x1080 enables wide HUD layout");
+    check(CompatResolutionUsesWideHud(1920, 1200),
+          "1920x1200 enables wide HUD layout");
+    check(!CompatResolutionUsesWideHud(0, 1080),
+          "zero width does not enable wide HUD");
+
     check(!CompatResolutionParse("1025x700", &mode),
           "reject unsupported 1025x700");
     check(!CompatResolutionParse("1920X1080", &mode),

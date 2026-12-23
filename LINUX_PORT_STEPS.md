@@ -21,6 +21,10 @@ Option B compatibility follow-up (2026-12-23):
 - [x] Verify selection and rendered resolution from SETTINGS at 1366x768 and
       1920x1080 under OpenGL and Vulkan (800x600 -> 1366x768 and
       800x600 -> 1920x1080, swapchain/window/back buffer resized).
+- [x] Enable the engine's widescreen HUD layout (`WideScreen` flag) for
+      back buffers wider than 3:2 and keep the wide projection immediate at
+      the active aspect (PORT_NOTES section 302); verified edge-anchored radar
+      and health at 1920x1080/1920x1200 and original layout at 800x600.
 - [ ] Review HUD proportions, camera aspect ratio and gameplay framing
       interactively in each widescreen mode during missions.
 - [x] Implement D3D9 `MULTIPLYADD` with `COLORARG0`/`ALPHAARG0` in the

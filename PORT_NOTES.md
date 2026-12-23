@@ -8289,8 +8289,10 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
 - **Fix:** `CompatResolutionSetAspect` in `compat/src/resolution_compat.cpp`
   writes `float(width) / float(height)` to the game float at RVA `0x5B38EC`
   (`0x009B38EC`) whenever `D3D9_CreateDevice` or `Dev_Reset` establishes a
-  back buffer (`compat/src/d3d9_shims.cpp`). The 16:9 constant at `0x009CC950`
-  is left at its original 16:9 value for the optional `WideScreen` mode.
+  back buffer (`compat/src/d3d9_shims.cpp`). The active aspect is also written
+  to `0x009CC950` and to the `push 0x3fe38e39` immediate in
+  `GfxInternal_Dx9::SetProjection` (`0x0044E632`) so the widescreen HUD mode
+  in section 302 stays geometrically correct at every supported aspect.
   Added `CompatResolutionAspect` in `compat/include/resolution.h` and aspect
   tests in `compat/tests/resolution_tests.cpp`.
 - **Verification (observed):**
@@ -8312,3 +8314,56 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     reached `MM010_ErnestoCruz`.
 - **Remaining:** HUD proportions and framing at each aspect ratio still need an
   interactive visual pass; this change fixes the world culling mismatch only.
+
+## 302. Option B widescreen HUD layout
+
+- **Symptom:** at 1920x1080 the HUD stayed inside the centered 4:3 area
+  (radar around x=290 and the health bar's right edge around x=1579) instead
+  of anchoring to the left and right edges of the 1920-wide viewport.
+- **Observed static evidence (TOD-GOG.exe, base 0x00400000):**
+  - The engine's widescreen layout flag is the byte at `0x00A39F12` (RVA
+    `0x639F12`). `0x00420120` returns it; REA xrefs to the flag are
+    `0x420120`, `0x44e60b`, `0x4511f5`, `0x45c05d`, `0x45d940`, and the
+    config writes `0x93e936`/`0x93e984`/`0x93e9d2`
+    (`ev_2bf1d0579888a020eeaddfe6dfb301ae9b7ee607a49eb4c5a8f5efe9ecd25cc0`).
+  - `GfxInternal_Dx9::SetScreenResolution` reads the flag at `0x0045C05D`
+    (`ev_aea7f7fe36145fc05fbc0b1671b9c2e0d1f40d531dff7480037bf436c0f3e04e`):
+    when true it passes `(w * 0.0625) / (h * 0.1111)` to the VirtualHud
+    (`VirtualHud::SetHudProperties`/`SetVirtualHudScreenSize` at
+    `0x00420D90`/`0x00420D60`, dimensions at `0x00420190`), selecting the
+    console widescreen layout (radar/health/weapons at the screen edges).
+    The same flag is read in the device setup path at `0x004511F5`
+    (`ev_90fca6be74f32c4fb7cdbaeac93d39813146d67113aad9c71bce8973aa2f8bef`)
+    and by the `project`/camera paths.
+  - `GfxInternal_Dx9::SetProjection` reads the flag at `0x0044E60B`
+    (`ev_80d27b8975efeaf951d03167b1d5d4edce5a6af26a5dcc926bc6d38bac318958`)
+    and uses the 16:9 immediate at `0x0044E631` (`push 0x3fe38e39`).
+- **Fix (`compat/src/resolution_compat.cpp`):**
+  - `CompatResolutionSetAspect` now writes the active aspect into both camera
+    constants (`0x009B38EC` and `0x009CC950`) and into the `SetProjection`
+    immediate at `0x0044E632` after checking that the instruction at
+    `0x0044E631` is still the expected `push imm32` (`0x68`).
+  - It sets `GfxInternal::WideScreen` (`0x00A39F12`) to `1` when
+    `CompatResolutionUsesWideHud(width, height)` is true (aspect `> 1.5`),
+    otherwise `0`. This enables wide HUD layout for 16:9 and 16:10 while
+    leaving 4:3/5:4 unchanged.
+  - Called from `D3D9_CreateDevice` and `Dev_Reset` in
+    `compat/src/d3d9_shims.cpp`; `CompatResolutionUsesWideHud` and tests were
+    added in `compat/include/resolution.h` / `compat/tests/resolution_tests.cpp`.
+- **Verification (observed):**
+  - `ctest --test-dir /tmp/opencode/build-wide --output-on-failure` ->
+    `100% tests passed, 0 tests failed out of 10`.
+  - OpenGL, `1920x1080`, `MM010_ErnestoCruz`:
+    `resolution: projection aspect 1.777778 (1920x1080), wide HUD enabled`;
+    GDB read `0x9b38ec: 1.77777779`, `0x9cc950: 1.77777779`,
+    `0x44e632: 1.77777779`, `0xa39f12: 1`. The mission screenshot
+    `/tmp/opencode/wide_hud_1920/shots/frame-0034.ppm` shows the radar at the
+    bottom-left edge and the health bar at the bottom-right edge, while the
+    objective text stays centered.
+  - OpenGL, `1920x1200` (16:10): `resolution: projection aspect 1.600000
+    (1920x1200), wide HUD enabled`; mission rendered with edge-anchored HUD.
+  - OpenGL, `800x600`: `resolution: projection aspect 1.333333 (800x600),
+    wide HUD disabled`; mission rendered with the original 4:3 layout.
+- **Remaining:** a full interactive pass over every HUD element and message in
+  each mode is still recommended; this change selects the game's authored
+  widescreen HUD layout and keeps the projection/culling aspects consistent.

@@ -156,8 +156,14 @@ seconds after selecting New Game at 800x600).
   that constant on D3D9 device creation/reset (PORT_NOTES section 301).
   Verified at 800x600, 1366x768 and 1920x1080 (OpenGL and Vulkan mission
   startup, plus a GDB read of the patched constant and camera matrix planes).
-- Still needs interactive review in actual missions: HUD proportions and
-  framing at each widescreen mode.
-- The software rasterizer at `1366x768` and above was extremely slow in tests
-  (one black frame in 12 seconds), so high-resolution software fallback is
-  functional for device creation but not performance-validated.
+- Resolved: HUD elements were anchored to the 4:3 area at widescreen. The
+  engine's `WideScreen` layout flag (`0x00A39F12`) is now enabled for
+  back buffers wider than 3:2, and the wide projection immediate
+  (`0x0044E632`) plus the `0x009CC950` camera constant are set to the active
+  aspect (PORT_NOTES section 302). Verified at 1920x1080 and 1920x1200
+  (edge-anchored radar/health/weapons) and 800x600 (wide layout disabled).
+- Still needs a final interactive pass over every HUD element and message at
+  each widescreen mode; the software rasterizer at `1366x768` and above was
+  extremely slow in tests (one black frame in 12 seconds), so high-resolution
+  software fallback is functional for device creation but not
+  performance-validated.
