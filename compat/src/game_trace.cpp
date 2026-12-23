@@ -1,6 +1,7 @@
 #include "game_trace.h"
 #include "inline_hook.h"
 #include "resolution_compat.h"
+#include "mission_compat.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -353,6 +354,7 @@ namespace
                          p0, p1, p2);
             std::fflush(stderr);
         }
+        CompatMissionApply(self, scriptId);
         if (g_NodeTriggerGlobalScriptOriginal)
             g_NodeTriggerGlobalScriptOriginal(self, scriptId, params);
     }

@@ -209,6 +209,24 @@ Save games and the profile are written under `$HOME/Documents/Total Overdose/`
 (`savegames/SlotNN` for saves). `SHGetFolderPathA(CSIDL_PERSONAL)` is mapped
 to `$HOME/Documents`; other CSIDLs map under `$HOME` as well.
 
+Use `--mission=NAME` or `--mission=INDEX` to load a specific mission directly
+instead of starting the New Game tutorial. For example:
+
+```bash
+./build-option-b/tod_compat --run --renderer=opengl \
+  --mission=MM020_ContactMarco /path/to/TOD-GOG.exe
+```
+
+The value is the mission name from `Missions.fragment` (for example
+`MM010_ErnestoCruz`, `MM013_TommyCruz`, `InterMission_AFTER_Tommy`,
+`MM020_ContactMarco`, `MM030_SmashTheStash`, `MM120_RunawayTrain`,
+`ARCADE_CHALLENGE_01`, `Tutorial_01`) or its numeric `Start_Mission` index.
+The compatibility layer writes that index into the `MissionCtrl` script's
+`Start_Mission` variable when its mission-start script (`0x2ED`) runs, so the
+engine loads the matching map/submap/mission blocks (`compat/src/mission_compat.cpp`,
+`compat/include/mission.h`). The full name/index table and the observed
+map/mission sequence are in `PORT_NOTES.md` section 294.
+
 ```bash
 ./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image
 ./build-option-b/tod_compat --run /path/to/TOD.exe    # execute it

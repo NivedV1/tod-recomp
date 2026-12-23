@@ -7922,3 +7922,77 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     the save file writing still needs interactive confirmation in the game.
 - Remaining: the distant terrain texture striping (tracked in `work_left.md`)
   is separate and unchanged by this fix.
+
+## 294. Option B direct mission selection and TOD-GOG.exe
+
+- Switched the reference runtime to the DRM-free GOG executable
+  `/home/Development/TOD/Tod_recomp/TOD-GOG.exe` (PE32, 6,860,800 bytes, image
+  size `0x006B8000`, 5 sections, entry `0x005536C0`, no `.securom` section).
+  Its uncompressed `.text` contains the mission loading and save code directly
+  (in `unpacked_no_dvd/TOD_full.exe` those functions live in the `.securom`
+  section). The neutral hook addresses used by the compatibility layer
+  (`0x4508F0`, `0x45BF90`, `0x485CD0`, `0x4853F0`, `0x869E80`, `0x869EA0`,
+  `0x86A340`, `0x86A6C0`, `0x8FD8F0`) have identical bytes in both images.
+- Root cause of "loading another mission" difficulty: the main menu's New Game
+  path starts `MissionCtrl`'s script `0x2ED`, which resets the mission
+  variables and then uses `MissionCtrl.Start_Mission`. The `MissionCtrl` script
+  object (at `node->m_ScriptEntity (+0x04) -> Script (+0x28)`, property list at
+  `script+0`, count at `script+4`, 16-byte property entries with
+  `GlobalProperty*` at `+0` and `m_Offset` at `+4`) exposes these variables
+  (observed at the `0x2ED` trigger):
+  - `Mission_List` (prop `0x7D1`, offset 7)
+  - `Current_Mission` (prop `0x803`, offset 14)
+  - `Last_Mission` (prop `0x86E`, offset 15)
+  - `Start_Mission` (prop `0x7FE`, offset 23)
+  - `ConfigMission` (prop `0xB2E`, offset 27)
+  - `Start_from_game` (prop `0xB2F`, offset 28)
+  - `CheatComplete` (prop `0xB30`, offset 29)
+  - `On_Tutorial` (prop `0x873`, offset 30)
+  - `Game_Completed` (prop `0x872`, offset 34)
+  - `Current_loaded_MainMap` (prop `0xB3C`, offset 44)
+  - `Current_loaded_SubMap` (prop `0x6C4`, offset 45)
+  Script variables are stored in `Node::m_Parameters` (`node+0x18`) at
+  `m_Offset` (4-byte words).
+- Implemented `--mission=NAME|INDEX`:
+  - `compat/include/mission.h` contains the `Missions.fragment` name/index table
+    and case-insensitive lookup/parse helpers.
+  - `compat/src/mission_compat.cpp` hooks `Node::TriggerGlobalScript`
+    (`0x86A340`) when game trace is disabled (game trace calls
+    `CompatMissionApply` from its existing hook), and at the `MissionCtrl`
+    `0x2ED` trigger writes the requested index into the `Start_Mission`
+    variable found by name in the script property list (fallback offset 23).
+- Verified by launching `TOD-GOG.exe` with
+  `--renderer=opengl --mission=MM020_ContactMarco`:
+  `mission: selecting MM020_ContactMarco (Start_Mission=3, offset=23)` and the
+  game logged `BLOCK LOAD: (map) MAINMAP_Map02_LosToros_Downtown`,
+  `BLOCK LOAD: (submap) SUBMAP02_Map02_LosToros_Downtown`,
+  `BLOCK LOAD: (mission) MM020_ContactMarco`. The mission started with the
+  objective "Make contact with Marco AKA the Rat at El Macho Bar" and all
+  textures rendered correctly (`/tmp/opencode/gog_mission3_9.png`).
+- Verified by launching `TOD-GOG.exe` with
+  `--renderer=vulkan --mission=MM030_SmashTheStash`:
+  `mission: selecting MM030_SmashTheStash (Start_Mission=5, offset=23)`, and
+  the mission started with "Follow the dirt road to the Virgillos Farm" and
+  all textures rendered correctly (`/tmp/opencode/gog_vk_mission5_last.png`).
+  This confirms the `MULTIPLYADD` fix resolves the black-texture issue in
+  other missions as well.
+- Observed mission index map (from `Missions.fragment` property `0xB43` and
+  runtime block loads): `0 MM010_ErnestoCruz`, `1 MM013_TommyCruz`,
+  `2 InterMission_AFTER_Tommy`, `3 MM020_ContactMarco`,
+  `4 InterMission_AFTER_Marco`, `5 MM030_SmashTheStash`,
+  `6 MM032_GetTheCar`, `7 InterMission_AFTER_GetTheCar`,
+  `8 MM040_GetTheTrucks`, `9 InterMission_AFTER_GetTheTrucks`,
+  `10 MM050_EscortTheTrucks`, `11 MM055_Ambush`, `12 MM058_Escape`,
+  `13 InterMission_AFTER_Escape`, `14 MM061_ElMachoBarMeeting`,
+  `16 MM066_BrakeIntoSafe`, `17 InterMission_AFTER_BreakIntoSafe`,
+  `18 MM070_ElvezCardealer`, `19 InterMission_AFTER_Elvez`,
+  `20 MM075_Hacienda`, `21 MM080_HighwayBridge`,
+  `22 InterMission_AFTER_Bridge`, `23 MM090_GetMilitaryInfo`,
+  `24 MM092_EscapeJungle`, `25 InterMission_AFTER_Jungle`,
+  `26 MM100_GetToTheDEAHQ`, `27 MM110_DEAHQVault`,
+  `28 MM120_RunawayTrain`, arcade challenges `30..69` (see
+  `compat/include/mission.h`), `70 Tutorial_01`.
+- Save path verification after the CSIDL fix (section 293): `strace` shows
+  `statx("/home/nived/Documents/Total Overdose/") = 0` with zero `EACCES`
+  errors (previously `mkdir("/Documents and Settings/") = -1 EACCES`).
+  Interactive autosave confirmation is still outstanding.

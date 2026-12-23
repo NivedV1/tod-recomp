@@ -29,6 +29,10 @@ Option B compatibility follow-up (2026-12-23):
 - [x] Map `SHGetFolderPathA` CSIDLs to host directories under `$HOME` so the
       game can create its `Total Overdose` save/profile folder; verify autosave
       writing interactively in the game.
+- [x] Add `--mission=NAME|INDEX` to load any mission directly via
+      `MissionCtrl.Start_Mission` instead of New Game (PORT_NOTES section 294);
+      verified MM020_ContactMarco (OpenGL) and MM030_SmashTheStash (Vulkan)
+      with textures rendering correctly.
 - [ ] Fix the distant terrain texture striping (tracked in `work_left.md`).
 
 | Item | State |

@@ -1,4 +1,6 @@
 #include "executor.h"
+#include "mission.h"
+#include "mission_compat.h"
 #include "resolution.h"
 #include "fps_overlay.h"
 #include "pe_image.h"
@@ -42,6 +44,20 @@ int main(int argc, char** argv)
                 return 2;
             }
         }
+        else if (std::strncmp(argv[i], "--mission=", 10) == 0)
+        {
+            const char* value = argv[i] + 10;
+            if (!CompatMissionParse(value, &g_CompatRequestedMission))
+            {
+                std::fprintf(stderr,
+                             "Unsupported mission \"%s\" "
+                             "(expected a mission name such as MM020_ContactMarco "
+                             "or a numeric mission index)\n",
+                             value);
+                return 2;
+            }
+            g_CompatMissionRequested = true;
+        }
         else if (!imagePath)
             imagePath = argv[i];
         else
@@ -52,6 +68,7 @@ int main(int argc, char** argv)
     {
         std::fprintf(stderr,
                      "usage: %s [--run] [--show-fps] [--resolution=WIDTHxHEIGHT] "
+                     "[--mission=NAME|INDEX] "
                      "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
                      argv[0]);
         return 2;

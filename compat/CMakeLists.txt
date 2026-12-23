@@ -32,6 +32,7 @@ add_executable(tod_compat
     src/inline_hook.cpp
     src/game_trace.cpp
     src/resolution_compat.cpp
+    src/mission_compat.cpp
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
@@ -80,6 +81,11 @@ add_executable(win32_path_tests
 )
 target_include_directories(win32_path_tests PRIVATE include)
 
+add_executable(mission_tests
+    tests/mission_tests.cpp
+)
+target_include_directories(mission_tests PRIVATE include)
+
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
 add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
@@ -87,3 +93,4 @@ add_test(NAME render_backend_tests COMMAND render_backend_tests)
 add_test(NAME resolution_tests COMMAND resolution_tests)
 add_test(NAME texture_combiner_tests COMMAND texture_combiner_tests)
 add_test(NAME win32_path_tests COMMAND win32_path_tests)
+add_test(NAME mission_tests COMMAND mission_tests)

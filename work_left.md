@@ -9,6 +9,13 @@
   with the environment map. Fixed in the shared CPU combiner, OpenGL GLSL and
   Vulkan GLSL/SPIR-V paths. Verified in OpenGL and Vulkan first-mission
   captures: the pickup now renders as the red/gold medallion.
+- **Black textures in other missions / direct mission loading.** Added
+  `--mission=NAME|INDEX` (`compat/include/mission.h`,
+  `compat/src/mission_compat.cpp`) which sets `MissionCtrl.Start_Mission` when
+  script `0x2ED` runs. Verified `MM020_ContactMarco` under OpenGL and
+  `MM030_SmashTheStash` under Vulkan on `TOD-GOG.exe`; both missions render
+  with correct textures (confirming the `MULTIPLYADD` fix applies across
+  missions).
 - **Saves/autosaves could not be written.** `SHGetFolderPathA(CSIDL_PERSONAL)`
   returned `C:\Documents and Settings\User\My Documents`, mapping to an
   unwritable `/Documents and Settings/...` path. Now mapped to

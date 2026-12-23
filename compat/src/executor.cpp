@@ -1,6 +1,7 @@
 #include "executor.h"
 #include "resolution.h"
 #include "resolution_compat.h"
+#include "mission_compat.h"
 #include "inline_hook.h"
 #include <cstdlib>
 #include "game_trace.h"
@@ -644,6 +645,7 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
         return false;
 
     CompatInstallGameTrace(base);
+    CompatMissionInstall(base);
     CompatResolutionInstall(base);
 
     std::fprintf(stderr, "entry: 0x%08X, imports trapped: %u, TEB: 0x%08X\n",
