@@ -7767,3 +7767,14 @@ REA static disassembly records (GNU GDB, executable loaded as a file)
   engine-list extension and widescreen rendering remain unresolved.
 - Complete REA bundles remain local under `/tmp/tod-resolution-*.json`,
   outside the research repository. No executable or game data was changed.
+
+## 290. Option B startup resolution override
+
+GDB at the enumerator in §289 showed five entries with 1600x1200 last.
+Changing that entry and the startup dimensions at +0x328/+0x32c yielded
+a 1920x1080 device request. The launcher now does this only on explicit
+request, before calling the original enumerator. No list allocation changes.
+Four-second offscreen OpenGL runs confirmed device and PPM sizes of
+1920x1080, 1366x768 and 800x600 (default). The harness stopped each run.
+Menu labels and gameplay framing remain open. Static enumerator evidence
+`ev_f49bf3e3172b245d676a1afa94547581b51852b948a8b0e373fb86d7837f2c08`.

@@ -1,4 +1,7 @@
 #include "executor.h"
+#include "resolution.h"
+#include "inline_hook.h"
+#include <cstdlib>
 #include "game_trace.h"
 #include "win32_shims.h"
 
@@ -17,6 +20,43 @@
 
 namespace
 {
+    // See PORT_NOTES §289. Keep the engine's allocation and count intact.
+    using EnumModes = void (__attribute__((thiscall)) *)(void*);
+    EnumModes enumerateOriginal = nullptr;
+
+    void __attribute__((thiscall, force_align_arg_pointer)) EnumerateWide(void* renderer)
+    {
+        auto* data = static_cast<uint8_t*>(renderer);
+        auto** modes = *reinterpret_cast<Resolution***>(data + 0x18);
+        if (*reinterpret_cast<uint32_t*>(data + 0x1c) != 5 || !modes ||
+            !modes[4] || modes[4]->width != 1600 || modes[4]->height != 1200)
+        {
+            std::fprintf(stderr, "Unexpected display mode list, cannot apply resolution\n");
+            std::exit(1);
+        }
+        *modes[4] = requestedMode;
+        std::memcpy(data + 0x328, &requestedMode, sizeof(requestedMode));
+        enumerateOriginal(renderer);
+    }
+
+    bool InstallResolution(const PeImage& image, uint32_t base, std::string& error)
+    {
+        constexpr uint32_t offset = 0x508f0;
+        constexpr uint8_t signature[] = {0x83,0xec,0x18,0x56,0x57,0x8b,0xf1,0x8b,0x46,0x40};
+        if (image.Mapped().size() < offset + sizeof(signature) ||
+            std::memcmp(image.Mapped().data() + offset, signature, sizeof(signature)))
+        {
+            error = "Unsupported executable for --resolution";
+            return false;
+        }
+        uint32_t trampoline = 0;
+        if (!CompatInstallInlineHook(base + offset, reinterpret_cast<uint32_t>(&EnumerateWide),
+                                     7, &trampoline, &error))
+            return false;
+        enumerateOriginal = reinterpret_cast<EnumModes>(trampoline);
+        return true;
+    }
+
     // One entry per generated import thunk, in global thunk order. The thunk
     // pushes its index and calls ImportTrap, which reports the missing symbol.
     struct ImportRef
@@ -597,6 +637,8 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     }
     PatchImports(static_cast<uint8_t*>(loaded), imports, thunkIndexBase, thunks);
 
+    if (requestedMode.width && !InstallResolution(image, base, error))
+        return false;
     SetWin32Runtime(base, moduleName);
 
     uint16_t previousFs = 0;

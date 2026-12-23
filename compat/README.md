@@ -182,13 +182,12 @@ stdcall/cdecl shim uses `COMPAT_ALIGNED_STACK` (`force_align_arg_pointer`, see
 
 ## Run
 
-The compatibility adapter advertises 640x480, 800x600, 1024x768, 1280x1024,
-1600x1200, 1366x768 and 1920x1080 to the game. The two widescreen modes are
-appended to preserve existing adapter mode indices, but the user confirmed
-that they do not appear in the settings menu. The engine enumerator only
-marks matching entries in its separate internal list as available; advertising
-extra adapter modes does not extend that list. Extending the engine list and
-verifying menu selection, HUD layout and camera aspect ratio remain open.
+Launch with `--resolution=1920x1080` or `--resolution=1366x768` to select
+widescreen at startup on the tested TOD.exe build. This temporarily reuses
+the engine's 1600x1200 slot. Omit the flag to restore normal behavior.
+The settings menu may still show legacy labels. Changing resolution there
+can override the launch choice. OpenGL intro frame dimensions were verified
+for both sizes. HUD proportions and camera framing remain unverified.
 
 ```bash
 ./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image

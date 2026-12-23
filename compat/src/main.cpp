@@ -1,4 +1,5 @@
 #include "executor.h"
+#include "resolution.h"
 #include "fps_overlay.h"
 #include "pe_image.h"
 #include "render_backend.h"
@@ -29,6 +30,19 @@ int main(int argc, char** argv)
         }
         else if (std::strncmp(argv[i], "--renderer=", 11) == 0)
             renderer = argv[i] + 11;
+        else if (std::strncmp(argv[i], "--resolution=", 13) == 0)
+        {
+            const char* value = argv[i] + 13;
+            if (!std::strcmp(value, "1920x1080"))
+                requestedMode = {1920, 1080};
+            else if (!std::strcmp(value, "1366x768"))
+                requestedMode = {1366, 768};
+            else
+            {
+                std::fprintf(stderr, "Expected --resolution=1366x768 or --resolution=1920x1080\n");
+                return 2;
+            }
+        }
         else if (!imagePath)
             imagePath = argv[i];
         else
@@ -38,7 +52,7 @@ int main(int argc, char** argv)
     if (!imagePath || rendererMissing)
     {
         std::fprintf(stderr,
-                     "usage: %s [--run] [--show-fps] "
+                     "usage: %s [--run] [--show-fps] [--resolution=1366x768|1920x1080] "
                      "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
                      argv[0]);
         return 2;
