@@ -1,0 +1,99 @@
+# Work left
+
+## Open: distant terrain texture shows vertical stripes
+
+- Status: open. Repo is clean at `1aa8b09` (`option-b-compat`); temporary debug
+  probes were reverted.
+- Symptom: in the first mission, the distant mountain/terrain renders with
+  large vertical green stripes instead of normal terrain texture. Seen in the
+  OpenGL GPU draw path at both `800x600` and `1600x900`.
+- Evidence (local, outside the repo):
+  - `/tmp/opencode/final_1600x900_ui_last.png` (user-reported 1600x900 frame)
+  - `/tmp/opencode/mission_gpu2/frame-0043.png` (reproduced at 800x600,
+    `--renderer=opengl`)
+  - `/tmp/opencode/mission_mip_gl/frame-0044.png` (same frame after the mipmap
+    experiment; stripes are unchanged)
+
+### Reproduce
+
+```bash
+cd /tmp/opencode
+EXTRA_ARGS="--renderer=opengl" SHOT_EVERY=100 \
+  python3 /tmp/opencode/drive_vk.py /tmp/opencode/mission_gpu2 \
+  /home/Development/TOD/Tod_recomp/build-option-b/tod_compat "Return;sleep16"
+```
+
+`drive_vk.py` waits for `GameIntro`, sends Return twice to reach the main menu,
+waits for `SettingsMenu scriptId=0x468`, then sends Return to start New Game and
+sleeps. The striped mountain appears in the tutorial/gameplay view (about 16
+seconds after selecting New Game at 800x600).
+
+### Findings so far
+
+- **Not caused by missing mipmaps.** The game supplies mip levels for its
+  textures (`Texture9::levels` is 8-10, `AllocateTextureLevels` assigns level
+  offsets, `Texture_LockRect` supports locking lower levels, and the dumped
+  texture data has non-zero data in levels 1-9). I tested adding
+  `glGenerateMipmap` after OpenGL upload and mapping D3D
+  `minFilter`/`mipFilter` to mipmap min filters; the stripes did not change.
+- Current `TextureRgba` only decodes level 0; `CompatGpuTextureUpload` only
+  uploads level 0. OpenGL `ToGlFilter` currently maps all min filters to plain
+  `GL_LINEAR`, and Vulkan's sampler uses `mipLevels = 1` / `maxLod = 0.0`, so
+  neither GPU backend uses the authored mip chain yet.
+- The GPU draw path currently forces `stage.coordSet = i` for stages 0/1
+  (`compat/src/d3d9_shims.cpp`, `TryGpuDraw`), matching the software rasterizer
+  but ignoring `D3DTSS_TEXCOORDINDEX`. Only two texture stages are supported.
+- The GLSL fixed-function fragment shader has no implementation for
+  `D3DTOP_MULTIPLYADD` (25) and several other combine ops; a terrain draw was
+  observed with stage 0 `COLOROP=MODULATE` and stage 1 `COLOROP=MULTIPLYADD`
+  (stage 1 texture null in that capture).
+- Texture data is decoded from DXT/RGB/etc. to RGBA8 in `TextureRgba`; the
+  DXT path uses `TexturePitch(width, format)` for block-row stride. Note that
+  `AllocateTextureLevels` over-allocates DXT storage by using
+  `TexturePitch(w, format) * h` instead of `ceil(h / 4)` block rows, but
+  `ReadTexel` uses the block pitch consistently for level 0.
+- A debug run with per-draw aggregation (`dbgdraw`) showed many large
+  triangle strips in the mission, including:
+  - `type=5 tris=10275 fvf=0x112` with `128x128 DXT1`, UV range
+    `u=[-7.765,7.930] v=[-6.812,8.143]`; the dumped texture for this draw was
+    a stone/brick wall, so this was not yet identified as the mountain.
+  - Smaller strip meshes with `128x128`, `128x256`, `128x512` DXT1 textures;
+    the dumped `128x256` and `128x512` textures were character skin/clothing
+    atlases.
+  - The wake-up debug patch (reverted) logged projected bounding boxes and
+    textures; that run was interrupted before its output was collected.
+
+### Next steps
+
+1. Instrument `TryGpuDraw` to compute screen-space bounding boxes of each draw
+   and log only draws covering the top mountain region (roughly the upper third
+   of the frame). Record the exact texture pointer/dimensions, UV range, FVF,
+   all stage states, and matrices for the mountain draw.
+2. Dump and inspect that specific texture after `TextureRgba`, and compare the
+   same mission frame with `TOD_COMPAT_NO_GPU_DRAW=1` (software rasterizer) to
+   determine whether the corruption is in GPU texture upload/sampling or in the
+   shared vertex/UV decode. The software fallback is only ~10 fps, so reach the
+   mission with a longer timeout or skip intro movies faster.
+3. Check the stage/texcoord state of that draw:
+   - whether `kTsTexCoordIndex` differs from the stage index;
+   - whether the draw uses stages beyond 2 or combiner ops missing from the
+     GLSL/Vulkan shader paths;
+   - whether the texture is DXT1 with 1-bit alpha or a format whose decode does
+     not match the reference.
+4. Once the root cause is known, implement the fix in both OpenGL and Vulkan
+   GPU paths, preserving the software fallback. If mipmap sampling is still
+   desirable afterwards, implement the full authored mip chain in both backends
+   (OpenGL `glGenerateMipmap`/mip min-filter mapping; Vulkan image
+   `mipLevels`, per-level upload, and sampler `mipmapMode`/`maxLod`).
+5. Add regression coverage where practical (at least texture decode/mip tests
+   and a real-game capture at 1366x768 and 1920x1080).
+
+## Open: widescreen HUD/camera visual review
+
+- `1366x768` and `1920x1080` settings selection and device/window/swapchain
+  resizing are verified in OpenGL and Vulkan (commit `1aa8b09`).
+- Still needs interactive review in actual missions: HUD proportions, camera
+  aspect ratio, and framing at each widescreen mode.
+- The software rasterizer at `1366x768` and above was extremely slow in tests
+  (one black frame in 12 seconds), so high-resolution software fallback is
+  functional for device creation but not performance-validated.
