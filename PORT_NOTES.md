@@ -8127,3 +8127,56 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   window covers the full 2560x1440 display (`xdotool getwindowgeometry`),
   while the default launch remains the resizable 800x600 window; the OpenGL
   backend started and presented frames in both modes.
+
+## 298. Option B performance profiling and OpenGL/Vulkan fixes
+
+- **Observed with temporary per-operation counters (`TOD_COMPAT_PROFILE=1`,
+  reverted after diagnosis):**
+  - In `MM020_ContactMarco` at 1280x720, the game issues ~30,000 D3D9 draw
+    calls/s (~750 per frame, ~90k vertices/frame). The software rasterizer was
+    not used (`swDraws=0`), textures were cached (`texUploads=0`), and there
+    were no GPU readbacks.
+  - OpenGL: ~740-777 ms/s spent in the GPU draw path (of which ~602-641 ms/s
+    in `CompatGpuDraw` and ~81-95 ms/s in vertex decode) while present cost
+    only ~44-75 ms/s. The main thread was CPU-bound at ~37 FPS (1.31 cores
+    total). `DrawGpu` was setting ~25 uniforms, both texture stages, a new
+    VBO upload, eight attribute disables/enables and FBO binds on every draw.
+  - Vulkan: draws were cheap on the CPU (~240 ms/s) but present took
+    ~520-625 ms/s. `PresentGpuVulkan` called `vkQueueWaitIdle` immediately
+    after `vkQueuePresentKHR`, and the swapchain uses `VK_PRESENT_MODE_FIFO_KHR`,
+    so the CPU waited on presentation every frame (~33 FPS, 0.52 cores).
+- **Fix (OpenGL):** `compat/src/render_backend.cpp` now caches the OpenGL
+  fixed-function state applied by `DrawStateToGl` (depth/blend/cull/scissor/
+  masks), shader uniforms (`GlDrawUniformCache`), sampler parameters per GPU
+  texture, bound textures/framebuffers, and the attribute-array setup for the
+  shared draw VBO (configured once per present instead of once per draw).
+  External GL users (`PresentGl`, `CompatGpuPresent`,
+  `CompatGpuTargetClear`, texture uploads) update/invalidate the cache.
+- **Fix (Vulkan):** added `VulkanPresenter::batchBusy` and
+  `WaitForVulkanBatch()`; `PresentGpuVulkan` marks the batch busy after
+  `vkQueueSubmit` and no longer waits after `vkQueuePresentKHR`. The wait
+  happens before the next frame reuses the batch command buffer, descriptor
+  pool or vertex/uniform buffers (in `EnsureDrawBatch`, `FlushVulkanBatch` and
+  `PresentGpuVulkan`), so up to three swapchain frames can be in flight.
+- **Verification (observed on `DISPLAY=:0`, `TOD-GOG.exe`, 1280x720,
+  `TOD_COMPAT_BINK_FAST=1`, mission driven via `/tmp/opencode/keysend`):**
+  - Build and tests: `ctest --test-dir /home/Development/TOD/Tod_recomp/build-option-b
+    --output-on-failure` -> `100% tests passed, 0 tests failed out of 10`.
+  - `MM020_ContactMarco` OpenGL idle, 20 s measurement: **71.8 FPS mean**
+    (median 76.4, min 57.5, max 84.2) vs **37.2 FPS mean** before the cache;
+    RSS delta +292 KB, threads/fds stable.
+  - `MM010_ErnestoCruz` OpenGL moving, 20 s measurement: **100.5 FPS mean**
+    (median 97.7, min 83.4, max 122.3) vs **43.3 FPS mean** before; RSS delta
+    +8 KB.
+  - `MM020_ContactMarco` Vulkan idle, 45 s measurement: **53.2 FPS mean**
+    (median 54.2, min 42.0, max 61.4) vs **36.3 FPS mean** before; CPU 66%.
+    RSS rose ~8.2 MB during lazy Vulkan setup and plateaued at ~293.5 MB.
+  - Screenshots from the OpenGL (`/tmp/opencode/glfix_shots/frame-0004.ppm`,
+    `/tmp/opencode/glfix2_shots/frame-0004.ppm`) and Vulkan
+    (`/tmp/opencode/vkfix_shots/frame-0004.ppm`) runs were visually inspected
+    and show the correct mission scenes and HUD.
+- **Remaining limits:** OpenGL is still dominated by ~750 draw calls/frame
+  (each still does a `glBufferData` vertex upload and one GL draw), so further
+  gains require batching/sorting draws or reducing per-draw uploads. Vulkan is
+  still around 53 FPS at 1280x720; the remaining limit is the per-frame FIFO
+  present path and single-batch resource reuse.

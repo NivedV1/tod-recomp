@@ -32,6 +32,10 @@ struct CompatGpuTexture
     uint32_t width = 0;
     uint32_t height = 0;
     bool uploaded = false;
+    uint32_t glWrapS = 0xFFFFFFFFu;
+    uint32_t glWrapT = 0xFFFFFFFFu;
+    uint32_t glMagFilter = 0xFFFFFFFFu;
+    uint32_t glMinFilter = 0xFFFFFFFFu;
     uint64_t vkImage = 0;
     uint64_t vkView = 0;
     uint64_t vkMemory = 0;
@@ -522,7 +526,74 @@ namespace
         uint32_t overlayVbo = 0;
         uint32_t overlayWidth = 0;
         uint32_t overlayHeight = 0;
+
+        bool drawAttribsConfigured = false;
+        bool drawUniformsValid = false;
+        uint32_t boundFramebuffer = 0xFFFFFFFFu;
+        uint32_t boundTexture[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
+        uint32_t activeTexture = 0xFFFFFFFFu;
+
+        struct GlDrawUniformCache
+        {
+            float wvp[16] = {};
+            int32_t pretransformed = 0;
+            float targetSize[2] = {};
+            float tfactor[4] = {};
+            int32_t alphaTest = 0;
+            int32_t alphaFunc = 0;
+            float alphaRef = 0.0f;
+            int32_t stageCount = 0;
+            int32_t tex0 = 0;
+            int32_t tex1 = 1;
+            int32_t hasTex0 = 0;
+            int32_t hasTex1 = 0;
+            int32_t coordSet[2] = {};
+            int32_t colorOp[2] = {};
+            int32_t colorArg0[2] = {};
+            int32_t colorArg1[2] = {};
+            int32_t colorArg2[2] = {};
+            int32_t alphaOp[2] = {};
+            int32_t alphaArg0[2] = {};
+            int32_t alphaArg1[2] = {};
+            int32_t alphaArg2[2] = {};
+        } uniformCache;
+
+        struct GlRenderStateCache
+        {
+            bool valid = false;
+            bool depthTest = false;
+            uint32_t depthFunc = 0;
+            uint8_t depthMask = 2;
+            double minZ = 0.0;
+            double maxZ = -1.0;
+            uint32_t colorMask = 0xFFFFFFFFu;
+            bool cullEnabled = false;
+            uint32_t frontFace = 0;
+            uint32_t cullFace = 0;
+            bool blendEnabled = false;
+            uint32_t srcBlend = 0;
+            uint32_t dstBlend = 0;
+            uint32_t srcBlendAlpha = 0;
+            uint32_t dstBlendAlpha = 0;
+            uint32_t blendOp = 0;
+            uint32_t blendOpAlpha = 0;
+            bool blendColorSet = false;
+            bool scissorEnabled = false;
+            int32_t scissorX = 0;
+            int32_t scissorY = 0;
+            int32_t scissorW = 0;
+            int32_t scissorH = 0;
+        } renderStateCache;
     };
+
+    void BindGlFramebuffer(GlPresenter& gl, uint32_t framebuffer);
+    void InvalidateGlRenderState(GlPresenter& gl);
+    void ActivateGlTexture(GlPresenter& gl, uint32_t unit);
+    void BindGlTexture(GlPresenter& gl, uint32_t unit, uint32_t texture);
+    void SetGlSamplerState(GlPresenter& gl, uint32_t unit,
+                            CompatGpuTexture* texture, uint32_t addressU,
+                            uint32_t addressV, uint32_t magFilter,
+                            uint32_t minFilter);
 
     bool LoadGlApi(GlApi& gl, std::string* error)
     {
@@ -799,11 +870,14 @@ namespace
             drawableWidth = static_cast<int>(width);
             drawableHeight = static_cast<int>(height);
         }
+        BindGlFramebuffer(gl, 0);
         gl.gl.Viewport(0, 0, drawableWidth, drawableHeight);
         gl.gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         gl.gl.Clear(kGlColorBufferBit);
         gl.gl.ActiveTexture(kGlTexture0);
+        gl.activeTexture = kGlTexture0;
         gl.gl.BindTexture(kGlTexture2D, gl.texture);
+        gl.boundTexture[0] = gl.texture;
         gl.gl.TexSubImage2D(kGlTexture2D, 0, 0, 0,
                              static_cast<int32_t>(width),
                              static_cast<int32_t>(height), kGlRgba,
@@ -819,6 +893,8 @@ namespace
                                    kGlFloat, 0, 16,
                                    reinterpret_cast<const void*>(8));
         gl.gl.DrawArrays(kGlTriangles, 0, 6);
+        gl.drawAttribsConfigured = false;
+        InvalidateGlRenderState(gl);
         SDL_GL_SwapWindow(gl.window);
         return true;
     }
@@ -967,6 +1043,8 @@ namespace
                 *error = "glGenBuffers failed for draw VBO";
             return false;
         }
+        gl.drawAttribsConfigured = false;
+        gl.drawUniformsValid = false;
         return true;
     }
 
@@ -1034,6 +1112,79 @@ namespace
         }
     }
 
+    void BindGlFramebuffer(GlPresenter& gl, const uint32_t framebuffer)
+    {
+        if (gl.boundFramebuffer == framebuffer)
+            return;
+        gl.gl.BindFramebuffer(kGlFramebuffer, framebuffer);
+        gl.boundFramebuffer = framebuffer;
+    }
+
+    void InvalidateGlRenderState(GlPresenter& gl)
+    {
+        gl.renderStateCache.valid = false;
+    }
+
+    void ActivateGlTexture(GlPresenter& gl, const uint32_t unit)
+    {
+        if (gl.activeTexture != unit)
+        {
+            gl.gl.ActiveTexture(unit);
+            gl.activeTexture = unit;
+        }
+    }
+
+    void BindGlTexture(GlPresenter& gl, const uint32_t unit,
+                        const uint32_t texture)
+    {
+        const uint32_t index = unit == kGlTexture0 ? 0u : 1u;
+        if (gl.boundTexture[index] == texture)
+            return;
+        ActivateGlTexture(gl, unit);
+        gl.gl.BindTexture(kGlTexture2D, texture);
+        gl.boundTexture[index] = texture;
+    }
+
+    void SetGlSamplerState(GlPresenter& gl, const uint32_t unit,
+                            CompatGpuTexture* const texture,
+                            const uint32_t addressU, const uint32_t addressV,
+                            const uint32_t magFilter,
+                            const uint32_t minFilter)
+    {
+        if (!texture)
+            return;
+        ActivateGlTexture(gl, unit);
+        GlApi& g = gl.gl;
+        const uint32_t wrapS = ToGlAddress(addressU);
+        if (texture->glWrapS != wrapS)
+        {
+            g.TexParameteri(kGlTexture2D, kGlTextureWrapS,
+                             static_cast<int32_t>(wrapS));
+            texture->glWrapS = wrapS;
+        }
+        const uint32_t wrapT = ToGlAddress(addressV);
+        if (texture->glWrapT != wrapT)
+        {
+            g.TexParameteri(kGlTexture2D, kGlTextureWrapT,
+                             static_cast<int32_t>(wrapT));
+            texture->glWrapT = wrapT;
+        }
+        const uint32_t mag = ToGlFilter(magFilter);
+        if (texture->glMagFilter != mag)
+        {
+            g.TexParameteri(kGlTexture2D, kGlTextureMagFilter,
+                             static_cast<int32_t>(mag));
+            texture->glMagFilter = mag;
+        }
+        const uint32_t min = ToGlFilter(minFilter);
+        if (texture->glMinFilter != min)
+        {
+            g.TexParameteri(kGlTexture2D, kGlTextureMinFilter,
+                             static_cast<int32_t>(min));
+            texture->glMinFilter = min;
+        }
+    }
+
     bool ConvertBgraToRgba(const uint8_t* bgra, uint32_t width,
                             uint32_t height, uint32_t pitch,
                             std::vector<uint8_t>& out)
@@ -1075,6 +1226,7 @@ namespace
         {
             gl.gl.DeleteFramebuffers(1, &target->fbo);
             target->fbo = 0;
+            gl.boundFramebuffer = 0xFFFFFFFFu;
         }
         if (target->depth)
         {
@@ -1086,6 +1238,10 @@ namespace
             gl.gl.DeleteTextures(1, &target->color.glTexture);
             target->color.glTexture = 0;
         }
+        target->color.glWrapS = 0xFFFFFFFFu;
+        target->color.glWrapT = 0xFFFFFFFFu;
+        target->color.glMagFilter = 0xFFFFFFFFu;
+        target->color.glMinFilter = 0xFFFFFFFFu;
         gl.gl.GenTextures(1, &target->color.glTexture);
         if (!target->color.glTexture)
         {
@@ -1093,11 +1249,10 @@ namespace
                 *error = "glGenTextures failed for GPU target";
             return false;
         }
+        ActivateGlTexture(gl, kGlTexture0);
         gl.gl.BindTexture(kGlTexture2D, target->color.glTexture);
-        gl.gl.TexParameteri(kGlTexture2D, kGlTextureMinFilter, kGlNearest);
-        gl.gl.TexParameteri(kGlTexture2D, kGlTextureMagFilter, kGlNearest);
-        gl.gl.TexParameteri(kGlTexture2D, kGlTextureWrapS, kGlClampToEdge);
-        gl.gl.TexParameteri(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
+        gl.boundTexture[0] = target->color.glTexture;
+        SetGlSamplerState(gl, kGlTexture0, &target->color, 3u, 3u, 1u, 1u);
         gl.gl.TexImage2D(kGlTexture2D, 0, static_cast<int32_t>(kGlRgba8),
                           static_cast<int32_t>(width),
                           static_cast<int32_t>(height), 0, kGlRgba,
@@ -1109,7 +1264,7 @@ namespace
                 *error = "glGenFramebuffers failed for GPU target";
             return false;
         }
-        gl.gl.BindFramebuffer(kGlFramebuffer, target->fbo);
+        BindGlFramebuffer(gl, target->fbo);
         gl.gl.FramebufferTexture2D(kGlFramebuffer, kGlColorAttachment0,
                                     kGlTexture2D,
                                     target->color.glTexture, 0);
@@ -1139,7 +1294,7 @@ namespace
             }
             return false;
         }
-        gl.gl.BindFramebuffer(kGlFramebuffer, 0);
+        BindGlFramebuffer(gl, 0);
         target->width = width;
         target->height = height;
         target->color.width = width;
@@ -1165,88 +1320,205 @@ namespace
                         const uint32_t targetHeight)
     {
         GlApi& g = gl.gl;
+        GlPresenter::GlRenderStateCache& cache = gl.renderStateCache;
+        const bool force = !cache.valid;
+
         // Depth test / write / range.
         if (state->zEnable)
         {
-            g.Enable(kGlDepthTest);
+            if (force || !cache.depthTest)
+            {
+                g.Enable(kGlDepthTest);
+                cache.depthTest = true;
+            }
             const uint32_t zfunc =
                 state->zFunc >= 1 && state->zFunc <= 8 ? state->zFunc : 4;
-            g.DepthFunc(0x0200 + (zfunc - 1));
-            g.DepthMask(state->zWrite ? 1 : 0);
+            const uint32_t depthFunc = 0x0200 + (zfunc - 1);
+            if (force || cache.depthFunc != depthFunc)
+            {
+                g.DepthFunc(depthFunc);
+                cache.depthFunc = depthFunc;
+            }
+            const uint8_t depthMask = state->zWrite ? 1 : 0;
+            if (force || cache.depthMask != depthMask)
+            {
+                g.DepthMask(depthMask);
+                cache.depthMask = depthMask;
+            }
         }
         else
         {
-            g.Disable(kGlDepthTest);
-            g.DepthMask(0);
+            if (force || cache.depthTest)
+            {
+                g.Disable(kGlDepthTest);
+                cache.depthTest = false;
+            }
+            if (force || cache.depthMask != 0)
+            {
+                g.DepthMask(0);
+                cache.depthMask = 0;
+            }
         }
-        g.DepthRange(static_cast<double>(state->minZ),
-                      static_cast<double>(state->maxZ));
+        const double minZ = static_cast<double>(state->minZ);
+        const double maxZ = static_cast<double>(state->maxZ);
+        if (force || cache.minZ != minZ || cache.maxZ != maxZ)
+        {
+            g.DepthRange(minZ, maxZ);
+            cache.minZ = minZ;
+            cache.maxZ = maxZ;
+        }
 
         // Color write mask: D3D bits are R=1, G=2, B=4, A=8.
-        g.ColorMask(state->colorWrite & 1u,
-                     (state->colorWrite >> 1) & 1u,
-                     (state->colorWrite >> 2) & 1u,
-                     (state->colorWrite >> 3) & 1u);
+        const uint32_t colorMask = state->colorWrite & 0x0Fu;
+        if (force || cache.colorMask != colorMask)
+        {
+            g.ColorMask(colorMask & 1u, (colorMask >> 1) & 1u,
+                         (colorMask >> 2) & 1u, (colorMask >> 3) & 1u);
+            cache.colorMask = colorMask;
+        }
 
         // Culling: the Y flip in the vertex shader maps D3D front faces
         // (clockwise in screen space) onto OpenGL front faces (CCW).
         if (state->cullMode == 1u) // D3DCULL_NONE
         {
-            g.Disable(kGlCullFace);
+            if (force || cache.cullEnabled)
+            {
+                g.Disable(kGlCullFace);
+                cache.cullEnabled = false;
+            }
         }
         else
         {
-            g.Enable(kGlCullFace);
-            g.FrontFace(0x0901); // GL_CCW
-            g.CullFace(state->cullMode == 2u ? kGlFront : kGlBack);
+            if (force || !cache.cullEnabled)
+            {
+                g.Enable(kGlCullFace);
+                cache.cullEnabled = true;
+            }
+            if (force || cache.frontFace != 0x0901u)
+            {
+                g.FrontFace(0x0901u); // GL_CCW
+                cache.frontFace = 0x0901u;
+            }
+            const uint32_t cullFace =
+                state->cullMode == 2u ? kGlFront : kGlBack;
+            if (force || cache.cullFace != cullFace)
+            {
+                g.CullFace(cullFace);
+                cache.cullFace = cullFace;
+            }
         }
 
         // Alpha blending.
         if (state->alphaBlend)
         {
-            g.Enable(kGlBlend);
-            g.BlendColor(1.0f, 1.0f, 1.0f, 1.0f);
+            if (force || !cache.blendEnabled)
+            {
+                g.Enable(kGlBlend);
+                cache.blendEnabled = true;
+            }
+            if (force || !cache.blendColorSet)
+            {
+                g.BlendColor(1.0f, 1.0f, 1.0f, 1.0f);
+                cache.blendColorSet = true;
+            }
             if (state->separateAlphaBlend)
             {
-                g.BlendFuncSeparate(ToGlBlend(state->srcBlend),
-                                     ToGlBlend(state->destBlend),
-                                     ToGlBlend(state->srcBlendAlpha),
-                                     ToGlBlend(state->destBlendAlpha));
-                g.BlendEquationSeparate(ToGlBlendOp(state->blendOp),
-                                          ToGlBlendOp(state->blendOpAlpha));
+                const uint32_t src = ToGlBlend(state->srcBlend);
+                const uint32_t dst = ToGlBlend(state->destBlend);
+                const uint32_t srcA = ToGlBlend(state->srcBlendAlpha);
+                const uint32_t dstA = ToGlBlend(state->destBlendAlpha);
+                if (force || cache.srcBlend != src || cache.dstBlend != dst ||
+                    cache.srcBlendAlpha != srcA ||
+                    cache.dstBlendAlpha != dstA)
+                {
+                    g.BlendFuncSeparate(src, dst, srcA, dstA);
+                    cache.srcBlend = src;
+                    cache.dstBlend = dst;
+                    cache.srcBlendAlpha = srcA;
+                    cache.dstBlendAlpha = dstA;
+                }
+                const uint32_t eq = ToGlBlendOp(state->blendOp);
+                const uint32_t eqA = ToGlBlendOp(state->blendOpAlpha);
+                if (force || cache.blendOp != eq || cache.blendOpAlpha != eqA)
+                {
+                    g.BlendEquationSeparate(eq, eqA);
+                    cache.blendOp = eq;
+                    cache.blendOpAlpha = eqA;
+                }
             }
             else
             {
-                g.BlendFunc(ToGlBlend(state->srcBlend),
-                             ToGlBlend(state->destBlend));
-                g.BlendEquation(ToGlBlendOp(state->blendOp));
+                const uint32_t src = ToGlBlend(state->srcBlend);
+                const uint32_t dst = ToGlBlend(state->destBlend);
+                if (force || cache.srcBlend != src || cache.dstBlend != dst)
+                {
+                    g.BlendFunc(src, dst);
+                    cache.srcBlend = src;
+                    cache.dstBlend = dst;
+                }
+                const uint32_t eq = ToGlBlendOp(state->blendOp);
+                if (force || cache.blendOp != eq ||
+                    cache.blendOpAlpha != eq)
+                {
+                    g.BlendEquation(eq);
+                    cache.blendOp = eq;
+                    cache.blendOpAlpha = eq;
+                }
             }
         }
         else
         {
-            g.Disable(kGlBlend);
+            if (force || cache.blendEnabled)
+            {
+                g.Disable(kGlBlend);
+                cache.blendEnabled = false;
+            }
         }
 
         if (state->scissor)
         {
-            g.Enable(kGlScissorTest);
+            if (force || !cache.scissorEnabled)
+            {
+                g.Enable(kGlScissorTest);
+                cache.scissorEnabled = true;
+            }
             const int32_t x0 = state->scissorX0;
             const int32_t y0 = state->scissorY0;
             const int32_t x1 = state->scissorX1;
             const int32_t y1 = state->scissorY1;
             const int32_t w = x1 - x0;
             const int32_t h = y1 - y0;
+            int32_t sx = 0;
+            int32_t sy = 0;
+            int32_t sw = 0;
+            int32_t sh = 0;
             if (w > 0 && h > 0)
-                g.Scissor(x0, static_cast<int32_t>(targetHeight) - y1, w, h);
-            else
-                g.Scissor(0, 0, 0, 0);
+            {
+                sx = x0;
+                sy = static_cast<int32_t>(targetHeight) - y1;
+                sw = w;
+                sh = h;
+            }
+            if (force || cache.scissorX != sx || cache.scissorY != sy ||
+                cache.scissorW != sw || cache.scissorH != sh)
+            {
+                g.Scissor(sx, sy, sw, sh);
+                cache.scissorX = sx;
+                cache.scissorY = sy;
+                cache.scissorW = sw;
+                cache.scissorH = sh;
+            }
         }
         else
         {
-            g.Disable(kGlScissorTest);
+            if (force || cache.scissorEnabled)
+            {
+                g.Disable(kGlScissorTest);
+                cache.scissorEnabled = false;
+            }
         }
+        cache.valid = true;
     }
-
 
     // ----- Vulkan present backend -------------------------------------------
     // Minimal Vulkan 1.0 API subset.  The loader is opened with dlopen so the
@@ -2436,6 +2708,7 @@ namespace
         void* presentVboMapped = nullptr;
 
         bool batchRecording = false;
+        bool batchBusy = false;
         bool batchRenderPassOpen = false;
         CompatGpuTarget* batchRenderTarget = nullptr;
         uint64_t batchVertexOffset = 0;
@@ -3630,8 +3903,22 @@ namespace
         }
     }
 
+    bool WaitForVulkanBatch(VulkanPresenter& v, std::string* error)
+    {
+        if (!v.batchBusy)
+            return true;
+        vk::VkResult result = v.queueWaitIdle(v.queue);
+        if (result != vk::VK_SUCCESS)
+            return SetVulkanError(error, "vkQueueWaitIdle failed (" +
+                                              std::to_string(result) + ")");
+        v.batchBusy = false;
+        return true;
+    }
+
     bool FlushVulkanBatch(VulkanPresenter& v, std::string* error)
     {
+        if (!WaitForVulkanBatch(v, error))
+            return false;
         if (!v.batchRecording)
             return true;
         CloseVulkanDrawPass(v);
@@ -3668,7 +3955,10 @@ namespace
         if (*buffer && *currentSize >= needed)
             return true;
         if (v.device && v.queue)
+        {
             v.queueWaitIdle(v.queue);
+            v.batchBusy = false;
+        }
         DestroyVkBuffer(v, buffer, memory, mapped);
         *currentSize = 0;
         if (!CreateVkBuffer(v, needed, usage,
@@ -4495,6 +4785,8 @@ namespace
 
     bool EnsureDrawBatch(VulkanPresenter& v, std::string* error)
     {
+        if (!WaitForVulkanBatch(v, error))
+            return false;
         if (v.batchRecording)
             return true;
         vk::VkResult result = v.resetDescriptorPool(v.device, v.drawPool, 0);
@@ -5320,6 +5612,8 @@ namespace
             }
         }
 
+        if (!WaitForVulkanBatch(v, error))
+            return false;
         uint32_t imageIndex = 0;
         vk::VkResult result = v.acquireNextImageKHR(
             v.device, v.swapchain, 0xFFFFFFFFFFFFFFFFull, v.imageAvailable,
@@ -5503,6 +5797,7 @@ namespace
             return SetVulkanError(error, "vkQueueSubmit failed (" +
                                               std::to_string(result) + ")");
         }
+        v.batchBusy = true;
 
         vk::VkPresentInfoKHR present{};
         present.sType = vk::VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -5512,7 +5807,6 @@ namespace
         present.pSwapchains = &v.swapchain;
         present.pImageIndices = &imageIndex;
         result = v.queuePresentKHR(v.queue, &present);
-        v.queueWaitIdle(v.queue);
         resetBatch();
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
             result == vk::VK_SUBOPTIMAL_KHR)
@@ -5632,7 +5926,9 @@ COMPAT_ALIGNED_STACK bool CompatGpuTextureUpload(
         return false;
     }
     g.ActiveTexture(kGlTexture0);
+    gl.activeTexture = kGlTexture0;
     g.BindTexture(kGlTexture2D, texture->glTexture);
+    gl.boundTexture[0] = texture->glTexture;
     g.PixelStorei(kGlUnpackAlignment, 1);
     if (texture->width == width && texture->height == height &&
         texture->uploaded)
@@ -5746,7 +6042,9 @@ COMPAT_ALIGNED_STACK bool CompatGpuTargetUploadBgra(
         return false;
     }
     gl.gl.ActiveTexture(kGlTexture0);
+    gl.activeTexture = kGlTexture0;
     gl.gl.BindTexture(kGlTexture2D, target->color.glTexture);
+    gl.boundTexture[0] = target->color.glTexture;
     gl.gl.PixelStorei(kGlUnpackAlignment, 1);
     gl.gl.TexSubImage2D(kGlTexture2D, 0, 0, 0, static_cast<int32_t>(width),
                          static_cast<int32_t>(height), kGlRgba,
@@ -5791,7 +6089,8 @@ COMPAT_ALIGNED_STACK bool CompatGpuTargetClear(
     if (!EnsureDrawReady(gl, error))
         return false;
     GlApi& g = gl.gl;
-    g.BindFramebuffer(kGlFramebuffer, target->fbo);
+    InvalidateGlRenderState(gl);
+    BindGlFramebuffer(gl, target->fbo);
     g.Disable(kGlScissorTest);
     g.ColorMask(1, 1, 1, 1);
     g.DepthMask(clearDepth ? 1 : 0);
@@ -5811,7 +6110,7 @@ COMPAT_ALIGNED_STACK bool CompatGpuTargetClear(
         mask |= kGlDepthBufferBit;
     if (mask)
         g.Clear(mask);
-    g.BindFramebuffer(kGlFramebuffer, 0);
+    BindGlFramebuffer(gl, 0);
     return true;
 }
 
@@ -5865,12 +6164,12 @@ COMPAT_ALIGNED_STACK bool CompatGpuTargetReadBgra(
     SDL_GL_MakeCurrent(gl.window, gl.context);
     GlApi& g = gl.gl;
     std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * 4u);
-    g.BindFramebuffer(kGlFramebuffer, target->fbo);
+    BindGlFramebuffer(gl, target->fbo);
     g.PixelStorei(kGlPackAlignment, 1);
     g.ReadPixels(0, 0, static_cast<int32_t>(width),
                   static_cast<int32_t>(height), kGlRgba, kGlUnsignedByte,
                   rgba.data());
-    g.BindFramebuffer(kGlFramebuffer, 0);
+    BindGlFramebuffer(gl, 0);
     for (uint32_t y = 0; y < height; ++y)
     {
         const uint8_t* const src = rgba.data() +
@@ -5939,7 +6238,7 @@ COMPAT_ALIGNED_STACK bool CompatGpuDraw(
         return false;
     }
 
-    g.BindFramebuffer(kGlFramebuffer, target->fbo);
+    BindGlFramebuffer(gl, target->fbo);
     if (state->pretransformed)
     {
         g.Viewport(0, 0, static_cast<int32_t>(target->width),
@@ -5963,67 +6262,105 @@ COMPAT_ALIGNED_STACK bool CompatGpuDraw(
 
     g.UseProgram(gl.drawProgram);
     const GlDrawUniforms& u = gl.drawU;
+    GlPresenter::GlDrawUniformCache& uc = gl.uniformCache;
+    const bool firstUniform = !gl.drawUniformsValid;
+    auto setInt = [&](const int32_t location, int32_t& cached,
+                       const int32_t value)
+    {
+        if (firstUniform || cached != value)
+        {
+            g.Uniform1i(location, value);
+            cached = value;
+        }
+    };
     float wv[16];
     float wvp[16];
     MultiplyMatrix(state->world, state->view, wv);
     MultiplyMatrix(wv, state->projection, wvp);
-    g.UniformMatrix4fv(u.wvp, 1, 0, wvp);
-    g.Uniform1i(u.pretransformed, state->pretransformed ? 1 : 0);
-    g.Uniform2f(u.targetSize, static_cast<float>(target->width),
-                 static_cast<float>(target->height));
-    g.Uniform4f(u.tfactor, state->textureFactor[0],
-                 state->textureFactor[1], state->textureFactor[2],
-                 state->textureFactor[3]);
-    g.Uniform1i(u.alphaTest, state->alphaTest ? 1 : 0);
-    g.Uniform1i(u.alphaFunc, static_cast<int32_t>(state->alphaFunc));
-    g.Uniform1f(u.alphaRef, static_cast<float>(state->alphaRef));
-    const uint32_t stageCount = state->stageCount > 2 ? 2 : state->stageCount;
-    g.Uniform1i(u.stageCount, static_cast<int32_t>(stageCount));
+    if (firstUniform || std::memcmp(wvp, uc.wvp, sizeof(wvp)) != 0)
+    {
+        g.UniformMatrix4fv(u.wvp, 1, 0, wvp);
+        std::memcpy(uc.wvp, wvp, sizeof(wvp));
+    }
+    setInt(u.pretransformed, uc.pretransformed,
+           state->pretransformed ? 1 : 0);
+    const float targetWidth = static_cast<float>(target->width);
+    const float targetHeight = static_cast<float>(target->height);
+    if (firstUniform || uc.targetSize[0] != targetWidth ||
+        uc.targetSize[1] != targetHeight)
+    {
+        g.Uniform2f(u.targetSize, targetWidth, targetHeight);
+        uc.targetSize[0] = targetWidth;
+        uc.targetSize[1] = targetHeight;
+    }
+    if (firstUniform ||
+        std::memcmp(state->textureFactor, uc.tfactor,
+                    sizeof(uc.tfactor)) != 0)
+    {
+        g.Uniform4f(u.tfactor, state->textureFactor[0],
+                     state->textureFactor[1], state->textureFactor[2],
+                     state->textureFactor[3]);
+        std::memcpy(uc.tfactor, state->textureFactor,
+                    sizeof(uc.tfactor));
+    }
+    setInt(u.alphaTest, uc.alphaTest, state->alphaTest ? 1 : 0);
+    setInt(u.alphaFunc, uc.alphaFunc, static_cast<int32_t>(state->alphaFunc));
+    const float alphaRef = static_cast<float>(state->alphaRef);
+    if (firstUniform || uc.alphaRef != alphaRef)
+    {
+        g.Uniform1f(u.alphaRef, alphaRef);
+        uc.alphaRef = alphaRef;
+    }
+    const uint32_t stageCount =
+        state->stageCount > 2 ? 2 : state->stageCount;
+    setInt(u.stageCount, uc.stageCount,
+           static_cast<int32_t>(stageCount));
 
     for (uint32_t i = 0; i < 2; ++i)
     {
         const CompatGpuStage& stage = state->stages[i];
         const bool active = i < stageCount;
         const bool hasTex = active && stage.hasTexture && stage.texture;
-        g.Uniform1i(u.coordSet[i], static_cast<int32_t>(stage.coordSet));
-        g.Uniform1i(u.colorOp[i], static_cast<int32_t>(stage.colorOp));
-        g.Uniform1i(u.colorArg0[i], static_cast<int32_t>(stage.colorArg0));
-        g.Uniform1i(u.colorArg1[i], static_cast<int32_t>(stage.colorArg1));
-        g.Uniform1i(u.colorArg2[i], static_cast<int32_t>(stage.colorArg2));
-        g.Uniform1i(u.alphaOp[i], static_cast<int32_t>(stage.alphaOp));
-        g.Uniform1i(u.alphaArg0[i], static_cast<int32_t>(stage.alphaArg0));
-        g.Uniform1i(u.alphaArg1[i], static_cast<int32_t>(stage.alphaArg1));
-        g.Uniform1i(u.alphaArg2[i], static_cast<int32_t>(stage.alphaArg2));
-        g.ActiveTexture(i == 0 ? kGlTexture0 : kGlTexture1);
+        setInt(u.coordSet[i], uc.coordSet[i],
+               static_cast<int32_t>(stage.coordSet));
+        setInt(u.colorOp[i], uc.colorOp[i],
+               static_cast<int32_t>(stage.colorOp));
+        setInt(u.colorArg0[i], uc.colorArg0[i],
+               static_cast<int32_t>(stage.colorArg0));
+        setInt(u.colorArg1[i], uc.colorArg1[i],
+               static_cast<int32_t>(stage.colorArg1));
+        setInt(u.colorArg2[i], uc.colorArg2[i],
+               static_cast<int32_t>(stage.colorArg2));
+        setInt(u.alphaOp[i], uc.alphaOp[i],
+               static_cast<int32_t>(stage.alphaOp));
+        setInt(u.alphaArg0[i], uc.alphaArg0[i],
+               static_cast<int32_t>(stage.alphaArg0));
+        setInt(u.alphaArg1[i], uc.alphaArg1[i],
+               static_cast<int32_t>(stage.alphaArg1));
+        setInt(u.alphaArg2[i], uc.alphaArg2[i],
+               static_cast<int32_t>(stage.alphaArg2));
+        const uint32_t unit = i == 0 ? kGlTexture0 : kGlTexture1;
         if (hasTex)
         {
-            g.BindTexture(kGlTexture2D, stage.texture->glTexture);
-            g.TexParameteri(kGlTexture2D, kGlTextureWrapS,
-                             static_cast<int32_t>(
-                                 ToGlAddress(stage.addressU)));
-            g.TexParameteri(kGlTexture2D, kGlTextureWrapT,
-                             static_cast<int32_t>(
-                                 ToGlAddress(stage.addressV)));
-            g.TexParameteri(kGlTexture2D, kGlTextureMagFilter,
-                             static_cast<int32_t>(
-                                 ToGlFilter(stage.magFilter)));
-            g.TexParameteri(kGlTexture2D, kGlTextureMinFilter,
-                             static_cast<int32_t>(
-                                 ToGlFilter(stage.minFilter)));
+            BindGlTexture(gl, unit, stage.texture->glTexture);
+            SetGlSamplerState(gl, unit, stage.texture, stage.addressU,
+                               stage.addressV, stage.magFilter,
+                               stage.minFilter);
         }
         else
         {
-            g.BindTexture(kGlTexture2D, 0);
+            BindGlTexture(gl, unit, 0);
         }
     }
-    g.Uniform1i(u.tex0, 0);
-    g.Uniform1i(u.tex1, 1);
-    g.Uniform1i(u.hasTex0,
-                 (stageCount > 0 && state->stages[0].hasTexture &&
-                  state->stages[0].texture) ? 1 : 0);
-    g.Uniform1i(u.hasTex1,
-                 (stageCount > 1 && state->stages[1].hasTexture &&
-                  state->stages[1].texture) ? 1 : 0);
+    setInt(u.tex0, uc.tex0, 0);
+    setInt(u.tex1, uc.tex1, 1);
+    setInt(u.hasTex0, uc.hasTex0,
+           (stageCount > 0 && state->stages[0].hasTexture &&
+            state->stages[0].texture) ? 1 : 0);
+    setInt(u.hasTex1, uc.hasTex1,
+           (stageCount > 1 && state->stages[1].hasTexture &&
+            state->stages[1].texture) ? 1 : 0);
+    gl.drawUniformsValid = true;
 
     // Upload the expanded vertex stream.
     g.BindBuffer(kGlArrayBuffer, gl.drawVbo);
@@ -6031,30 +6368,35 @@ COMPAT_ALIGNED_STACK bool CompatGpuDraw(
                   static_cast<intptr_t>(vertexCount *
                                          sizeof(CompatGpuVertex)),
                   vertices, kGlStreamDraw);
-    for (int32_t attr = 0; attr < 8; ++attr)
-        g.DisableVertexAttribArray(static_cast<uint32_t>(attr));
-    const int32_t stride = static_cast<int32_t>(sizeof(CompatGpuVertex));
-    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribPos));
-    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribPos), 3,
-                           kGlFloat, 0, stride, nullptr);
-    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribDiffuse));
-    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribDiffuse), 4,
-                           kGlFloat, 0, stride,
-                           reinterpret_cast<const void*>(12));
-    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribSpecular));
-    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribSpecular), 4,
-                           kGlFloat, 0, stride,
-                           reinterpret_cast<const void*>(28));
-    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribTex0));
-    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribTex0), 2,
-                           kGlFloat, 0, stride,
-                           reinterpret_cast<const void*>(44));
-    g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribTex1));
-    g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribTex1), 2,
-                           kGlFloat, 0, stride,
-                           reinterpret_cast<const void*>(52));
+    if (!gl.drawAttribsConfigured)
+    {
+        for (int32_t attr = 0; attr < 8; ++attr)
+            g.DisableVertexAttribArray(static_cast<uint32_t>(attr));
+        const int32_t stride = static_cast<int32_t>(sizeof(CompatGpuVertex));
+        g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribPos));
+        g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribPos), 3,
+                               kGlFloat, 0, stride, nullptr);
+        g.EnableVertexAttribArray(
+            static_cast<uint32_t>(gl.drawAttribDiffuse));
+        g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribDiffuse), 4,
+                               kGlFloat, 0, stride,
+                               reinterpret_cast<const void*>(12));
+        g.EnableVertexAttribArray(
+            static_cast<uint32_t>(gl.drawAttribSpecular));
+        g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribSpecular), 4,
+                               kGlFloat, 0, stride,
+                               reinterpret_cast<const void*>(28));
+        g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribTex0));
+        g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribTex0), 2,
+                               kGlFloat, 0, stride,
+                               reinterpret_cast<const void*>(44));
+        g.EnableVertexAttribArray(static_cast<uint32_t>(gl.drawAttribTex1));
+        g.VertexAttribPointer(static_cast<uint32_t>(gl.drawAttribTex1), 2,
+                               kGlFloat, 0, stride,
+                               reinterpret_cast<const void*>(52));
+        gl.drawAttribsConfigured = true;
+    }
     g.DrawArrays(glPrimitive, 0, static_cast<int32_t>(vertexCount));
-    g.BindFramebuffer(kGlFramebuffer, 0);
     return true;
 }
 
@@ -6101,7 +6443,7 @@ COMPAT_ALIGNED_STACK bool CompatGpuPresent(
         drawableWidth = static_cast<int>(gl.width);
         drawableHeight = static_cast<int>(gl.height);
     }
-    g.BindFramebuffer(kGlFramebuffer, 0);
+    BindGlFramebuffer(gl, 0);
     g.Viewport(0, 0, drawableWidth, drawableHeight);
     g.Disable(kGlDepthTest);
     g.Disable(kGlBlend);
@@ -6112,12 +6454,8 @@ COMPAT_ALIGNED_STACK bool CompatGpuPresent(
     g.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     g.Clear(kGlColorBufferBit);
 
-    g.ActiveTexture(kGlTexture0);
-    g.BindTexture(kGlTexture2D, target->color.glTexture);
-    g.TexParameteri(kGlTexture2D, kGlTextureMagFilter, kGlLinear);
-    g.TexParameteri(kGlTexture2D, kGlTextureMinFilter, kGlLinear);
-    g.TexParameteri(kGlTexture2D, kGlTextureWrapS, kGlClampToEdge);
-    g.TexParameteri(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
+    BindGlTexture(gl, kGlTexture0, target->color.glTexture);
+    SetGlSamplerState(gl, kGlTexture0, &target->color, 3u, 3u, 2u, 2u);
     g.UseProgram(gl.program);
     g.Uniform1i(gl.uniformTex, 0);
     g.BindBuffer(kGlArrayBuffer, gl.vbo);
@@ -6135,8 +6473,8 @@ COMPAT_ALIGNED_STACK bool CompatGpuPresent(
     {
         if (!gl.overlayTexture)
             g.GenTextures(1, &gl.overlayTexture);
-        g.ActiveTexture(kGlTexture0);
-        g.BindTexture(kGlTexture2D, gl.overlayTexture);
+        BindGlTexture(gl, kGlTexture0, gl.overlayTexture);
+        ActivateGlTexture(gl, kGlTexture0);
         g.PixelStorei(kGlUnpackAlignment, 1);
         if (gl.overlayWidth == overlayWidth &&
             gl.overlayHeight == overlayHeight)
@@ -6192,6 +6530,8 @@ COMPAT_ALIGNED_STACK bool CompatGpuPresent(
         g.Disable(kGlBlend);
     }
 
+    gl.drawAttribsConfigured = false;
+    InvalidateGlRenderState(gl);
     SDL_GL_SwapWindow(gl.window);
     return true;
 }

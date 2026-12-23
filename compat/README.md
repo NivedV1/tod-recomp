@@ -431,7 +431,10 @@ fixed-function draws on the GPU instead of the CPU software rasterizer
   device state (world/view/projection matrices, viewport, scissor, texture
   stage states for two stages, texture factor, alpha test, alpha blend, Z
   test/write, cull mode, colour write) and calls `CompatGpuDraw`. The OpenGL
-  backend uses GLSL 120 shaders; the Vulkan backend uses the equivalent GLSL
+  backend uses GLSL 120 shaders and caches render state, shader uniforms,
+  sampler parameters, bound textures/framebuffers and vertex-attribute setup
+  across draws, so unchanged state is not re-submitted for every draw call. The
+  Vulkan backend uses the equivalent GLSL
   450/SPIR-V shaders from `compat/shaders/` embedded by
   `compat/tools/embed_vulkan_shaders.py` into
   `compat/src/vulkan_shaders.h`. Both transform by the same row-vector
@@ -448,7 +451,10 @@ fixed-function draws on the GPU instead of the CPU software rasterizer
   RGBA8 texture when enabled, without reading the frame back to the CPU.
   The Vulkan backend records the frame's draw batch, overlay upload and
   presentation into one command buffer submission and keeps a render pass
-  open per target across consecutive draws.
+  open per target across consecutive draws. It waits for the previous frame's
+  GPU batch before reusing its command buffer/descriptor pool at the start of
+  the next frame (`WaitForVulkanBatch`) rather than stalling immediately after
+  `vkQueuePresentKHR`, so the game can run ahead while a frame is presented.
 - **Readback and CPU interop:** `SaveScreenshot`, `Surface_LockRect`,
   `Texture_LockRect`, `GetRenderTargetData`, `StretchRect`/source blits,
   `UpdateTexture` and `UpdateSurface` read GPU-rendered content back into the
