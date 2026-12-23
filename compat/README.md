@@ -454,10 +454,13 @@ fixed-function draws on the GPU instead of the CPU software rasterizer
   RGBA8 texture when enabled, without reading the frame back to the CPU.
   The Vulkan backend records the frame's draw batch, overlay upload and
   presentation into one command buffer submission and keeps a render pass
-  open per target across consecutive draws. It waits for the previous frame's
-  GPU batch before reusing its command buffer/descriptor pool at the start of
-  the next frame (`WaitForVulkanBatch`) rather than stalling immediately after
-  `vkQueuePresentKHR`, so the game can run ahead while a frame is presented.
+  open per target across consecutive draws. Batch resources (command buffer,
+  descriptor pool, vertex/uniform buffers, acquire semaphore, frame-done
+  semaphore and fence) are double-buffered (`VulkanPresenter::batchSlots`), so
+  the CPU can record the next frame while the GPU executes the previous one;
+  slot reuse waits on that slot's fence, and adjacent submits are ordered with
+  the frame-done semaphore so the shared render target is not overwritten while
+  still being presented.
 - **Readback and CPU interop:** `SaveScreenshot`, `Surface_LockRect`,
   `Texture_LockRect`, `GetRenderTargetData`, `StretchRect`/source blits,
   `UpdateTexture` and `UpdateSurface` read GPU-rendered content back into the

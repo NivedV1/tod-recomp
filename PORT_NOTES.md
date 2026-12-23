@@ -8157,7 +8157,7 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   `vkQueueSubmit` and no longer waits after `vkQueuePresentKHR`. The wait
   happens before the next frame reuses the batch command buffer, descriptor
   pool or vertex/uniform buffers (in `EnsureDrawBatch`, `FlushVulkanBatch` and
-  `PresentGpuVulkan`), so up to three swapchain frames can be in flight.
+  `PresentGpuVulkan`), so presentation no longer blocks the CPU.
 - **Verification (observed on `DISPLAY=:0`, `TOD-GOG.exe`, 1280x720,
   `TOD_COMPAT_BINK_FAST=1`, mission driven via `/tmp/opencode/keysend`):**
   - Build and tests: `ctest --test-dir /home/Development/TOD/Tod_recomp/build-option-b
@@ -8205,5 +8205,49 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     (median 70.1, min 59.0, max 82.7), RSS delta +204 KB, CPU 71.9%.
   - The Vulkan screenshot `/tmp/opencode/vkfix2_shots/frame-0004.ppm` was
     visually inspected and shows the correct mission scene, textures and HUD.
+  - `ctest --test-dir /home/Development/TOD/Tod_recomp/build-option-b
+    --output-on-failure` -> `100% tests passed, 0 tests failed out of 10`.
+
+## 300. Option B Vulkan double-buffered batch resources
+
+- **Why:** after section 299 Vulkan still waited for the previous frame's
+  GPU batch before the next frame could start recording (`WaitForVulkanBatch`),
+  serializing CPU draw recording with GPU execution. At ~63-72 FPS the CPU
+  frame work and GPU frame work were still added together.
+- **Fix (`compat/src/render_backend.cpp`):**
+  - Added `VulkanPresenter::VulkanBatchSlot` (`kBatchSlotCount = 2`) holding
+    the batch command buffer, descriptor pool, vertex/uniform host buffers,
+    a per-slot `imageAvailable` semaphore, a `frameDone` semaphore and a
+    `VkFence`. `EnsureDrawBatch` selects slots round-robin and waits only on
+    that slot's fence (`WaitForBatchSlotIdle`), so CPU recording of frame N+1
+    overlaps GPU execution of frame N.
+  - The swapchain now owns one `renderFinished` semaphore per swapchain image
+    (`renderFinishedSemaphores`), created/destroyed with the swapchain.
+  - `PresentGpuVulkan` submits with the slot fence, waits on the previous
+    slot's `frameDone` semaphore (preserving GPU ordering for the shared render
+    target), signals the current slot's `frameDone` plus the swapchain image's
+    `renderFinished`, and returns without any CPU wait after
+    `vkQueuePresentKHR`. Mid-frame flushes/resource updates use
+    `WaitForAllBatchSlotsIdle` plus `vkQueueWaitIdle` as before.
+  - `VulkanPresenter` cleanup destroys all slot fences, semaphores, buffers,
+    and descriptor pools; `DestroyVulkanSwapchain` waits idle before destroying
+    per-image semaphores.
+- **Verification (observed, `DISPLAY=:0`, `TOD-GOG.exe`, 1280x720,
+  `TOD_COMPAT_BINK_FAST=1`, driven into the mission with
+  `/tmp/opencode/keysend`):**
+  - `MM020_ContactMarco` Vulkan idle, 30 s measurement: **102.5 FPS mean**,
+    median 99.2, min 83.4, max 138.4, CPU 112.0% of one core, RSS +1.48 MB
+    over the window (plateaued after lazy allocations; threads 14->15, fds
+    66->66). Before double buffering (same mission, mailbox): 62.6 FPS mean;
+    original FIFO build: 36.3 FPS mean.
+  - `MM020_ContactMarco` Vulkan idle, 15 s final check: **107.5 FPS mean**,
+    median 111.3, min 89.8, max 128.9, RSS +172 KB, zero error lines.
+  - `MM010_ErnestoCruz` Vulkan moving, 15 s measurement: **87.7 FPS mean**,
+    median 87.0, min 58.5, max 134.8, CPU 87.0%, RSS +1.54 MB.
+  - `MM020_ContactMarco` OpenGL smoke after the shared file changes: **93.1
+    FPS mean** over 5 s, no errors (OpenGL cache from section 298 unchanged).
+  - Screenshots `/tmp/opencode/vkdb_shots/frame-0004.ppm` and
+    `/tmp/opencode/vkdb2_shots/frame-0004.ppm` were visually inspected and show
+    the correct mission scene, HUD and textures.
   - `ctest --test-dir /home/Development/TOD/Tod_recomp/build-option-b
     --output-on-failure` -> `100% tests passed, 0 tests failed out of 10`.

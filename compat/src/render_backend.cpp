@@ -2646,7 +2646,6 @@ namespace
 
         vk::VkCommandPool commandPool = 0;
         vk::VkCommandBuffer commandBuffer = nullptr;
-        vk::VkCommandBuffer batchCommandBuffer = nullptr;
         vk::VkSwapchainKHR swapchain = 0;
         std::vector<vk::VkImage> swapchainImages;
         uint32_t swapchainFormat = 0;
@@ -2660,6 +2659,7 @@ namespace
 
         vk::VkSemaphore imageAvailable = 0;
         vk::VkSemaphore renderFinished = 0;
+        std::vector<vk::VkSemaphore> renderFinishedSemaphores;
         uint32_t requestedWidth = 0;
         uint32_t requestedHeight = 0;
         bool recreatePending = false;
@@ -2672,7 +2672,6 @@ namespace
         vk::VkShaderModule presentFragmentModule = 0;
         vk::VkDescriptorSetLayout drawSetLayout = 0;
         vk::VkPipelineLayout drawPipelineLayout = 0;
-        vk::VkDescriptorPool drawPool = 0;
         vk::VkRenderPass targetDrawPass = 0;
         vk::VkRenderPass targetClearColorPass = 0;
         vk::VkRenderPass targetClearDepthPass = 0;
@@ -2689,14 +2688,6 @@ namespace
         std::vector<vk::VkFramebuffer> swapchainFramebuffers;
         bool swapchainSupportsColorAttachment = false;
 
-        vk::VkBuffer vertexBuffer = 0;
-        vk::VkDeviceMemory vertexMemory = 0;
-        void* vertexMapped = nullptr;
-        uint64_t vertexBufferSize = 0;
-        vk::VkBuffer uniformBuffer = 0;
-        vk::VkDeviceMemory uniformMemory = 0;
-        void* uniformMapped = nullptr;
-        uint64_t uniformBufferSize = 0;
         vk::VkBuffer uploadBuffer = 0;
         vk::VkDeviceMemory uploadMemory = 0;
         void* uploadMapped = nullptr;
@@ -2709,8 +2700,31 @@ namespace
         vk::VkDeviceMemory presentVboMemory = 0;
         void* presentVboMapped = nullptr;
 
+        static constexpr uint32_t kBatchSlotCount = 2;
+        struct VulkanBatchSlot
+        {
+            vk::VkCommandBuffer commandBuffer = nullptr;
+            vk::VkDescriptorPool drawPool = 0;
+            vk::VkBuffer vertexBuffer = 0;
+            vk::VkDeviceMemory vertexMemory = 0;
+            void* vertexMapped = nullptr;
+            uint64_t vertexBufferSize = 0;
+            vk::VkBuffer uniformBuffer = 0;
+            vk::VkDeviceMemory uniformMemory = 0;
+            void* uniformMapped = nullptr;
+            uint64_t uniformBufferSize = 0;
+            vk::VkSemaphore imageAvailable = 0;
+            vk::VkSemaphore frameDone = 0;
+            vk::VkFence fence = 0;
+            bool busy = false;
+        };
+        VulkanBatchSlot batchSlots[kBatchSlotCount];
+        uint32_t batchSlotIndex = 0;
+        uint32_t nextBatchSlot = 0;
+        bool batchFrameOpen = false;
+        int32_t lastSubmittedSlot = -1;
+
         bool batchRecording = false;
-        bool batchBusy = false;
         bool batchRenderPassOpen = false;
         CompatGpuTarget* batchRenderTarget = nullptr;
         uint64_t batchVertexOffset = 0;
@@ -2866,6 +2880,35 @@ namespace
             *memory = 0;
         if (mapped)
             *mapped = nullptr;
+    }
+
+    bool WaitForBatchSlotIdle(VulkanPresenter& v, const uint32_t index,
+                               std::string* error)
+    {
+        if (index >= VulkanPresenter::kBatchSlotCount)
+            return true;
+        VulkanPresenter::VulkanBatchSlot& slot = v.batchSlots[index];
+        if (!slot.busy)
+            return true;
+        vk::VkResult result = v.waitForFences(
+            v.device, 1, &slot.fence, 1, 0xFFFFFFFFFFFFFFFFull);
+        if (result != vk::VK_SUCCESS)
+            return SetVulkanError(error, "vkWaitForFences failed (" +
+                                              std::to_string(result) + ")");
+        result = v.resetFences(v.device, 1, &slot.fence);
+        if (result != vk::VK_SUCCESS)
+            return SetVulkanError(error, "vkResetFences failed (" +
+                                              std::to_string(result) + ")");
+        slot.busy = false;
+        return true;
+    }
+
+    bool WaitForAllBatchSlotsIdle(VulkanPresenter& v, std::string* error)
+    {
+        for (uint32_t i = 0; i < VulkanPresenter::kBatchSlotCount; ++i)
+            if (!WaitForBatchSlotIdle(v, i, error))
+                return false;
+        return true;
     }
 
     bool CreateVkImage(VulkanPresenter& v, const uint32_t width,
@@ -3052,9 +3095,17 @@ namespace
     }
     void DestroyVulkanSwapchain(VulkanPresenter& v)
     {
+        if (v.device && v.queue)
+            v.queueWaitIdle(v.queue);
         if (v.device)
         {
             DestroyVulkanSwapchainGpu(v);
+            for (const vk::VkSemaphore semaphore :
+                 v.renderFinishedSemaphores)
+            {
+                if (semaphore && v.destroySemaphore)
+                    v.destroySemaphore(v.device, semaphore, nullptr);
+            }
             if (v.stagingBuffer && v.destroyBuffer)
             {
                 if (v.stagingMapped && v.stagingMemory)
@@ -3071,6 +3122,7 @@ namespace
         v.stagingMemory = 0;
         v.stagingMapped = nullptr;
         v.stagingSize = 0;
+        v.renderFinishedSemaphores.clear();
         v.swapchain = 0;
         v.swapchainImages.clear();
         v.swapchainWidth = 0;
@@ -3244,6 +3296,19 @@ namespace
         v.getSwapchainImagesKHR(v.device, v.swapchain, &imageCount,
                                   v.swapchainImages.data());
         v.swapchainImages.resize(imageCount);
+        v.renderFinishedSemaphores.assign(imageCount, 0);
+        for (uint32_t i = 0; i < imageCount; ++i)
+        {
+            vk::VkSemaphoreCreateInfo semaphoreInfo{};
+            semaphoreInfo.sType =
+                vk::VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            result = v.createSemaphore(v.device, &semaphoreInfo, nullptr,
+                                        &v.renderFinishedSemaphores[i]);
+            if (result != vk::VK_SUCCESS)
+                return SetVulkanError(error, "vkCreateSemaphore failed (" +
+                                                  std::to_string(result) +
+                                                  ")");
+        }
 
         // Staging buffer with host-visible coherent memory.
         vk::VkBufferCreateInfo bufferInfo{};
@@ -3715,12 +3780,15 @@ namespace
             return SetVulkanError(
                 error, "vkAllocateCommandBuffers failed (" +
                            std::to_string(result) + ")");
-        result = v.allocateCommandBuffers(v.device, &allocInfo,
-                                           &v.batchCommandBuffer);
-        if (result != vk::VK_SUCCESS)
-            return SetVulkanError(
-                error, "vkAllocateCommandBuffers failed (" +
-                           std::to_string(result) + ")");
+        for (uint32_t i = 0; i < VulkanPresenter::kBatchSlotCount; ++i)
+        {
+            result = v.allocateCommandBuffers(
+                v.device, &allocInfo, &v.batchSlots[i].commandBuffer);
+            if (result != vk::VK_SUCCESS)
+                return SetVulkanError(
+                    error, "vkAllocateCommandBuffers failed (" +
+                               std::to_string(result) + ")");
+        }
 
         vk::VkSemaphoreCreateInfo semaphoreInfo{};
         semaphoreInfo.sType = vk::VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -3734,6 +3802,29 @@ namespace
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkCreateSemaphore failed (" +
                                               std::to_string(result) + ")");
+
+        for (uint32_t i = 0; i < VulkanPresenter::kBatchSlotCount; ++i)
+        {
+            VulkanPresenter::VulkanBatchSlot& slot = v.batchSlots[i];
+            result = v.createSemaphore(v.device, &semaphoreInfo, nullptr,
+                                        &slot.imageAvailable);
+            if (result != vk::VK_SUCCESS)
+                return SetVulkanError(error, "vkCreateSemaphore failed (" +
+                                                  std::to_string(result) + ")");
+            result = v.createSemaphore(v.device, &semaphoreInfo, nullptr,
+                                        &slot.frameDone);
+            if (result != vk::VK_SUCCESS)
+                return SetVulkanError(error, "vkCreateSemaphore failed (" +
+                                                  std::to_string(result) + ")");
+            vk::VkFenceCreateInfo fenceInfo{};
+            fenceInfo.sType = vk::VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fenceInfo.flags = 0;
+            result = v.createFence(v.device, &fenceInfo, nullptr,
+                                    &slot.fence);
+            if (result != vk::VK_SUCCESS)
+                return SetVulkanError(error, "vkCreateFence failed (" +
+                                                  std::to_string(result) + ")");
+        }
         return true;
     }
 
@@ -3908,39 +3999,30 @@ namespace
     {
         if (v.batchRenderPassOpen && v.batchRecording)
         {
-            v.cmdEndRenderPass(v.batchCommandBuffer);
+            v.cmdEndRenderPass(
+                v.batchSlots[v.batchSlotIndex].commandBuffer);
             v.batchRenderPassOpen = false;
             v.batchRenderTarget = nullptr;
         }
     }
 
-    bool WaitForVulkanBatch(VulkanPresenter& v, std::string* error)
-    {
-        if (!v.batchBusy)
-            return true;
-        vk::VkResult result = v.queueWaitIdle(v.queue);
-        if (result != vk::VK_SUCCESS)
-            return SetVulkanError(error, "vkQueueWaitIdle failed (" +
-                                              std::to_string(result) + ")");
-        v.batchBusy = false;
-        return true;
-    }
-
     bool FlushVulkanBatch(VulkanPresenter& v, std::string* error)
     {
-        if (!WaitForVulkanBatch(v, error))
+        if (!WaitForAllBatchSlotsIdle(v, error))
             return false;
         if (!v.batchRecording)
             return true;
+        VulkanPresenter::VulkanBatchSlot& slot =
+            v.batchSlots[v.batchSlotIndex];
         CloseVulkanDrawPass(v);
-        vk::VkResult result = v.endCommandBuffer(v.batchCommandBuffer);
+        vk::VkResult result = v.endCommandBuffer(slot.commandBuffer);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkEndCommandBuffer failed (" +
                                               std::to_string(result) + ")");
         vk::VkSubmitInfo submit{};
         submit.sType = vk::VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &v.batchCommandBuffer;
+        submit.pCommandBuffers = &slot.commandBuffer;
         result = v.queueSubmit(v.queue, 1, &submit, 0);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkQueueSubmit failed (" +
@@ -3967,8 +4049,8 @@ namespace
             return true;
         if (v.device && v.queue)
         {
-            v.queueWaitIdle(v.queue);
-            v.batchBusy = false;
+            if (!WaitForAllBatchSlotsIdle(v, error))
+                return false;
         }
         DestroyVkBuffer(v, buffer, memory, mapped);
         *currentSize = 0;
@@ -4529,11 +4611,16 @@ namespace
         drawPoolInfo.maxSets = 16384u;
         drawPoolInfo.poolSizeCount = 2;
         drawPoolInfo.pPoolSizes = drawPoolSizes;
-        result = v.createDescriptorPool(v.device, &drawPoolInfo, nullptr,
-                                         &v.drawPool);
-        if (result != vk::VK_SUCCESS)
-            return SetVulkanError(error, "vkCreateDescriptorPool failed (" +
-                                              std::to_string(result) + ")");
+        for (uint32_t i = 0; i < VulkanPresenter::kBatchSlotCount; ++i)
+        {
+            result = v.createDescriptorPool(
+                v.device, &drawPoolInfo, nullptr,
+                &v.batchSlots[i].drawPool);
+            if (result != vk::VK_SUCCESS)
+                return SetVulkanError(
+                    error, "vkCreateDescriptorPool failed (" +
+                               std::to_string(result) + ")");
+        }
 
         if (!CreateTargetRenderPass(v, false, false, &v.targetDrawPass,
                                      error) ||
@@ -4684,12 +4771,21 @@ namespace
                              &v.readbackMapped);
             DestroyVkBuffer(v, &v.uploadBuffer, &v.uploadMemory,
                              &v.uploadMapped);
-            DestroyVkBuffer(v, &v.uniformBuffer, &v.uniformMemory,
-                             &v.uniformMapped);
-            DestroyVkBuffer(v, &v.vertexBuffer, &v.vertexMemory,
-                             &v.vertexMapped);
-            if (v.drawPool)
-                v.destroyDescriptorPool(v.device, v.drawPool, nullptr);
+            for (uint32_t i = 0;
+                 i < VulkanPresenter::kBatchSlotCount; ++i)
+            {
+                VulkanPresenter::VulkanBatchSlot& slot = v.batchSlots[i];
+                DestroyVkBuffer(v, &slot.uniformBuffer,
+                                 &slot.uniformMemory, &slot.uniformMapped);
+                DestroyVkBuffer(v, &slot.vertexBuffer, &slot.vertexMemory,
+                                 &slot.vertexMapped);
+                if (slot.drawPool)
+                {
+                    v.destroyDescriptorPool(v.device, slot.drawPool,
+                                             nullptr);
+                    slot.drawPool = 0;
+                }
+            }
             if (v.presentPool)
                 v.destroyDescriptorPool(v.device, v.presentPool, nullptr);
             if (v.drawPipelineLayout)
@@ -4729,7 +4825,6 @@ namespace
         }
         v.presentTargetSet = 0;
         v.presentOverlaySet = 0;
-        v.drawPool = 0;
         v.presentPool = 0;
         v.drawPipelineLayout = 0;
         v.presentPipelineLayout = 0;
@@ -4743,8 +4838,6 @@ namespace
         v.drawFragmentModule = 0;
         v.presentVertexModule = 0;
         v.presentFragmentModule = 0;
-        v.vertexBufferSize = 0;
-        v.uniformBufferSize = 0;
         v.uploadBufferSize = 0;
         v.readbackBufferSize = 0;
         v.overlayWidth = 0;
@@ -4756,6 +4849,7 @@ namespace
         v.batchVertexOffset = 0;
         v.batchUniformOffset = 0;
         v.batchDrawCount = 0;
+        v.batchFrameOpen = false;
     }
 
     struct VkDrawUniforms
@@ -4796,22 +4890,32 @@ namespace
 
     bool EnsureDrawBatch(VulkanPresenter& v, std::string* error)
     {
-        if (!WaitForVulkanBatch(v, error))
-            return false;
         if (v.batchRecording)
             return true;
-        vk::VkResult result = v.resetDescriptorPool(v.device, v.drawPool, 0);
+        if (!v.batchFrameOpen)
+        {
+            v.batchSlotIndex = v.nextBatchSlot;
+            v.nextBatchSlot =
+                (v.nextBatchSlot + 1u) % VulkanPresenter::kBatchSlotCount;
+            v.batchFrameOpen = true;
+        }
+        VulkanPresenter::VulkanBatchSlot& slot =
+            v.batchSlots[v.batchSlotIndex];
+        if (!WaitForBatchSlotIdle(v, v.batchSlotIndex, error))
+            return false;
+        vk::VkResult result =
+            v.resetDescriptorPool(v.device, slot.drawPool, 0);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkResetDescriptorPool failed (" +
                                               std::to_string(result) + ")");
-        result = v.resetCommandBuffer(v.batchCommandBuffer, 0);
+        result = v.resetCommandBuffer(slot.commandBuffer, 0);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkResetCommandBuffer failed (" +
                                               std::to_string(result) + ")");
         vk::VkCommandBufferBeginInfo beginInfo{};
         beginInfo.sType = vk::VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         beginInfo.flags = vk::VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        result = v.beginCommandBuffer(v.batchCommandBuffer, &beginInfo);
+        result = v.beginCommandBuffer(slot.commandBuffer, &beginInfo);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkBeginCommandBuffer failed (" +
                                               std::to_string(result) + ")");
@@ -4971,14 +5075,16 @@ namespace
             return true;
         if (!EnsureDrawBatch(v, error))
             return false;
+        VulkanPresenter::VulkanBatchSlot& slot =
+            v.batchSlots[v.batchSlotIndex];
         CloseVulkanDrawPass(v);
         CmdEnsureImageLayout(
-            v, v.batchCommandBuffer, target->color.vkImage,
+            v, slot.commandBuffer, target->color.vkImage,
             &target->color.vkLayout,
             vk::VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             vk::VK_IMAGE_ASPECT_COLOR_BIT);
         CmdEnsureImageLayout(
-            v, v.batchCommandBuffer, target->vkDepthImage,
+            v, slot.commandBuffer, target->vkDepthImage,
             &target->vkDepthLayout,
             vk::VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
             vk::VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -5013,8 +5119,8 @@ namespace
         begin.renderArea.extent = { target->width, target->height };
         begin.clearValueCount = 2;
         begin.pClearValues = clearValues;
-        v.cmdBeginRenderPass(v.batchCommandBuffer, &begin, 0);
-        v.cmdEndRenderPass(v.batchCommandBuffer);
+        v.cmdBeginRenderPass(slot.commandBuffer, &begin, 0);
+        v.cmdEndRenderPass(slot.commandBuffer);
         return true;
     }
 
@@ -5322,51 +5428,57 @@ namespace
                 return SetVulkanError(error, "vkCreateSampler failed");
         }
 
+        if (!v.batchRecording)
+        {
+            if (!EnsureDrawBatch(v, error))
+                return false;
+        }
+        VulkanPresenter::VulkanBatchSlot& slot =
+            v.batchSlots[v.batchSlotIndex];
+
         const uint64_t vertexBytes =
             static_cast<uint64_t>(vertexCount) * sizeof(CompatGpuVertex);
         const uint64_t uniformStride = 256;
-        if (v.batchRecording &&
-            (v.batchVertexOffset + vertexBytes > v.vertexBufferSize ||
-             v.batchUniformOffset + uniformStride > v.uniformBufferSize))
+        if (v.batchVertexOffset + vertexBytes > slot.vertexBufferSize ||
+            v.batchUniformOffset + uniformStride > slot.uniformBufferSize)
         {
             if (!FlushVulkanBatch(v, error))
                 return false;
+            if (!EnsureDrawBatch(v, error))
+                return false;
         }
-        if (!v.batchRecording)
         {
             // Pre-size for a typical mission frame (roughly 100k vertices and
             // several hundred draws) so a frame is recorded in one batch.
             const uint64_t minVertex = 8u * 1024u * 1024u;
             const uint64_t neededVertex =
                 std::max<uint64_t>(minVertex, vertexBytes);
-            if (v.vertexBufferSize < neededVertex)
+            if (slot.vertexBufferSize < neededVertex)
             {
                 const uint64_t wantV = std::max<uint64_t>(
-                    v.vertexBufferSize * 2u, neededVertex);
+                    slot.vertexBufferSize * 2u, neededVertex);
                 if (!EnsureHostBuffer(
-                        v, &v.vertexBuffer, &v.vertexMemory,
-                        &v.vertexMapped, &v.vertexBufferSize, wantV,
+                        v, &slot.vertexBuffer, &slot.vertexMemory,
+                        &slot.vertexMapped, &slot.vertexBufferSize, wantV,
                         vk::VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, error))
                     return false;
             }
             const uint64_t minUniform = uniformStride * 16384u;
-            if (v.uniformBufferSize < minUniform)
+            if (slot.uniformBufferSize < minUniform)
             {
                 const uint64_t wantU = std::max<uint64_t>(
-                    v.uniformBufferSize * 2u, minUniform);
+                    slot.uniformBufferSize * 2u, minUniform);
                 if (!EnsureHostBuffer(
-                        v, &v.uniformBuffer, &v.uniformMemory,
-                        &v.uniformMapped, &v.uniformBufferSize, wantU,
+                        v, &slot.uniformBuffer, &slot.uniformMemory,
+                        &slot.uniformMapped, &slot.uniformBufferSize, wantU,
                         vk::VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, error))
                     return false;
             }
         }
-        if (!EnsureDrawBatch(v, error))
-            return false;
 
         vk::VkDescriptorSetAllocateInfo alloc{};
         alloc.sType = vk::VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        alloc.descriptorPool = v.drawPool;
+        alloc.descriptorPool = slot.drawPool;
         alloc.descriptorSetCount = 1;
         alloc.pSetLayouts = &v.drawSetLayout;
         vk::VkDescriptorSet set = 0;
@@ -5378,6 +5490,7 @@ namespace
                 return false;
             if (!EnsureDrawBatch(v, error))
                 return false;
+            alloc.descriptorPool = slot.drawPool;
             result = v.allocateDescriptorSets(v.device, &alloc, &set);
             if (result != vk::VK_SUCCESS)
                 return SetVulkanError(
@@ -5392,7 +5505,7 @@ namespace
                     vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
             {
                 CmdEnsureImageLayout(
-                    v, v.batchCommandBuffer,
+                    v, slot.commandBuffer,
                     state->stages[i].texture->vkImage,
                     &state->stages[i].texture->vkLayout,
                     vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -5402,7 +5515,7 @@ namespace
 
         const uint64_t vertexOffset = v.batchVertexOffset;
         const uint64_t uniformOffset = v.batchUniformOffset;
-        std::memcpy(static_cast<uint8_t*>(v.vertexMapped) + vertexOffset,
+        std::memcpy(static_cast<uint8_t*>(slot.vertexMapped) + vertexOffset,
                      vertices, static_cast<size_t>(vertexBytes));
 
         VkDrawUniforms uniforms{};
@@ -5454,7 +5567,7 @@ namespace
             static_cast<int32_t>(state->stages[1].colorArg0);
         uniforms.alphaArg01 =
             static_cast<int32_t>(state->stages[1].alphaArg0);
-        std::memcpy(static_cast<uint8_t*>(v.uniformMapped) + uniformOffset,
+        std::memcpy(static_cast<uint8_t*>(slot.uniformMapped) + uniformOffset,
                      &uniforms, sizeof(uniforms));
 
         vk::VkDescriptorImageInfo imageInfos[2]{};
@@ -5466,7 +5579,7 @@ namespace
                 vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
         vk::VkDescriptorBufferInfo bufferInfo{};
-        bufferInfo.buffer = v.uniformBuffer;
+        bufferInfo.buffer = slot.uniformBuffer;
         bufferInfo.offset = uniformOffset;
         bufferInfo.range = sizeof(VkDrawUniforms);
 
@@ -5545,12 +5658,12 @@ namespace
         {
             CloseVulkanDrawPass(v);
             CmdEnsureImageLayout(
-                v, v.batchCommandBuffer, target->color.vkImage,
+                v, slot.commandBuffer, target->color.vkImage,
                 &target->color.vkLayout,
                 vk::VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 vk::VK_IMAGE_ASPECT_COLOR_BIT);
             CmdEnsureImageLayout(
-                v, v.batchCommandBuffer, target->vkDepthImage,
+                v, slot.commandBuffer, target->vkDepthImage,
                 &target->vkDepthLayout,
                 vk::VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                 vk::VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -5560,21 +5673,21 @@ namespace
             begin.framebuffer = target->vkFramebuffers[0];
             begin.renderArea.offset = { 0, 0 };
             begin.renderArea.extent = { target->width, target->height };
-            v.cmdBeginRenderPass(v.batchCommandBuffer, &begin, 0);
+            v.cmdBeginRenderPass(slot.commandBuffer, &begin, 0);
             v.batchRenderPassOpen = true;
             v.batchRenderTarget = target;
         }
-        v.cmdBindPipeline(v.batchCommandBuffer,
+        v.cmdBindPipeline(slot.commandBuffer,
                            vk::VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         v.cmdBindDescriptorSets(
-            v.batchCommandBuffer, vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
+            slot.commandBuffer, vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
             v.drawPipelineLayout, 0, 1, &set, 0, nullptr);
-        const vk::VkBuffer vb = v.vertexBuffer;
-        v.cmdBindVertexBuffers(v.batchCommandBuffer, 0, 1, &vb,
+        const vk::VkBuffer vb = slot.vertexBuffer;
+        v.cmdBindVertexBuffers(slot.commandBuffer, 0, 1, &vb,
                                  &vertexOffset);
-        v.cmdSetViewport(v.batchCommandBuffer, 0, 1, &viewport);
-        v.cmdSetScissor(v.batchCommandBuffer, 0, 1, &scissor);
-        v.cmdDraw(v.batchCommandBuffer, vertexCount, 1, 0, 0);
+        v.cmdSetViewport(slot.commandBuffer, 0, 1, &viewport);
+        v.cmdSetScissor(slot.commandBuffer, 0, 1, &scissor);
+        v.cmdDraw(slot.commandBuffer, vertexCount, 1, 0, 0);
 
         v.batchVertexOffset += vertexBytes;
         v.batchUniformOffset += uniformStride;
@@ -5596,6 +5709,10 @@ namespace
             return false;
         if (!EnsureVulkanSwapchainGpu(v, error))
             return false;
+        if (!EnsureDrawBatch(v, error))
+            return false;
+        VulkanPresenter::VulkanBatchSlot& slot =
+            v.batchSlots[v.batchSlotIndex];
 
         const bool hasOverlay = overlayRgba && overlayWidth && overlayHeight;
         if (hasOverlay)
@@ -5623,12 +5740,10 @@ namespace
             }
         }
 
-        if (!WaitForVulkanBatch(v, error))
-            return false;
         uint32_t imageIndex = 0;
         vk::VkResult result = v.acquireNextImageKHR(
-            v.device, v.swapchain, 0xFFFFFFFFFFFFFFFFull, v.imageAvailable,
-            0, &imageIndex);
+            v.device, v.swapchain, 0xFFFFFFFFFFFFFFFFull,
+            slot.imageAvailable, 0, &imageIndex);
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
             result == vk::VK_SUBOPTIMAL_KHR)
         {
@@ -5640,7 +5755,7 @@ namespace
                 return false;
             result = v.acquireNextImageKHR(
                 v.device, v.swapchain, 0xFFFFFFFFFFFFFFFFull,
-                v.imageAvailable, 0, &imageIndex);
+                slot.imageAvailable, 0, &imageIndex);
         }
         if (result == vk::VK_SUBOPTIMAL_KHR)
             v.recreatePending = true;
@@ -5651,8 +5766,6 @@ namespace
         // Record the overlay upload and presentation in the same command
         // buffer as the frame's draw batch, so the whole frame is submitted
         // once.
-        if (!EnsureDrawBatch(v, error))
-            return false;
         CloseVulkanDrawPass(v);
         auto resetBatch = [&v]() {
             v.batchRecording = false;
@@ -5661,12 +5774,13 @@ namespace
             v.batchVertexOffset = 0;
             v.batchUniformOffset = 0;
             v.batchDrawCount = 0;
+            v.batchFrameOpen = false;
         };
 
         if (hasOverlay)
         {
             if (!RecordUploadVulkanImageData(
-                    v, v.batchCommandBuffer, v.overlayImage,
+                    v, slot.commandBuffer, v.overlayImage,
                     &v.overlayLayout, overlayWidth, overlayHeight, overlayRgba,
                     error))
             {
@@ -5713,7 +5827,7 @@ namespace
         }
 
         CmdEnsureImageLayout(
-            v, v.batchCommandBuffer, target->color.vkImage,
+            v, slot.commandBuffer, target->color.vkImage,
             &target->color.vkLayout,
             vk::VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             vk::VK_IMAGE_ASPECT_COLOR_BIT);
@@ -5731,7 +5845,7 @@ namespace
         begin.renderArea.extent = { v.swapchainWidth, v.swapchainHeight };
         begin.clearValueCount = 1;
         begin.pClearValues = &clear;
-        v.cmdBeginRenderPass(v.batchCommandBuffer, &begin, 0);
+        v.cmdBeginRenderPass(slot.commandBuffer, &begin, 0);
 
         vk::VkViewport viewport{};
         viewport.x = 0.0f;
@@ -5743,19 +5857,19 @@ namespace
         vk::VkRect2D scissor{};
         scissor.offset = { 0, 0 };
         scissor.extent = { v.swapchainWidth, v.swapchainHeight };
-        v.cmdSetViewport(v.batchCommandBuffer, 0, 1, &viewport);
-        v.cmdSetScissor(v.batchCommandBuffer, 0, 1, &scissor);
-        v.cmdBindPipeline(v.batchCommandBuffer,
+        v.cmdSetViewport(slot.commandBuffer, 0, 1, &viewport);
+        v.cmdSetScissor(slot.commandBuffer, 0, 1, &scissor);
+        v.cmdBindPipeline(slot.commandBuffer,
                            vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                            v.presentPipeline);
         const vk::VkBuffer vb = v.presentVbo;
         const uint64_t vbOffset = 0;
-        v.cmdBindVertexBuffers(v.batchCommandBuffer, 0, 1, &vb, &vbOffset);
-        v.cmdBindDescriptorSets(v.batchCommandBuffer,
+        v.cmdBindVertexBuffers(slot.commandBuffer, 0, 1, &vb, &vbOffset);
+        v.cmdBindDescriptorSets(slot.commandBuffer,
                                  vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                                  v.presentPipelineLayout, 0, 1,
                                  &v.presentTargetSet, 0, nullptr);
-        v.cmdDraw(v.batchCommandBuffer, 6, 1, 0, 0);
+        v.cmdDraw(slot.commandBuffer, 6, 1, 0, 0);
 
         if (hasOverlay)
         {
@@ -5769,20 +5883,20 @@ namespace
             vk::VkRect2D overlayScissor{};
             overlayScissor.offset = { 0, 0 };
             overlayScissor.extent = { overlayWidth, overlayHeight };
-            v.cmdSetViewport(v.batchCommandBuffer, 0, 1, &overlayViewport);
-            v.cmdSetScissor(v.batchCommandBuffer, 0, 1, &overlayScissor);
-            v.cmdBindPipeline(v.batchCommandBuffer,
+            v.cmdSetViewport(slot.commandBuffer, 0, 1, &overlayViewport);
+            v.cmdSetScissor(slot.commandBuffer, 0, 1, &overlayScissor);
+            v.cmdBindPipeline(slot.commandBuffer,
                                vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                                v.presentOverlayPipeline);
             v.cmdBindDescriptorSets(
-                v.batchCommandBuffer, vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
+                slot.commandBuffer, vk::VK_PIPELINE_BIND_POINT_GRAPHICS,
                 v.presentPipelineLayout, 0, 1, &v.presentOverlaySet, 0,
                 nullptr);
-            v.cmdDraw(v.batchCommandBuffer, 6, 1, 0, 0);
+            v.cmdDraw(slot.commandBuffer, 6, 1, 0, 0);
         }
-        v.cmdEndRenderPass(v.batchCommandBuffer);
+        v.cmdEndRenderPass(slot.commandBuffer);
 
-        result = v.endCommandBuffer(v.batchCommandBuffer);
+        result = v.endCommandBuffer(slot.commandBuffer);
         if (result != vk::VK_SUCCESS)
         {
             resetBatch();
@@ -5790,30 +5904,47 @@ namespace
                                               std::to_string(result) + ")");
         }
 
-        const uint32_t waitStage =
+        vk::VkSemaphore waitSemaphores[2] = {};
+        uint32_t waitStages[2] = {};
+        uint32_t waitCount = 0;
+        if (v.lastSubmittedSlot >= 0)
+        {
+            waitSemaphores[waitCount] =
+                v.batchSlots[v.lastSubmittedSlot].frameDone;
+            waitStages[waitCount] = vk::VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            ++waitCount;
+        }
+        waitSemaphores[waitCount] = slot.imageAvailable;
+        waitStages[waitCount] =
             vk::VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        ++waitCount;
+        vk::VkSemaphore signalSemaphores[2] = {
+            slot.frameDone,
+            v.renderFinishedSemaphores[imageIndex]
+        };
         vk::VkSubmitInfo submit{};
         submit.sType = vk::VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submit.waitSemaphoreCount = 1;
-        submit.pWaitSemaphores = &v.imageAvailable;
-        submit.pWaitDstStageMask = &waitStage;
+        submit.waitSemaphoreCount = waitCount;
+        submit.pWaitSemaphores = waitSemaphores;
+        submit.pWaitDstStageMask = waitStages;
         submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &v.batchCommandBuffer;
-        submit.signalSemaphoreCount = 1;
-        submit.pSignalSemaphores = &v.renderFinished;
-        result = v.queueSubmit(v.queue, 1, &submit, 0);
+        submit.pCommandBuffers = &slot.commandBuffer;
+        submit.signalSemaphoreCount = 2;
+        submit.pSignalSemaphores = signalSemaphores;
+        result = v.queueSubmit(v.queue, 1, &submit, slot.fence);
         if (result != vk::VK_SUCCESS)
         {
             resetBatch();
             return SetVulkanError(error, "vkQueueSubmit failed (" +
                                               std::to_string(result) + ")");
         }
-        v.batchBusy = true;
+        slot.busy = true;
+        v.lastSubmittedSlot = static_cast<int32_t>(v.batchSlotIndex);
 
         vk::VkPresentInfoKHR present{};
         present.sType = vk::VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         present.waitSemaphoreCount = 1;
-        present.pWaitSemaphores = &v.renderFinished;
+        present.pWaitSemaphores = &v.renderFinishedSemaphores[imageIndex];
         present.swapchainCount = 1;
         present.pSwapchains = &v.swapchain;
         present.pImageIndices = &imageIndex;
@@ -5839,6 +5970,21 @@ namespace
                 v.queueWaitIdle(v.queue);
             DestroyVulkanSwapchain(v);
             DestroyVulkanGpu(v);
+            for (uint32_t i = 0;
+                 i < VulkanPresenter::kBatchSlotCount; ++i)
+            {
+                VulkanPresenter::VulkanBatchSlot& slot = v.batchSlots[i];
+                if (slot.frameDone)
+                    v.destroySemaphore(v.device, slot.frameDone, nullptr);
+                if (slot.imageAvailable)
+                    v.destroySemaphore(v.device, slot.imageAvailable, nullptr);
+                if (slot.fence)
+                    v.destroyFence(v.device, slot.fence, nullptr);
+                slot.frameDone = 0;
+                slot.imageAvailable = 0;
+                slot.fence = 0;
+                slot.busy = false;
+            }
             if (v.renderFinished)
                 v.destroySemaphore(v.device, v.renderFinished, nullptr);
             if (v.imageAvailable)
