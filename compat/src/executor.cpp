@@ -2,6 +2,7 @@
 #include "resolution.h"
 #include "resolution_compat.h"
 #include "mission_compat.h"
+#include "mod_loader.h"
 #include "inline_hook.h"
 #include <cstdlib>
 #include "game_trace.h"
@@ -225,16 +226,16 @@ namespace
         if (text.find('/') != std::string::npos)
         {
             if (FileExists(text))
-                return text;
+                return CompatModResolvePath(text);
             const std::string nextToExe = ExecutableDirectory() + "/" + text;
             if (FileExists(nextToExe))
-                return nextToExe;
-            return text;
+                return CompatModResolvePath(nextToExe);
+            return CompatModResolvePath(text);
         }
         const std::string nextToExe = ExecutableDirectory() + "/" + text;
         if (FileExists(nextToExe))
-            return nextToExe;
-        return text;
+            return CompatModResolvePath(nextToExe);
+        return CompatModResolvePath(text);
     }
 
     LoadedModule* FindLoadedModuleByBase(const uint32_t base)

@@ -1,6 +1,7 @@
 #include "win32_shims.h"
 #include "com_shims.h"
 #include "executor.h"
+#include "mod_loader.h"
 #include "sdl_input.h"
 #include "win32_paths.h"
 
@@ -1338,7 +1339,8 @@ namespace
         if (!name)
             return 0xFFFFFFFFu;
 
-        const std::string host = WindowsToHostPath(name);
+        const std::string host =
+            CompatModResolvePath(WindowsToHostPath(name));
         struct stat info = {};
         if (stat(host.c_str(), &info) != 0)
             return 0xFFFFFFFFu; // INVALID_FILE_ATTRIBUTES
@@ -2999,9 +3001,13 @@ namespace
     {
         if (!name)
             return 0xFFFFFFFFu;
-        const std::string host = WindowsToHostPath(name);
         const bool readable = (access & 0x80000000u) != 0 || access == 0;
         const bool writable = (access & 0x40000000u) != 0;
+        // Only read-only opens are redirected to enabled mods; writes (saves,
+        // settings) always go to the real game directory.
+        const std::string rawHost = WindowsToHostPath(name);
+        const std::string host =
+            writable ? rawHost : CompatModResolvePath(rawHost);
         const char* mode = nullptr;
         if (writable && readable)
             mode = "r+b";
@@ -3153,7 +3159,8 @@ namespace
 
         Win32FindDataA* const data = reinterpret_cast<Win32FindDataA*>(
             static_cast<uintptr_t>(findDataAddress));
-        const std::string host = WindowsToHostPath(name);
+        const std::string host =
+            CompatModResolvePath(WindowsToHostPath(name));
         if (host.find_first_of("*?") == std::string::npos)
         {
             struct stat info = {};

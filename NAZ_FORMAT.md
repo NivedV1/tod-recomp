@@ -17,7 +17,7 @@ variable names.
 | `0x04` | u32 | unused/0 in observed archives |
 | `0x08` | u16 | entry count A |
 | `0x0a` | u16 | entry count B (must equal A) |
-| `0x0c` | u32 | unused/0 in observed archives |
+| `0x0c` | u32 | directory size in bytes (from `+0x10` to the end of the entry headers, i.e. file size − 22 − `+0x10`) |
 | `0x10` | u32 | offset of the first entry header |
 | `0x14` | u16 | trailing field, 0 in observed archives |
 
@@ -89,7 +89,10 @@ converter writes `0x02014B50` over `0x0406F370`, computes the CRC-32 into
 ```bash
 python3 tools/naz_extract.py <file.naz> --list
 python3 tools/naz_extract.py <file.naz> --extract 0 --output /tmp/out
+python3 tools/naz_pack.py <directory> --output <file.naz>
+python3 tools/naz_pack.py <changes> --base-archive <file.naz> --output <modded.naz>
 python3 tools/test_naz_extract.py
+python3 tools/test_naz_pack.py
 ```
 
 Extracted assets are copyrighted. Never commit them to the repository.

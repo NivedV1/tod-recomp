@@ -8367,3 +8367,66 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
 - **Remaining:** a full interactive pass over every HUD element and message in
   each mode is still recommended; this change selects the game's authored
   widescreen HUD layout and keeps the projection/culling aspects consistent.
+
+## 303. Option B loose-file mod loader and .naz packer
+
+- Added a loose-file mod overlay for `tod_compat`:
+  - `compat/include/mod_loader.h` and `compat/src/mod_loader.cpp`:
+    `CompatModsInit(gameDirectory, modDirectory, modNames, &error)`,
+    `CompatModResolvePath(hostPath)`, `CompatModsEnabled()`,
+    `CompatModDirectories()`, `CompatModsShutdown()`.
+  - Mod folders mirror the game directory. Enabled mods are searched in reverse
+    order (the last `--mod` wins); component matching is case-insensitive.
+    With no explicit `--mod`, every immediate subdirectory of the mod directory
+    is enabled in lexical order. Paths are normalized (`..`, duplicate `/`) and
+    only paths inside the game directory are redirected.
+  - `compat/src/win32_shims.cpp` resolves mod overrides in
+    `Shim_GetFileAttributesA`, `Shim_CreateFileA` (read-only opens only;
+    writable opens always use the real game path) and `Shim_FindFirstFileA`.
+    `Shim_CreateFileW` already forwards to `Shim_CreateFileA`.
+  - `compat/src/executor.cpp` `ResolveLibraryPath` resolves mod overrides for
+    loaded DLLs (`LoadLibraryA`), so a mod can override
+    `DieselPowerImplementation.dll` or another PE32 module.
+  - `compat/src/main.cpp` parses repeatable `--mod=NAME`/`--mod NAME` and
+    `--mod-dir=DIR`/`--mod-dir DIR`; a missing explicitly named mod reports
+    `tod_compat: mod not found: ...` and exits with status 2. Active mods and
+    the first override of each file are logged as `mod: enabled ...` and
+    `mod: override <relative> -> <path>`.
+- Added `tools/naz_pack.py` and `tools/test_naz_pack.py`:
+  - Packs a directory tree into a `.naz`, or takes `--base-archive` to keep the
+    original order/metadata and replace only files present in the input tree
+    (new files are appended).
+  - Uses stored payloads, 2-bit-rotated names, the 46-byte entry headers and
+    the 22-byte footer; the footer `+0x0c` field is written as the directory
+    size. Initial testing against the game showed that leaving it 0 makes the
+    game fail to open the archive, so it is now set to
+    `end_of_entries - first_header_offset`.
+- **Verification (observed):**
+  - Clean configure/build in `/tmp/opencode/build-modloader`;
+    `ctest --test-dir /tmp/opencode/build-modloader --output-on-failure` ->
+    `100% tests passed, 0 tests failed out of 12`, including
+    `mod_loader_tests` (priority, fallback, relative paths, outside paths,
+    case-insensitive lookup, auto-discovery, missing mod/error paths) and
+    `naz_pack_tests` (fresh pack, base-archive merge, single-file change,
+    footer size, CLI round-trip).
+  - Real run:
+    `tod_compat --run --renderer=opengl --mod-dir=/tmp/opencode/modtest
+    --mod=mymod TOD-GOG.exe` logged
+    `mod: override DieselPowerImplementation.dll -> ...`,
+    `mod: override dpconfig.dpc -> ...`,
+    `mod: override sounds.naz -> ...`, loaded the DLL, reached
+    `d3d9: Present #1` and `d3d9: Present #1000`, and stayed alive until the
+    timeout kill.
+  - Repacked `sounds.naz` from its 978 base entries using
+    `tools/naz_pack.py /tmp/opencode/naz_empty --base-archive sounds.naz`:
+    all checked payloads (entries 0, 2, 188, 231, 500, 977) matched the
+    original SHA-256, and the game logged
+    `Opening zip <sounds.naz> into slot 1` and reached
+    `d3d9: Present #1000` without crashing.
+  - Missing mod check:
+    `tod_compat --run --mod=missing-mod TOD-GOG.exe` exited with code 2 and
+    printed `tod_compat: mod not found: missing-mod (looked in
+    .../mods/missing-mod)`.
+- Docs updated in `compat/README.md` (`--mod-dir`, `--mod`, "Mods" section and
+  example layout) and `NAZ_FORMAT.md` (footer directory-size field and
+  `naz_pack.py` tooling).

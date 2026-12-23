@@ -1,6 +1,7 @@
 #include "executor.h"
 #include "mission.h"
 #include "mission_compat.h"
+#include "mod_loader.h"
 #include "resolution.h"
 #include "fps_overlay.h"
 #include "pe_image.h"
@@ -9,6 +10,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unistd.h>
+#include <vector>
 
 int main(int argc, char** argv)
 {
@@ -16,6 +19,9 @@ int main(int argc, char** argv)
     bool showFps = false;
     const char* renderer = nullptr;
     bool rendererMissing = false;
+    bool optionMissingValue = false;
+    std::string modDirectory;
+    std::vector<std::string> modNames;
     const char* imagePath = nullptr;
     for (int i = 1; i < argc; ++i)
     {
@@ -25,6 +31,24 @@ int main(int argc, char** argv)
             showFps = true;
         else if (std::strcmp(argv[i], "--fullscreen") == 0)
             requestedFullscreen = true;
+        else if (std::strcmp(argv[i], "--mod-dir") == 0)
+        {
+            if (i + 1 < argc)
+                modDirectory = argv[++i];
+            else
+                optionMissingValue = true;
+        }
+        else if (std::strncmp(argv[i], "--mod-dir=", 10) == 0)
+            modDirectory = argv[i] + 10;
+        else if (std::strcmp(argv[i], "--mod") == 0)
+        {
+            if (i + 1 < argc)
+                modNames.emplace_back(argv[++i]);
+            else
+                optionMissingValue = true;
+        }
+        else if (std::strncmp(argv[i], "--mod=", 6) == 0)
+            modNames.emplace_back(argv[i] + 6);
         else if (std::strcmp(argv[i], "--renderer") == 0)
         {
             if (i + 1 < argc)
@@ -66,12 +90,12 @@ int main(int argc, char** argv)
             imagePath = nullptr;
     }
 
-    if (!imagePath || rendererMissing)
+    if (!imagePath || rendererMissing || optionMissingValue)
     {
         std::fprintf(stderr,
                      "usage: %s [--run] [--show-fps] [--fullscreen] "
                      "[--resolution=WIDTHxHEIGHT] "
-                     "[--mission=NAME|INDEX] "
+                     "[--mission=NAME|INDEX] [--mod-dir=DIR] [--mod=NAME] "
                      "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
                      argv[0]);
         return 2;
@@ -93,6 +117,23 @@ int main(int argc, char** argv)
 
     if (showFps)
         CompatFpsOverlaySetEnabled(true);
+
+    {
+        char workingDirectory[4096] = {};
+        if (!getcwd(workingDirectory, sizeof(workingDirectory)))
+        {
+            std::fprintf(stderr,
+                         "tod_compat: cannot determine the game directory\n");
+            return 1;
+        }
+        std::string modError;
+        if (!CompatModsInit(workingDirectory, modDirectory, modNames,
+                             &modError))
+        {
+            std::fprintf(stderr, "tod_compat: %s\n", modError.c_str());
+            return 2;
+        }
+    }
 
     PeImage image;
     std::string error;

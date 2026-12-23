@@ -34,6 +34,7 @@ add_executable(tod_compat
     src/game_trace.cpp
     src/resolution_compat.cpp
     src/mission_compat.cpp
+    src/mod_loader.cpp
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
@@ -101,6 +102,13 @@ add_executable(input_tests
 target_include_directories(input_tests PRIVATE include ${SDL2_INCLUDE_DIRS})
 target_link_libraries(input_tests PRIVATE ${SDL2_LIBRARIES} Threads::Threads)
 
+add_executable(mod_loader_tests
+    tests/mod_loader_tests.cpp
+    src/mod_loader.cpp
+)
+target_include_directories(mod_loader_tests PRIVATE include)
+target_link_libraries(mod_loader_tests PRIVATE Threads::Threads)
+
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
 add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
@@ -111,8 +119,10 @@ add_test(NAME win32_path_tests COMMAND win32_path_tests)
 add_test(NAME mission_tests COMMAND mission_tests)
 add_test(NAME audio_mixer_tests COMMAND audio_mixer_tests)
 add_test(NAME input_tests COMMAND input_tests)
+add_test(NAME mod_loader_tests COMMAND mod_loader_tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME debug_launcher_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/debug_launcher.py --selftest)
+    add_test(NAME naz_pack_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_naz_pack.py)
 endif()

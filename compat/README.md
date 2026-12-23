@@ -110,6 +110,12 @@ The compatibility layer now includes:
   profile and save games are written under `$HOME/Documents/Total Overdose/`
   instead of an unmappable `C:\Documents and Settings\...` path
   (`compat/include/win32_paths.h`).
+- **Loose-file mods:** `compat/include/mod_loader.h` / `compat/src/mod_loader.cpp`
+  overlay enabled mod directories on top of the game directory for read-only
+  file access (`CreateFileA/W`, `GetFileAttributesA`, `FindFirstFileA` and
+  loaded DLLs). Mods can replace whole files such as `.naz` archives, configs
+  or `DieselPowerImplementation.dll` without modifying the original game
+  files. See "Mods" below.
 
 `./build-option-b/tod_compat --run /path/to/TOD.exe` reports the first
 unimplemented import as `unimplemented import: <module>!<symbol> (index N)` and
@@ -228,6 +234,8 @@ one path to the Windows executable:
 | `--resolution=WIDTHxHEIGHT` | see the list below | Override the launch resolution. Must use a lowercase `x` and match one of the supported modes exactly. Rejected values exit with status 2. Omit the option to use the game's normal resolution handling (800x600 default, changeable in SETTINGS). |
 | `--fullscreen` | none | Create the SDL window in borderless fullscreen desktop mode (`SDL_WINDOW_FULLSCREEN_DESKTOP`) instead of the default resizable window. The internal render resolution still comes from the game/`--resolution`, scaled to fill the display. Omit for windowed mode. |
 | `--mission=NAME\|INDEX` | a mission name (case-insensitive) or a decimal `Start_Mission` index | Load that mission directly when its start script runs instead of following the New Game tutorial/next-mission sequence. Invalid values exit with status 2. Omit the option for normal New Game/load-game behavior. |
+| `--mod-dir=DIR` | directory path (default: `mods` inside the game directory) | Directory containing mod folders. Relative paths are resolved against the game working directory. |
+| `--mod=NAME` | mod directory name under `--mod-dir` | Enable one mod. May be repeated; later `--mod` entries override earlier ones. If no `--mod` is given, every immediate subdirectory of `--mod-dir` is enabled in lexical order. A missing named mod exits with status 2. |
 | `<TOD.exe>` | path (required, exactly one positional argument) | The Windows PE32 image to load and run, for example `/path/to/TOD-GOG.exe` or `../unpacked_no_dvd/TOD_full.exe`. A missing image path or more than one positional argument prints the usage line and exits with status 2; an unreadable image path reports `load failed` and exits with status 1. |
 
 Examples:
@@ -244,6 +252,8 @@ Examples:
   --resolution=1920x1080 /path/to/TOD-GOG.exe
 ./build-option-b/tod_compat --run --renderer=software \
   --resolution=800x600 --mission=5 /path/to/TOD-GOG.exe
+./build-option-b/tod_compat --run --renderer=opengl \
+  --mod-dir=mods --mod=base --mod=no-hud /path/to/TOD-GOG.exe
 ```
 
 Invalid `--resolution` or `--mission` values are reported on stderr and cause
@@ -266,9 +276,10 @@ launching the game with a live log window:
 python3 compat/tools/debug_launcher.py
 ```
 
-It exposes every launch option listed above (`--run`, `--show-fps`,
-`--fullscreen`, `--renderer`, `--resolution`, `--mission`, extra arguments and
-the `TOD_COMPAT_*` / SDL environment variables), removes inherited managed
+It exposes the main launch options (`--run`, `--show-fps`, `--fullscreen`,
+`--renderer`, `--resolution`, `--mission`), extra arguments (for example
+`--mod-dir=... --mod=...`) and the `TOD_COMPAT_*` / SDL environment variables,
+removes inherited managed
 variables before applying the GUI choices, saves the form to
 `~/.config/tod_debug_launcher.json`, and starts the game from the configured
 working directory. The launcher also supports:
@@ -317,6 +328,64 @@ Add `--fullscreen` to create the window as a borderless fullscreen desktop
 window (`SDL_WINDOW_FULLSCREEN_DESKTOP`). The backbuffer resolution is still
 selected by `--resolution` or the game's settings; it is scaled to the display.
 Without `--fullscreen` the window stays resizable and windowed.
+
+### Mods
+
+A mod is a directory whose files mirror the game directory. Enable mods with
+`--mod-dir` and one or more `--mod` options:
+
+```bash
+./build-option-b/tod_compat --run --renderer=opengl \
+  --mod-dir=mods --mod=text-fix --mod=no-hud \
+  /path/to/TOD-GOG.exe
+```
+
+Example layout:
+
+```text
+mods/
+  text-fix/
+    data_pc/...
+  no-hud/
+    blocks.naz
+    dpconfig.dpc
+    DieselPowerImplementation.dll
+```
+
+Resolution rules:
+
+- Paths inside the game directory are looked up in the enabled mods in reverse
+  order (the last `--mod` wins).
+- Lookup is case-insensitive per path component, so Windows paths such as
+  `Data\Level.Main` match `data/level.main`.
+- Only read-only opens are redirected; writes (saves, settings) always go to
+  the real game directory.
+- Missing files fall back to the original game directory.
+- Wildcard directory enumeration (`FindFirstFileA` with `*`/`?`) is not merged
+  with mod directories; it enumerates the original game directory. Direct file
+  opens, attributes and DLL loads do use the mod overlay.
+- With no `--mod` arguments, every immediate subdirectory of `--mod-dir` is
+  enabled in lexical order.
+- Every active mod and every redirected file is logged once, for example:
+  `mod: override sounds.naz -> /path/to/mods/my-mod/sounds.naz`.
+
+Mods can replace whole files such as `.naz` archives, `dpconfig.dpc` or
+`DieselPowerImplementation.dll`. Individual entries inside an already-packed
+`.naz` require repacking the archive; `tools/naz_pack.py` builds a `.naz` from
+a directory tree, or from an original archive plus only the changed files:
+
+```bash
+# list/extract
+python3 tools/naz_extract.py sounds.naz --list
+python3 tools/naz_extract.py sounds.naz --extract 0 --output /tmp/snd
+
+# repack all files from a directory
+python3 tools/naz_pack.py /tmp/snd --output mods/my-mod/sounds.naz
+
+# or keep the original archive and override only the files in /tmp/changes
+python3 tools/naz_pack.py /tmp/changes --base-archive sounds.naz \
+  --output mods/my-mod/sounds.naz
+```
 
 ### Save location
 
