@@ -4666,6 +4666,9 @@ namespace
         { 1024, 768 },
         { 1280, 1024 },
         { 1600, 1200 },
+        // Append modes to preserve the indices of the existing settings.
+        { 1366, 768 },
+        { 1920, 1080 },
     };
     constexpr uint32_t kModeCount =
         static_cast<uint32_t>(sizeof(kModes) / sizeof(kModes[0]));

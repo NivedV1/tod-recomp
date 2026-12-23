@@ -182,6 +182,13 @@ stdcall/cdecl shim uses `COMPAT_ALIGNED_STACK` (`force_align_arg_pointer`, see
 
 ## Run
 
+The compatibility adapter advertises 640x480, 800x600, 1024x768, 1280x1024,
+1600x1200, 1366x768 and 1920x1080 to the game. Select the desired resolution
+in the game's graphics settings. The two widescreen modes are appended to
+preserve existing mode indices. Their in-game availability, HUD layout and
+camera aspect ratio still require interactive verification; advertising a
+mode alone does not establish correct widescreen rendering.
+
 ```bash
 ./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image
 ./build-option-b/tod_compat --run /path/to/TOD.exe    # execute it

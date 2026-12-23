@@ -9,6 +9,12 @@ Last updated 2026-12-05.
 
 ## Progress summary
 
+Option B compatibility follow-up (2026-12-23):
+- [x] Advertise 1366x768 and 1920x1080 through the D3D9 adapter mode list,
+      retaining the existing mode indices.
+- [ ] Verify selection, rendered resolution, HUD layout and camera aspect
+      ratio interactively in both widescreen modes.
+
 | Item | State |
 | --- | --- |
 | Source↔binary map (`SOURCE_BINARY_MAP.md`) | Done — 24,499 procedures, 3,881 annotations classified |
