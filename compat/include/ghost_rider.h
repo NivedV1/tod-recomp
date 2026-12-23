@@ -16,6 +16,10 @@
 //   Hellfire trail.
 // - Flame Chain: a 16-node Verlet rope drawn from the player's right hand
 //   toward a moving target (or latched onto the Hellcycle when it is visible).
+//   Pressing G or the middle mouse button while the player is on screen
+//   performs a Flame Chain strike: the chain lashes to the aim point and the
+//   game's own attack input is pulsed so the strike can deal real damage
+//   through the game's weapon handling.
 
 void CompatGhostRiderRequest();
 bool CompatGhostRiderRequested();

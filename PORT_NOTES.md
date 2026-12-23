@@ -8525,3 +8525,42 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   summon/teleport, Hellfire Nova, fire immunity, enemy grapple/chain damage or
   vehicle physics changes yet. The chain is anchored to an approximate hand
   position derived from the player bbox rather than a mapped `Hand_R` bone.
+
+## 305. Option B Flame Chain weapon strike
+
+- `compat/include/ghost_rider.h` / `compat/src/ghost_rider.cpp`:
+  - Added a Flame Chain strike triggered by holding **G** (`DIK_G`, 0x22) or
+    the **middle mouse button** (button index 2) while the player is on screen.
+  - During a strike (20 frames), the chain target moves to the aim point
+    (screen centre 50%, 42%) and a fading impact burst is drawn at the tip.
+  - The strike pulses the compatibility layer's injected left-mouse input
+    (button 0 down for 3 frames, then released) so the game's own attack
+    handling fires its equipped weapon and can deal real damage.
+  - Each strike logs `ghost-rider: Flame Chain strike`.
+- `compat/include/sdl_input.h` / `compat/src/sdl_input.cpp`:
+  - Added `CompatIsKeyDown(dik)`, `CompatIsMouseButtonDown(buttonIndex)` and
+    `CompatInjectMouseButton(buttonIndex, down)`.
+  - Injected mouse button changes both the polled DirectInput button state and
+    the buffered `GetDeviceData` queue (offset `12 + buttonIndex`, data
+    `0x80`/`0x00`).
+- `compat/tests/input_tests.cpp`: tests non-destructive key queries and
+  synthetic left/middle mouse button injection (state and queued events).
+- `compat/CMakeLists.txt`: `ghost_rider_tests` now also links
+  `src/sdl_input.cpp` and SDL2.
+- **Verification (observed):**
+  - `ctest --test-dir /tmp/opencode/build-ghost-rider-final --output-on-failure`
+    -> `100% tests passed, 0 tests failed out of 13`.
+  - Drove the game into `MM020_ContactMarco` with
+    `--ghost-rider --renderer=opengl --resolution=1280x720` and
+    `TOD_COMPAT_GAME_TRACE=1`, waited 12 seconds after mission selection, then
+    sent `G` down/up via `/tmp/opencode/keysend`.
+  - The game log showed, in order:
+    - `ghost-rider: Flame Chain strike`
+    - `game: [1798046141.551] Bullet::Shoot_Impl #1 self=0xEB4AB2F8
+      iterations=1 spread=1.300 speed=1.000 start=(-89.29,5.69,228.95)
+      dir=(-13.14,0.51,0.45)`
+  - This confirms the chain strike triggered the game's native weapon attack
+    path.
+- **Limitations:** the chain has no per-enemy hit detection of its own; it
+  causes damage by pulsing the game's existing attack input toward the current
+  aim. Hit detection/pull/ignite, Hellfire Nova and fire immunity remain open.

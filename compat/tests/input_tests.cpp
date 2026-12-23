@@ -144,6 +144,8 @@ int main()
         CompatGetKeyboardState(keyState);
         check(keyState[0x11] == 0x80,
               "W key is reported as DIK_W (0x11) held");
+        check(CompatIsKeyDown(0x11),
+              "non-destructive key query reports W held");
 
         CompatInputEvent events[4] = {};
         const uint32_t count = CompatDrainKeyboardEvents(events, 4);
@@ -159,9 +161,37 @@ int main()
         CompatGetKeyboardState(keyState);
         check(keyState[0x11] == 0,
               "W key release clears the DirectInput state");
+        check(!CompatIsKeyDown(0x11),
+              "non-destructive key query reports W released");
         CompatDrainKeyboardEvents(events, 4);
         check(CompatDrainKeyboardEvents(events, 4) == 0,
               "keyboard event queue drains");
+    }
+
+    // ----- Synthetic mouse injection --------------------------------------
+    {
+        CompatDrainMouseEvents(nullptr, 0);
+        CompatInjectMouseButton(0, true);
+        check(CompatIsMouseButtonDown(0),
+              "injected left mouse button is reported as held");
+        CompatInputEvent events[4] = {};
+        uint32_t count = CompatDrainMouseEvents(events, 4);
+        check(count == 1 && events[0].offset == 12 && events[0].data == 0x80,
+              "injected left mouse down is queued as a DirectInput event");
+
+        CompatInjectMouseButton(0, false);
+        check(!CompatIsMouseButtonDown(0),
+              "injected left mouse release clears the state");
+        count = CompatDrainMouseEvents(events, 4);
+        check(count == 1 && events[0].offset == 12 && events[0].data == 0,
+              "injected left mouse up is queued as a DirectInput event");
+
+        CompatInjectMouseButton(2, true);
+        check(CompatIsMouseButtonDown(2),
+              "injected middle mouse button is reported as held");
+        CompatDrainMouseEvents(events, 4);
+        CompatInjectMouseButton(2, false);
+        CompatDrainMouseEvents(events, 4);
     }
 
     if (window)

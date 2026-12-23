@@ -344,6 +344,37 @@ COMPAT_ALIGNED_STACK void CompatGetKeyboardState(uint8_t* out)
     pthread_mutex_unlock(&g_InputMutex);
 }
 
+COMPAT_ALIGNED_STACK bool CompatIsKeyDown(const uint8_t dik)
+{
+    CompatPumpSdlInput();
+    pthread_mutex_lock(&g_InputMutex);
+    const bool down = g_KeyboardState[dik & 0xFFu] != 0;
+    pthread_mutex_unlock(&g_InputMutex);
+    return down;
+}
+
+COMPAT_ALIGNED_STACK bool CompatIsMouseButtonDown(const uint8_t buttonIndex)
+{
+    CompatPumpSdlInput();
+    pthread_mutex_lock(&g_InputMutex);
+    const bool down = buttonIndex < 8 &&
+                       g_MouseButtons[buttonIndex & 7u] != 0;
+    pthread_mutex_unlock(&g_InputMutex);
+    return down;
+}
+
+COMPAT_ALIGNED_STACK void CompatInjectMouseButton(const uint8_t buttonIndex,
+                                                   const bool down)
+{
+    if (buttonIndex >= 8)
+        return;
+    pthread_mutex_lock(&g_InputMutex);
+    g_MouseButtons[buttonIndex] = down ? 0x80u : 0x00u;
+    PushEvent(g_MouseEvents, static_cast<uint32_t>(12 + buttonIndex),
+              down ? 0x80 : 0x00, SDL_GetTicks());
+    pthread_mutex_unlock(&g_InputMutex);
+}
+
 COMPAT_ALIGNED_STACK void CompatGetMouseState(int32_t* deltaX, int32_t* deltaY,
                                               int32_t* deltaZ,
                                               uint8_t* buttons4)

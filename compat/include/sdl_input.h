@@ -25,6 +25,14 @@ void CompatPumpSdlInput();
 // is held, 0 otherwise.
 void CompatGetKeyboardState(uint8_t* out);
 
+// Non-destructive queries for mods/input shortcuts.
+bool CompatIsKeyDown(uint8_t dik);
+bool CompatIsMouseButtonDown(uint8_t buttonIndex);
+
+// Injects a synthetic mouse button state into the DirectInput shims (used by
+// built-in mods to trigger the game's own attack handling).
+void CompatInjectMouseButton(uint8_t buttonIndex, bool down);
+
 // Returns the relative mouse motion and button state accumulated since the
 // last call (buttons: 0x80 when held).  The motion deltas are reset.
 void CompatGetMouseState(int32_t* deltaX, int32_t* deltaY, int32_t* deltaZ,

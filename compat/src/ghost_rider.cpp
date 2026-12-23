@@ -1,5 +1,6 @@
 #include "ghost_rider.h"
 #include "mod_loader.h"
+#include "sdl_input.h"
 
 #include <algorithm>
 #include <array>
@@ -63,6 +64,11 @@ namespace
     bool g_Initialized = false;
     bool g_VehicleLogged = false;
     bool g_ChainInitialized = false;
+    bool g_AttackHeld = false;
+    bool g_StrikeActive = false;
+    bool g_InjectingFire = false;
+    uint64_t g_StrikeStartFrame = 0;
+    uint64_t g_InjectFramesRemaining = 0;
     uint64_t g_Frame = 0;
     uint64_t g_ChainLastFrame = 0;
     Bounds g_Bounds;
@@ -824,7 +830,15 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
     const float handY = top + boxHeight * 0.48f;
     float targetX = 0.0f;
     float targetY = 0.0f;
-    if (g_VehicleBounds.valid)
+    const uint64_t strikeAge = g_StrikeActive
+        ? g_Frame - g_StrikeStartFrame : 0u;
+    if (g_StrikeActive)
+    {
+        // Lash toward the crosshair / centre of the view.
+        targetX = static_cast<float>(frameWidth) * 0.50f;
+        targetY = static_cast<float>(frameHeight) * 0.42f;
+    }
+    else if (g_VehicleBounds.valid)
     {
         targetX = (g_VehicleBounds.minX + g_VehicleBounds.maxX) * 0.5f;
         targetY = g_VehicleBounds.minY +
@@ -844,6 +858,31 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
     targetY = std::max(0.0f,
                         std::min(static_cast<float>(frameHeight - 1u), targetY));
     UpdateAndDrawChain(frameWidth, frameHeight, handX, handY, targetX, targetY);
+
+    if (g_StrikeActive && strikeAge < 20u)
+    {
+        // Bright impact burst at the chain tip, fading over the strike.
+        const float fade = 1.0f - static_cast<float>(strikeAge) / 20.0f;
+        const float radius = 8.0f + 22.0f * (1.0f - fade);
+        const int ix = static_cast<int>(targetX);
+        const int iy = static_cast<int>(targetY);
+        const int r = static_cast<int>(radius);
+        for (int oy = -r; oy <= r; ++oy)
+        {
+            for (int ox = -r; ox <= r; ++ox)
+            {
+                const float d = std::sqrt(
+                    static_cast<float>(ox * ox + oy * oy)) / radius;
+                if (d >= 1.0f)
+                    continue;
+                const float core = 1.0f - d;
+                SetOverlayPixel(frameWidth, frameHeight, ix + ox, iy + oy,
+                                 255.0f, 150.0f + core * 100.0f,
+                                 40.0f + core * 160.0f,
+                                 fade * (0.35f + core * 0.6f));
+            }
+        }
+    }
     }
 
     // Hellfire on the existing vehicle used as the Hellcycle (draws that used
@@ -943,6 +982,39 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
 
 void CompatGhostRiderEndFrame()
 {
+    if (g_Requested)
+    {
+        // Middle mouse button or G triggers a Flame Chain strike while the
+        // player is on screen.  The visual chain lashes to the aim point and
+        // the game's own attack input is pulsed so the strike deals damage.
+        const bool attackHeld =
+            CompatIsKeyDown(0x22u /* DIK_G */) ||
+            CompatIsMouseButtonDown(2u);
+        if (attackHeld && !g_AttackHeld && g_Bounds.valid)
+        {
+            g_StrikeActive = true;
+            g_StrikeStartFrame = g_Frame;
+            g_InjectingFire = true;
+            g_InjectFramesRemaining = 3;
+            CompatInjectMouseButton(0u, true);
+            std::fprintf(stderr, "ghost-rider: Flame Chain strike\n");
+            std::fflush(stderr);
+        }
+        else if (g_InjectingFire)
+        {
+            if (g_InjectFramesRemaining > 0)
+                --g_InjectFramesRemaining;
+            if (g_InjectFramesRemaining == 0)
+            {
+                CompatInjectMouseButton(0u, false);
+                g_InjectingFire = false;
+            }
+        }
+        g_AttackHeld = attackHeld;
+        if (g_StrikeActive && g_Frame - g_StrikeStartFrame > 20u)
+            g_StrikeActive = false;
+    }
+
     if (g_VehicleBounds.valid)
     {
         const float x = (g_VehicleBounds.minX + g_VehicleBounds.maxX) * 0.5f;

@@ -114,10 +114,12 @@ add_executable(ghost_rider_tests
     tests/ghost_rider_tests.cpp
     src/ghost_rider.cpp
     src/mod_loader.cpp
+    src/sdl_input.cpp
 )
-target_include_directories(ghost_rider_tests PRIVATE include)
+target_include_directories(ghost_rider_tests PRIVATE include ${SDL2_INCLUDE_DIRS})
 target_link_libraries(ghost_rider_tests PRIVATE
     Threads::Threads
+    ${SDL2_LIBRARIES}
     avformat
     avcodec
     swscale

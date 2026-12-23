@@ -435,10 +435,16 @@ What the first version does:
   flames plus a fading Hellfire trail as the Hellcycle moves. The overlay is
   composited during present in the OpenGL/Vulkan GPU path and combined with the
   `--show-fps` overlay if both are enabled.
-- **Flame Chain visual**: a 16-node Verlet rope anchored at the player's right
+- **Flame Chain weapon**: a 16-node Verlet rope anchored at the player's right
   hand, with a sinusoidal whip wave, drawn as glowing chain segments with node
   sparks. When a Hellcycle is visible on screen the chain latches onto it;
   otherwise it whips toward a moving point in front of the player.
+  - Pressing **G** or the **middle mouse button** while the player is visible
+    starts a 20-frame Flame Chain strike: the chain lashes toward the aim point
+    (screen centre) with a bright impact burst, and the compatibility layer
+    pulses the game's left-mouse attack input for three frames so the strike
+    deals real damage through the game's own weapon/bullet handling.
+  - Each strike logs `ghost-rider: Flame Chain strike`.
 
 Logs:
 
@@ -455,8 +461,10 @@ First-version limitations:
   no new motorcycle model, no bike spawn/teleport, no 3D particle emitters, and
   no physics/collision changes. Vehicle flame/trail positioning depends on the
   game drawing vehicles with the overridden generic vehicle maps.
-- The Flame Chain is visual only: there is no Hellfire Nova, fire immunity,
-  enemy grapple/pull, or chain damage yet.
+- Flame Chain damage is delivered by pulsing the game's native attack input
+  while the chain strike is active, not by a chain-specific damage routine.
+  There is no Hellfire Nova, fire immunity, enemy grapple/pull, or per-enemy
+  chain hit detection yet.
 - Hellfire overlay is drawn in the GPU present path (OpenGL or Vulkan);
   the pure software presenter only gets the texture overrides.
 - It is a built-in `tod_compat` mode, not an external native plugin yet.
