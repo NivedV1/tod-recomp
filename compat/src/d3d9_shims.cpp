@@ -1266,10 +1266,15 @@ namespace
                                                    const uint32_t height)
     {
         TraceLog("d3d9: SDL_CreateWindow...\n");
+        Uint32 flags = SDL_WINDOW_SHOWN;
+        if (requestedFullscreen)
+            flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        else
+            flags |= SDL_WINDOW_RESIZABLE;
         g_Display.window = SDL_CreateWindow(
             "Total Overdose", SDL_WINDOWPOS_UNDEFINED,
             SDL_WINDOWPOS_UNDEFINED, static_cast<int>(width),
-            static_cast<int>(height), SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
+            static_cast<int>(height), flags);
         TraceLog("d3d9: SDL_CreateWindow -> %p\n",
                  static_cast<void*>(g_Display.window));
         if (!g_Display.window)
@@ -1302,7 +1307,11 @@ namespace
                                                    std::string* error)
     {
         CompatRenderBackendPrepareWindow(kind);
-        Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
+        Uint32 flags = SDL_WINDOW_SHOWN;
+        if (requestedFullscreen)
+            flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        else
+            flags |= SDL_WINDOW_RESIZABLE;
         if (kind == CompatRendererKind::OpenGL)
             flags |= SDL_WINDOW_OPENGL;
         else if (kind == CompatRendererKind::Vulkan)
@@ -1446,7 +1455,7 @@ namespace
             return false;
         if (g_Display.width != width || g_Display.height != height)
         {
-            if (g_Display.window)
+            if (g_Display.window && !requestedFullscreen)
                 SDL_SetWindowSize(g_Display.window, static_cast<int>(width),
                                    static_cast<int>(height));
             if (g_Display.active == CompatRendererKind::Software)

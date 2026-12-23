@@ -10,6 +10,9 @@ struct Resolution
 // Explicit launch resolution from --resolution=WIDTHxHEIGHT.
 inline Resolution requestedMode{};
 
+// Launch the SDL window in borderless fullscreen desktop mode (--fullscreen).
+inline bool requestedFullscreen = false;
+
 // Supported back-buffer modes. The first five preserve the original game's
 // display-mode indices; the rest are additional widescreen/high-resolution
 // modes.

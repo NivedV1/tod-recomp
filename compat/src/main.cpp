@@ -23,6 +23,8 @@ int main(int argc, char** argv)
             runImage = true;
         else if (std::strcmp(argv[i], "--show-fps") == 0)
             showFps = true;
+        else if (std::strcmp(argv[i], "--fullscreen") == 0)
+            requestedFullscreen = true;
         else if (std::strcmp(argv[i], "--renderer") == 0)
         {
             if (i + 1 < argc)
@@ -67,7 +69,8 @@ int main(int argc, char** argv)
     if (!imagePath || rendererMissing)
     {
         std::fprintf(stderr,
-                     "usage: %s [--run] [--show-fps] [--resolution=WIDTHxHEIGHT] "
+                     "usage: %s [--run] [--show-fps] [--fullscreen] "
+                     "[--resolution=WIDTHxHEIGHT] "
                      "[--mission=NAME|INDEX] "
                      "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
                      argv[0]);

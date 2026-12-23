@@ -226,6 +226,7 @@ one path to the Windows executable:
 | `--show-fps` | none | Enable the FPS overlay (`FPS: 123.4`) and the once-per-second `compat: [<epoch>] fps: ...` stderr log. Equivalent to `TOD_COMPAT_SHOW_FPS=1`; either source enables it. |
 | `--renderer <name>` or `--renderer=<name>` | `auto` (default), `software` (aliases `sdl`, `sdl2`), `opengl` (alias `gl`), `vulkan` (alias `vk`); case-insensitive | Select the present backend and, for `opengl`/`vulkan`, the GPU draw path. Overrides `TOD_COMPAT_RENDERER`. If omitted, `TOD_COMPAT_RENDERER` is used; otherwise `auto`. Invalid values print an error and exit with status 2. |
 | `--resolution=WIDTHxHEIGHT` | see the list below | Override the launch resolution. Must use a lowercase `x` and match one of the supported modes exactly. Rejected values exit with status 2. Omit the option to use the game's normal resolution handling (800x600 default, changeable in SETTINGS). |
+| `--fullscreen` | none | Create the SDL window in borderless fullscreen desktop mode (`SDL_WINDOW_FULLSCREEN_DESKTOP`) instead of the default resizable window. The internal render resolution still comes from the game/`--resolution`, scaled to fill the display. Omit for windowed mode. |
 | `--mission=NAME\|INDEX` | a mission name (case-insensitive) or a decimal `Start_Mission` index | Load that mission directly when its start script runs instead of following the New Game tutorial/next-mission sequence. Invalid values exit with status 2. Omit the option for normal New Game/load-game behavior. |
 | `<TOD.exe>` | path (required, exactly one positional argument) | The Windows PE32 image to load and run, for example `/path/to/TOD-GOG.exe` or `../unpacked_no_dvd/TOD_full.exe`. A missing image path or more than one positional argument prints the usage line and exits with status 2; an unreadable image path reports `load failed` and exits with status 1. |
 
@@ -239,6 +240,8 @@ Examples:
 ./build-option-b/tod_compat --run --renderer=vulkan /path/to/TOD.exe
 ./build-option-b/tod_compat --run --renderer=opengl \
   --resolution=1366x768 --mission=MM020_ContactMarco /path/to/TOD-GOG.exe
+./build-option-b/tod_compat --run --renderer=opengl --fullscreen \
+  --resolution=1920x1080 /path/to/TOD-GOG.exe
 ./build-option-b/tod_compat --run --renderer=software \
   --resolution=800x600 --mission=5 /path/to/TOD-GOG.exe
 ```
@@ -264,8 +267,8 @@ python3 compat/tools/debug_launcher.py
 ```
 
 It exposes every launch option listed above (`--run`, `--show-fps`,
-`--renderer`, `--resolution`, `--mission`, extra arguments and the
-`TOD_COMPAT_*` / SDL environment variables), removes inherited managed
+`--fullscreen`, `--renderer`, `--resolution`, `--mission`, extra arguments and
+the `TOD_COMPAT_*` / SDL environment variables), removes inherited managed
 variables before applying the GUI choices, saves the form to
 `~/.config/tod_debug_launcher.json`, and starts the game from the configured
 working directory. The launcher also supports:
@@ -300,6 +303,11 @@ settings label shows the active launch mode. Omit the flag to change
 resolutions normally in the settings menu. OpenGL and Vulkan startup and
 in-settings changes were verified up to `1920x1080`; HUD proportions and camera
 framing in actual missions at each aspect ratio still need visual review.
+
+Add `--fullscreen` to create the window as a borderless fullscreen desktop
+window (`SDL_WINDOW_FULLSCREEN_DESKTOP`). The backbuffer resolution is still
+selected by `--resolution` or the game's settings; it is scaled to the display.
+Without `--fullscreen` the window stays resizable and windowed.
 
 ### Save location
 

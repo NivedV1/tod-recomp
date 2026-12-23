@@ -8108,3 +8108,22 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     -> `100% tests passed, 0 tests failed out of 10`; `audio_mixer_tests`
     covers cursor interpolation, jitter hold, looping wrap, non-looping clamp,
     frequency scaling and stopped buffers.
+
+## 297. Option B `--fullscreen` launch option
+
+- Added `--fullscreen` (`compat/src/main.cpp`, `compat/include/resolution.h`),
+  stored in `requestedFullscreen`. When set, `DisplayInitSoftware` and
+  `DisplayInitHardware` in `compat/src/d3d9_shims.cpp` create the SDL window
+  with `SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_SHOWN` instead of
+  `SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN`; the in-game resolution reset path
+  skips `SDL_SetWindowSize` while fullscreen. The D3D9 backbuffer resolution is
+  unchanged and is scaled to the fullscreen window by the software, OpenGL and
+  Vulkan presenters.
+- The Tkinter debug launcher (`compat/tools/debug_launcher.py`) exposes a
+  `--fullscreen` checkbox, persists it in `~/.config/tod_debug_launcher.json`,
+  and includes it in the command preview; its `--selftest` covers command
+  ordering and config round-tripping.
+- Verified with the game running on `DISPLAY=:0`: with `--fullscreen` the SDL
+  window covers the full 2560x1440 display (`xdotool getwindowgeometry`),
+  while the default launch remains the resizable 800x600 window; the OpenGL
+  backend started and presented frames in both modes.
