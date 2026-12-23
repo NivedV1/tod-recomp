@@ -83,7 +83,11 @@ The compatibility layer now includes:
 - **File system:** `CreateFileA/W`, `ReadFile`, `WriteFile`, `SetFilePointer`,
   `GetFileSize`, `CloseHandle`, and real `FindFirstFileA`/`FindNextFileA`/
   `FindClose` over POSIX directories/`stat` (timestamps are returned as real
-  `FILETIME` values).
+  `FILETIME` values). `SHGetFolderPathA` maps Windows CSIDL folders to real
+  host directories (`CSIDL_PERSONAL` -> `$HOME/Documents`), so the game's
+  profile and save games are written under `$HOME/Documents/Total Overdose/`
+  instead of an unmappable `C:\Documents and Settings\...` path
+  (`compat/include/win32_paths.h`).
 
 `./build-option-b/tod_compat --run /path/to/TOD.exe` reports the first
 unimplemented import as `unimplemented import: <module>!<symbol> (index N)` and
@@ -201,6 +205,10 @@ Vulkan startup and in-settings changes were verified up to `1920x1080`; HUD
 proportions and camera framing in actual missions at each aspect ratio still
 need visual review.
 
+Save games and the profile are written under `$HOME/Documents/Total Overdose/`
+(`savegames/SlotNN` for saves). `SHGetFolderPathA(CSIDL_PERSONAL)` is mapped
+to `$HOME/Documents`; other CSIDLs map under `$HOME` as well.
+
 ```bash
 ./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image
 ./build-option-b/tod_compat --run /path/to/TOD.exe    # execute it
@@ -280,9 +288,13 @@ fixed-function draws on the GPU instead of the CPU software rasterizer
   `compat/tools/embed_vulkan_shaders.py` into
   `compat/src/vulkan_shaders.h`. Both transform by the same row-vector
   world*view*projection matrix as the software rasterizer and evaluate the
-  two fixed-function texture stages (argument source, complement,
-  alpha-replicate, colour/alpha ops), diffuse/specular modulation, texture
-  factor, alpha test and texture wrapping/filtering.
+  two fixed-function texture stages (arguments `COLORARG0/1/2` and
+  `ALPHAARG0/1/2`, complement, alpha-replicate, colour/alpha ops including
+  `MULTIPLYADD` and `LERP`, diffuse/specular modulation, texture factor,
+  alpha test and texture wrapping/filtering). A stage whose `COLORARG1` is
+  `D3DTA_TEXTURE` with no texture bound terminates the cascade, matching D3D9.
+  The CPU combiner shared by the software rasterizer lives in
+  `compat/include/texture_combiner.h`.
 - **Presentation:** `Dev_Present` presents the GPU target directly on a
   fullscreen quad (`CompatGpuPresent`), compositing the FPS overlay from an
   RGBA8 texture when enabled, without reading the frame back to the CPU.

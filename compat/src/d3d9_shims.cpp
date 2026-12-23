@@ -4,6 +4,7 @@
 #include "resolution.h"
 #include "sdl_input.h"
 #include "stack_align.h"
+#include "texture_combiner.h"
 
 #include <SDL.h>
 
@@ -2179,6 +2180,8 @@ namespace
     constexpr uint32_t kTsAlphaArg1 = 5;
     constexpr uint32_t kTsAlphaArg2 = 6;
     constexpr uint32_t kTsTexCoordIndex = 11;
+    constexpr uint32_t kTsColorArg0 = 26;
+    constexpr uint32_t kTsAlphaArg0 = 27;
     constexpr uint32_t kTsConstant = 32;
 
     constexpr uint32_t kSampAddressU = 1;
@@ -2217,10 +2220,12 @@ namespace
                 device->texStageState[stage][state] = 0;
             device->texStageState[stage][kTsColorOp] =
                 stage == 0 ? 5u : 1u; // MODULATE / DISABLE
+            device->texStageState[stage][kTsColorArg0] = 1; // CURRENT
             device->texStageState[stage][kTsColorArg1] = 2; // TEXTURE
             device->texStageState[stage][kTsColorArg2] = 1; // CURRENT
             device->texStageState[stage][kTsAlphaOp] =
                 stage == 0 ? 5u : 1u;
+            device->texStageState[stage][kTsAlphaArg0] = 1; // CURRENT
             device->texStageState[stage][kTsAlphaArg1] = 2; // TEXTURE
             device->texStageState[stage][kTsAlphaArg2] = 1; // CURRENT
             device->texStageState[stage][kTsTexCoordIndex] = stage;
@@ -2561,9 +2566,11 @@ namespace
     struct StageInfo
     {
         uint32_t colorOp;
+        uint32_t colorArg0;
         uint32_t colorArg1;
         uint32_t colorArg2;
         uint32_t alphaOp;
+        uint32_t alphaArg0;
         uint32_t alphaArg1;
         uint32_t alphaArg2;
         uint32_t coordSet;
@@ -2593,9 +2600,11 @@ namespace
             stage.colorOp = device->texStageState[i][kTsColorOp];
             if (stage.colorOp == 0 || stage.colorOp == 1) // unset / DISABLE
                 break;
+            stage.colorArg0 = device->texStageState[i][kTsColorArg0];
             stage.colorArg1 = device->texStageState[i][kTsColorArg1];
             stage.colorArg2 = device->texStageState[i][kTsColorArg2];
             stage.alphaOp = device->texStageState[i][kTsAlphaOp];
+            stage.alphaArg0 = device->texStageState[i][kTsAlphaArg0];
             stage.alphaArg1 = device->texStageState[i][kTsAlphaArg1];
             stage.alphaArg2 = device->texStageState[i][kTsAlphaArg2];
             stage.coordSet =
@@ -2603,6 +2612,10 @@ namespace
             if (stage.coordSet >= kMaxStages)
                 stage.coordSet = i;
             Texture9* const texture = device->textures[i];
+            // D3D9: a stage whose COLORARG1 is D3DTA_TEXTURE but has no
+            // texture bound is not processed (nor are later stages).
+            if (!texture && (stage.colorArg1 & 0x0Fu) == 2u)
+                break;
             if (texture)
             {
                 stage.rgba = TextureRgba(texture);
@@ -2720,93 +2733,6 @@ namespace
         }
     }
 
-    inline void GetArgRgba(const uint32_t arg, const float* diffuse,
-                            const float* specular, const float* texture,
-                            const float* tfactor, const float* current,
-                            float* out)
-    {
-        const float* src = current;
-        switch (arg & 0x0Fu)
-        {
-        case 0: src = diffuse; break;   // D3DTA_DIFFUSE
-        case 1: src = current; break;   // D3DTA_CURRENT
-        case 2: src = texture; break;   // D3DTA_TEXTURE
-        case 3: src = tfactor; break;   // D3DTA_TFACTOR
-        case 4: src = specular; break;  // D3DTA_SPECULAR
-        default: src = current; break;
-        }
-        for (int i = 0; i < 4; ++i)
-            out[i] = src[i];
-        if (arg & 0x10u) // D3DTA_COMPLEMENT
-        {
-            for (int i = 0; i < 4; ++i)
-                out[i] = 1.0f - out[i];
-        }
-        if (arg & 0x20u) // D3DTA_ALPHAREPLICATE
-        {
-            out[0] = out[1] = out[2] = out[3];
-        }
-    }
-
-    inline void CombineColor(const uint32_t op, const float* a1, const float* a2,
-                              const float* diffuse, const float* texture,
-                              const float* current, const float* tfactor,
-                              float* out)
-    {
-        for (int i = 0; i < 3; ++i)
-        {
-            const float x = a1[i];
-            const float y = a2[i];
-            float value = x * y;
-            switch (op)
-            {
-            case 2: value = x; break;                    // SELECTARG1
-            case 3: value = y; break;                    // SELECTARG2
-            case 4: value = x * y; break;                // MODULATE
-            case 5: value = 2.0f * x * y; break;         // MODULATE2X
-            case 6: value = 4.0f * x * y; break;         // MODULATE4X
-            case 7: value = x + y; break;                // ADD
-            case 8: value = x + y - 0.5f; break;         // ADDSIGNED
-            case 9: value = 2.0f * (x + y - 0.5f); break; // ADDSIGNED2X
-            case 10: value = x - y; break;               // SUBTRACT
-            case 12: value = x + (y - x) * diffuse[3]; break; // BLENDDIFFUSEALPHA
-            case 13: value = x + (y - x) * texture[3]; break; // BLENDTEXTUREALPHA
-            case 14: value = x + (y - x) * tfactor[3]; break; // BLENDFACTORALPHA
-            case 15: value = x + y * (1.0f - texture[3]); break; // BLENDTEXTUREALPHAPM
-            case 16: value = x + (y - x) * current[3]; break; // BLENDCURRENTALPHA
-            case 17: value = x * texture[3]; break;      // PREMODULATE
-            case 26: value = x + (y - x) * current[3]; break; // LERP
-            default: value = x * y; break;
-            }
-            out[i] = value;
-        }
-    }
-
-    inline float CombineAlpha(const uint32_t op, const float a1, const float a2,
-                               const float diffuseAlpha,
-                               const float textureAlpha,
-                               const float currentAlpha,
-                               const float tfactorAlpha)
-    {
-        switch (op)
-        {
-        case 2: return a1;                                  // SELECTARG1
-        case 3: return a2;                                  // SELECTARG2
-        case 5: return 2.0f * a1 * a2;                      // MODULATE2X
-        case 6: return 4.0f * a1 * a2;                      // MODULATE4X
-        case 7: return a1 + a2;                             // ADD
-        case 8: return a1 + a2 - 0.5f;                      // ADDSIGNED
-        case 9: return 2.0f * (a1 + a2 - 0.5f);             // ADDSIGNED2X
-        case 10: return a1 - a2;                            // SUBTRACT
-        case 12: return a1 + (a2 - a1) * diffuseAlpha;      // BLENDDIFFUSEALPHA
-        case 13: return a1 + (a2 - a1) * textureAlpha;      // BLENDTEXTUREALPHA
-        case 14: return a1 + (a2 - a1) * tfactorAlpha;      // BLENDFACTORALPHA
-        case 16: return a1 + (a2 - a1) * currentAlpha;      // BLENDCURRENTALPHA
-        case 4:                                              // MODULATE
-        default: return a1 * a2;
-        }
-    }
-
     inline void EvaluatePixel(const StageInfo* const stages,
                                const uint32_t stageCount,
                                const float* const tfactor,
@@ -2822,27 +2748,33 @@ namespace
             if (stage.hasTexture)
                 SampleTexture(stage, uvs[i * 2u + 0u], uvs[i * 2u + 1u],
                                texture);
+            float arg0[4];
             float arg1[4];
             float arg2[4];
-            GetArgRgba(stage.colorArg1, diffuse, specular, texture, tfactor,
+            TextureCombinerGetArg(stage.colorArg0, diffuse, specular, texture, tfactor,
+                        current, arg0);
+            TextureCombinerGetArg(stage.colorArg1, diffuse, specular, texture, tfactor,
                         current, arg1);
-            GetArgRgba(stage.colorArg2, diffuse, specular, texture, tfactor,
+            TextureCombinerGetArg(stage.colorArg2, diffuse, specular, texture, tfactor,
                         current, arg2);
             float color[3];
-            CombineColor(stage.colorOp, arg1, arg2, diffuse, texture, current,
-                          tfactor, color);
+            TextureCombinerCombineColor(stage.colorOp, arg0, arg1, arg2, diffuse, texture,
+                          current, tfactor, color);
             float alpha = current[3];
             if (stage.alphaOp != 0 && stage.alphaOp != 1)
             {
+                float aarg0[4];
                 float aarg1[4];
                 float aarg2[4];
-                GetArgRgba(stage.alphaArg1, diffuse, specular, texture,
+                TextureCombinerGetArg(stage.alphaArg0, diffuse, specular, texture,
+                            tfactor, current, aarg0);
+                TextureCombinerGetArg(stage.alphaArg1, diffuse, specular, texture,
                             tfactor, current, aarg1);
-                GetArgRgba(stage.alphaArg2, diffuse, specular, texture,
+                TextureCombinerGetArg(stage.alphaArg2, diffuse, specular, texture,
                             tfactor, current, aarg2);
-                alpha = CombineAlpha(stage.alphaOp, aarg1[3], aarg2[3],
-                                      diffuse[3], texture[3], current[3],
-                                      tfactor[3]);
+                alpha = TextureCombinerCombineAlpha(stage.alphaOp, aarg0[3], aarg1[3],
+                                      aarg2[3], diffuse[3], texture[3],
+                                      current[3], tfactor[3]);
             }
             current[0] = color[0];
             current[1] = color[1];
@@ -4243,9 +4175,11 @@ namespace
                 break;
             CompatGpuStage& stage = state.stages[i];
             stage.colorOp = colorOp;
+            stage.colorArg0 = device->texStageState[i][kTsColorArg0];
             stage.colorArg1 = device->texStageState[i][kTsColorArg1];
             stage.colorArg2 = device->texStageState[i][kTsColorArg2];
             stage.alphaOp = device->texStageState[i][kTsAlphaOp];
+            stage.alphaArg0 = device->texStageState[i][kTsAlphaArg0];
             stage.alphaArg1 = device->texStageState[i][kTsAlphaArg1];
             stage.alphaArg2 = device->texStageState[i][kTsAlphaArg2];
             // Match the software rasterizer, which samples texture stage i
@@ -4256,6 +4190,10 @@ namespace
             stage.magFilter = device->samplerState[i][kSampMagFilter];
             stage.minFilter = device->samplerState[i][kSampMinFilter];
             Texture9* const texture = device->textures[i];
+            // D3D9: a stage whose COLORARG1 is D3DTA_TEXTURE but has no
+            // texture bound is not processed (nor are later stages).
+            if (!texture && (stage.colorArg1 & 0x0Fu) == 2u)
+                break;
             CompatGpuTexture* const gpuTexture =
                 texture ? GpuSamplerForTexture(texture) : nullptr;
             stage.hasTexture = gpuTexture != nullptr;

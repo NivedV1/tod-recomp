@@ -250,9 +250,11 @@ namespace
         int32_t stageCount = -1;
         int32_t coordSet[2] = { -1, -1 };
         int32_t colorOp[2] = { -1, -1 };
+        int32_t colorArg0[2] = { -1, -1 };
         int32_t colorArg1[2] = { -1, -1 };
         int32_t colorArg2[2] = { -1, -1 };
         int32_t alphaOp[2] = { -1, -1 };
+        int32_t alphaArg0[2] = { -1, -1 };
         int32_t alphaArg1[2] = { -1, -1 };
         int32_t alphaArg2[2] = { -1, -1 };
         int32_t tfactor = -1;
@@ -323,15 +325,19 @@ namespace
         "uniform int uCoord0;\n"
         "uniform int uCoord1;\n"
         "uniform int uColorOp0;\n"
+        "uniform int uColorArg00;\n"
         "uniform int uColorArg10;\n"
         "uniform int uColorArg20;\n"
         "uniform int uAlphaOp0;\n"
+        "uniform int uAlphaArg00;\n"
         "uniform int uAlphaArg10;\n"
         "uniform int uAlphaArg20;\n"
         "uniform int uColorOp1;\n"
+        "uniform int uColorArg01;\n"
         "uniform int uColorArg11;\n"
         "uniform int uColorArg21;\n"
         "uniform int uAlphaOp1;\n"
+        "uniform int uAlphaArg01;\n"
         "uniform int uAlphaArg11;\n"
         "uniform int uAlphaArg21;\n"
         "uniform vec4 uTFactor;\n"
@@ -357,10 +363,11 @@ namespace
         "    if (alphaRep != 0) v = vec4(v.a);\n"
         "    return v;\n"
         "}\n"
-        "vec3 combineColor(int op, vec4 a1, vec4 a2, vec4 diffuse,\n"
+        "vec3 combineColor(int op, vec4 a0, vec4 a1, vec4 a2, vec4 diffuse,\n"
         "                   vec4 texel, vec4 current, vec4 tfactor) {\n"
         "    vec3 x = a1.rgb;\n"
         "    vec3 y = a2.rgb;\n"
+        "    vec3 z = a0.rgb;\n"
         "    vec3 v = x * y;\n"
         "    if (op == 2) v = x;\n"
         "    else if (op == 3) v = y;\n"
@@ -371,30 +378,43 @@ namespace
         "    else if (op == 8) v = x + y - 0.5;\n"
         "    else if (op == 9) v = 2.0 * (x + y - 0.5);\n"
         "    else if (op == 10) v = x - y;\n"
+        "    else if (op == 11) v = x + y - x * y;\n"
         "    else if (op == 12) v = x + (y - x) * diffuse.a;\n"
         "    else if (op == 13) v = x + (y - x) * texel.a;\n"
         "    else if (op == 14) v = x + (y - x) * tfactor.a;\n"
         "    else if (op == 15) v = x + y * (1.0 - texel.a);\n"
         "    else if (op == 16) v = x + (y - x) * current.a;\n"
         "    else if (op == 17) v = x * texel.a;\n"
-        "    else if (op == 26) v = x + (y - x) * current.a;\n"
+        "    else if (op == 18) v = x + a1.a * y;\n"
+        "    else if (op == 19) v = x * y + a1.a;\n"
+        "    else if (op == 20) v = x + (1.0 - a1.a) * y;\n"
+        "    else if (op == 21) v = (1.0 - x) * y + a1.a;\n"
+        "    else if (op == 24) v = vec3(dot(a1.rgb - 0.5, a2.rgb - 0.5) * 4.0);\n"
+        "    else if (op == 25) v = z + x * y;\n"
+        "    else if (op == 26) v = z * x + (1.0 - z) * y;\n"
         "    return v;\n"
         "}\n"
-        "float combineAlpha(int op, float a1, float a2, float dA, float tA,\n"
+        "float combineAlpha(int op, float a0, float a1, float a2, float dA, float tA,\n"
         "                    float cA, float fA) {\n"
         "    float v = a1 * a2;\n"
         "    if (op == 2) v = a1;\n"
         "    else if (op == 3) v = a2;\n"
+        "    else if (op == 4) v = a1 * a2;\n"
         "    else if (op == 5) v = 2.0 * a1 * a2;\n"
         "    else if (op == 6) v = 4.0 * a1 * a2;\n"
         "    else if (op == 7) v = a1 + a2;\n"
         "    else if (op == 8) v = a1 + a2 - 0.5;\n"
         "    else if (op == 9) v = 2.0 * (a1 + a2 - 0.5);\n"
         "    else if (op == 10) v = a1 - a2;\n"
+        "    else if (op == 11) v = a1 + a2 - a1 * a2;\n"
         "    else if (op == 12) v = a1 + (a2 - a1) * dA;\n"
         "    else if (op == 13) v = a1 + (a2 - a1) * tA;\n"
         "    else if (op == 14) v = a1 + (a2 - a1) * fA;\n"
+        "    else if (op == 15) v = a1 + a2 * (1.0 - tA);\n"
         "    else if (op == 16) v = a1 + (a2 - a1) * cA;\n"
+        "    else if (op == 17) v = a1 * tA;\n"
+        "    else if (op == 25) v = a0 + a1 * a2;\n"
+        "    else if (op == 26) v = a0 * a1 + (1.0 - a0) * a2;\n"
         "    return v;\n"
         "}\n"
         "bool compareFunc(int func, float value, float reference) {\n"
@@ -422,37 +442,45 @@ namespace
         "        tex1 = texture2D(uTex1, uv);\n"
         "    }\n"
         "    if (uStageCount > 0) {\n"
+        "        vec4 a0 = getArg(uColorArg00, diffuse, specular, tex0,\n"
+        "                         uTFactor, current);\n"
         "        vec4 a1 = getArg(uColorArg10, diffuse, specular, tex0,\n"
         "                         uTFactor, current);\n"
         "        vec4 a2 = getArg(uColorArg20, diffuse, specular, tex0,\n"
         "                         uTFactor, current);\n"
-        "        vec3 color = combineColor(uColorOp0, a1, a2, diffuse, tex0,\n"
+        "        vec3 color = combineColor(uColorOp0, a0, a1, a2, diffuse, tex0,\n"
         "                                   current, uTFactor);\n"
         "        float alpha = current.a;\n"
         "        if (uAlphaOp0 != 0 && uAlphaOp0 != 1) {\n"
+        "            vec4 aa0 = getArg(uAlphaArg00, diffuse, specular, tex0,\n"
+        "                              uTFactor, current);\n"
         "            vec4 aa1 = getArg(uAlphaArg10, diffuse, specular, tex0,\n"
         "                              uTFactor, current);\n"
         "            vec4 aa2 = getArg(uAlphaArg20, diffuse, specular, tex0,\n"
         "                              uTFactor, current);\n"
-        "            alpha = combineAlpha(uAlphaOp0, aa1.a, aa2.a, diffuse.a,\n"
+        "            alpha = combineAlpha(uAlphaOp0, aa0.a, aa1.a, aa2.a, diffuse.a,\n"
         "                                  tex0.a, current.a, uTFactor.a);\n"
         "        }\n"
         "        current = vec4(color, alpha);\n"
         "    }\n"
         "    if (uStageCount > 1) {\n"
+        "        vec4 b0 = getArg(uColorArg01, diffuse, specular, tex1,\n"
+        "                         uTFactor, current);\n"
         "        vec4 b1 = getArg(uColorArg11, diffuse, specular, tex1,\n"
         "                         uTFactor, current);\n"
         "        vec4 b2 = getArg(uColorArg21, diffuse, specular, tex1,\n"
         "                         uTFactor, current);\n"
-        "        vec3 color = combineColor(uColorOp1, b1, b2, diffuse, tex1,\n"
+        "        vec3 color = combineColor(uColorOp1, b0, b1, b2, diffuse, tex1,\n"
         "                                   current, uTFactor);\n"
         "        float alpha = current.a;\n"
         "        if (uAlphaOp1 != 0 && uAlphaOp1 != 1) {\n"
+        "            vec4 ba0 = getArg(uAlphaArg01, diffuse, specular, tex1,\n"
+        "                              uTFactor, current);\n"
         "            vec4 ba1 = getArg(uAlphaArg11, diffuse, specular, tex1,\n"
         "                              uTFactor, current);\n"
         "            vec4 ba2 = getArg(uAlphaArg21, diffuse, specular, tex1,\n"
         "                              uTFactor, current);\n"
-        "            alpha = combineAlpha(uAlphaOp1, ba1.a, ba2.a, diffuse.a,\n"
+        "            alpha = combineAlpha(uAlphaOp1, ba0.a, ba1.a, ba2.a, diffuse.a,\n"
         "                                  tex1.a, current.a, uTFactor.a);\n"
         "        }\n"
         "        current = vec4(color, alpha);\n"
@@ -887,21 +915,25 @@ namespace
         u.alphaTest = gl.gl.GetUniformLocation(program, "uAlphaTest");
         u.alphaFunc = gl.gl.GetUniformLocation(program, "uAlphaFunc");
         u.alphaRef = gl.gl.GetUniformLocation(program, "uAlphaRef");
-        const char* const names[2][7] = {
-            { "uCoord0", "uColorOp0", "uColorArg10", "uColorArg20",
-              "uAlphaOp0", "uAlphaArg10", "uAlphaArg20" },
-            { "uCoord1", "uColorOp1", "uColorArg11", "uColorArg21",
-              "uAlphaOp1", "uAlphaArg11", "uAlphaArg21" },
+        const char* const names[2][9] = {
+            { "uCoord0", "uColorOp0", "uColorArg00", "uColorArg10",
+              "uColorArg20", "uAlphaOp0", "uAlphaArg00", "uAlphaArg10",
+              "uAlphaArg20" },
+            { "uCoord1", "uColorOp1", "uColorArg01", "uColorArg11",
+              "uColorArg21", "uAlphaOp1", "uAlphaArg01", "uAlphaArg11",
+              "uAlphaArg21" },
         };
         for (int i = 0; i < 2; ++i)
         {
             u.coordSet[i] = gl.gl.GetUniformLocation(program, names[i][0]);
             u.colorOp[i] = gl.gl.GetUniformLocation(program, names[i][1]);
-            u.colorArg1[i] = gl.gl.GetUniformLocation(program, names[i][2]);
-            u.colorArg2[i] = gl.gl.GetUniformLocation(program, names[i][3]);
-            u.alphaOp[i] = gl.gl.GetUniformLocation(program, names[i][4]);
-            u.alphaArg1[i] = gl.gl.GetUniformLocation(program, names[i][5]);
-            u.alphaArg2[i] = gl.gl.GetUniformLocation(program, names[i][6]);
+            u.colorArg0[i] = gl.gl.GetUniformLocation(program, names[i][2]);
+            u.colorArg1[i] = gl.gl.GetUniformLocation(program, names[i][3]);
+            u.colorArg2[i] = gl.gl.GetUniformLocation(program, names[i][4]);
+            u.alphaOp[i] = gl.gl.GetUniformLocation(program, names[i][5]);
+            u.alphaArg0[i] = gl.gl.GetUniformLocation(program, names[i][6]);
+            u.alphaArg1[i] = gl.gl.GetUniformLocation(program, names[i][7]);
+            u.alphaArg2[i] = gl.gl.GetUniformLocation(program, names[i][8]);
         }
         if (gl.drawAttribPos < 0 || gl.drawAttribDiffuse < 0 ||
             gl.drawAttribSpecular < 0 || gl.drawAttribTex0 < 0 ||
@@ -918,8 +950,9 @@ namespace
         for (int i = 0; i < 2; ++i)
         {
             if (u.coordSet[i] < 0 || u.colorOp[i] < 0 ||
-                u.colorArg1[i] < 0 || u.colorArg2[i] < 0 ||
-                u.alphaOp[i] < 0 || u.alphaArg1[i] < 0 ||
+                u.colorArg0[i] < 0 || u.colorArg1[i] < 0 ||
+                u.colorArg2[i] < 0 || u.alphaOp[i] < 0 ||
+                u.alphaArg0[i] < 0 || u.alphaArg1[i] < 0 ||
                 u.alphaArg2[i] < 0)
             {
                 if (error)
@@ -4452,9 +4485,13 @@ namespace
         int32_t alphaFunc;
         float minZ;
         float maxZ;
+        int32_t colorArg00;
+        int32_t alphaArg00;
+        int32_t colorArg01;
+        int32_t alphaArg01;
         uint32_t padding[3];
     };
-    static_assert(sizeof(VkDrawUniforms) == 192, "VkDrawUniforms layout");
+    static_assert(sizeof(VkDrawUniforms) == 208, "VkDrawUniforms layout");
 
     bool EnsureDrawBatch(VulkanPresenter& v, std::string* error)
     {
@@ -5106,6 +5143,14 @@ namespace
         uniforms.alphaFunc = static_cast<int32_t>(state->alphaFunc);
         uniforms.minZ = state->minZ;
         uniforms.maxZ = state->maxZ;
+        uniforms.colorArg00 =
+            static_cast<int32_t>(state->stages[0].colorArg0);
+        uniforms.alphaArg00 =
+            static_cast<int32_t>(state->stages[0].alphaArg0);
+        uniforms.colorArg01 =
+            static_cast<int32_t>(state->stages[1].colorArg0);
+        uniforms.alphaArg01 =
+            static_cast<int32_t>(state->stages[1].alphaArg0);
         std::memcpy(static_cast<uint8_t*>(v.uniformMapped) + uniformOffset,
                      &uniforms, sizeof(uniforms));
 
@@ -5942,9 +5987,11 @@ COMPAT_ALIGNED_STACK bool CompatGpuDraw(
         const bool hasTex = active && stage.hasTexture && stage.texture;
         g.Uniform1i(u.coordSet[i], static_cast<int32_t>(stage.coordSet));
         g.Uniform1i(u.colorOp[i], static_cast<int32_t>(stage.colorOp));
+        g.Uniform1i(u.colorArg0[i], static_cast<int32_t>(stage.colorArg0));
         g.Uniform1i(u.colorArg1[i], static_cast<int32_t>(stage.colorArg1));
         g.Uniform1i(u.colorArg2[i], static_cast<int32_t>(stage.colorArg2));
         g.Uniform1i(u.alphaOp[i], static_cast<int32_t>(stage.alphaOp));
+        g.Uniform1i(u.alphaArg0[i], static_cast<int32_t>(stage.alphaArg0));
         g.Uniform1i(u.alphaArg1[i], static_cast<int32_t>(stage.alphaArg1));
         g.Uniform1i(u.alphaArg2[i], static_cast<int32_t>(stage.alphaArg2));
         g.ActiveTexture(i == 0 ? kGlTexture0 : kGlTexture1);

@@ -70,8 +70,20 @@ add_executable(resolution_tests
 )
 target_include_directories(resolution_tests PRIVATE include)
 
+add_executable(texture_combiner_tests
+    tests/texture_combiner_tests.cpp
+)
+target_include_directories(texture_combiner_tests PRIVATE include)
+
+add_executable(win32_path_tests
+    tests/win32_path_tests.cpp
+)
+target_include_directories(win32_path_tests PRIVATE include)
+
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
 add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
 add_test(NAME render_backend_tests COMMAND render_backend_tests)
 add_test(NAME resolution_tests COMMAND resolution_tests)
+add_test(NAME texture_combiner_tests COMMAND texture_combiner_tests)
+add_test(NAME win32_path_tests COMMAND win32_path_tests)

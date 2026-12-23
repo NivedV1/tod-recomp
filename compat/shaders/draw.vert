@@ -45,6 +45,10 @@ layout(set = 0, binding = 2, std140) uniform DrawUniforms
     int uAlphaFunc;         // offset 168
     float uMinZ;            // offset 172
     float uMaxZ;            // offset 176
+    int uColorArg00;        // offset 180
+    int uAlphaArg00;        // offset 184
+    int uColorArg01;        // offset 188
+    int uAlphaArg01;        // offset 192
 };
 
 layout(location = 0) out vec4 vDiffuse;

@@ -23,6 +23,13 @@ Option B compatibility follow-up (2026-12-23):
       800x600 -> 1920x1080, swapchain/window/back buffer resized).
 - [ ] Review HUD proportions, camera aspect ratio and gameplay framing
       interactively in each widescreen mode during missions.
+- [x] Implement D3D9 `MULTIPLYADD` with `COLORARG0`/`ALPHAARG0` in the
+      software, OpenGL and Vulkan combiners (fixes the black environment-mapped
+      rewind pickup; PORT_NOTES section 293).
+- [x] Map `SHGetFolderPathA` CSIDLs to host directories under `$HOME` so the
+      game can create its `Total Overdose` save/profile folder; verify autosave
+      writing interactively in the game.
+- [ ] Fix the distant terrain texture striping (tracked in `work_left.md`).
 
 | Item | State |
 | --- | --- |

@@ -108,9 +108,11 @@ struct CompatGpuVertex
 struct CompatGpuStage
 {
     uint32_t colorOp;
+    uint32_t colorArg0;
     uint32_t colorArg1;
     uint32_t colorArg2;
     uint32_t alphaOp;
+    uint32_t alphaArg0;
     uint32_t alphaArg1;
     uint32_t alphaArg2;
     uint32_t coordSet;

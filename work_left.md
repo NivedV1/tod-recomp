@@ -1,9 +1,25 @@
 # Work left
 
+## Resolved in the latest round
+
+- **Rewind pickup appeared as a black ellipse (environment-map lighting/texture
+  stage).** Root cause: stage 1 uses `D3DTOP_MULTIPLYADD` (25) with
+  `COLORARG0=CURRENT`, `COLORARG1=TEXTURE`, `COLORARG2=TFACTOR` and a dark
+  environment map; the combiners lacked op 25/ARG0 and replaced the base texture
+  with the environment map. Fixed in the shared CPU combiner, OpenGL GLSL and
+  Vulkan GLSL/SPIR-V paths. Verified in OpenGL and Vulkan first-mission
+  captures: the pickup now renders as the red/gold medallion.
+- **Saves/autosaves could not be written.** `SHGetFolderPathA(CSIDL_PERSONAL)`
+  returned `C:\Documents and Settings\User\My Documents`, mapping to an
+  unwritable `/Documents and Settings/...` path. Now mapped to
+  `$HOME/Documents`, with saves under `$HOME/Documents/Total Overdose/`.
+  Verified with strace and `win32_path_tests`; interactive autosave confirmation
+  is still pending.
+
+
 ## Open: distant terrain texture shows vertical stripes
 
-- Status: open. Repo is clean at `1aa8b09` (`option-b-compat`); temporary debug
-  probes were reverted.
+- Status: open. Temporary debug probes were reverted.
 - Symptom: in the first mission, the distant mountain/terrain renders with
   large vertical green stripes instead of normal terrain texture. Seen in the
   OpenGL GPU draw path at both `800x600` and `1600x900`.

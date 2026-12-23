@@ -7857,3 +7857,68 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
 - Remaining: HUD proportions, camera aspect ratio and mission framing in each
   widescreen mode still need interactive visual review; the software rasterizer
   is very slow at 1366x768 and above.
+
+## 293. Option B MULTIPLYADD texture combiner and save path
+
+- Observed (real game, OpenGL and Vulkan at 800x600): the rewind pickup in
+  the first mission rendered as a solid black ellipse surrounded by a white
+  glow. The model preview (`tools/main_model.py`) of
+  `PickUp_LocoMove_Rewind.model` shows a gold/red medallion, and the texture
+  dump of `3D_Icons.BMP` (32x16 DXT1) decoded correctly (mean
+  `139.0,121.4,96.1`).
+- Root cause (derived from engine source and observed draw state):
+  `GfxInternal_Dx9::ToggleEnvironmentMap(true)` sets the second texture stage
+  to `D3DTOP_MULTIPLYADD` (25) with
+  `D3DTSS_COLORARG0=D3DTA_CURRENT(1)`, `D3DTSS_COLORARG1=D3DTA_TEXTURE(2)`,
+  `D3DTSS_COLORARG2=D3DTA_TFACTOR(3)`, and binds an environment map
+  (`weapon_texture_evironment_sharp*.bmp`, dark textures with a bright
+  center) to that stage. The software combiner and both GLSL shaders had no
+  case for op 25 and fell back to `arg1 * arg2`, replacing the stage-0 base
+  color with the dark environment texture; `COLORARG0`/`ALPHAARG0` were not
+  read at all. This produces a black object with the environment map's small
+  bright spot.
+- Fix:
+  - `compat/include/texture_combiner.h`: shared CPU combiner now takes
+    `arg0`, implements `MULTIPLYADD` (`arg0 + arg1 * arg2`), `LERP`,
+    `ADDSMOOTH`, 18-21, and `DOTPRODUCT3`; alpha combiner also implements
+    `MULTIPLYADD`/`LERP`/`ADDSMOOTH`/15/17.
+  - `compat/src/d3d9_shims.cpp`: read `D3DTSS_COLORARG0` (26) and
+    `D3DTSS_ALPHAARG0` (27), default them to `D3DTA_CURRENT`, and terminate
+    the texture-stage cascade when `COLORARG1` is `D3DTA_TEXTURE` and no
+    texture is bound (documented D3D9 rule). Applied in both the software
+    `BuildStageInfo` and the GPU `TryGpuDraw`.
+  - `compat/include/render_backend.h`, `compat/src/render_backend.cpp`,
+    `compat/shaders/draw.{vert,frag}`, `compat/src/vulkan_shaders.h`: pass
+    `colorArg0`/`alphaArg0` for both stages and implement the same combiner
+    ops in the OpenGL GLSL 120 shader and the Vulkan GLSL 450 shaders
+    (regenerated SPIR-V via `compat/tools/embed_vulkan_shaders.py`;
+    `VkDrawUniforms` is now 208 bytes).
+- Verified: OpenGL and Vulkan first-mission captures now show the rewind pickup
+  as the red/gold medallion with its white glow (for example
+  `/tmp/opencode/pickup_gl1_32.png` and `/tmp/opencode/final_vk_room_11.png`);
+  no GPU draw/upload/fallback errors. `ctest` passes 6/6, including the new
+  `texture_combiner_tests`.
+- Save/autosave path:
+  - Observed with `strace -f -e trace=file`: at startup the game attempted
+    `mkdir("/Documents and Settings/")` and got `EACCES`, then failed to
+    create `/Documents and Settings/User/My Documents/Total Overdose/`.
+  - Root cause: `KapowEngineClass` sets the save folder to
+    `GetUserDocumentsDir()` (`SHGetFolderPathA(CSIDL_PERSONAL)`) +
+    `/Total Overdose/`; `compat/src/win32_shims.cpp` returned the literal
+    Windows path `C:\Documents and Settings\User\My Documents`, which maps to
+    a non-existent root-level directory.
+  - Fix: `compat/include/win32_paths.h` maps CSIDLs to host-backed Windows-style
+    paths (`CSIDL_PERSONAL` -> `$HOME/Documents`, `CSIDL_APPDATA` ->
+    `$HOME/.config`, `CSIDL_LOCAL_APPDATA`/`CSIDL_COMMON_APPDATA` ->
+    `$HOME/.local/share`, `CSIDL_MYPICTURES` -> `$HOME/Pictures`), and
+    `win32_shims.cpp` uses these helpers for `SHGetFolderPathA` and host/Windows
+    path conversion.
+  - Verified: after the fix, `strace` shows
+    `statx("/home/nived/Documents/Total Overdose/") = 0` and zero `EACCES`
+    errors; the new `win32_path_tests` checks the mapping and creating
+    `$HOME/Documents/Total Overdose/savegames` on the host.
+  - Limitation: a complete in-game autosave was not triggered in the automated
+    runs because the tutorial pickup/climb sequence requires interactive input;
+    the save file writing still needs interactive confirmation in the game.
+- Remaining: the distant terrain texture striping (tracked in `work_left.md`)
+  is separate and unchanged by this fix.

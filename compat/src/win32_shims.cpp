@@ -2,6 +2,7 @@
 #include "com_shims.h"
 #include "executor.h"
 #include "sdl_input.h"
+#include "win32_paths.h"
 
 #include <cctype>
 #include <cstdint>
@@ -1278,25 +1279,14 @@ namespace
         return static_cast<uint32_t>(copied);
     }
 
-    // The compatibility layer presents the host filesystem as drive C:, so a
-    // Windows path and a host path differ only by the prefix and separators.
     std::string HostToWindowsPath(const std::string& host)
     {
-        std::string path = "C:";
-        for (const char ch : host)
-            path.push_back(ch == '/' ? '\\' : ch);
-        return path;
+        return CompatHostToWindowsPath(host);
     }
 
     std::string WindowsToHostPath(const std::string& windows)
     {
-        std::string path = windows;
-        if (path.size() >= 2 && path[1] == ':')
-            path.erase(0, 2);
-        for (char& ch : path)
-            if (ch == '\\')
-                ch = '/';
-        return path.empty() ? "/" : path;
+        return CompatWindowsToHostPath(windows);
     }
 
     // UINT WINAPI SetErrorMode(UINT uMode).
@@ -2533,18 +2523,7 @@ namespace
     // --- SHELL32 -----------------------------------------------------------
     std::string FolderPathForCsidl(const int32_t csidl)
     {
-        switch (csidl & 0xff)
-        {
-        case 0x1a: return "C:\\WINDOWS\\Application Data"; // CSIDL_APPDATA
-        case 0x1c: return "C:\\WINDOWS\\Local Settings\\Application Data"; // CSIDL_LOCAL_APPDATA
-        case 0x05: return "C:\\Documents and Settings\\User\\My Documents"; // CSIDL_PERSONAL
-        case 0x23: return "C:\\Documents and Settings\\All Users"; // CSIDL_COMMON_APPDATA
-        case 0x24: return "C:\\WINDOWS"; // CSIDL_WINDOWS
-        case 0x25: return "C:\\Program Files"; // CSIDL_PROGRAM_FILES
-        case 0x26: return "C:\\Program Files\\Common Files";
-        case 0x06: return "C:\\Documents and Settings\\User\\My Documents\\My Pictures";
-        default: return "C:\\Documents and Settings\\User";
-        }
+        return CompatFolderPathForCsidl(csidl);
     }
 
     // HRESULT WINAPI SHGetFolderPathA(HWND, int csidl, HANDLE, DWORD,
