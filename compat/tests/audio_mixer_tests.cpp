@@ -204,6 +204,57 @@ int main()
               "frequency change advances position at the resampled rate");
     }
 
+    // ----- Smooth play cursor interpolation --------------------------------
+    {
+        std::vector<uint8_t> pcm(176400, 0); // 1 s of 16-bit stereo 44.1 kHz
+        CompatAudioBuffer buffer = {};
+        buffer.data = pcm.data();
+        buffer.byteLength = static_cast<uint32_t>(pcm.size());
+        buffer.sampleRate = 44100;
+        buffer.channels = 2;
+        buffer.bitsPerSample = 16;
+        buffer.frequency = 44100;
+        buffer.status = kCompatDsbStatusPlaying;
+        buffer.lastMixTimestampNs = 1000000000ull;
+
+        check(CompatAudioPlayPositionAt(&buffer, 1000000000ull) == 0,
+              "cursor at last callback time equals the mixer position");
+        check(CompatAudioPlayPositionAt(&buffer, 1100000000ull) == 17640,
+              "cursor interpolates linearly between callbacks");
+        check(CompatAudioPlayPositionAt(&buffer, 1050000000ull) == 17640,
+              "cursor holds instead of stepping back on callback jitter");
+
+        buffer.status |= kCompatDsbStatusLooping;
+        buffer.position = 160000.0;
+        buffer.lastMixTimestampNs = 2000000000ull;
+        buffer.hasReportedPosition = false;
+        check(CompatAudioPlayPositionAt(&buffer, 2050000000ull) == 168820,
+              "looping cursor reaches the end of the buffer");
+        check(CompatAudioPlayPositionAt(&buffer, 2200000000ull) == 18880,
+              "looping cursor accepts a decrease after a wrap interval");
+
+        buffer.status = kCompatDsbStatusPlaying;
+        buffer.position = 170000.0;
+        buffer.lastMixTimestampNs = 3000000000ull;
+        buffer.hasReportedPosition = false;
+        check(CompatAudioPlayPositionAt(&buffer, 3100000000ull) == 176399,
+              "non-looping cursor clamps at the last byte");
+
+        buffer.position = 0.0;
+        buffer.frequency = 88200;
+        buffer.lastMixTimestampNs = 4000000000ull;
+        buffer.hasReportedPosition = false;
+        check(CompatAudioPlayPositionAt(&buffer, 4100000000ull) == 35280,
+              "frequency scales cursor interpolation");
+
+        buffer.status = 0;
+        buffer.position = 5000.0;
+        buffer.frequency = 44100;
+        buffer.hasReportedPosition = false;
+        check(CompatAudioPlayPositionAt(&buffer, 5000000000ull) == 5000,
+              "stopped buffer cursor does not advance");
+    }
+
     // ----- Multiple buffers, clipping and unregistration -------------------
     {
         TestBuffer first;

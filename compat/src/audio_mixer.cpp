@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <pthread.h>
 #include <vector>
 
@@ -27,6 +28,14 @@ namespace
     SDL_AudioDeviceID g_Device = 0;
     uint32_t g_DeviceRate = 44100;
     bool g_StartFailed = false;
+
+    uint64_t MonotonicNanoseconds()
+    {
+        struct timespec ts = {};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<uint64_t>(ts.tv_sec) * 1000000000ull +
+               static_cast<uint64_t>(ts.tv_nsec);
+    }
 
     float ReadSample(const uint8_t* const data, const uint32_t frame,
                       const uint16_t channels, const uint16_t bitsPerSample,
@@ -168,6 +177,7 @@ namespace
             return;
 
         MixBufferLocked(buffer, accum, frames, deviceRate);
+        buffer->lastMixTimestampNs = MonotonicNanoseconds();
     }
 
     void SDLCALL AudioCallback(void*, Uint8* stream, int length)
@@ -242,6 +252,64 @@ void CompatAudioMixerUnregister(CompatAudioBuffer* const buffer)
         g_Buffers.erase(it);
     buffer->registered = false;
     CompatAudioMixerUnlock();
+}
+
+uint32_t CompatAudioPlayPositionAt(CompatAudioBuffer* const buffer,
+                                    const uint64_t nowNs)
+{
+    if (!buffer || buffer->byteLength == 0)
+        return 0;
+    const uint32_t length = buffer->byteLength;
+    double effective = buffer->position;
+    if ((buffer->status & kCompatDsbStatusPlaying) != 0 &&
+        buffer->lastMixTimestampNs != 0 &&
+        nowNs > buffer->lastMixTimestampNs)
+    {
+        double elapsed =
+            static_cast<double>(nowNs - buffer->lastMixTimestampNs) / 1e9;
+        if (elapsed > 0.25)
+            elapsed = 0.25;
+        const uint32_t frameBytes =
+            buffer->channels * (buffer->bitsPerSample / 8u);
+        const double rate = buffer->frequency
+            ? static_cast<double>(buffer->frequency)
+            : static_cast<double>(buffer->sampleRate);
+        effective += elapsed * rate * frameBytes;
+    }
+    if (effective < 0.0)
+        effective = 0.0;
+    if (effective >= static_cast<double>(length))
+    {
+        if (buffer->status & kCompatDsbStatusLooping)
+            effective = std::fmod(effective, static_cast<double>(length));
+        else
+            effective = static_cast<double>(length - 1u);
+    }
+    uint32_t position = static_cast<uint32_t>(effective) % length;
+    if (buffer->hasReportedPosition && position < buffer->lastReportedPosition)
+    {
+        // Only accept a decrease when the elapsed wall time shows that the
+        // buffer must have wrapped; otherwise this is callback jitter and we
+        // hold the previous cursor so the consumer never sees it move back.
+        const uint32_t frameBytes =
+            buffer->channels * (buffer->bitsPerSample / 8u);
+        const double rate = buffer->frequency
+            ? static_cast<double>(buffer->frequency)
+            : static_cast<double>(buffer->sampleRate);
+        double advance = 0.0;
+        if ((buffer->status & kCompatDsbStatusPlaying) != 0 &&
+            nowNs > buffer->lastReportedTimestampNs)
+            advance =
+                static_cast<double>(nowNs - buffer->lastReportedTimestampNs) /
+                1e9 * rate * frameBytes;
+        if (static_cast<double>(buffer->lastReportedPosition) + advance <
+            static_cast<double>(length))
+            position = buffer->lastReportedPosition;
+    }
+    buffer->lastReportedPosition = position;
+    buffer->lastReportedTimestampNs = nowNs;
+    buffer->hasReportedPosition = true;
+    return position;
 }
 
 void CompatAudioMixerMix(int16_t* const out, const uint32_t frames,

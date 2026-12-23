@@ -84,7 +84,11 @@ The compatibility layer now includes:
   `SetCurrentPosition`, `GetCurrentPosition`, `GetStatus`, `SetVolume`,
   `SetPan`, `SetFrequency`, `GetFormat` and `SetFormat` are implemented. Both
   the engine's streamed buffers and the buffers created by
-  `DieselPowerImplementation.dll` are played through this mixer. The device is
+  `DieselPowerImplementation.dll` are played through this mixer.
+  `GetCurrentPosition` interpolates the play/write cursor smoothly between
+  mixer callbacks (using the monotonic clock), so the game's streamed
+  music/cutscene buffers advance at 1x playback speed instead of at the
+  frame/update rate. The device is
   opened lazily on the first non-primary `Play`; if no audio device is
   available the error is logged once and the game keeps running silently.
   `SDL_AUDIODRIVER=disk` with `SDL_DISKAUDIOFILE=/path/out.raw` captures the

@@ -9,6 +9,13 @@
   play/write cursors, volume/pan/frequency and format getters/setters.
   Verified with `SDL_AUDIODRIVER=disk` capture (non-zero PCM) and the default
   `pipewire` device; covered by `audio_mixer_tests`.
+- **Intro cutscene and music/song audio played very fast (tied to update
+  rate).** The plugin's streamed DirectSound buffer notifications fired early
+  because `GetCurrentPosition` advanced only once per audio callback and
+  reported equal consecutive cursors. Added monotonic-clock cursor
+  interpolation (`CompatAudioPlayPositionAt` in `compat/src/audio_mixer.cpp`)
+  used by `dsound_shims.cpp`; captured `sci_vignette_sound.ogg` now matches at
+  1.000 correlation and 1x speed across the whole capture.
 - **Mouse stopped at the window/screen edge (no full 360).** `ClipCursor` now
   drives SDL relative mouse mode (`CompatSetMouseCapture` in
   `compat/src/sdl_input.cpp`), giving unbounded DirectInput mouse deltas while

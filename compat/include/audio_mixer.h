@@ -31,6 +31,14 @@ struct CompatAudioBuffer
     uint32_t status = 0;
     // True while the buffer is registered with the mixer.
     bool registered = false;
+    // Monotonic timestamp (nanoseconds) of the last mixer position update.
+    // Used to interpolate GetCurrentPosition between audio callbacks.
+    uint64_t lastMixTimestampNs = 0;
+    // Last play cursor returned by CompatAudioPlayPositionAt; keeps the
+    // reported cursor from stepping backwards on callback jitter.
+    uint32_t lastReportedPosition = 0;
+    uint64_t lastReportedTimestampNs = 0;
+    bool hasReportedPosition = false;
 };
 
 constexpr uint32_t kCompatDsbStatusPlaying = 0x00000001u;
@@ -53,6 +61,11 @@ void CompatAudioMixerUnregister(CompatAudioBuffer* buffer);
 // never held while the game writes PCM data.
 void CompatAudioMixerLock();
 void CompatAudioMixerUnlock();
+
+// Returns the play cursor in bytes at monotonic time `nowNs`, interpolated
+// between mixer callbacks so callers polling faster than the audio callback
+// rate see a smooth cursor. Updates the buffer's reported-position guard.
+uint32_t CompatAudioPlayPositionAt(CompatAudioBuffer* buffer, uint64_t nowNs);
 
 // Mixes `frames` stereo S16 frames at `deviceRate` into `out` (interleaved
 // left/right). Advances the position of every playing buffer and clears

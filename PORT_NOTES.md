@@ -8060,3 +8060,51 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   SDL's dummy video driver) rather than with a live physical pointer.
   DirectSound 3D effects (reverb/3D panning/occlusion) and buffer
   notifications are not implemented.
+
+## 296. Option B streamed music/cutscene speed (DirectSound cursor interpolation)
+
+- **Symptom:** after real DirectSound output was added, falling back from
+  DirectSound to silence was gone, but intro cutscene audio and in-game
+  music/songs played very fast (as if tied to frame rate) while short sound
+  effects were fine.
+- **Observed root cause:** the DieselPower plugin
+  (`DieselPowerImplementation.dll`) wraps each DirectSound buffer and schedules
+  two notification events at byte offsets `SoundBufferBlockSize` and
+  `2*SoundBufferBlockSize - 8` (for a 144000-byte stream buffer: `72000` and
+  `143992`). When the plugin's update method sees the buffer's write cursor
+  cross those offsets it signals the game's auto-reset `EventNotify`/`m_EvHandle_2`
+  events; `TOD-GOG.exe`'s stream thread (`0x444830`) then calls
+  `StreamedSoundBuffer::FillSoundData` (`0x443FC0`) to refill the corresponding
+  half. Our `GetCurrentPosition` previously returned a position that only moved
+  in 4096-byte jumps, once per SDL audio callback. The plugin update thread can
+  poll faster than that and compares consecutive write-cursor values; its
+  wrap branch treats `write <= last` (including equality) as a buffer wrap and
+  fires upcoming events early. As a result both halves were refilled at the
+  plugin update rate (~45 ms per half instead of ~408 ms), replacing audio
+  before it was played and speeding streams up by roughly 8-9x. Short one-shot
+  sound effects were unaffected.
+- **Fix:** `compat/include/audio_mixer.h` and `compat/src/audio_mixer.cpp` now
+  track the monotonic timestamp of the last mixer update and expose
+  `CompatAudioPlayPositionAt()`, which interpolates the play cursor smoothly
+  between audio callbacks and prevents small backwards steps from callback
+  jitter while still accepting genuine wraps. `compat/src/dsound_shims.cpp`
+  uses it in `DSB_GetCurrentPosition` for both play and write cursors and
+  rebases on `Play`/`Stop`/`SetCurrentPosition`.
+- **Verification (observed):** decoded `sci_vignette_sound.ogg` (sounds.naz
+  entry 2) with FFmpeg and cross-correlated 0.2 s windows of an
+  `SDL_AUDIODRIVER=disk` capture:
+  - Before the fix the capture's best-matching source time jumped ahead
+    (source `0.012 -> 0.312` over the first ~0.3 s, then `1.229`, `3.370`,
+    `5.202`, ... and reached `21.449` by capture `t=3.0`, i.e. the 21.6 s
+    track finished in about 2.5 s).
+  - After the fix windows at capture `t=0.9, 1.4, ..., 7.4` matched
+    `sci_vignette_sound.ogg` with normalized correlation `1.000` at a
+    constant source offset (`src_t = t - 0.534`), i.e. exact 1x playback over
+    the whole 7.8 s capture (peak 25933).
+  - A 12 s `--mission=MM020_ContactMarco` disk capture had peak `31973`,
+    RMS `2194.0`, and `990395` non-zero samples; the default run logged
+    `audio: SDL2 device opened (pipewire, 44100 Hz, 2 ch, 1024 samples)`.
+  - Clean build and `ctest --test-dir /tmp/opencode/build-audio --output-on-failure`
+    -> `100% tests passed, 0 tests failed out of 10`; `audio_mixer_tests`
+    covers cursor interpolation, jitter hold, looping wrap, non-looping clamp,
+    frequency scaling and stopped buffers.

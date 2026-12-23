@@ -16,6 +16,14 @@ namespace
     constexpr int32_t E_INVALIDARG = static_cast<int32_t>(0x80070057u);
     constexpr int32_t E_OUTOFMEMORY = static_cast<int32_t>(0x8007000Eu);
 
+    uint64_t MonotonicNanoseconds()
+    {
+        struct timespec ts = {};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<uint64_t>(ts.tv_sec) * 1000000000ull +
+               static_cast<uint64_t>(ts.tv_nsec);
+    }
+
     constexpr uint32_t DSBCAPS_PRIMARYBUFFER = 0x00000001u;
     constexpr uint32_t DSBLOCK_FROMWRITECURSOR = 0x00000001u;
     constexpr uint32_t DSBLOCK_ENTIREBUFFER = 0x00000002u;
@@ -137,10 +145,11 @@ namespace
             return E_INVALIDARG;
 
         DirectSoundBuffer8* const buffer = new DirectSoundBuffer8();
-        std::memset(buffer, 0, sizeof(*buffer));
+        buffer->vtable = nullptr;
         buffer->refCount = 1;
         buffer->flags = desc[1];
         buffer->formatTag = 1;
+        buffer->lockDepth = 0;
         buffer->isPrimary = (desc[1] & DSBCAPS_PRIMARYBUFFER) != 0;
 
         uint16_t tag = 1, channels = 2, bits = 16;
@@ -362,20 +371,21 @@ namespace
         {
             CompatAudioMixerLock();
             const uint32_t length = self->audio.byteLength;
-            const double raw = self->audio.position;
-            position = raw <= 0.0
-                ? 0u
-                : static_cast<uint32_t>(raw) % length;
+            CompatAudioBuffer& audio = self->audio;
+            // The mixer updates the position once per audio callback. The
+            // game polls faster than that and compares consecutive cursor
+            // values, so interpolate smoothly from the last callback.
+            position = CompatAudioPlayPositionAt(&audio, MonotonicNanoseconds());
             writePosition = position;
-            if (self->audio.status & kCompatDsbStatusPlaying)
+            if (audio.status & kCompatDsbStatusPlaying)
             {
                 const uint32_t bytesPerSecond =
-                    self->audio.sampleRate * self->audio.channels *
-                    (self->audio.bitsPerSample / 8u);
+                    audio.sampleRate * audio.channels *
+                    (audio.bitsPerSample / 8u);
                 uint32_t latency = bytesPerSecond / 64u; // ~15 ms
                 if (latency == 0)
-                    latency = self->audio.channels *
-                              (self->audio.bitsPerSample / 8u);
+                    latency = audio.channels *
+                              (audio.bitsPerSample / 8u);
                 writePosition = (position + latency) % length;
             }
             CompatAudioMixerUnlock();
@@ -519,6 +529,11 @@ namespace
                 self->audio.position >=
                     static_cast<double>(self->audio.byteLength))
                 self->audio.position = 0.0;
+            if ((self->audio.status & kCompatDsbStatusPlaying) == 0)
+            {
+                self->audio.lastMixTimestampNs = 0;
+                self->audio.hasReportedPosition = false;
+            }
             self->audio.status |= kCompatDsbStatusPlaying;
             if (flags & DSBPLAY_LOOPING)
                 self->audio.status |= kCompatDsbStatusLooping;
@@ -560,6 +575,8 @@ namespace
         if (self->audio.byteLength && position > self->audio.byteLength)
             position = self->audio.byteLength;
         self->audio.position = static_cast<double>(position);
+        self->audio.lastMixTimestampNs = MonotonicNanoseconds();
+        self->audio.hasReportedPosition = false;
         CompatAudioMixerUnlock();
         return S_OK;
     }
@@ -622,6 +639,7 @@ namespace
         CompatAudioMixerLock();
         self->audio.status &=
             ~(kCompatDsbStatusPlaying | kCompatDsbStatusLooping);
+        self->audio.hasReportedPosition = false;
         CompatAudioMixerUnlock();
         return S_OK;
     }
