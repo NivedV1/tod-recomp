@@ -2,6 +2,7 @@
 #include "mod_loader.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -48,12 +49,25 @@ namespace
         uint64_t frame = 0;
     };
 
+    struct ChainNode
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float oldX = 0.0f;
+        float oldY = 0.0f;
+    };
+
+    constexpr int kChainNodes = 16;
+
     bool g_Requested = false;
     bool g_Initialized = false;
     bool g_VehicleLogged = false;
+    bool g_ChainInitialized = false;
     uint64_t g_Frame = 0;
+    uint64_t g_ChainLastFrame = 0;
     Bounds g_Bounds;
     Bounds g_VehicleBounds;
+    std::array<ChainNode, kChainNodes> g_Chain;
     std::vector<TrailPoint> g_Trail;
     std::vector<uint8_t> g_Overlay;
 
@@ -513,6 +527,169 @@ namespace
     }
 }
 
+namespace
+{
+    void DrawChainSegment(const uint32_t frameWidth,
+                           const uint32_t frameHeight,
+                           const float x0, const float y0,
+                           const float x1, const float y1,
+                           const int radius, const float alphaScale)
+    {
+        const float dx = x1 - x0;
+        const float dy = y1 - y0;
+        const float length = std::sqrt(dx * dx + dy * dy);
+        const int steps = std::max(1, static_cast<int>(length * 1.5f));
+        for (int i = 0; i <= steps; ++i)
+        {
+            const float t = steps ? static_cast<float>(i) /
+                                     static_cast<float>(steps)
+                                   : 0.0f;
+            const float px = x0 + dx * t;
+            const float py = y0 + dy * t;
+            for (int oy = -radius; oy <= radius; ++oy)
+            {
+                for (int ox = -radius; ox <= radius; ++ox)
+                {
+                    if (ox * ox + oy * oy > radius * radius)
+                        continue;
+                    const float distance =
+                        std::sqrt(static_cast<float>(ox * ox + oy * oy)) /
+                        static_cast<float>(std::max(1, radius));
+                    const float core = 1.0f - distance;
+                    const float alpha =
+                        std::min(0.95f, (0.35f + core * 0.7f) * alphaScale);
+                    const float g = 110.0f + core * 140.0f;
+                    const float b = 15.0f + core * core * 80.0f;
+                    SetOverlayPixel(frameWidth, frameHeight,
+                                     static_cast<int>(px) + ox,
+                                     static_cast<int>(py) + oy,
+                                     255.0f, g, b, alpha);
+                }
+            }
+        }
+    }
+
+    void UpdateAndDrawChain(const uint32_t frameWidth,
+                             const uint32_t frameHeight,
+                             const float handX, const float handY,
+                             const float targetX, const float targetY)
+    {
+        if (!g_ChainInitialized ||
+            g_Frame - g_ChainLastFrame > 10)
+        {
+            for (int i = 0; i < kChainNodes; ++i)
+            {
+                const float t = static_cast<float>(i) /
+                                 static_cast<float>(kChainNodes - 1);
+                const float x = handX + (targetX - handX) * t;
+                const float y = handY + (targetY - handY) * t;
+                g_Chain[i] = { x, y, x, y };
+            }
+            g_ChainInitialized = true;
+        }
+        g_ChainLastFrame = g_Frame;
+
+        const float restLength =
+            std::max(3.0f, std::sqrt((targetX - handX) *
+                                       (targetX - handX) +
+                                       (targetY - handY) *
+                                       (targetY - handY)) /
+                                  static_cast<float>(kChainNodes - 1));
+        for (int i = 0; i < kChainNodes; ++i)
+        {
+            ChainNode& node = g_Chain[i];
+            // Verlet step with light damping and a slight upward drift.
+            const float vx = (node.x - node.oldX) * 0.86f;
+            const float vy = (node.y - node.oldY) * 0.86f;
+            node.oldX = node.x;
+            node.oldY = node.y;
+            node.x += vx;
+            node.y += vy - 0.15f;
+        }
+        g_Chain[0].x = handX;
+        g_Chain[0].y = handY;
+        g_Chain[kChainNodes - 1].x = targetX;
+        g_Chain[kChainNodes - 1].y = targetY;
+
+        // Constrain the chain to its rest length.
+        for (int iteration = 0; iteration < 6; ++iteration)
+        {
+            for (int i = 0; i < kChainNodes - 1; ++i)
+            {
+                ChainNode& a = g_Chain[i];
+                ChainNode& b = g_Chain[i + 1];
+                float dx = b.x - a.x;
+                float dy = b.y - a.y;
+                float distance = std::sqrt(dx * dx + dy * dy);
+                if (distance < 0.001f)
+                    continue;
+                const float difference = (distance - restLength) / distance;
+                const float moveX = dx * difference;
+                const float moveY = dy * difference;
+                if (i > 0)
+                {
+                    a.x += moveX * 0.5f;
+                    a.y += moveY * 0.5f;
+                }
+                if (i + 1 < kChainNodes - 1)
+                {
+                    b.x -= moveX * 0.5f;
+                    b.y -= moveY * 0.5f;
+                }
+                else
+                {
+                    b.x = targetX;
+                    b.y = targetY;
+                }
+            }
+            g_Chain[0].x = handX;
+            g_Chain[0].y = handY;
+            g_Chain[kChainNodes - 1].x = targetX;
+            g_Chain[kChainNodes - 1].y = targetY;
+        }
+
+        // A slight perpendicular whip wave along the intermediate nodes.
+        const float chainDx = targetX - handX;
+        const float chainDy = targetY - handY;
+        const float chainLen =
+            std::max(1.0f, std::sqrt(chainDx * chainDx + chainDy * chainDy));
+        const float perpX = -chainDy / chainLen;
+        const float perpY = chainDx / chainLen;
+        for (int i = 1; i < kChainNodes - 1; ++i)
+        {
+            const float t = static_cast<float>(i) /
+                             static_cast<float>(kChainNodes - 1);
+            const float wave = std::sin(
+                static_cast<float>(g_Frame) * 0.55f +
+                static_cast<float>(i) * 0.85f) *
+                std::sin(t * 3.14159265f) * 8.0f;
+            g_Chain[i].x += perpX * wave;
+            g_Chain[i].y += perpY * wave;
+        }
+
+        for (int i = 0; i < kChainNodes - 1; ++i)
+        {
+            const ChainNode& a = g_Chain[i];
+            const ChainNode& b = g_Chain[i + 1];
+            DrawChainSegment(frameWidth, frameHeight, a.x, a.y, b.x, b.y,
+                              4, 0.55f);
+            DrawChainSegment(frameWidth, frameHeight, a.x, a.y, b.x, b.y,
+                              2, 0.95f);
+            DrawChainSegment(frameWidth, frameHeight, a.x, a.y, b.x, b.y,
+                              1, 1.0f);
+        }
+        // Sparks at a few chain nodes.
+        for (int i = 2; i < kChainNodes - 1; i += 3)
+        {
+            const ChainNode& node = g_Chain[i];
+            SetOverlayPixel(frameWidth, frameHeight,
+                             static_cast<int>(node.x),
+                             static_cast<int>(node.y), 255.0f, 235.0f,
+                             150.0f, 0.95f);
+        }
+    }
+}
+
 uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
                                        const uint32_t frameHeight,
                                        uint32_t* width, uint32_t* height)
@@ -640,6 +817,33 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
         SetOverlayPixel(frameWidth, frameHeight, px, py + 1, 255.0f, 140.0f,
                          30.0f, 0.7f);
     }
+
+    // Flame Chain: a 16-node Verlet rope from the player's right hand toward
+    // a moving target (or latching onto the Hellcycle when one is on screen).
+    const float handX = left + boxWidth * 0.72f;
+    const float handY = top + boxHeight * 0.48f;
+    float targetX = 0.0f;
+    float targetY = 0.0f;
+    if (g_VehicleBounds.valid)
+    {
+        targetX = (g_VehicleBounds.minX + g_VehicleBounds.maxX) * 0.5f;
+        targetY = g_VehicleBounds.minY +
+                  (g_VehicleBounds.maxY - g_VehicleBounds.minY) * 0.35f;
+    }
+    else
+    {
+        targetX = left + boxWidth * 1.55f +
+                  std::sin(static_cast<float>(g_Frame) * 0.12f) *
+                      boxWidth * 0.30f;
+        targetY = top + boxHeight * 0.30f +
+                  std::sin(static_cast<float>(g_Frame) * 0.19f) *
+                      boxHeight * 0.10f;
+    }
+    targetX = std::max(0.0f,
+                        std::min(static_cast<float>(frameWidth - 1u), targetX));
+    targetY = std::max(0.0f,
+                        std::min(static_cast<float>(frameHeight - 1u), targetY));
+    UpdateAndDrawChain(frameWidth, frameHeight, handX, handY, targetX, targetY);
     }
 
     // Hellfire on the existing vehicle used as the Hellcycle (draws that used

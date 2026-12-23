@@ -65,6 +65,16 @@ int main()
     check(nearPlayer, "overlay flames are around the recorded player rect");
     check(!outsideAlpha,
           "overlay flames stay near the player rectangle");
+    bool chainAlpha = false;
+    if (overlay)
+    {
+        for (uint32_t y = 120; y <= 190 && !chainAlpha; ++y)
+            for (uint32_t x = 210; x <= 270 && !chainAlpha; ++x)
+                if (overlay[(static_cast<size_t>(y) * width + x) * 4u + 3u])
+                    chainAlpha = true;
+    }
+    check(chainAlpha,
+          "Flame Chain is drawn from the player toward its target");
 
     CompatGhostRiderEndFrame();
     check(CompatGhostRiderBuildOverlay(320, 240, &width, &height) == nullptr,

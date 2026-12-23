@@ -8507,8 +8507,21 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     `ghost-rider: custom texture ram_shirt <- .../mods/ghost_rider/textures/ram_shirt.png`
     and, once the player model loaded,
     `ghost-rider: texture override matched ram_shirt (128x256)`.
+- **Flame Chain follow-up:** added a 16-node Verlet rope in
+  `compat/src/ghost_rider.cpp` (`UpdateAndDrawChain`/`DrawChainSegment`). The
+  chain is anchored at the player's approximate right-hand screen position
+  (72% of player bbox width, 48% height), whips toward a moving target in
+  front of the player, or latches onward to the visible Hellcycle bounding box
+  when one is tracked. It renders as glowing orange/yellow segments with node
+  sparks. `ghost_rider_tests` now asserts chain pixels appear between the
+  player and target.
+- **Verification:** window capture `/tmp/opencode/gr_chain.png` with
+  `--ghost-rider --renderer=opengl` in `MM020_ContactMarco` shows the
+  transformed player, Hellfire tongues and the glowing chain extending from
+  the right hand; `ctest --test-dir /tmp/opencode/build-ghost-rider-final
+  --output-on-failure` -> `100% tests passed, 0 tests failed out of 13`.
 - **Limitations / next steps:** the first version is visual only. It uses the
-  existing generic vehicle effect maps, has no new motorcycle model, bike
-  summon/teleport, wheel/exhaust particle emitters, chain, Hellfire Nova,
-  fire immunity or vehicle physics changes; those still need the native
-  gameplay hooks and RE described in the Ghost Rider plan.
+  existing generic vehicle effect maps; there is no new motorcycle model, bike
+  summon/teleport, Hellfire Nova, fire immunity, enemy grapple/chain damage or
+  vehicle physics changes yet. The chain is anchored to an approximate hand
+  position derived from the player bbox rather than a mapped `Hand_R` bone.

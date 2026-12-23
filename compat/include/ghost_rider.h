@@ -14,6 +14,8 @@
 //   body/detail textures are overridden with charred/fiery versions, draws
 //   using them get wheel/exhaust flames, and a moving vehicle leaves a fading
 //   Hellfire trail.
+// - Flame Chain: a 16-node Verlet rope drawn from the player's right hand
+//   toward a moving target (or latched onto the Hellcycle when it is visible).
 
 void CompatGhostRiderRequest();
 bool CompatGhostRiderRequested();
