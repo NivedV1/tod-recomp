@@ -1,6 +1,7 @@
 #include "com_shims.h"
 #include "fps_overlay.h"
 #include "render_backend.h"
+#include "resolution.h"
 #include "sdl_input.h"
 #include "stack_align.h"
 
@@ -606,6 +607,25 @@ namespace
             texture->rgbaValid = false;
             texture->gpuTextureValid = false;
         }
+    }
+
+    void ResetSurfaceContents(Surface9* surface, const uint32_t width,
+                                const uint32_t height,
+                                const uint32_t format)
+    {
+        if (!surface)
+            return;
+        surface->width = width ? width : 1;
+        surface->height = height ? height : 1;
+        surface->format = format ? format : kFormatX8R8G8B8;
+        surface->pixels.clear();
+        surface->depth.clear();
+        surface->gpuTargetHasData = false;
+        surface->gpuTargetCpuDirty = false;
+        surface->gpuTargetWidth = 0;
+        surface->gpuTargetHeight = 0;
+        if (surface->ownerTexture)
+            InvalidateTexture(surface->ownerTexture);
     }
 
     void EnsureSurfacePixels(Surface9* surface)
@@ -1425,6 +1445,9 @@ namespace
             return false;
         if (g_Display.width != width || g_Display.height != height)
         {
+            if (g_Display.window)
+                SDL_SetWindowSize(g_Display.window, static_cast<int>(width),
+                                   static_cast<int>(height));
             if (g_Display.active == CompatRendererKind::Software)
             {
                 if (!g_Display.renderer)
@@ -4654,24 +4677,7 @@ namespace
         caps->maxPShaderInstructionsExecuted = 0xFFFF;
     }
 
-    struct ModeEntry
-    {
-        uint32_t width;
-        uint32_t height;
-    };
-
-    const ModeEntry kModes[] = {
-        { 640, 480 },
-        { 800, 600 },
-        { 1024, 768 },
-        { 1280, 1024 },
-        { 1600, 1200 },
-        // Append modes to preserve the indices of the existing settings.
-        { 1366, 768 },
-        { 1920, 1080 },
-    };
-    constexpr uint32_t kModeCount =
-        static_cast<uint32_t>(sizeof(kModes) / sizeof(kModes[0]));
+    constexpr uint32_t kModeCount = kSupportedResolutionCount;
 
     // ----- IDirect3D9 methods ----------------------------------------------
     uint32_t __attribute__((stdcall, force_align_arg_pointer)) D3D9_GetAdapterCount(Direct3D9*)
@@ -4713,8 +4719,8 @@ namespace
             return D3DERR_INVALIDCALL;
         if (mode >= kModeCount)
             return D3DERR_INVALIDCALL;
-        out->width = kModes[mode].width;
-        out->height = kModes[mode].height;
+        out->width = kSupportedResolutions[mode].width;
+        out->height = kSupportedResolutions[mode].height;
         out->refreshRate = 60;
         out->format = kFormatX8R8G8B8;
         return S_OK;
@@ -4854,14 +4860,75 @@ namespace
     int32_t __attribute__((stdcall, force_align_arg_pointer)) Dev_Reset(
         Direct3DDevice9* self, D3DPresentParameters* params)
     {
+        if (!self)
+            return E_POINTER;
+        const uint32_t previousWidth = self->backWidth;
+        const uint32_t previousHeight = self->backHeight;
+        const uint32_t previousFormat = self->backFormat;
+        uint32_t width = self->backWidth ? self->backWidth : 800u;
+        uint32_t height = self->backHeight ? self->backHeight : 600u;
+        uint32_t format = self->backFormat ? self->backFormat
+                                            : kFormatX8R8G8B8;
         if (params)
         {
             if (params->backBufferWidth)
-                self->backWidth = params->backBufferWidth;
+                width = params->backBufferWidth;
             if (params->backBufferHeight)
-                self->backHeight = params->backBufferHeight;
+                height = params->backBufferHeight;
             if (params->backBufferFormat)
-                self->backFormat = params->backBufferFormat;
+                format = params->backBufferFormat;
+        }
+        if (width == 0)
+            width = 800u;
+        if (height == 0)
+            height = 600u;
+        if (previousWidth != width || previousHeight != height ||
+            previousFormat != format)
+        {
+            std::fprintf(stderr,
+                         "d3d9: Reset(%ux%u fmt=%u) -> %ux%u fmt=%u\n",
+                         previousWidth, previousHeight, previousFormat, width,
+                         height, format);
+            std::fflush(stderr);
+        }
+        self->backWidth = width;
+        self->backHeight = height;
+        self->backFormat = format;
+        if (!self->backBuffer)
+            self->backBuffer = CreateSurface(self, width, height, format, 0);
+        else
+            ResetSurfaceContents(self->backBuffer, width, height, format);
+        if (!self->depthStencil)
+            self->depthStencil = CreateSurface(self, width, height, 75, 2);
+        else
+            ResetSurfaceContents(self->depthStencil, width, height, 75);
+        self->depthSurface = nullptr;
+        for (uint32_t i = 1; i < 4; ++i)
+            self->renderTargets[i] = nullptr;
+        self->renderTargets[0] = self->backBuffer;
+        self->renderTargetCount = 1;
+        self->viewport.x = 0;
+        self->viewport.y = 0;
+        self->viewport.width = width;
+        self->viewport.height = height;
+        self->viewport.minZ = 0.0f;
+        self->viewport.maxZ = 1.0f;
+        self->scissorRect[0] = 0;
+        self->scissorRect[1] = 0;
+        self->scissorRect[2] = static_cast<int32_t>(width);
+        self->scissorRect[3] = static_cast<int32_t>(height);
+        if (g_Display.attempted && g_Display.ready)
+        {
+            std::string error;
+            if (!DisplayEnsure(width, height))
+            {
+                std::fprintf(stderr,
+                             "render: display resize to %ux%u failed (%s)\n",
+                             width, height,
+                             error.empty() ? "unknown error"
+                                            : error.c_str());
+                std::fflush(stderr);
+            }
         }
         return S_OK;
     }

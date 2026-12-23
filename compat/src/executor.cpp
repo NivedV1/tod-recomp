@@ -1,5 +1,6 @@
 #include "executor.h"
 #include "resolution.h"
+#include "resolution_compat.h"
 #include "inline_hook.h"
 #include <cstdlib>
 #include "game_trace.h"
@@ -21,24 +22,6 @@
 namespace
 {
     // See PORT_NOTES §289. Keep the engine's allocation and count intact.
-    using EnumModes = void (__attribute__((thiscall)) *)(void*);
-    EnumModes enumerateOriginal = nullptr;
-
-    void __attribute__((thiscall, force_align_arg_pointer)) EnumerateWide(void* renderer)
-    {
-        auto* data = static_cast<uint8_t*>(renderer);
-        auto** modes = *reinterpret_cast<Resolution***>(data + 0x18);
-        if (*reinterpret_cast<uint32_t*>(data + 0x1c) != 5 || !modes ||
-            !modes[4] || modes[4]->width != 1600 || modes[4]->height != 1200)
-        {
-            std::fprintf(stderr, "Unexpected display mode list, cannot apply resolution\n");
-            std::exit(1);
-        }
-        *modes[4] = requestedMode;
-        std::memcpy(data + 0x328, &requestedMode, sizeof(requestedMode));
-        enumerateOriginal(renderer);
-    }
-
     using SetMode = uint32_t (__attribute__((thiscall)) *)(void*, uint32_t, uint32_t);
     SetMode setOriginal = nullptr;
 
@@ -53,24 +36,17 @@ namespace
         return setOriginal(renderer, requestedMode.width, requestedMode.height);
     }
 
-    bool InstallResolution(const PeImage& image, uint32_t base, std::string& error)
+    bool InstallLaunchResolution(const PeImage& image, uint32_t base, std::string& error)
     {
-        constexpr uint32_t offset = 0x508f0;
-        constexpr uint8_t signature[] = {0x83,0xec,0x18,0x56,0x57,0x8b,0xf1,0x8b,0x46,0x40};
         constexpr uint32_t setter = 0x5bf90;
         constexpr uint8_t setterSignature[] = {0x83,0xec,0x08,0x53,0x8b,0x5c,0x24,0x14};
         if (image.Mapped().size() < setter + sizeof(setterSignature) ||
-            std::memcmp(image.Mapped().data() + setter, setterSignature, sizeof(setterSignature)) ||
-            std::memcmp(image.Mapped().data() + offset, signature, sizeof(signature)))
+            std::memcmp(image.Mapped().data() + setter, setterSignature, sizeof(setterSignature)))
         {
             error = "Unsupported executable for --resolution";
             return false;
         }
         uint32_t trampoline = 0;
-        if (!CompatInstallInlineHook(base + offset, reinterpret_cast<uint32_t>(&EnumerateWide),
-                                     7, &trampoline, &error))
-            return false;
-        enumerateOriginal = reinterpret_cast<EnumModes>(trampoline);
         if (!CompatInstallInlineHook(base + setter, reinterpret_cast<uint32_t>(&SetLaunchMode),
                                      sizeof(setterSignature), &trampoline, &error))
             return false;
@@ -658,7 +634,7 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     }
     PatchImports(static_cast<uint8_t*>(loaded), imports, thunkIndexBase, thunks);
 
-    if (requestedMode.width && !InstallResolution(image, base, error))
+    if (requestedMode.width && !InstallLaunchResolution(image, base, error))
         return false;
     SetWin32Runtime(base, moduleName);
 
@@ -668,6 +644,7 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
         return false;
 
     CompatInstallGameTrace(base);
+    CompatResolutionInstall(base);
 
     std::fprintf(stderr, "entry: 0x%08X, imports trapped: %u, TEB: 0x%08X\n",
                  image.EntryPoint(), static_cast<unsigned>(imports.size()), tebAddress);

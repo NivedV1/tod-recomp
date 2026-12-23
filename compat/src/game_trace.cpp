@@ -1,5 +1,6 @@
 #include "game_trace.h"
 #include "inline_hook.h"
+#include "resolution_compat.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -236,6 +237,8 @@ namespace
         const void* const caller = __builtin_return_address(0);
         if (g_TextBoxSetTextSlotIndexOriginal)
             g_TextBoxSetTextSlotIndexOriginal(self, index);
+        if (self)
+            CompatResolutionOverrideTextSlot(self, index);
         if (!self)
             return;
         const uint32_t key = static_cast<uint32_t>(

@@ -14,12 +14,15 @@ Option B compatibility follow-up (2026-12-23):
       retaining the existing mode indices.
 - [x] Verify both widescreen launch overrides with OpenGL intro captures.
 - [x] Keep both launch resolutions through the first mission (PORT_NOTES §291).
-- [ ] Extend the engine's separate candidate list: the user confirmed that
-      advertising the adapter modes alone does not expose them in settings.
-      REA confirms matching-only enumeration; constructor initialization is
-      only partially recovered (PORT_NOTES section 289).
-- [ ] Verify selection, rendered resolution, HUD layout and camera aspect
-      ratio interactively in both widescreen modes.
+- [x] Extend the engine's separate candidate list at runtime: the five
+      `Trigger_Root_Menu` settings slots now advertise 640x480, 800x600,
+      1024x768, 1366x768 and 1920x1080, with labels and index mapping
+      handled by `compat/src/resolution_compat.cpp` (PORT_NOTES section 292).
+- [x] Verify selection and rendered resolution from SETTINGS at 1366x768 and
+      1920x1080 under OpenGL and Vulkan (800x600 -> 1366x768 and
+      800x600 -> 1920x1080, swapchain/window/back buffer resized).
+- [ ] Review HUD proportions, camera aspect ratio and gameplay framing
+      interactively in each widescreen mode during missions.
 
 | Item | State |
 | --- | --- |

@@ -182,12 +182,24 @@ stdcall/cdecl shim uses `COMPAT_ALIGNED_STACK` (`force_align_arg_pointer`, see
 
 ## Run
 
-Launch with `--resolution=1920x1080` or `--resolution=1366x768` to select
-widescreen at startup on the tested TOD.exe build. This temporarily reuses
-the engine's 1600x1200 slot. Omit the flag to restore normal behavior.
-The settings menu may still show legacy labels. The launch flag takes precedence
-over in-game resolution changes for the whole session. OpenGL gameplay filled the window
-in first-mission tests at both sizes. HUD proportions and camera framing remain unverified.
+The SETTINGS menu's SCREEN RESOLUTION row offers five modes: `640x480`,
+`800x600` (default), `1024x768`, `1366x768` and `1920x1080`. The compatibility
+layer rewrites the game's five display-mode list entries before enumeration
+and maps the menu's resolution index to the same list
+(`compat/src/resolution_compat.cpp`). Selecting and confirming a mode resizes
+the D3D9 back buffer, depth-stencil, SDL window and the OpenGL/Vulkan
+presenter/swapchain through `IDirect3DDevice9::Reset`.
+
+Launch with `--resolution=WIDTHxHEIGHT` to override the mode at startup, for
+example `--resolution=1366x768` or `--resolution=1920x1080`. Supported modes
+are `640x480`, `800x600`, `1024x768`, `1280x1024`, `1600x1200`, `1280x720`,
+`1366x768`, `1440x900`, `1600x900`, `1920x1080`, `1920x1200` and
+`2560x1440`. The launch flag takes precedence over in-game resolution changes
+for the whole session, and the settings label shows the active launch mode.
+Omit the flag to change resolutions normally in the settings menu. OpenGL and
+Vulkan startup and in-settings changes were verified up to `1920x1080`; HUD
+proportions and camera framing in actual missions at each aspect ratio still
+need visual review.
 
 ```bash
 ./build-option-b/tod_compat /path/to/TOD.exe          # inspect the image

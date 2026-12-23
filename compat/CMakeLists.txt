@@ -31,6 +31,7 @@ add_executable(tod_compat
     src/bink_shims.cpp
     src/inline_hook.cpp
     src/game_trace.cpp
+    src/resolution_compat.cpp
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
@@ -64,7 +65,13 @@ add_executable(render_backend_tests
 target_include_directories(render_backend_tests PRIVATE include ${SDL2_INCLUDE_DIRS})
 target_link_libraries(render_backend_tests PRIVATE ${SDL2_LIBRARIES} ${CMAKE_DL_LIBS})
 
+add_executable(resolution_tests
+    tests/resolution_tests.cpp
+)
+target_include_directories(resolution_tests PRIVATE include)
+
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
 add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
 add_test(NAME render_backend_tests COMMAND render_backend_tests)
+add_test(NAME resolution_tests COMMAND resolution_tests)

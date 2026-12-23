@@ -7789,3 +7789,71 @@ Option B passes the explicit launch dimensions to that setter throughout
 the session. Xvfb OpenGL runs logged an 800x600 request at both sizes.
 MM010 screenshots showed gameplay filling each window with the objective
 and radar visible. Distant terrain still has streaks. FOV parity is unknown.
+
+## 292. Option B selectable widescreen modes and device reset
+
+- Observed (real game runs and REA-free static disassembly of
+  `unpacked_no_dvd/TOD_full.exe`): the shared `HUD.fragment` in
+  `overdose.main` has a `Trigger_Root_Menu` node named `screensize`. Its
+  option label is property `0x805` (text slot 205, `SCREEN RESOLUTION`), its
+  option capacity is `0x5B7` = 5, and its five option pairs are
+  `0x807=281/0x808=20`, `0x809=282/0x80A=20`, `0x80B=283/0x80C=20`,
+  `0x80D=143/0x80E=20`, `0x80F=144/0x810=20`. Slots 281/282/283/143/144
+  decode to `640 X 480`, `800 X 600`, `1024 X 768`, `1280 X 1024` and
+  `1600 X 1200`.
+- Observed at runtime: the settings UI reads the text-slot list through node
+  property `0x14` and the selected option index through property `0x11`
+  (calls to `Node::GetPropertyValue` at `0x869E80` from `0x6C4EAC` and
+  `0x6C4EC3`), then calls `TextBox::SetTextSlotIndex` (`0x60FA50`). Pressing
+  Right on the row triggers `screensize` script `0x214` and updates the slot.
+- Observed static: the settings resolution index (0..4) is mapped to
+  `(640,480)`, `(800,600)`, `(1024,768)`, `(1280,1024)`, `(1600,1200)` by
+  the cdecl function at `0x946920` (two arguments; reads the index pointer
+  from `[esp+8]`). Each branch constructs a two-int array and tail-calls
+  `BuiltinType::SetScreenResolution` at `0x4853F0`, which calls
+  `GfxInternal_Dx9::SetScreenResolution` (`0x45BF90`) and then the frame
+  buffer cleanup at `0x875390`.
+- Implemented `compat/src/resolution_compat.cpp`:
+  - Hooks `GfxInternal_Dx9::EnumDisplayModes` (`0x4508F0`) before the
+    original and rewrites the five `DisplayModeInfo` entries (array at
+    `GfxInternal_Dx9+0x18`, count at `+0x1C`; each entry is width `+0`,
+    height `+4`, available bool `+8`, refresh `+0xC`, format `+0x10`) to
+    `640x480`, `800x600`, `1024x768`, `1366x768`, `1920x1080`, then forces
+    available/60 Hz/format 22 after the original enumeration.
+  - Hooks the index mapping at `0x946920` and calls `0x4853F0` with the chosen
+    dimensions, so the settings menu's 1366x768 and 1920x1080 slots apply the
+    right back-buffer size.
+  - Hooks `TextBox::SetTextSlotIndex` when `TOD_COMPAT_GAME_TRACE` has not
+    already hooked it, and displays `WIDTH X HEIGHT` for the five resolution
+    text slots. The localized text boxes have `m_Text == nullptr`, so the hook
+    calls `TextBox::SetTextresMode(0)` (`0x8FFD70`) before `TextBox::SetText`
+    (`0x8FD8F0`); without this, `SetText` returns immediately.
+- Implemented the device reset fix in `compat/src/d3d9_shims.cpp`:
+  `Dev_Reset` now resizes the back buffer and depth-stencil contents, resets
+  render targets/viewport/scissor, and calls `DisplayEnsure(width, height)`.
+  `DisplayEnsure` resizes the SDL window and recreates the software texture or
+  OpenGL/Vulkan presenter/swapchain.
+- Extension: `compat/include/resolution.h` defines the supported mode table;
+  `--resolution=WIDTHxHEIGHT` accepts 640x480, 800x600, 1024x768, 1280x1024,
+  1600x1200, 1280x720, 1366x768, 1440x900, 1600x900, 1920x1080, 1920x1200 and
+  2560x1440. A requested mode not in the five UI defaults is placed in the
+  fifth UI slot for that run.
+- Verified (local 32-bit build, real game with `DISPLAY=:0`):
+  - OpenGL, settings Right twice -> label `1366 X 768`; Return logged
+    `d3d9: Reset(800x600 fmt=22) -> 1366x768 fmt=22`; output frames were
+    `1366x768`; after confirming, the settings screen remained at
+    `1366x768` showing `1366 X 768`.
+  - OpenGL and Vulkan, settings Right three times -> label `1920 X 1080`;
+    Return logged `d3d9: Reset(800x600 fmt=22) -> 1920x1080 fmt=22` and (Vulkan)
+    `render: vulkan swapchain 1920x1080 format=44 images=3`; output frames were
+    `1920x1080`.
+  - Startup `--renderer=opengl --resolution=1366x768` showed `1366 X 768` in
+    SETTINGS (fixing the prior `800 X 600` mismatch); `--renderer=opengl
+    --resolution=1600x900` created a 1600x900 device and frames;
+    `--renderer=vulkan --resolution=1920x1080` created a 1920x1080 swapchain
+    and frames; software default remained `800x600`.
+  - `ctest --test-dir ../build-option-b --output-on-failure`: 4/4 passed
+    (including new `resolution_tests`).
+- Remaining: HUD proportions, camera aspect ratio and mission framing in each
+  widescreen mode still need interactive visual review; the software rasterizer
+  is very slow at 1366x768 and above.

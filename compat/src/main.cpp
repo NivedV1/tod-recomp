@@ -33,13 +33,12 @@ int main(int argc, char** argv)
         else if (std::strncmp(argv[i], "--resolution=", 13) == 0)
         {
             const char* value = argv[i] + 13;
-            if (!std::strcmp(value, "1920x1080"))
-                requestedMode = {1920, 1080};
-            else if (!std::strcmp(value, "1366x768"))
-                requestedMode = {1366, 768};
-            else
+            if (!CompatResolutionParse(value, &requestedMode))
             {
-                std::fprintf(stderr, "Expected --resolution=1366x768 or --resolution=1920x1080\n");
+                std::fprintf(stderr,
+                             "Unsupported resolution \"%s\" "
+                             "(expected WIDTHxHEIGHT, e.g. 1366x768 or 1920x1080)\n",
+                             value);
                 return 2;
             }
         }
@@ -52,7 +51,7 @@ int main(int argc, char** argv)
     if (!imagePath || rendererMissing)
     {
         std::fprintf(stderr,
-                     "usage: %s [--run] [--show-fps] [--resolution=1366x768|1920x1080] "
+                     "usage: %s [--run] [--show-fps] [--resolution=WIDTHxHEIGHT] "
                      "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
                      argv[0]);
         return 2;
