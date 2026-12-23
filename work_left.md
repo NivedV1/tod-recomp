@@ -17,10 +17,12 @@
   used by `dsound_shims.cpp`; captured `sci_vignette_sound.ogg` now matches at
   1.000 correlation and 1x speed across the whole capture.
 - **Low mission FPS (OpenGL per-draw overhead / Vulkan per-frame queue
-  stall).** Added OpenGL state/uniform/sampler/attribute caching and moved the
-  Vulkan batch wait from after present to before the next frame's batch reuse.
-  `MM020` OpenGL idle 37.2 -> 71.8 FPS; `MM010` OpenGL moving 43.3 -> 100.5
-  FPS; `MM020` Vulkan idle 36.3 -> 53.2 FPS. See `PORT_NOTES.md` section 298.
+  stall).** Added OpenGL state/uniform/sampler/attribute caching, moved the
+  Vulkan batch wait from after present to before the next frame's batch reuse,
+  and switched Vulkan from FIFO to mailbox present mode. `MM020` OpenGL idle
+  37.2 -> 71.8 FPS; `MM010` OpenGL moving 43.3 -> 100.5 FPS; `MM020` Vulkan
+  idle 36.3 -> 62.6-71.9 FPS; `MM010` Vulkan moving 71.2 FPS. See
+  `PORT_NOTES.md` sections 298-299.
 - **Mouse stopped at the window/screen edge (no full 360).** `ClipCursor` now
   drives SDL relative mouse mode (`CompatSetMouseCapture` in
   `compat/src/sdl_input.cpp`), giving unbounded DirectInput mouse deltas while

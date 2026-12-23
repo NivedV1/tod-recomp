@@ -1640,6 +1640,8 @@ namespace
         constexpr uint32_t VK_PIPELINE_STAGE_ALL_COMMANDS_BIT = 0x00010000;
         constexpr uint32_t VK_SHARING_MODE_EXCLUSIVE = 0;
         constexpr uint32_t VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR = 0x00000001;
+        constexpr uint32_t VK_PRESENT_MODE_IMMEDIATE_KHR = 0;
+        constexpr uint32_t VK_PRESENT_MODE_MAILBOX_KHR = 1;
         constexpr uint32_t VK_PRESENT_MODE_FIFO_KHR = 2;
         constexpr uint32_t VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT = 2;
         constexpr uint32_t VK_COMMAND_BUFFER_LEVEL_PRIMARY = 0;
@@ -3164,17 +3166,25 @@ namespace
             v.surfacePresentModesKHR(v.physicalDevice, v.surface,
                                        &presentModeCount, presentModes.data());
         uint32_t presentMode = vk::VK_PRESENT_MODE_FIFO_KHR;
-        bool foundFifo = false;
-        for (const uint32_t mode : presentModes)
+        bool foundPreferred = false;
+        for (const uint32_t preferred :
+             { vk::VK_PRESENT_MODE_MAILBOX_KHR,
+               vk::VK_PRESENT_MODE_IMMEDIATE_KHR,
+               vk::VK_PRESENT_MODE_FIFO_KHR })
         {
-            if (mode == vk::VK_PRESENT_MODE_FIFO_KHR)
+            for (const uint32_t mode : presentModes)
             {
-                presentMode = mode;
-                foundFifo = true;
-                break;
+                if (mode == preferred)
+                {
+                    presentMode = mode;
+                    foundPreferred = true;
+                    break;
+                }
             }
+            if (foundPreferred)
+                break;
         }
-        if (!foundFifo && presentModeCount)
+        if (!foundPreferred && presentModeCount)
             presentMode = presentModes[0];
 
         uint32_t compositeAlpha = vk::VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -3290,9 +3300,10 @@ namespace
                                               std::to_string(result) + ")");
         v.stagingSize = requirements.size;
         std::fprintf(stderr,
-                     "render: vulkan swapchain %ux%u format=%u images=%u\n",
+                     "render: vulkan swapchain %ux%u format=%u images=%u "
+                     "presentMode=%u\n",
                      v.swapchainWidth, v.swapchainHeight, v.swapchainFormat,
-                     imageCount);
+                     imageCount, presentMode);
         std::fflush(stderr);
         return true;
     }

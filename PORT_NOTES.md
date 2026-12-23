@@ -8177,6 +8177,33 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
     and show the correct mission scenes and HUD.
 - **Remaining limits:** OpenGL is still dominated by ~750 draw calls/frame
   (each still does a `glBufferData` vertex upload and one GL draw), so further
-  gains require batching/sorting draws or reducing per-draw uploads. Vulkan is
-  still around 53 FPS at 1280x720; the remaining limit is the per-frame FIFO
-  present path and single-batch resource reuse.
+  gains require batching/sorting draws or reducing per-draw uploads. Vulkan's
+  FIFO present-mode limit was resolved in section 299; its remaining limit is
+  single-batch CPU/GPU serialization (~63-73 FPS at 1280x720).
+
+## 299. Option B Vulkan present mode (mailbox)
+
+- **Observed:** the Vulkan swapchain was hard-coded to prefer
+  `VK_PRESENT_MODE_FIFO_KHR` (`render_backend.cpp` `CreateVulkanSwapchain`),
+  so after the batch-wait fix in section 298 Vulkan was still limited to
+  ~53 FPS at 1280x720 with ~0.66 cores used. The surface advertises
+  `VK_PRESENT_MODE_MAILBOX_KHR` (mode 1).
+- **Fix:** prefer `VK_PRESENT_MODE_MAILBOX_KHR`, then
+  `VK_PRESENT_MODE_IMMEDIATE_KHR`, then `VK_PRESENT_MODE_FIFO_KHR`; log the
+  selected mode as `render: vulkan swapchain WxH format=44 images=4
+  presentMode=1`. This keeps the Vulkan path uncapped (matching OpenGL's
+  `SDL_GL_SetSwapInterval(0)`) while avoiding tearing when mailbox is
+  available.
+- **Verification (observed on `DISPLAY=:0`, `TOD-GOG.exe`, 1280x720,
+  `TOD_COMPAT_BINK_FAST=1`):**
+  - `MM020_ContactMarco` idle, 15 s measurement: **71.9 FPS mean**
+    (median 65.9, min 59.9, max 94.7), RSS delta +120 KB, CPU 63.2%.
+  - `MM020_ContactMarco` idle, 30 s measurement: **62.6 FPS mean**
+    (median 64.2, min 49.3, max 88.6), RSS delta +1.66 MB, CPU 72.9%,
+    `presentMode=1`, 4 swapchain images.
+  - `MM010_ErnestoCruz` moving, 20 s measurement: **71.2 FPS mean**
+    (median 70.1, min 59.0, max 82.7), RSS delta +204 KB, CPU 71.9%.
+  - The Vulkan screenshot `/tmp/opencode/vkfix2_shots/frame-0004.ppm` was
+    visually inspected and shows the correct mission scene, textures and HUD.
+  - `ctest --test-dir /home/Development/TOD/Tod_recomp/build-option-b
+    --output-on-failure` -> `100% tests passed, 0 tests failed out of 10`.

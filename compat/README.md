@@ -395,6 +395,9 @@ layer provides:
   host-visible coherent staging buffer copied with `vkCmdCopyBufferToImage`).
   Devices are scored discrete > integrated > other, and
   `VK_FORMAT_B8G8R8A8_UNORM` is preferred, then `VK_FORMAT_R8G8B8A8_UNORM`.
+  The swapchain prefers `VK_PRESENT_MODE_MAILBOX_KHR`, then
+  `VK_PRESENT_MODE_IMMEDIATE_KHR`, then `VK_PRESENT_MODE_FIFO_KHR`, and logs
+  the selected mode as `presentMode=<n>`.
 
 Selection order is `--renderer`/`--renderer=<name>`, then
 `TOD_COMPAT_RENDERER`, then `auto`. `auto` tries OpenGL, then Vulkan, then
