@@ -1,5 +1,6 @@
 #include "com_shims.h"
 #include "fps_overlay.h"
+#include "ghost_rider.h"
 #include "render_backend.h"
 #include "resolution.h"
 #include "resolution_compat.h"
@@ -486,6 +487,9 @@ namespace
         // TextureRgba() whenever the CPU-side pixels change.
         CompatGpuTexture* gpuTexture = nullptr;
         bool gpuTextureValid = false;
+        // Built-in Ghost Rider texture override state: 0 = unchecked,
+        // 1 = checked without a match, 2 = overridden.
+        uint8_t ghostRiderOverride = 0;
     };
 
     struct VertexBuffer9
@@ -981,6 +985,26 @@ namespace
                                    out + (y * texture->width + x) * 4);
             }
             texture->rgbaValid = true;
+            if (texture->ghostRiderOverride == 0 &&
+                CompatGhostRiderRequested())
+            {
+                const char* matchedName = nullptr;
+                if (CompatGhostRiderOverrideTexture(
+                        texture->width, texture->height, out, &matchedName))
+                {
+                    // 2 marks the player's textures, whose draws anchor the
+                    // Hellfire overlay; 3 marks other (vehicle) overrides.
+                    const bool playerTexture =
+                        matchedName &&
+                        std::strncmp(matchedName, "ram_", 4) == 0;
+                    texture->ghostRiderOverride =
+                        playerTexture ? 2u : 3u;
+                }
+                else
+                {
+                    texture->ghostRiderOverride = 1;
+                }
+            }
         }
         return texture->rgba.data();
     }
@@ -1532,20 +1556,70 @@ namespace
                 surface->gpuTargetHasData = true;
             }
         }
-        const uint8_t* overlayRgba = nullptr;
-        uint32_t overlayWidth = 0;
-        uint32_t overlayHeight = 0;
+        const uint8_t* fpsRgba = nullptr;
+        uint32_t fpsWidth = 0;
+        uint32_t fpsHeight = 0;
         if (showFps)
         {
             // Filled in by the FPS overlay RGBA helper when available.
             if (!CompatFpsOverlayBuildRgba(surface->width, surface->height,
-                                            currentFps, &overlayRgba,
-                                            &overlayWidth, &overlayHeight))
+                                            currentFps, &fpsRgba,
+                                            &fpsWidth, &fpsHeight))
             {
-                overlayRgba = nullptr;
-                overlayWidth = 0;
-                overlayHeight = 0;
+                fpsRgba = nullptr;
+                fpsWidth = 0;
+                fpsHeight = 0;
             }
+        }
+
+        const uint8_t* overlayRgba = nullptr;
+        uint32_t overlayWidth = 0;
+        uint32_t overlayHeight = 0;
+        uint8_t* const ghostOverlay =
+            CompatGhostRiderRequested()
+                ? CompatGhostRiderBuildOverlay(surface->width,
+                                                surface->height,
+                                                &overlayWidth,
+                                                &overlayHeight)
+                : nullptr;
+        if (ghostOverlay && overlayWidth && overlayHeight)
+        {
+            // Composite the small FPS overlay over the full-frame fire overlay.
+            if (fpsRgba && fpsWidth && fpsHeight)
+            {
+                for (uint32_t y = 0; y < fpsHeight && y < overlayHeight; ++y)
+                {
+                    for (uint32_t x = 0; x < fpsWidth && x < overlayWidth; ++x)
+                    {
+                        const uint8_t* const sp =
+                            fpsRgba + (static_cast<size_t>(y) * fpsWidth + x) * 4u;
+                        uint8_t* const dp =
+                            ghostOverlay +
+                            (static_cast<size_t>(y) * overlayWidth + x) * 4u;
+                        if (sp[3] == 0)
+                            continue;
+                        const float alpha =
+                            static_cast<float>(sp[3]) / 255.0f;
+                        const float inverse = 1.0f - alpha;
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            dp[c] = static_cast<uint8_t>(std::max(
+                                0.0f, std::min(255.0f,
+                                    static_cast<float>(sp[c]) * alpha +
+                                    static_cast<float>(dp[c]) * inverse)));
+                        }
+                        dp[3] = static_cast<uint8_t>(std::max<int>(
+                            dp[3], sp[3]));
+                    }
+                }
+            }
+            overlayRgba = ghostOverlay;
+        }
+        else if (fpsRgba && fpsWidth && fpsHeight)
+        {
+            overlayRgba = fpsRgba;
+            overlayWidth = fpsWidth;
+            overlayHeight = fpsHeight;
         }
         return CompatGpuPresent(g_Display.presenter, surface->gpuTarget,
                                  overlayRgba, overlayWidth, overlayHeight,
@@ -4261,6 +4335,81 @@ namespace
         return true;
     }
 
+    void TrackGhostRiderDraw(Direct3DDevice9* const device,
+                              const uint32_t primitiveType,
+                              const uint32_t primitiveCount,
+                              const DrawStream& stream,
+                              const uint8_t* const indexData,
+                              const uint32_t indexFormat,
+                              const uint32_t startIndex,
+                              const uint32_t baseVertex,
+                              const uint32_t firstVertex,
+                              const VertexLayout& layout,
+                              const Surface9* const target)
+    {
+        if (!CompatGhostRiderRequested() || !target)
+            return;
+        bool usesGhostTexture = false;
+        for (uint32_t i = 0; i < kMaxStages; ++i)
+        {
+            if (device->textures[i] &&
+                device->textures[i]->ghostRiderOverride == 2u)
+            {
+                usesGhostTexture = true;
+                break;
+            }
+        }
+        if (!usesGhostTexture)
+            return;
+        const uint32_t totalVertices =
+            PrimitiveVertexCount(primitiveType, primitiveCount);
+        if (totalVertices == 0)
+            return;
+        float minX = 1.0e30f;
+        float minY = 1.0e30f;
+        float maxX = -1.0e30f;
+        float maxY = -1.0e30f;
+        bool any = false;
+        for (uint32_t i = 0; i < totalVertices; ++i)
+        {
+            int64_t vertexIndex = 0;
+            if (indexData)
+            {
+                vertexIndex =
+                    static_cast<int64_t>(
+                        ReadIndexValue(indexData, indexFormat,
+                                        startIndex + i)) +
+                    static_cast<int64_t>(baseVertex);
+            }
+            else
+            {
+                vertexIndex = static_cast<int64_t>(firstVertex) +
+                               static_cast<int64_t>(i);
+            }
+            if (vertexIndex < 0)
+                return;
+            const uint64_t offset =
+                static_cast<uint64_t>(vertexIndex) *
+                static_cast<uint64_t>(layout.stride);
+            if (offset + layout.stride > stream.size)
+                return;
+            RasterVertex vertex;
+            DecodeVertex(device, layout, stream.data + offset, vertex);
+            if (!vertex.visible)
+                continue;
+            if (vertex.sx < -4096.0f || vertex.sx > 16384.0f ||
+                vertex.sy < -4096.0f || vertex.sy > 16384.0f)
+                continue;
+            minX = std::min(minX, vertex.sx);
+            minY = std::min(minY, vertex.sy);
+            maxX = std::max(maxX, vertex.sx);
+            maxY = std::max(maxY, vertex.sy);
+            any = true;
+        }
+        if (any)
+            CompatGhostRiderRecordScreenRect(minX, minY, maxX, maxY);
+    }
+
     void DrawPrimitives(Direct3DDevice9* const device,
                          const uint32_t primitiveType,
                          const uint32_t primitiveCount,
@@ -4284,6 +4433,9 @@ namespace
         Surface9* const target = CurrentRenderTarget(device);
         if (!target || target->width == 0 || target->height == 0)
             return;
+        TrackGhostRiderDraw(device, primitiveType, primitiveCount, stream,
+                             indexData, indexFormat, startIndex, baseVertex,
+                             firstVertex, layout, target);
         if (TryGpuDraw(device, primitiveType, primitiveCount, stream,
                         indexData, indexFormat, startIndex, baseVertex,
                         firstVertex, layout, target))
@@ -5063,6 +5215,7 @@ namespace
         ++presentCount;
         const Surface9* const target = CurrentRenderTarget(self);
         DisplayPresent(target);
+        CompatGhostRiderEndFrame();
         if (presentCount <= 3 || (presentCount % 1000u) == 0)
         {
             std::fprintf(stderr, "d3d9: Present #%u\n", presentCount);

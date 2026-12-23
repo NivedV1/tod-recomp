@@ -2,8 +2,9 @@
 """Simple GUI launcher for the Total Overdose compatibility layer.
 
 Lets you pick the tod_compat binary, game executable, renderer, resolution,
-fullscreen mode, mission and TOD_COMPAT_* environment variables, shows the
-exact command that will be run, and launches the game with a live log window.
+fullscreen mode, Ghost Rider mode, mission and TOD_COMPAT_* environment
+variables, shows the exact command that will be run, and launches the game with
+a live log window.
 
 Usage:
     python3 compat/tools/debug_launcher.py
@@ -186,6 +187,7 @@ class LaunchConfig:
     run: bool = True
     show_fps: bool = False
     fullscreen: bool = False
+    ghost_rider: bool = False
     renderer: str = ""
     resolution: str = ""
     mission: str = ""
@@ -202,6 +204,7 @@ class LaunchConfig:
             "run": self.run,
             "show_fps": self.show_fps,
             "fullscreen": self.fullscreen,
+            "ghost_rider": self.ghost_rider,
             "renderer": self.renderer,
             "resolution": self.resolution,
             "mission": self.mission,
@@ -227,7 +230,7 @@ class LaunchConfig:
             value = data.get(key)
             if isinstance(value, str):
                 setattr(cfg, key, value)
-        for key in ("run", "show_fps", "fullscreen"):
+        for key in ("run", "show_fps", "fullscreen", "ghost_rider"):
             value = data.get(key)
             if isinstance(value, bool):
                 setattr(cfg, key, value)
@@ -280,6 +283,8 @@ def build_command(cfg):
         cmd.append("--resolution=" + cfg.resolution)
     if cfg.fullscreen:
         cmd.append("--fullscreen")
+    if cfg.ghost_rider:
+        cmd.append("--ghost-rider")
     if cfg.mission:
         cmd.append("--mission=" + cfg.mission)
     if cfg.extra_args.strip():
@@ -354,6 +359,7 @@ class DebugLauncher:
         self.run_var = tk.BooleanVar(value=cfg.run)
         self.show_fps_var = tk.BooleanVar(value=cfg.show_fps)
         self.fullscreen_var = tk.BooleanVar(value=cfg.fullscreen)
+        self.ghost_rider_var = tk.BooleanVar(value=cfg.ghost_rider)
         self.renderer_var = tk.StringVar(value=cfg.renderer)
         self.resolution_var = tk.StringVar(value=cfg.resolution)
         self.mission_var = tk.StringVar(value=cfg.mission)
@@ -407,6 +413,7 @@ class DebugLauncher:
         ttk.Checkbutton(options, text="--run (execute the image)", variable=self.run_var).grid(row=0, column=0, sticky="w")
         ttk.Checkbutton(options, text="--show-fps (FPS overlay + log)", variable=self.show_fps_var).grid(row=0, column=1, sticky="w")
         ttk.Checkbutton(options, text="--fullscreen (fullscreen desktop)", variable=self.fullscreen_var).grid(row=0, column=2, sticky="w")
+        ttk.Checkbutton(options, text="--ghost-rider (built-in)", variable=self.ghost_rider_var).grid(row=0, column=3, sticky="w")
 
         ttk.Label(options, text="Renderer (--renderer=NAME)").grid(row=1, column=0, sticky="w", pady=(4, 0))
         ttk.Combobox(options, textvariable=self.renderer_var, state="readonly", values=RENDERERS).grid(row=1, column=1, sticky="ew", pady=(4, 0))
@@ -476,8 +483,9 @@ class DebugLauncher:
 
         for var in (
             self.compat_var, self.exe_var, self.cwd_var, self.run_var,
-            self.show_fps_var, self.fullscreen_var, self.renderer_var,
-            self.resolution_var, self.mission_display_var, self.extra_args_var,
+            self.show_fps_var, self.fullscreen_var, self.ghost_rider_var,
+            self.renderer_var, self.resolution_var, self.mission_display_var,
+            self.extra_args_var,
         ):
             var.trace_add("write", lambda *_args: self.refresh_preview())
         for var in list(self.bool_vars.values()) + list(self.value_vars.values()):
@@ -520,6 +528,7 @@ class DebugLauncher:
         cfg.run = bool(self.run_var.get())
         cfg.show_fps = bool(self.show_fps_var.get())
         cfg.fullscreen = bool(self.fullscreen_var.get())
+        cfg.ghost_rider = bool(self.ghost_rider_var.get())
         cfg.renderer = self.renderer_var.get()
         cfg.resolution = self.resolution_var.get()
         display = self.mission_display_var.get()
@@ -710,6 +719,7 @@ def run_selftest():
         run=True,
         show_fps=True,
         fullscreen=True,
+        ghost_rider=True,
         renderer="opengl",
         resolution="1366x768",
         mission="MM020_ContactMarco",
@@ -719,14 +729,15 @@ def run_selftest():
     cmd = build_command(cfg)
     check(cmd == [
         "/tmp/bin/tod compat", "--run", "--show-fps", "--renderer=opengl",
-        "--resolution=1366x768", "--fullscreen", "--mission=MM020_ContactMarco",
-        "/tmp/game/TOD-GOG.exe",
+        "--resolution=1366x768", "--fullscreen", "--ghost-rider",
+        "--mission=MM020_ContactMarco", "/tmp/game/TOD-GOG.exe",
     ], "command line built with all options in expected order")
-    check(LaunchConfig.from_dict(LaunchConfig(fullscreen=True).to_dict()).fullscreen,
-          "fullscreen option round-trips through the launcher config")
-    check("--fullscreen" not in build_command(
-        LaunchConfig(compat_binary="b", game_exe="g")),
-          "fullscreen option is omitted by default")
+    restored = LaunchConfig.from_dict(LaunchConfig(fullscreen=True, ghost_rider=True).to_dict())
+    check(restored.fullscreen and restored.ghost_rider,
+          "fullscreen and ghost rider options round-trip through the launcher config")
+    default_cmd = build_command(LaunchConfig(compat_binary="b", game_exe="g"))
+    check("--fullscreen" not in default_cmd and "--ghost-rider" not in default_cmd,
+          "fullscreen and ghost rider options are omitted by default")
     no_run = LaunchConfig(compat_binary="b", game_exe="g", run=False)
     check(build_command(no_run) == ["b", "g"], "omitting --run works")
     extra = LaunchConfig(compat_binary="b", game_exe="g", extra_args="--foo bar")

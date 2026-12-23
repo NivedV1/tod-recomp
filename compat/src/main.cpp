@@ -1,4 +1,5 @@
 #include "executor.h"
+#include "ghost_rider.h"
 #include "mission.h"
 #include "mission_compat.h"
 #include "mod_loader.h"
@@ -31,6 +32,41 @@ int main(int argc, char** argv)
             showFps = true;
         else if (std::strcmp(argv[i], "--fullscreen") == 0)
             requestedFullscreen = true;
+        else if (std::strcmp(argv[i], "--ghost-rider") == 0)
+            CompatGhostRiderRequest();
+        else if (std::strcmp(argv[i], "--mode") == 0)
+        {
+            if (i + 1 < argc)
+            {
+                const char* const mode = argv[++i];
+                if (std::strcmp(mode, "ghost-rider") == 0)
+                    CompatGhostRiderRequest();
+                else
+                {
+                    std::fprintf(stderr,
+                                 "tod_compat: unknown mode \"%s\" "
+                                 "(expected ghost-rider)\n",
+                                 mode);
+                    return 2;
+                }
+            }
+            else
+                optionMissingValue = true;
+        }
+        else if (std::strncmp(argv[i], "--mode=", 7) == 0)
+        {
+            const char* const mode = argv[i] + 7;
+            if (std::strcmp(mode, "ghost-rider") == 0)
+                CompatGhostRiderRequest();
+            else
+            {
+                std::fprintf(stderr,
+                             "tod_compat: unknown mode \"%s\" "
+                             "(expected ghost-rider)\n",
+                             mode);
+                return 2;
+            }
+        }
         else if (std::strcmp(argv[i], "--mod-dir") == 0)
         {
             if (i + 1 < argc)
@@ -94,6 +130,7 @@ int main(int argc, char** argv)
     {
         std::fprintf(stderr,
                      "usage: %s [--run] [--show-fps] [--fullscreen] "
+                     "[--ghost-rider] [--mode=ghost-rider] "
                      "[--resolution=WIDTHxHEIGHT] "
                      "[--mission=NAME|INDEX] [--mod-dir=DIR] [--mod=NAME] "
                      "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
@@ -134,6 +171,8 @@ int main(int argc, char** argv)
             return 2;
         }
     }
+    if (CompatGhostRiderRequested())
+        CompatGhostRiderInit();
 
     PeImage image;
     std::string error;

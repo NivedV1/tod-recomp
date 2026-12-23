@@ -8430,3 +8430,78 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
 - Docs updated in `compat/README.md` (`--mod-dir`, `--mod`, "Mods" section and
   example layout) and `NAZ_FORMAT.md` (footer directory-size field and
   `naz_pack.py` tooling).
+
+## 304. Option B Ghost Rider built-in first version
+
+- **Goal:** first built-in Ghost Rider version using an existing vehicle as the
+  Hellcycle, OpenGL present path, and runtime texture override.
+- **Files added:**
+  - `compat/include/ghost_rider.h`
+  - `compat/src/ghost_rider.cpp`
+  - `compat/tests/ghost_rider_tests.cpp`
+- **Files changed:**
+  - `compat/src/main.cpp`: parses `--ghost-rider` and `--mode=ghost-rider`
+    (also `--mode ghost-rider`); calls `CompatGhostRiderInit()` after
+    `CompatModsInit()`. Unknown `--mode` values print an error and exit 2.
+  - `compat/src/d3d9_shims.cpp`:
+    - `Texture9` has a `ghostRiderOverride` state byte.
+    - `TextureRgba()` calls `CompatGhostRiderOverrideTexture()` after decoding
+      a texture to RGBA8; matching textures are replaced in place, so the
+      replacement feeds both the software rasterizer and the OpenGL/Vulkan
+      GPU sampler upload.
+    - `TrackGhostRiderDraw()` projects vertices of draws that bind player
+      `ram_*` textures through the D3D9 transform chain and records a
+      screen-space bounding box.
+    - `DisplayPresentGpu()` combines the full-frame Hellfire RGBA overlay
+      with the FPS overlay and passes it to `CompatGpuPresent()`.
+    - `Dev_Present()` calls `CompatGhostRiderEndFrame()` after presenting.
+  - `compat/tools/debug_launcher.py`: adds the `--ghost-rider` checkbox,
+    config persistence, command construction and selftests.
+  - `compat/CMakeLists.txt`: adds `src/ghost_rider.cpp` to `tod_compat` and a
+    `ghost_rider_tests` CTest target.
+- **Runtime texture override targets (matched by dimensions + FNV-1a 64-bit of
+  RGBA8 pixels):**
+  - `ram_face_arms_teeth` 128x256 `0xde623e8228ab343f`
+  - `ram_pants_armband_shoes` 128x256 `0x7f5c24d6d1018bac`
+  - `ram_shirt` 128x256 `0x8963bc7349b03216`
+  - `ram_shoes` 128x64 `0xe210a49b790e45eb`
+  - `vehicle_body` 64x64 `0xd1a7cd98affaedf3`
+    (`Car_Body_Standard.bmp` / `StandardCar.bmp`)
+  - `vehicle_detail` 32x32 `0x6b3d9de537abce2d`
+    (`Car_Detail_Standard.bmp` / `CarSparkle.bmp`)
+- **Custom texture override:** `mods/ghost_rider/textures/<name>.png` (also
+  `.bmp`, `.jpg`, `.jpeg`, `.tga`, or
+  `<enabled-mod-dir>/textures/<name>.<ext>`), loaded through the already
+  linked FFmpeg libraries and scaled to the target size. Procedural
+  skull/leather/vehicle textures are used when no custom file is found.
+- **Verification (observed):**
+  - Clean build in `/tmp/opencode/build-modloader-final`;
+    `ctest --test-dir /tmp/opencode/build-modloader-final --output-on-failure`
+    -> `100% tests passed, 0 tests failed out of 13` (including
+    `ghost_rider_tests`, which verifies the convenience API, built-in texture
+    generation, full-frame overlay placement near a recorded player rectangle,
+    and frame reset).
+  - Real run with `TOD-GOG.exe --mission=MM020_ContactMarco --renderer=opengl`
+    and `--ghost-rider`: the log printed
+    `ghost-rider: texture override matched ram_face_arms_teeth (128x256)`,
+    `ram_pants_armband_shoes (128x256)`, `ram_shirt (128x256)`,
+    `ram_shoes (128x64)`, `vehicle_body (64x64)`,
+    `vehicle_detail (32x32)`.
+  - Window capture `/tmp/opencode/gr_window3.png` (X11 `import -window`)
+    shows the player with bone-white cracked skull/arms, black ember-patterned
+    clothing, and animated flame tongues above the player, with the FPS overlay
+    still visible at top-left.
+  - Target-surface capture `/tmp/opencode/gr_shots2/frame-0021.png` shows the
+    transformed player model without the present-time overlay (as expected,
+    `SaveScreenshot` captures the pre-present target), confirming the texture
+    override itself.
+  - Custom texture check: a 128x256 PNG placed at
+    `mods/ghost_rider/textures/ram_shirt.png` produced
+    `ghost-rider: custom texture ram_shirt <- .../mods/ghost_rider/textures/ram_shirt.png`
+    and, once the player model loaded,
+    `ghost-rider: texture override matched ram_shirt (128x256)`.
+- **Limitations / next steps:** the first version is visual only. It uses the
+  existing generic vehicle effect maps, has no new motorcycle model, bike
+  summon/teleport, wheel/exhaust particle emitters, chain, Hellfire Nova,
+  fire immunity or vehicle physics changes; those still need the native
+  gameplay hooks and RE described in the Ghost Rider plan.

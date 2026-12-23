@@ -233,6 +233,7 @@ one path to the Windows executable:
 | `--renderer <name>` or `--renderer=<name>` | `auto` (default), `software` (aliases `sdl`, `sdl2`), `opengl` (alias `gl`), `vulkan` (alias `vk`); case-insensitive | Select the present backend and, for `opengl`/`vulkan`, the GPU draw path. Overrides `TOD_COMPAT_RENDERER`. If omitted, `TOD_COMPAT_RENDERER` is used; otherwise `auto`. Invalid values print an error and exit with status 2. |
 | `--resolution=WIDTHxHEIGHT` | see the list below | Override the launch resolution. Must use a lowercase `x` and match one of the supported modes exactly. Rejected values exit with status 2. Omit the option to use the game's normal resolution handling (800x600 default, changeable in SETTINGS). |
 | `--fullscreen` | none | Create the SDL window in borderless fullscreen desktop mode (`SDL_WINDOW_FULLSCREEN_DESKTOP`) instead of the default resizable window. The internal render resolution still comes from the game/`--resolution`, scaled to fill the display. Omit for windowed mode. |
+| `--ghost-rider` or `--mode=ghost-rider` | none | Enable the built-in Ghost Rider first version: runtime texture replacement for the player's RAM textures and generic vehicle textures, plus an animated Hellfire overlay around the player's projected screen bounds. See "Ghost Rider built-in mode" below. |
 | `--mission=NAME\|INDEX` | a mission name (case-insensitive) or a decimal `Start_Mission` index | Load that mission directly when its start script runs instead of following the New Game tutorial/next-mission sequence. Invalid values exit with status 2. Omit the option for normal New Game/load-game behavior. |
 | `--mod-dir=DIR` | directory path (default: `mods` inside the game directory) | Directory containing mod folders. Relative paths are resolved against the game working directory. |
 | `--mod=NAME` | mod directory name under `--mod-dir` | Enable one mod. May be repeated; later `--mod` entries override earlier ones. If no `--mod` is given, every immediate subdirectory of `--mod-dir` is enabled in lexical order. A missing named mod exits with status 2. |
@@ -250,6 +251,8 @@ Examples:
   --resolution=1366x768 --mission=MM020_ContactMarco /path/to/TOD-GOG.exe
 ./build-option-b/tod_compat --run --renderer=opengl --fullscreen \
   --resolution=1920x1080 /path/to/TOD-GOG.exe
+./build-option-b/tod_compat --run --renderer=opengl --ghost-rider \
+  --mission=MM020_ContactMarco /path/to/TOD-GOG.exe
 ./build-option-b/tod_compat --run --renderer=software \
   --resolution=800x600 --mission=5 /path/to/TOD-GOG.exe
 ./build-option-b/tod_compat --run --renderer=opengl \
@@ -277,9 +280,9 @@ python3 compat/tools/debug_launcher.py
 ```
 
 It exposes the main launch options (`--run`, `--show-fps`, `--fullscreen`,
-`--renderer`, `--resolution`, `--mission`), extra arguments (for example
-`--mod-dir=... --mod=...`) and the `TOD_COMPAT_*` / SDL environment variables,
-removes inherited managed
+`--ghost-rider`, `--renderer`, `--resolution`, `--mission`), extra arguments
+(for example `--mod-dir=... --mod=...`) and the `TOD_COMPAT_*` / SDL
+environment variables, removes inherited managed
 variables before applying the GUI choices, saves the form to
 `~/.config/tod_debug_launcher.json`, and starts the game from the configured
 working directory. The launcher also supports:
@@ -386,6 +389,69 @@ python3 tools/naz_pack.py /tmp/snd --output mods/my-mod/sounds.naz
 python3 tools/naz_pack.py /tmp/changes --base-archive sounds.naz \
   --output mods/my-mod/sounds.naz
 ```
+
+### Ghost Rider built-in mode (first version)
+
+Enable it with `--ghost-rider` or `--mode=ghost-rider`:
+
+```bash
+./build-option-b/tod_compat --run --renderer=opengl --ghost-rider \
+  --mission=MM020_ContactMarco /path/to/TOD-GOG.exe
+```
+
+What the first version does:
+
+- **Runtime texture override** in `compat/src/d3d9_shims.cpp` +
+  `compat/src/ghost_rider.cpp`: when a D3D9 texture is first decoded to RGBA8,
+  its dimensions and FNV-1a hash are matched against Ghost Rider targets and
+  its pixels are replaced in place (on both the software and GPU paths).
+  - Player textures from `ram.model`: `ram_face_arms_teeth` (128x256),
+    `ram_pants_armband_shoes` (128x256), `ram_shirt` (128x256),
+    `ram_shoes` (128x64).
+  - Generic vehicle effect maps: `vehicle_body` (64x64, used by
+    `Car_Body_Standard.bmp` / `StandardCar.bmp`) and `vehicle_detail`
+    (32x32, used by `Car_Detail_Standard.bmp` / `CarSparkle.bmp`).
+    Existing vehicles therefore become the charred/fiery Hellcycle.
+  - If no custom image is present, the replacement textures are generated
+    procedurally (bone-white skull/arm texture with hellfire cracks, black
+    leather with embers, charred vehicle maps).
+- **Custom texture overrides**: drop images at
+  `mods/ghost_rider/textures/<name>.png` (also `.bmp`, `.jpg`, `.jpeg`,
+  `.tga`), for example:
+  ```text
+  mods/ghost_rider/textures/ram_shirt.png
+  mods/ghost_rider/textures/ram_face_arms_teeth.png
+  mods/ghost_rider/textures/vehicle_body.png
+  ```
+  Custom images are loaded through FFmpeg, rescaled to the target texture size,
+  and logged as
+  `ghost-rider: custom texture <name> <- <path>`. The same folders are also
+  checked under each enabled `--mod-dir` mod directory (`<mod>/textures/`).
+- **Hellfire overlay**: draws animated flame tongues, a soft aura and embers
+  around the player character. To find the player, draws are checked for the
+  player's overridden textures; vertex positions are projected with the D3D9
+  world/view/projection matrices to a screen-space bounding box. The overlay
+  is composited during present in the OpenGL/Vulkan GPU path and combined with
+  the `--show-fps` overlay if both are enabled.
+
+Logs:
+
+```text
+ghost-rider: built-in mode ready (6 texture targets, OpenGL/Vulkan GPU overlay)
+ghost-rider: custom texture ram_shirt <- .../mods/ghost_rider/textures/ram_shirt.png
+ghost-rider: texture override matched ram_face_arms_teeth (128x256)
+ghost-rider: texture override matched ...
+```
+
+First-version limitations:
+
+- The Hellcycle is an existing vehicle using the generic vehicle maps; there is
+  no new motorcycle model, no bike spawn/teleport, no wheel/exhaust particle
+  emitters, and no physics/collision changes.
+- There is no Flame Chain, Hellfire Nova, fire immunity, or combat logic yet.
+- Hellfire overlay is drawn in the GPU present path (OpenGL or Vulkan);
+  the pure software presenter only gets the texture overrides.
+- It is a built-in `tod_compat` mode, not an external native plugin yet.
 
 ### Save location
 

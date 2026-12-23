@@ -35,6 +35,7 @@ add_executable(tod_compat
     src/resolution_compat.cpp
     src/mission_compat.cpp
     src/mod_loader.cpp
+    src/ghost_rider.cpp
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
@@ -109,6 +110,20 @@ add_executable(mod_loader_tests
 target_include_directories(mod_loader_tests PRIVATE include)
 target_link_libraries(mod_loader_tests PRIVATE Threads::Threads)
 
+add_executable(ghost_rider_tests
+    tests/ghost_rider_tests.cpp
+    src/ghost_rider.cpp
+    src/mod_loader.cpp
+)
+target_include_directories(ghost_rider_tests PRIVATE include)
+target_link_libraries(ghost_rider_tests PRIVATE
+    Threads::Threads
+    avformat
+    avcodec
+    swscale
+    avutil
+)
+
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
 add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
@@ -120,6 +135,7 @@ add_test(NAME mission_tests COMMAND mission_tests)
 add_test(NAME audio_mixer_tests COMMAND audio_mixer_tests)
 add_test(NAME input_tests COMMAND input_tests)
 add_test(NAME mod_loader_tests COMMAND mod_loader_tests)
+add_test(NAME ghost_rider_tests COMMAND ghost_rider_tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
