@@ -54,4 +54,5 @@ uint8_t* CompatGhostRiderBuildOverlay(uint32_t frameWidth,
 
 // Called after a frame is presented: resets the recorded rectangle and
 // advances the flame animation.
+bool CompatGhostRiderPlayerDrawn();
 void CompatGhostRiderEndFrame();

@@ -1,6 +1,7 @@
 #include "com_shims.h"
 #include "fps_overlay.h"
 #include "ghost_rider.h"
+#include "game_state.h"
 #include "render_backend.h"
 #include "resolution.h"
 #include "resolution_compat.h"
@@ -5225,6 +5226,7 @@ namespace
         ++presentCount;
         const Surface9* const target = CurrentRenderTarget(self);
         DisplayPresent(target);
+        CompatGameStateTraceFrame(CompatGhostRiderPlayerDrawn());
         CompatGhostRiderEndFrame();
         if (presentCount <= 3 || (presentCount % 1000u) == 0)
         {

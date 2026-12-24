@@ -37,6 +37,7 @@ add_executable(tod_compat
     src/mod_loader.cpp
     src/ghost_rider.cpp
     src/game_state.cpp
+    src/game_state_hooks.cpp
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)

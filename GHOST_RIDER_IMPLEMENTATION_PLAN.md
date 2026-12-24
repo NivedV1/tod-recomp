@@ -149,13 +149,19 @@ Fallback:
 
 Once the player is known, read:
 - `Node::m_Position` at `player + 0x3c`
-- `NodeMatrix::m_Position` at `matrix + 0x10` (four floats; first three are world x/y/z)
+- `NodeMatrix::m_Position` at `matrix + 0x10` (four floats; first three are node-local x/y/z, world transformation still needs verification)
 
 Verify with a trace log:
 
 ```text
 ghost-rider: player=0x... pos=(x,y,z)
 ```
+
+Status (2026-12-24): the GOG setter and destructor entry signatures are verified
+and installed only in Ghost Rider mode. A read-only fallback searches for a
+unique flagged character when player geometry is drawn. Live capture remains
+unresolved; the hook and fallback both returned no confirmed player in the
+first MM020 launch. See PORT_NOTES section 306.
 
 ### 1.3 Enumerate enemy characters
 
@@ -168,6 +174,12 @@ Options, in order of preference:
 3. Determine enemy vs friendly:
    - Start with "every non-player character with a valid world position and not in a menu/cutscene".
    - Later read faction/team fields or script properties if needed.
+
+Status (2026-12-24): verified `0xA3DD5C` holds `{data, count, capacity}`
+from the GOG list-building instructions. The snapshot reader caps the count,
+checks mappings, filters invalid positions, and suppresses positional output
+without a confirmed player. A live list of 20 entries was observed. Faction
+classification and the actual gameplay player identity remain open.
 
 ### 1.4 World-to-screen projection
 
@@ -191,8 +203,8 @@ Add trace output for the nearest character candidates during a test run.
 
 Status (2026-12-24): implemented the D3D9 row-vector projection helper and
 unit tests for viewport offsets, depth clipping and nonfinite inputs.
-The compatibility build passes all 14 CTest tests. Player capture, character
-enumeration and runtime tracing are still pending.
+The compatibility build passes all 14 CTest tests. The snapshot and trace paths are integrated. Live player identity, world-space
+coordinates, and camera matrix selection still need verification.
 
 ### 1.5 Acceptance criteria
 
@@ -454,4 +466,4 @@ Validation for each milestone:
 4. **Milestone 4** — vehicle trail damage, physics buffs, summon.
 5. **Milestone 5** — native plugin API and launcher polish.
 
-The immediate next coding task is **Milestone 1**: add `compat/include/game_state.h` / `compat/src/game_state.cpp`, hook `Character::SetIsPlayerCharacter` to capture the player, identify the real GOG address/layout of the character list, and emit trace logs.
+The immediate next coding task is **Milestone 1**: resolve the actual gameplay player identity when the setter and flag fallback do not identify it, then verify world-space coordinates and the gameplay camera before target selection.

@@ -6,6 +6,8 @@
 #include "inline_hook.h"
 #include <cstdlib>
 #include "game_trace.h"
+#include "game_state.h"
+#include "ghost_rider.h"
 #include "win32_shims.h"
 
 #include <asm/ldt.h>
@@ -648,6 +650,8 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     CompatInstallGameTrace(base);
     CompatMissionInstall(base);
     CompatResolutionInstall(base);
+    if (CompatGhostRiderRequested())
+        CompatGameStateInstall(base);
 
     std::fprintf(stderr, "entry: 0x%08X, imports trapped: %u, TEB: 0x%08X\n",
                  image.EntryPoint(), static_cast<unsigned>(imports.size()), tebAddress);

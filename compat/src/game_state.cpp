@@ -1,6 +1,7 @@
 #include "game_state.h"
 
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <sys/uio.h>
@@ -90,6 +91,82 @@ bool CompatGuestReadVec3(uint32_t address, float out[3])
     if (!out || !ReadBytes(address, value, sizeof(value)))
         return false;
     std::memcpy(out, value, sizeof(value));
+    return true;
+}
+
+bool CompatReadCharacterSnapshot(uint32_t container, uint32_t capturedPlayer,
+                                 CompatGameSnapshot* out, bool discoverPlayer)
+{
+    if (!out)
+        return false;
+    *out = {};
+    uint32_t header[3];
+    if (!ReadBytes(container, header, sizeof(header)))
+        return false;
+    const uint32_t data = header[0], count = header[1], capacity = header[2];
+    // The engine uses signed counts; cap work and allocation even on corrupt
+    // scene data. Empty lists may retain their allocation.
+    if (count > capacity || capacity > 4096 ||
+        (count && (data % 4 || !ValidRange(data, count * sizeof(uint32_t)))))
+        return false;
+    std::vector<uint32_t> pointers(count);
+    if (count && !ReadBytes(data, pointers.data(), count * sizeof(uint32_t)))
+        return false;
+    // Prefer the setter observation, but allow a read-only discovery pass
+    // when player geometry is visible. Serialized flags can bypass setters.
+    uint32_t playerFlags = 0;
+    if (!ValidRange(capturedPlayer, 0x54) ||
+        std::find(pointers.begin(), pointers.end(), capturedPlayer) == pointers.end() ||
+        !CompatGuestRead32(capturedPlayer + 0x50, &playerFlags) ||
+        !(playerFlags & (1u << 23)))
+    {
+        capturedPlayer = 0;
+        if (!discoverPlayer)
+            return true;
+        for (const uint32_t address : pointers)
+        {
+            uint32_t flags;
+            if (!ValidRange(address, 0x54) || address % 4 ||
+                !CompatGuestRead32(address + 0x50, &flags) || !(flags & (1u << 23)))
+                continue;
+            if (capturedPlayer && capturedPlayer != address)
+                return true; // ambiguous player identity
+            capturedPlayer = address;
+        }
+        if (!capturedPlayer)
+            return true;
+    }
+    CompatGameSnapshot snapshot;
+    for (const uint32_t address : pointers)
+    {
+        if (!ValidRange(address, 0x54) || address % 4)
+            continue;
+        uint32_t flags, matrix;
+        if (!CompatGuestRead32(address + 0x50, &flags) ||
+            !CompatGuestRead32(address + 0x3c, &matrix) ||
+            !ValidRange(matrix, 0x1c))
+            continue;
+        CompatCharacterState character;
+        character.address = address;
+        character.player = (flags & (1u << 23)) != 0;
+        if (!CompatGuestReadVec3(matrix + 0x10, character.position))
+            continue;
+        bool finite = true;
+        for (const float value : character.position)
+            finite = finite && std::isfinite(value);
+        if (!finite)
+            continue;
+        if (address == capturedPlayer && character.player)
+            snapshot.player = address;
+        snapshot.characters.push_back(character);
+    }
+    // Reallocation/rebuild during a read invalidates this entire observation.
+    uint32_t after[3];
+    if (!ReadBytes(container, after, sizeof(after)) ||
+        std::memcmp(header, after, sizeof(header)) != 0)
+        return false;
+    if (snapshot.player)
+        *out = std::move(snapshot);
     return true;
 }
 

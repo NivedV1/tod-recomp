@@ -2,6 +2,30 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
+
+struct CompatCharacterState
+{
+    uint32_t address = 0;
+    // Node::GetPos coordinates. Parent/world transformation is not applied.
+    float position[3] = {};
+    bool player = false;
+};
+
+struct CompatGameSnapshot
+{
+    uint32_t player = 0;
+    std::vector<CompatCharacterState> characters;
+};
+
+// GOG-specific, opt-in hooks. Call before entering the guest, on its thread.
+bool CompatGameStateInstall(uint32_t imageBase);
+void CompatGameStateTraceFrame(bool playerDrawn);
+
+// Reads the verified {data, count, capacity} container; fails closed and clears
+// output on malformed/unreadable input. Non-player entries are not enemies.
+bool CompatReadCharacterSnapshot(uint32_t container, uint32_t capturedPlayer,
+                                 CompatGameSnapshot* out, bool discoverPlayer = false);
 
 // Guest addresses are 32-bit. Failed reads leave the output unchanged.
 bool CompatGuestIsReadable(uint32_t address, size_t size);

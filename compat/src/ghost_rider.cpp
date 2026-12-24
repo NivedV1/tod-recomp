@@ -980,6 +980,11 @@ uint8_t* CompatGhostRiderBuildOverlay(const uint32_t frameWidth,
     return g_Overlay.data();
 }
 
+bool CompatGhostRiderPlayerDrawn()
+{
+    return g_Requested && g_Bounds.valid;
+}
+
 void CompatGhostRiderEndFrame()
 {
     if (g_Requested)

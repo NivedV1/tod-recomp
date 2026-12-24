@@ -8564,3 +8564,16 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
 - **Limitations:** the chain has no per-enemy hit detection of its own; it
   causes damage by pulsing the game's existing attack input toward the current
   aim. Hit detection/pull/ignite, Hellfire Nova and fire immunity remain open.
+
+
+## 306. Ghost Rider GOG character-state foundation
+
+- **Static observations (REA GDB, GOG SHA-256 `84c2d453acd1c0a0c70e30401e7ddf5add02e39b3b1455ef2456338bdfc6ec30`):**
+  - `0x908150` reads bit 23 of word `Character+0x50`; `0x908160` updates that bit and returns with a four-byte stack argument cleanup. Evidence `ev_f422f47f85b745c1e8212fd7fe4d6c606231aa2c59541f6fb6edf0f7ba417bb2`.
+  - `0x896810` resets the character-list count. The insertion at `0x8968CE` uses `0xA3DD5C` as data, `0xA3DD60` as count and `0xA3DD64` as capacity. Evidence `ev_e1cd7aded51ecfd43f6b3dcaa783a927719d3e37e422b2080e5e079ffdf5ec5f`.
+  - `0x483620` reads the position from the pointer at node+0x3C, then +0x10. Evidence `ev_d4b89b0b329c1df1ee7cdb57a5d767589605c0ff54d1b611f58b6a08e7a9d712`. Source reference identifies this as `Node::GetPos`; world-space composition is unresolved.
+  - The destructor entry at `0x910DA0` supports eight complete stolen bytes. Evidence `ev_f2c45771727221c3cb09867b8d00e2cb4d414585f6c0ab91f8a3df97061dd502`.
+- **Implementation:** guarded setter/destructor hooks call the original through trampolines. Snapshot reads validate count/capacity, pointer ranges and finite positions. A unique-flag fallback is permitted when player geometry is recorded. Trace samples every two seconds with `TOD_COMPAT_GHOST_RIDER_TRACE=1`; no gameplay damage or faction inference is performed.
+- **Observed runtime:** Xvfb OpenGL launch with the local GOG executable reached `mission: selecting MM020_ContactMarco`, matched RAM textures, and sampled a valid list of 20 entries. Neither setter capture nor the unique-flag fallback confirmed a player. Intro frames reported zero entries. No crash was observed before the runs were terminated. The trace is diagnostic only; a visible player texture is not proof of a gameplay scene.
+- **Verification:** `cmake -S compat -B ../build-ghost-rider -G Ninja`, `cmake --build ../build-ghost-rider -j4`, `ctest --test-dir ../build-ghost-rider --output-on-failure` passed (41 objects, 14/14 tests). Tests cover malformed lists, missing player, unreadable entries, and ambiguous fallback. Evidence bundle retained locally only. Reference commits inspected via `gh api repos/NivedV1/tod_tools/commits`; no original decompiled source files changed.
+- **Unknowns:** actual player identity during gameplay, world position, hostility, and correct gameplay camera state. Do not enable targeted attacks on the basis of these diagnostic observations.

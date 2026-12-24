@@ -27,6 +27,41 @@ int main()
     check(!CompatGuestIsReadable(address + page - 4, 8), "cross-page range rejected");
     check(!CompatGuestReadVec3(address + page - 4, vec) && vec[2] == 3, "partial read preserves output");
     check(!CompatGuestWrite32(address + page, 7), "guarded write rejected");
+    // Synthetic guest list and objects, independent of any game assets.
+    auto* words = static_cast<uint32_t*>(memory);
+    words[0] = address + 0x40; words[1] = 3; words[2] = 4;
+    words[0x40 / 4] = address + 0x100;
+    words[0x44 / 4] = address + 0x200;
+    words[0x48 / 4] = address + page; // unreadable object is skipped
+    words[(0x100 + 0x50) / 4] = 1u << 23;
+    words[(0x100 + 0x3c) / 4] = address + 0x300;
+    words[(0x200 + 0x50) / 4] = 0;
+    words[(0x200 + 0x3c) / 4] = address + 0x340;
+    floats[0x310 / 4] = 10; floats[0x314 / 4] = 20; floats[0x318 / 4] = 30;
+    floats[0x350 / 4] = 40; floats[0x354 / 4] = 50; floats[0x358 / 4] = 60;
+    CompatGameSnapshot snapshot;
+    check(CompatReadCharacterSnapshot(address, address + 0x100, &snapshot) &&
+          snapshot.player == address + 0x100 && snapshot.characters.size() == 2 &&
+          snapshot.characters[1].position[0] == 40 && !snapshot.characters[1].player,
+          "count-based list filters unreadable characters");
+    check(CompatReadCharacterSnapshot(address, 0, &snapshot) &&
+          !snapshot.player && snapshot.characters.empty(), "no capture suppresses menu candidates");
+    check(CompatReadCharacterSnapshot(address, 0, &snapshot, true) &&
+          snapshot.player == address + 0x100, "visible player flag fallback");
+    words[(0x200 + 0x50) / 4] = 1u << 23;
+    check(CompatReadCharacterSnapshot(address, 0, &snapshot, true) &&
+          snapshot.characters.empty(), "ambiguous flag fallback rejected");
+    words[(0x200 + 0x50) / 4] = 0;
+    words[(0x100 + 0x50) / 4] = 0;
+    check(CompatReadCharacterSnapshot(address, address + 0x100, &snapshot) &&
+          snapshot.characters.empty(), "unset player flag suppresses stale capture");
+    words[1] = 5;
+    check(!CompatReadCharacterSnapshot(address, address + 0x100, &snapshot) &&
+          snapshot.characters.empty(), "count beyond capacity fails closed");
+    words[1] = 0; words[2] = 0xffffffff;
+    check(!CompatReadCharacterSnapshot(address, 0, &snapshot), "oversized capacity rejected");
+    words[0] = address + page; words[1] = 1; words[2] = 1;
+    check(!CompatReadCharacterSnapshot(address, address + 0x100, &snapshot), "guarded list rejected");
     check(!CompatGuestRead32(0, &word) && !CompatGuestIsReadable(0xfffffffc, 8), "invalid ranges rejected");
     check(mprotect(memory, page, PROT_READ) == 0 && !CompatGuestWrite32(address, 7), "read-only write rejected");
     munmap(memory, page * 2);
