@@ -129,6 +129,8 @@ int main()
               "looping buffer stays PLAYING");
         check(buffer.buffer.position == 0.0,
               "looping position wraps back to the start after a full loop");
+        check(buffer.buffer.loopedBytes == 2.0 * buffer.buffer.byteLength,
+              "mixer tracks completed loop lengths across actual wraps");
     }
 
     // ----- Non-looping silence after end ----------------------------------
@@ -253,6 +255,36 @@ int main()
         buffer.hasReportedPosition = false;
         check(CompatAudioPlayPositionAt(&buffer, 5000000000ull) == 5000,
               "stopped buffer cursor does not advance");
+    }
+
+    // ----- Streaming notification cursor under callback jitter ------------
+    {
+        CompatAudioBuffer buffer = {};
+        buffer.byteLength = 144000;
+        buffer.status = kCompatDsbStatusPlaying | kCompatDsbStatusLooping;
+        buffer.position = 70000.0;
+        buffer.lastMixTimestampNs = 1000000000ull;
+        const uint32_t first = CompatAudioPlayPositionAt(&buffer, 1020000000ull);
+        // A late callback advances the mixer less than the extrapolated cursor.
+        buffer.position = 72000.0;
+        buffer.lastMixTimestampNs = 1021000000ull;
+        const uint32_t second = CompatAudioPlayPositionAt(&buffer, 1022000000ull);
+        check(second > first, "looping cursor never repeats on a late callback");
+        check(second - first < 1764, "jitter hold does not jump a stream half");
+
+        // Poll just before and after the actual ring boundary; the next callback
+        // confirms the wrap even if the previous poll was already past it.
+        buffer.position = 143000.0;
+        buffer.lastMixTimestampNs = 2000000000ull;
+        buffer.hasReportedPosition = false;
+        const uint32_t nearEnd = CompatAudioPlayPositionAt(&buffer, 2004000000ull);
+        const uint32_t wrapped = CompatAudioPlayPositionAt(&buffer, 2008000000ull);
+        buffer.position = 500.0;
+        buffer.loopedBytes = 144000.0;
+        buffer.lastMixTimestampNs = 2009000000ull;
+        const uint32_t confirmed = CompatAudioPlayPositionAt(&buffer, 2010000000ull);
+        check(nearEnd > 143000 && wrapped < 1000 && confirmed >= wrapped,
+              "callback-confirmed loop wraps exactly once");
     }
 
     // ----- Multiple buffers, clipping and unregistration -------------------

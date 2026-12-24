@@ -529,9 +529,12 @@ namespace
                 self->audio.position >=
                     static_cast<double>(self->audio.byteLength))
                 self->audio.position = 0.0;
-            if ((self->audio.status & kCompatDsbStatusPlaying) == 0)
+            const bool wasLooping = (self->audio.status & kCompatDsbStatusLooping) != 0;
+            const bool willLoop = (flags & DSBPLAY_LOOPING) != 0;
+            if ((self->audio.status & kCompatDsbStatusPlaying) == 0 || wasLooping != willLoop)
             {
-                self->audio.lastMixTimestampNs = 0;
+                self->audio.lastMixTimestampNs = MonotonicNanoseconds();
+                self->audio.loopedBytes = 0.0;
                 self->audio.hasReportedPosition = false;
             }
             self->audio.status |= kCompatDsbStatusPlaying;
@@ -575,6 +578,7 @@ namespace
         if (self->audio.byteLength && position > self->audio.byteLength)
             position = self->audio.byteLength;
         self->audio.position = static_cast<double>(position);
+        self->audio.loopedBytes = 0.0;
         self->audio.lastMixTimestampNs = MonotonicNanoseconds();
         self->audio.hasReportedPosition = false;
         CompatAudioMixerUnlock();

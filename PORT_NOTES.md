@@ -8451,3 +8451,33 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   in both clean and launcher builds. Offscreen OpenGL at 1366x768 completed
   all 647 frames in 21.540 seconds with zero skipped frames and opened the
   next movie before the intentional 25-second timeout.
+
+## 305. Option B streamed-audio notification cursor under callback jitter
+
+- **User report:** some audio was missing after the Bad Son ending cutscene.
+  The latest launcher log maps the 20,553,564-byte movie to local archive
+  entry `uk_mm020_110_rd_pc_lores.bik`. It completed 1,541 frames in 51.357 s
+  with zero skipped frames. New 144,000-byte sound buffers were created
+  during and immediately after the movie. The log does not record their
+  playback/volume or content, so the exact missing cue is still unknown.
+- **Derived:** section 296 established that DieselPower treats an equal write
+  cursor as a wrap, firing premature stream notifications. The earlier
+  interpolation guard deliberately returned an equal cursor when a late audio
+  callback moved the estimate backwards, so jitter could still trigger that
+  behavior. Inferring wraps from time since the previous poll could also
+  suppress a real wrap when the cursor had already been held.
+- **Fix:** `audio_mixer.cpp` tracks completed loop lengths from actual mixer
+  wraps and interpolates on an unwrapped timeline. During a playing loop,
+  a jitter hold reports at least one byte of progress when wall time advances.
+  The wrapped position is returned only after applying the guard. New playback,
+  seek and loop-mode changes reset the accumulator and reported cursor.
+- **Regression:** the audio mixer tests cover a late callback that previously
+  returned the same cursor, a callback-confirmed wrap without a spurious
+  second wrap, and actual mixer loop accounting. Both clean configure/build
+  and the launcher build passed all 12 CTest executables.
+- **Runtime check:** offscreen OpenGL at 1366x768 using SDL disk audio and a
+  24-second timeout completed the first 647-frame movie in 21.537 s. Local
+  waveform correlation sampled at 1, 5, 10, 15, 20 and 21 s matched source
+  positions 0.698, 4.698, 9.698, 14.698, 19.698 and 20.698, respectively.
+  The audio path preserved its 1x rate with no skipped intervals in these
+  samples. The Bad Son ending cue itself has not been independently reproduced.

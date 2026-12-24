@@ -45,6 +45,9 @@ Option B compatibility follow-up (2026-12-23):
       misses frames (PORT_NOTES section 304).
 - [ ] Verify subtitle and dialogue alignment interactively across later
       mission cutscenes.
+- [x] Harden looping stream cursors against audio callback jitter and
+      premature buffer notifications (PORT_NOTES section 305).
+- [ ] Verify the reported missing audio after the Bad Son ending cutscene.
 - [ ] Fix the distant terrain texture striping (tracked in `work_left.md`).
 
 | Item | State |

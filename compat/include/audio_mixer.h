@@ -34,9 +34,10 @@ struct CompatAudioBuffer
     // Monotonic timestamp (nanoseconds) of the last mixer position update.
     // Used to interpolate GetCurrentPosition between audio callbacks.
     uint64_t lastMixTimestampNs = 0;
-    // Last play cursor returned by CompatAudioPlayPositionAt; keeps the
-    // reported cursor from stepping backwards on callback jitter.
-    uint32_t lastReportedPosition = 0;
+    // Completed loop lengths keep the mixer and reported cursors on an
+    // unwrapped timeline, so callback jitter cannot masquerade as a wrap.
+    double loopedBytes = 0.0;
+    uint64_t lastReportedAbsolute = 0;
     uint64_t lastReportedTimestampNs = 0;
     bool hasReportedPosition = false;
 };

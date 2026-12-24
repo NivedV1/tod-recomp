@@ -85,7 +85,11 @@ namespace
         if (framePosition >= total)
         {
             if (looping)
-                framePosition = std::fmod(framePosition, total);
+            {
+                const double wrapped = std::fmod(framePosition, total);
+                buffer->loopedBytes += (framePosition - wrapped) * frameBytes;
+                framePosition = wrapped;
+            }
             else
             {
                 buffer->position = static_cast<double>(buffer->byteLength);
@@ -105,7 +109,9 @@ namespace
                     buffer->status &= ~kCompatDsbStatusPlaying;
                     break;
                 }
-                framePosition = std::fmod(framePosition, total);
+                const double wrapped = std::fmod(framePosition, total);
+                buffer->loopedBytes += (framePosition - wrapped) * frameBytes;
+                framePosition = wrapped;
             }
 
             const uint32_t frame0 = static_cast<uint32_t>(framePosition);
@@ -143,7 +149,11 @@ namespace
 
             framePosition += step;
             if (looping && framePosition >= total)
-                framePosition = std::fmod(framePosition, total);
+            {
+                const double wrapped = std::fmod(framePosition, total);
+                buffer->loopedBytes += (framePosition - wrapped) * frameBytes;
+                framePosition = wrapped;
+            }
         }
 
         if (!looping && framePosition >= total)
@@ -260,56 +270,36 @@ uint32_t CompatAudioPlayPositionAt(CompatAudioBuffer* const buffer,
     if (!buffer || buffer->byteLength == 0)
         return 0;
     const uint32_t length = buffer->byteLength;
-    double effective = buffer->position;
-    if ((buffer->status & kCompatDsbStatusPlaying) != 0 &&
-        buffer->lastMixTimestampNs != 0 &&
-        nowNs > buffer->lastMixTimestampNs)
+    const bool playing = (buffer->status & kCompatDsbStatusPlaying) != 0;
+    const bool looping = (buffer->status & kCompatDsbStatusLooping) != 0;
+    double effective = buffer->position + (looping ? buffer->loopedBytes : 0.0);
+    if (playing && buffer->lastMixTimestampNs != 0 && nowNs > buffer->lastMixTimestampNs)
     {
-        double elapsed =
-            static_cast<double>(nowNs - buffer->lastMixTimestampNs) / 1e9;
-        if (elapsed > 0.25)
-            elapsed = 0.25;
-        const uint32_t frameBytes =
-            buffer->channels * (buffer->bitsPerSample / 8u);
-        const double rate = buffer->frequency
-            ? static_cast<double>(buffer->frequency)
-            : static_cast<double>(buffer->sampleRate);
+        const double elapsed = std::min(0.25,
+            static_cast<double>(nowNs - buffer->lastMixTimestampNs) / 1e9);
+        const uint32_t frameBytes = buffer->channels * (buffer->bitsPerSample / 8u);
+        const double rate = buffer->frequency ? buffer->frequency : buffer->sampleRate;
         effective += elapsed * rate * frameBytes;
     }
-    if (effective < 0.0)
-        effective = 0.0;
-    if (effective >= static_cast<double>(length))
+    effective = std::max(0.0, effective);
+    if (!looping)
+        effective = std::min(effective, static_cast<double>(length - 1u));
+
+    uint64_t absolute = static_cast<uint64_t>(effective);
+    if (buffer->hasReportedPosition)
     {
-        if (buffer->status & kCompatDsbStatusLooping)
-            effective = std::fmod(effective, static_cast<double>(length));
-        else
-            effective = static_cast<double>(length - 1u);
+        // DieselPower treats an equal *write* cursor as a wrap. Avoid both a
+        // backward step and a repeated value while a looping stream is playing.
+        // One byte on a jitter hold is negligible relative to one PCM callback.
+        const uint64_t minimum = buffer->lastReportedAbsolute +
+            (playing && looping && nowNs > buffer->lastReportedTimestampNs ? 1 : 0);
+        absolute = std::max(absolute, minimum);
     }
-    uint32_t position = static_cast<uint32_t>(effective) % length;
-    if (buffer->hasReportedPosition && position < buffer->lastReportedPosition)
-    {
-        // Only accept a decrease when the elapsed wall time shows that the
-        // buffer must have wrapped; otherwise this is callback jitter and we
-        // hold the previous cursor so the consumer never sees it move back.
-        const uint32_t frameBytes =
-            buffer->channels * (buffer->bitsPerSample / 8u);
-        const double rate = buffer->frequency
-            ? static_cast<double>(buffer->frequency)
-            : static_cast<double>(buffer->sampleRate);
-        double advance = 0.0;
-        if ((buffer->status & kCompatDsbStatusPlaying) != 0 &&
-            nowNs > buffer->lastReportedTimestampNs)
-            advance =
-                static_cast<double>(nowNs - buffer->lastReportedTimestampNs) /
-                1e9 * rate * frameBytes;
-        if (static_cast<double>(buffer->lastReportedPosition) + advance <
-            static_cast<double>(length))
-            position = buffer->lastReportedPosition;
-    }
-    buffer->lastReportedPosition = position;
+    buffer->lastReportedAbsolute = absolute;
     buffer->lastReportedTimestampNs = nowNs;
     buffer->hasReportedPosition = true;
-    return position;
+    return looping ? static_cast<uint32_t>(absolute % length) :
+                     static_cast<uint32_t>(std::min<uint64_t>(absolute, length - 1u));
 }
 
 void CompatAudioMixerMix(int16_t* const out, const uint32_t frames,
