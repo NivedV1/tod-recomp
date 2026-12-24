@@ -37,6 +37,10 @@ Option B compatibility follow-up (2026-12-23):
       `MissionCtrl.Start_Mission` instead of New Game (PORT_NOTES section 294);
       verified MM020_ContactMarco (OpenGL) and MM030_SmashTheStash (Vulkan)
       with textures rendering correctly.
+- [x] Correct Win32 virtual-memory reservation/decommit/recommit behavior and
+      save-file creation dispositions (PORT_NOTES section 303).
+- [ ] Verify the fixes through an extended mission session and a complete
+      in-game save/load cycle using a new slot.
 - [ ] Fix the distant terrain texture striping (tracked in `work_left.md`).
 
 | Item | State |

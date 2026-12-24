@@ -194,6 +194,15 @@ options take precedence where noted (`--renderer` overrides
   jump plus an executable trampoline that executes the stolen prologue
   bytes).
 
+## Stability fixes (2026-12-24)
+
+- Virtual memory reservations remain owned during decommit and recommit,
+  matching the audio plugin's small-block allocator requirements.
+- `CreateFileA` respects creation dispositions so reopening a save slot to
+  write its checksum preserves the previously written payload.
+- Regression coverage is included in CTest. Extended gameplay and in-game
+  save/load verification remain open (see PORT_NOTES section 303).
+
 ## Build
 
 The layer is 32-bit because the original image and its pointers are 32-bit.

@@ -22,6 +22,7 @@ add_executable(tod_compat
     src/main.cpp
     src/executor.cpp
     src/win32_shims.cpp
+    src/virtual_memory.cpp
     src/dinput_shims.cpp
     src/sdl_input.cpp
     src/dsound_shims.cpp
@@ -82,6 +83,13 @@ add_executable(win32_path_tests
 )
 target_include_directories(win32_path_tests PRIVATE include)
 
+add_executable(virtual_memory_tests
+    tests/virtual_memory_tests.cpp
+    src/virtual_memory.cpp
+)
+target_include_directories(virtual_memory_tests PRIVATE include)
+target_link_libraries(virtual_memory_tests PRIVATE Threads::Threads)
+
 add_executable(mission_tests
     tests/mission_tests.cpp
 )
@@ -108,6 +116,7 @@ add_test(NAME render_backend_tests COMMAND render_backend_tests)
 add_test(NAME resolution_tests COMMAND resolution_tests)
 add_test(NAME texture_combiner_tests COMMAND texture_combiner_tests)
 add_test(NAME win32_path_tests COMMAND win32_path_tests)
+add_test(NAME virtual_memory_tests COMMAND virtual_memory_tests)
 add_test(NAME mission_tests COMMAND mission_tests)
 add_test(NAME audio_mixer_tests COMMAND audio_mixer_tests)
 add_test(NAME input_tests COMMAND input_tests)

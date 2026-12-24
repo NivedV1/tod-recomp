@@ -8367,3 +8367,47 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
 - **Remaining:** a full interactive pass over every HUD element and message in
   each mode is still recommended; this change selects the game's authored
   widescreen HUD layout and keeps the projection/culling aspects consistent.
+
+## 303. Option B virtual-memory reservation and save-file reopening
+
+- **Observed crash (2026-12-24):** PID 21719 received SIGSEGV at
+  `DieselPowerImplementation.dll+0x6A051` after 498 seconds in OpenGL at
+  1366x768. GDB records `ECX=0`, `EDX=0xDE3DA00C` and a write to `[ECX+8]`
+  inside the DLL's allocator (`0x10069E2B`; return address `0x10066298`).
+  REA address context identifies that containing procedure. PE import evidence
+  `ev_bed5c9d652f00a5c624d8358b4e6d0a359439f075925f87e8fe05e8b51caa820`
+  identifies `VirtualAlloc` at IAT `0x100790D0` and `VirtualFree` at
+  `0x100790C8`.
+- **Derived:** local objdump shows the allocator reserves 1 MiB at `0x1006A1AA`,
+  commits 32 KiB at `0x1006A236`, and decommits 32 KiB at `0x10069D57`.
+  The original shim unmapped decommitted pages and reported subsequent
+  commits as successful without mapping them; the host could reuse those
+  addresses while the DLL still regarded them as part of its heap. This is
+  a concrete allocator corruption mechanism consistent with the crash.
+- **Fix:** `compat/src/virtual_memory.cpp` keeps reservations mapped, aligns
+  their bases to 64 KiB, commits pages with `mprotect`, replaces decommitted
+  pages with inaccessible zero-filled mappings, and releases the entire
+  reservation for `MEM_RELEASE` with size zero. The shim routes both APIs to
+  these routines. The regression exercises 100 decommit/recommit cycles,
+  rejects unrelated fixed mappings into the reserved range, checks adjacent
+  page data and verifies full release. The original eight-minute gameplay
+  sequence has yet to be reproduced after the fix.
+- **Observed save corruption:** existing local Slot00 had zero nonzero bytes
+  and Slot11 had only four nonzero bytes at its end. The game closes and
+  reopens save files to append checksums/padding. The write-only `OPEN_ALWAYS`
+  path used `fopen("wb")`, which truncated the previous content.
+- **Fix:** `compat/include/win32_file.h` maps creation dispositions to POSIX
+  open flags before attaching the stream with `fdopen`. Existing files opened
+  with `OPEN_ALWAYS` and `OPEN_EXISTING` preserve their contents, and
+  `CREATE_ALWAYS` truncates as requested. A regression reproduces the
+  write/close/reopen/append sequence on temporary files. Already erased
+  bytes in existing slots cannot be recovered from those slots.
+- **Verification:** clean configure and build with `cmake -S compat -B
+  /tmp/tod-option-b-fix-clean -G Ninja` and `cmake --build
+  /tmp/tod-option-b-fix-clean -j 4` succeeded. Both the clean build and the
+  launcher build passed all 11 CTest targets (32-bit tests run outside the
+  syscall-restricting sandbox). `win32_path_tests` covers all five creation
+  dispositions, checksum append and in-place header updates. The memory
+  fix played intro frames through a 45-second dummy SDL smoke run until the
+  intentional timeout; the last reported FPS was 18.4. No existing save
+  files were edited by the regression tests.

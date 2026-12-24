@@ -3,6 +3,8 @@
 #include "executor.h"
 #include "sdl_input.h"
 #include "win32_paths.h"
+#include "win32_file.h"
+#include "virtual_memory.h"
 
 #include <cctype>
 #include <cstdint>
@@ -2626,27 +2628,23 @@ namespace
 
     // LPVOID WINAPI VirtualAlloc(LPVOID, SIZE_T, DWORD, DWORD).
     extern "C" uint32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_VirtualAlloc(
-        const uint32_t address, const uint32_t size, const uint32_t,
-        const uint32_t)
+        const uint32_t address, const uint32_t size, const uint32_t allocationType,
+        const uint32_t protect)
     {
-        if (address)
-            return address;
-        void* const memory = mmap(nullptr, size ? size : 4096,
-                                   PROT_READ | PROT_WRITE,
-                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
-        if (memory == MAP_FAILED)
-            return 0;
-        return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(memory));
+        const uint32_t result = CompatVirtualAlloc(address, size, allocationType, protect);
+        if (!result)
+            WriteLastError(487); // ERROR_INVALID_ADDRESS
+        return result;
     }
 
     // BOOL WINAPI VirtualFree(LPVOID, SIZE_T, DWORD).
     extern "C" int __attribute__((stdcall, force_align_arg_pointer)) Shim_VirtualFree(
-        const uint32_t address, const uint32_t size, const uint32_t)
+        const uint32_t address, const uint32_t size, const uint32_t freeType)
     {
-        if (!address || !size)
+        if (CompatVirtualFree(address, size, freeType))
             return 1;
-        munmap(reinterpret_cast<void*>(static_cast<uintptr_t>(address)), size);
-        return 1;
+        WriteLastError(487); // ERROR_INVALID_ADDRESS
+        return 0;
     }
 
     // BOOL WINAPI VirtualProtect(LPVOID, SIZE_T, DWORD, LPDWORD).
@@ -3000,23 +2998,16 @@ namespace
         if (!name)
             return 0xFFFFFFFFu;
         const std::string host = WindowsToHostPath(name);
-        const bool readable = (access & 0x80000000u) != 0 || access == 0;
         const bool writable = (access & 0x40000000u) != 0;
-        const char* mode = nullptr;
-        if (writable && readable)
-            mode = "r+b";
-        else if (writable)
-            mode = "wb";
-        else
-            mode = "rb";
-        FILE* file = fopen(host.c_str(), mode);
-        if (!file && (creation == 2 || creation == 4)) // CREATE_ALWAYS / OPEN_ALWAYS
-            file = fopen(host.c_str(), "w+b");
+        uint32_t error = 0;
+        FILE* file = CompatOpenFile(host.c_str(), access, creation, error);
         if (!file)
         {
-            WriteLastError(2); // ERROR_FILE_NOT_FOUND
+            WriteLastError(error);
             return 0xFFFFFFFFu;
         }
+        if (creation == 2 || creation == 4)
+            WriteLastError(error);
         pthread_mutex_lock(&g_OpenFilesLock);
         const uint32_t handle = g_NextFileHandle++;
         OpenFiles()[handle] = { file, writable };
