@@ -8411,3 +8411,43 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   fix played intro frames through a 45-second dummy SDL smoke run until the
   intentional timeout; the last reported FPS was 18.4. No existing save
   files were edited by the regression tests.
+
+## 304. Option B cutscene audio/video drift at low render rates
+
+- **Observed:** the player reported audio finishing ahead of video/subtitles.
+  Local launcher logs use Vulkan at 1366x768 with real-time Bink pacing
+  enabled, and several movie sequences run below their authored 30 FPS.
+- **Reproduction:** `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk
+  SDL_DISKAUDIOFILE=/tmp/tod-cutscene-slow-before.raw
+  TOD_COMPAT_SHOW_FPS=1 timeout -k 2s 31s tod_compat --run
+  --renderer=software --resolution=1366x768 TOD-GOG.exe` from the game data
+  directory. At about 8 FPS the first 647-frame movie (21.57 seconds at
+  30 FPS) was still playing at the timeout. The soundtrack had ended and
+  the audio capture was silent at samples 25 and 28 seconds. Normalized
+  waveform correlations of the local first-clip soundtrack at 1, 5, 10,
+  15, 20 and 21 seconds matched source times 0.582, 4.582, 9.582, 14.582,
+  19.582 and 20.582 (correlation 0.969–0.991), respectively. The audio was
+  advancing at its authored rate.
+- **Derived:** the original shim decoded and presented exactly one frame per
+  render update, even when a frame deadline was missed. Its wait routine
+  prevented fast playback, but could not remove a growing frame backlog.
+- **Fix:** `compat/include/bink_timing.h` calculates the latest source frame
+  due on the monotonic playback clock. `Shim_BinkDoFrame` consumes overdue
+  frames in order to preserve codec dependencies and converts only the most
+  recent due frame, exposing the matching source frame number to the game.
+  Fast diagnostic mode retains its previous one-frame-per-update behavior.
+  The shim logs completed playback duration and dropped presentation frames.
+- **Verification:** the same slow-renderer command against the fix progressed
+  to the second movie between FPS timestamps 1798074841.248 and
+  1798074842.297, approximately 22 seconds after launch, then opened the
+  third clip around 7.5 seconds later. First-clip audio correlations were
+  identical to the baseline. `bink_timing_tests` covers ordinary pacing,
+  lag, end-of-stream bounds, fractional frame rate and a simulated 8 FPS
+  renderer. No game binaries or media are added to the repository.
+- **Remaining:** later mission dialogue and subtitle alignment require a
+  dedicated interactive verification. No binary claims are made here.
+- Clean configure/build (`cmake -S compat -B /tmp/tod-cutscene-clean -G Ninja`,
+  `cmake --build /tmp/tod-cutscene-clean -j 4`) and CTest passed all 12 targets
+  in both clean and launcher builds. Offscreen OpenGL at 1366x768 completed
+  all 647 frames in 21.540 seconds with zero skipped frames and opened the
+  next movie before the intentional 25-second timeout.

@@ -41,6 +41,10 @@ Option B compatibility follow-up (2026-12-23):
       save-file creation dispositions (PORT_NOTES section 303).
 - [ ] Verify the fixes through an extended mission session and a complete
       in-game save/load cycle using a new slot.
+- [x] Keep Bink movie playback on its authored clock when the renderer
+      misses frames (PORT_NOTES section 304).
+- [ ] Verify subtitle and dialogue alignment interactively across later
+      mission cutscenes.
 - [ ] Fix the distant terrain texture striping (tracked in `work_left.md`).
 
 | Item | State |

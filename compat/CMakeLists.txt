@@ -90,6 +90,9 @@ add_executable(virtual_memory_tests
 target_include_directories(virtual_memory_tests PRIVATE include)
 target_link_libraries(virtual_memory_tests PRIVATE Threads::Threads)
 
+add_executable(bink_timing_tests tests/bink_timing_tests.cpp)
+target_include_directories(bink_timing_tests PRIVATE include)
+
 add_executable(mission_tests
     tests/mission_tests.cpp
 )
@@ -117,6 +120,7 @@ add_test(NAME resolution_tests COMMAND resolution_tests)
 add_test(NAME texture_combiner_tests COMMAND texture_combiner_tests)
 add_test(NAME win32_path_tests COMMAND win32_path_tests)
 add_test(NAME virtual_memory_tests COMMAND virtual_memory_tests)
+add_test(NAME bink_timing_tests COMMAND bink_timing_tests)
 add_test(NAME mission_tests COMMAND mission_tests)
 add_test(NAME audio_mixer_tests COMMAND audio_mixer_tests)
 add_test(NAME input_tests COMMAND input_tests)

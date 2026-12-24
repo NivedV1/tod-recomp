@@ -43,7 +43,9 @@ The compatibility layer now includes:
   archive), bounding the stream with the Bink header's file-size field. Called
   functions (`BinkOpen`, `BinkClose`, `BinkDoFrame`, `BinkNextFrame`,
   `BinkWait`, `BinkCopyToBuffer`, `BinkGetError`) implement real-time frame
-  pacing based on the stream frame rate, so cutscenes advance naturally.
+  pacing based on the stream frame rate. When rendering falls behind, the
+  decoder consumes intervening frames without presenting them, so the movie
+  timeline catches up to the separately streamed soundtrack.
 - **Display backend:** an SDL2 window (`"Total Overdose"`) presents the
   current D3D9 render target through a selectable present backend: the
   original SDL2 renderer/streaming-texture path (`software`), an OpenGL

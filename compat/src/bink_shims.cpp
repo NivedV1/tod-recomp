@@ -1,5 +1,6 @@
 #include "com_shims.h"
 #include "stack_align.h"
+#include "bink_timing.h"
 
 #include <chrono>
 #include <cstdint>
@@ -92,6 +93,7 @@ namespace
 
         uint64_t startUs = 0;
         uint64_t deadlineUs = 0;
+        uint32_t skippedFrames = 0;
         double frameRate = 30.0;
 
         std::vector<uint8_t> pixels; // BGRX, width * height * 4, top-down
@@ -105,6 +107,15 @@ namespace
         using namespace std::chrono;
         return static_cast<uint64_t>(
             duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
+    }
+
+    bool BinkFastMode()
+    {
+        static const bool fastMode = []() {
+            const char* const value = std::getenv("TOD_COMPAT_BINK_FAST");
+            return value && value[0] && std::strcmp(value, "0") != 0;
+        }();
+        return fastMode;
     }
 
     uint32_t ReadLe32(const uint8_t* data, const int offset)
@@ -469,6 +480,10 @@ namespace
             return;
         BinkState* const state = found->second;
         g_BinkStates.erase(found);
+        std::fprintf(stderr, "bink: BinkClose frame=%u/%u elapsed=%.3fs skipped=%u\n",
+                     state->handle->frameNum, state->handle->frames,
+                     (NowMicroseconds() - state->startUs) / 1000000.0,
+                     state->skippedFrames);
         DestroyState(state);
     }
 
@@ -487,6 +502,25 @@ namespace
             return;
         }
 
+        // The game calls DoFrame once per render update, but its separate
+        // streamed soundtrack advances in real time. When rendering falls
+        // behind, decode intervening frames for codec dependencies without
+        // converting/uploading them and expose the actual source frame number.
+        const uint32_t due = BinkFastMode() ? state->handle->frameNum :
+            CompatBinkDueFrame(state->handle->frameNum, state->handle->frames,
+                               NowMicroseconds() - state->startUs,
+                               state->frameRate);
+        while (state->handle->frameNum < due)
+        {
+            if (!DecodeNextFrame(state))
+            {
+                state->ended = true;
+                state->handle->frames = state->handle->frameNum;
+                return;
+            }
+            state->handle->lastFrameNum = state->handle->frameNum++;
+            ++state->skippedFrames;
+        }
         if (!DecodeNextFrame(state))
         {
             state->ended = true;
@@ -565,7 +599,14 @@ namespace
             return;
         state->handle->lastFrameNum = state->handle->frameNum;
         if (!state->ended)
+        {
             ++state->handle->frameNum;
+            if (state->handle->frameNum == state->handle->frames)
+                std::fprintf(stderr, "bink: playback complete frames=%u elapsed=%.3fs skipped=%u\n",
+                             state->handle->frames,
+                             (NowMicroseconds() - state->startUs) / 1000000.0,
+                             state->skippedFrames);
+        }
         state->frameReady = false;
         UpdateDeadline(state);
     }
@@ -576,11 +617,7 @@ namespace
         if (found == g_BinkStates.end())
             return 0;
         BinkState* const state = found->second;
-        static const bool fastMode = []() {
-            const char* const value = std::getenv("TOD_COMPAT_BINK_FAST");
-            return value && value[0] && std::strcmp(value, "0") != 0;
-        }();
-        if (fastMode)
+        if (BinkFastMode())
         {
             state->deadlineUs = 0;
             return 0;
