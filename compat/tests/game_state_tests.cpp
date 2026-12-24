@@ -39,6 +39,37 @@ int main()
     words[(0x200 + 0x3c) / 4] = address + 0x340;
     floats[0x310 / 4] = 10; floats[0x314 / 4] = 20; floats[0x318 / 4] = 30;
     floats[0x350 / 4] = 40; floats[0x354 / 4] = 50; floats[0x358 / 4] = 60;
+    // Common script points to a root node through its parameter buffer.
+    words[0x80 / 4] = address + 0x400;
+    words[0x418 / 4] = address + 0x500;
+    words[0x584 / 4] = address + 0x600;
+    words[0x140 / 4] = address + 0x600;
+    words[0x240 / 4] = 0;
+    CompatPlayerNodeProbe probe;
+    check(CompatProbePlayerNode(address + 0x80, address, &probe) &&
+          probe.root == address + 0x600 && probe.character == address + 0x100 &&
+          probe.matches == 1 && !probe.direct, "common root identifies unique descendant");
+    words[0x240 / 4] = address + 0x600;
+    check(CompatProbePlayerNode(address + 0x80, address, &probe) &&
+          probe.matches == 2 && !probe.character, "ambiguous common root rejected");
+    words[0x584 / 4] = address + 0x100;
+    check(CompatProbePlayerNode(address + 0x80, address, &probe) &&
+          probe.direct && probe.character == address + 0x100, "direct root matches list");
+    words[0x418 / 4] = 0;
+    check(!CompatProbePlayerNode(address + 0x80, address, &probe) && !probe.root,
+          "missing common parameters rejected");
+    // Clean cached matrix translation is distinct from the local position.
+    words[0x360 / 4] = address + 0x100;
+    floats[0x350 / 4] = 111;
+    floats[0x354 / 4] = 222;
+    floats[0x358 / 4] = 333;
+    check(CompatReadCachedWorldPosition(address + 0x100, vec) && vec[0] == 111 && vec[2] == 333,
+          "cached world position read");
+    words[0x114 / 4] = 2;
+    check(!CompatReadCachedWorldPosition(address + 0x100, vec) && vec[0] == 111,
+          "dirty matrix rejected without modifying output");
+    words[0x114 / 4] = 0;
+    floats[0x350 / 4] = 40; floats[0x354 / 4] = 50; floats[0x358 / 4] = 60;
     CompatGameSnapshot snapshot;
     check(CompatReadCharacterSnapshot(address, address + 0x100, &snapshot) &&
           snapshot.player == address + 0x100 && snapshot.characters.size() == 2 &&
@@ -55,6 +86,11 @@ int main()
     words[(0x100 + 0x50) / 4] = 0;
     check(CompatReadCharacterSnapshot(address, address + 0x100, &snapshot) &&
           snapshot.characters.empty(), "unset player flag suppresses stale capture");
+    check(CompatReadCharacterSnapshot(address, 0, &snapshot, true, address + 0x100) &&
+          snapshot.player == address + 0x100 && snapshot.characters.size() == 2,
+          "verified script character can be resolved without player flag");
+    check(CompatReadCharacterSnapshot(address, 0, &snapshot, true, address + 0x600) &&
+          snapshot.characters.empty(), "script root outside list rejected");
     words[1] = 5;
     check(!CompatReadCharacterSnapshot(address, address + 0x100, &snapshot) &&
           snapshot.characters.empty(), "count beyond capacity fails closed");

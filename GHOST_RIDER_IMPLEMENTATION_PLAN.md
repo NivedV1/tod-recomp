@@ -159,9 +159,12 @@ ghost-rider: player=0x... pos=(x,y,z)
 
 Status (2026-12-24): the GOG setter and destructor entry signatures are verified
 and installed only in Ghost Rider mode. A read-only fallback searches for a
-unique flagged character when player geometry is drawn. Live capture remains
-unresolved; the hook and fallback both returned no confirmed player in the
-first MM020 launch. See PORT_NOTES section 306.
+unique flagged character when player geometry is drawn. The setter and flag
+fallback did not identify the player. The common script chain
+`[0xA3B590] -> [node+0x18] -> [params+0x84]` identifies PLAYER_NODE; a unique
+character descendant in the verified scene list resolves the player for
+read-only tracing. Verified during MM020 selection and the mission scene.
+See PORT_NOTES sections 306–307.
 
 ### 1.3 Enumerate enemy characters
 
@@ -179,7 +182,8 @@ Status (2026-12-24): verified `0xA3DD5C` holds `{data, count, capacity}`
 from the GOG list-building instructions. The snapshot reader caps the count,
 checks mappings, filters invalid positions, and suppresses positional output
 without a confirmed player. A live list of 20 entries was observed. Faction
-classification and the actual gameplay player identity remain open.
+classification remains open. The player script relationship now resolves a unique
+character in this list.
 
 ### 1.4 World-to-screen projection
 
@@ -203,8 +207,9 @@ Add trace output for the nearest character candidates during a test run.
 
 Status (2026-12-24): implemented the D3D9 row-vector projection helper and
 unit tests for viewport offsets, depth clipping and nonfinite inputs.
-The compatibility build passes all 14 CTest tests. The snapshot and trace paths are integrated. Live player identity, world-space
-coordinates, and camera matrix selection still need verification.
+The compatibility build passes all 14 CTest tests. Cached world coordinates
+are now read from matrix+0x50 when the owning node is clean, verified in the
+MM020 trace. Gameplay camera matrix selection and hostility checks remain open.
 
 ### 1.5 Acceptance criteria
 
@@ -466,4 +471,4 @@ Validation for each milestone:
 4. **Milestone 4** — vehicle trail damage, physics buffs, summon.
 5. **Milestone 5** — native plugin API and launcher polish.
 
-The immediate next coding task is **Milestone 1**: resolve the actual gameplay player identity when the setter and flag fallback do not identify it, then verify world-space coordinates and the gameplay camera before target selection.
+The immediate next coding task is **Milestone 1**: verify the gameplay camera and classify active hostile characters before target selection.

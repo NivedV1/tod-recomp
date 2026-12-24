@@ -11,6 +11,7 @@ namespace
 {
     uint32_t g_ImageBase = 0;
     uint32_t g_Player = 0;
+    bool g_CommonLayoutVerified = false;
     using SetPlayerFn = void (__attribute__((thiscall)) *)(void*, uint32_t);
     using DestroyFn = void (__attribute__((thiscall)) *)(void*);
     SetPlayerFn g_SetPlayer = nullptr;
@@ -86,6 +87,9 @@ bool CompatGameStateInstall(uint32_t imageBase)
         return false;
     }
     g_SetPlayer = reinterpret_cast<SetPlayerFn>(static_cast<uintptr_t>(trampoline));
+    constexpr uint8_t commonRead[] = {0x8b,0x15,0x90,0xb5,0xa3,0x00,0x8b,0x42,0x18,
+        0x8b,0x51,0x04,0x3b,0x90,0x84,0x00,0x00,0x00};
+    g_CommonLayoutVerified = Matches(imageBase + 0x3ffd8e, commonRead);
     g_ImageBase = imageBase;
     std::fprintf(stderr, "ghost-rider: player/lifecycle hooks installed\n");
     return true;
@@ -105,16 +109,29 @@ void CompatGameStateTraceFrame(bool playerDrawn)
     if (now < next)
         return;
     next = now + std::chrono::seconds(2);
+    CompatPlayerNodeProbe probe;
+    if (g_CommonLayoutVerified &&
+        CompatProbePlayerNode(g_ImageBase + 0x63b590, g_ImageBase + 0x63dd5c, &probe))
+        std::fprintf(stderr, "ghost-rider: PLAYER_NODE=0x%08X list-match=0x%08X matches=%u direct=%d\n",
+                     probe.root, probe.character, probe.matches, probe.direct);
     CompatGameSnapshot snapshot;
+    const uint32_t scriptPlayer = playerDrawn ? probe.character : 0;
     const bool valid = CompatReadCharacterSnapshot(g_ImageBase + 0x63dd5c,
-                                                   g_Player, &snapshot, playerDrawn);
+                                                   g_Player, &snapshot, playerDrawn, scriptPlayer);
+    if (scriptPlayer && snapshot.player == scriptPlayer)
+    {
+        CompatPlayerNodeProbe after;
+        if (!CompatProbePlayerNode(g_ImageBase + 0x63b590, g_ImageBase + 0x63dd5c, &after) ||
+            after.root != probe.root || after.character != scriptPlayer)
+            snapshot = {};
+    }
     uint32_t listCount = 0;
     CompatGuestRead32(g_ImageBase + 0x63dd60, &listCount);
     std::fprintf(stderr, "ghost-rider: state list=%s count=%u drawn=%d captured=0x%08X player=0x%08X characters=%zu\n",
                  valid ? "valid" : "unavailable", listCount, playerDrawn, g_Player, snapshot.player,
                  snapshot.characters.size());
-    // Do not inspect candidate positions until a flagged, captured player is
-    // present in the current list. Flags alone do not establish hostility.
+    // Position tracing requires a resolved list member. Character entries
+    // do not establish hostility, and this observation never enables damage.
     if (!snapshot.player)
         return;
     size_t candidates = 0;
@@ -122,9 +139,11 @@ void CompatGameStateTraceFrame(bool playerDrawn)
     {
         if (!character.player && candidates++ >= 3)
             continue;
-        std::fprintf(stderr, "ghost-rider: %s=0x%08X node-pos=(%.2f,%.2f,%.2f)\n",
+        std::fprintf(stderr, "ghost-rider: %s=0x%08X node-pos=(%.2f,%.2f,%.2f) world-valid=%d world-pos=(%.2f,%.2f,%.2f)\n",
                      character.player ? "player" : "candidate", character.address,
-                     character.position[0], character.position[1], character.position[2]);
+                     character.position[0], character.position[1], character.position[2],
+                     character.worldPositionValid, character.worldPosition[0],
+                     character.worldPosition[1], character.worldPosition[2]);
     }
     std::fflush(stderr);
 }

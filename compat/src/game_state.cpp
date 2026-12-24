@@ -94,8 +94,83 @@ bool CompatGuestReadVec3(uint32_t address, float out[3])
     return true;
 }
 
+bool CompatReadCachedWorldPosition(uint32_t node, float out[3])
+{
+    uint32_t matrix, owner, flags;
+    if (!out || !ValidRange(node, 0x40) || !CompatGuestRead32(node + 0x3c, &matrix) ||
+        !ValidRange(matrix, 0x64) || !CompatGuestRead32(matrix + 0x60, &owner) ||
+        !ValidRange(owner, 0x18) || !CompatGuestRead32(owner + 0x14, &flags) || (flags & 2u))
+        return false;
+    float position[3];
+    if (!CompatGuestReadVec3(matrix + 0x50, position))
+        return false;
+    for (float value : position)
+        if (!std::isfinite(value))
+            return false;
+    uint32_t afterMatrix, afterOwner, afterFlags;
+    if (!CompatGuestRead32(node + 0x3c, &afterMatrix) || afterMatrix != matrix ||
+        !CompatGuestRead32(matrix + 0x60, &afterOwner) || afterOwner != owner ||
+        !CompatGuestRead32(owner + 0x14, &afterFlags) || (afterFlags & 2u))
+        return false;
+    std::memcpy(out, position, sizeof(position));
+    return true;
+}
+
+bool CompatProbePlayerNode(uint32_t commonSlot, uint32_t container,
+                           CompatPlayerNodeProbe* out)
+{
+    if (!out)
+        return false;
+    *out = {};
+    uint32_t common, params, root;
+    if (!CompatGuestRead32(commonSlot, &common) ||
+        !ValidRange(common, 0x1c) || !CompatGuestRead32(common + 0x18, &params) ||
+        !ValidRange(params, 0x88) || !CompatGuestRead32(params + 0x84, &root) ||
+        !ValidRange(root, 0x44))
+        return false;
+    uint32_t header[3];
+    if (!ReadBytes(container, header, sizeof(header)) || header[1] > header[2] ||
+        header[2] > 4096 || (header[1] && header[0] % 4))
+        return false;
+    std::vector<uint32_t> pointers(header[1]);
+    if (header[1] && !ReadBytes(header[0], pointers.data(), header[1] * sizeof(uint32_t)))
+        return false;
+    CompatPlayerNodeProbe probe;
+    probe.root = root;
+    std::sort(pointers.begin(), pointers.end());
+    pointers.erase(std::unique(pointers.begin(), pointers.end()), pointers.end());
+    for (const uint32_t character : pointers)
+    {
+        uint32_t node = character;
+        for (unsigned depth = 0; depth < 32 && ValidRange(node, 0x44); ++depth)
+        {
+            if (node == root)
+            {
+                ++probe.matches;
+                probe.character = character;
+                probe.direct = probe.direct || depth == 0;
+                break;
+            }
+            uint32_t parent;
+            if (!CompatGuestRead32(node + 0x40, &parent) || parent == node)
+                break;
+            node = parent;
+        }
+    }
+    uint32_t after[3], rootAfter, paramsAfter, commonAfter;
+    if (!ReadBytes(container, after, sizeof(after)) || std::memcmp(header, after, sizeof(header)) ||
+        !CompatGuestRead32(commonSlot, &commonAfter) || commonAfter != common ||
+        !CompatGuestRead32(common + 0x18, &paramsAfter) || paramsAfter != params ||
+        !CompatGuestRead32(params + 0x84, &rootAfter) || rootAfter != root)
+        return false;
+    if (probe.matches != 1)
+        probe.character = 0;
+    *out = probe;
+    return true;
+}
+
 bool CompatReadCharacterSnapshot(uint32_t container, uint32_t capturedPlayer,
-                                 CompatGameSnapshot* out, bool discoverPlayer)
+                                 CompatGameSnapshot* out, bool discoverPlayer, uint32_t scriptPlayer)
 {
     if (!out)
         return false;
@@ -114,11 +189,15 @@ bool CompatReadCharacterSnapshot(uint32_t container, uint32_t capturedPlayer,
         return false;
     // Prefer the setter observation, but allow a read-only discovery pass
     // when player geometry is visible. Serialized flags can bypass setters.
+    const bool scriptMatch = scriptPlayer &&
+        std::find(pointers.begin(), pointers.end(), scriptPlayer) != pointers.end();
+    if (scriptMatch)
+        capturedPlayer = scriptPlayer;
     uint32_t playerFlags = 0;
-    if (!ValidRange(capturedPlayer, 0x54) ||
+    if (!scriptMatch && (!ValidRange(capturedPlayer, 0x54) ||
         std::find(pointers.begin(), pointers.end(), capturedPlayer) == pointers.end() ||
         !CompatGuestRead32(capturedPlayer + 0x50, &playerFlags) ||
-        !(playerFlags & (1u << 23)))
+        !(playerFlags & (1u << 23))))
     {
         capturedPlayer = 0;
         if (!discoverPlayer)
@@ -148,7 +227,7 @@ bool CompatReadCharacterSnapshot(uint32_t container, uint32_t capturedPlayer,
             continue;
         CompatCharacterState character;
         character.address = address;
-        character.player = (flags & (1u << 23)) != 0;
+        character.player = address == capturedPlayer;
         if (!CompatGuestReadVec3(matrix + 0x10, character.position))
             continue;
         bool finite = true;
@@ -158,6 +237,7 @@ bool CompatReadCharacterSnapshot(uint32_t container, uint32_t capturedPlayer,
             continue;
         if (address == capturedPlayer && character.player)
             snapshot.player = address;
+        character.worldPositionValid = CompatReadCachedWorldPosition(address, character.worldPosition);
         snapshot.characters.push_back(character);
     }
     // Reallocation/rebuild during a read invalidates this entire observation.

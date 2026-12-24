@@ -12,7 +12,8 @@ Last updated 2026-12-05.
 Ghost Rider compatibility mod (2026-12-24):
 - [x] Add checked guest-memory access and world-to-screen projection helpers.
 - [x] Verify GOG character-list data/count/capacity layout and install guarded player/lifecycle hooks.
-- [ ] Verify the actual player identity and world coordinates during gameplay.
+- [x] Resolve the script PLAYER_NODE character and read clean cached world coordinates in MM020.
+- [ ] Verify gameplay camera selection and distinguish active hostile characters.
 - [ ] Validate mission traces before enabling enemy-targeted gameplay.
 
 Option B compatibility follow-up (2026-12-23):

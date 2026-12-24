@@ -8577,3 +8577,46 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
 - **Observed runtime:** Xvfb OpenGL launch with the local GOG executable reached `mission: selecting MM020_ContactMarco`, matched RAM textures, and sampled a valid list of 20 entries. Neither setter capture nor the unique-flag fallback confirmed a player. Intro frames reported zero entries. No crash was observed before the runs were terminated. The trace is diagnostic only; a visible player texture is not proof of a gameplay scene.
 - **Verification:** `cmake -S compat -B ../build-ghost-rider -G Ninja`, `cmake --build ../build-ghost-rider -j4`, `ctest --test-dir ../build-ghost-rider --output-on-failure` passed (41 objects, 14/14 tests). Tests cover malformed lists, missing player, unreadable entries, and ambiguous fallback. Evidence bundle retained locally only. Reference commits inspected via `gh api repos/NivedV1/tod_tools/commits`; no original decompiled source files changed.
 - **Unknowns:** actual player identity during gameplay, world position, hostility, and correct gameplay camera state. Do not enable targeted attacks on the basis of these diagnostic observations.
+
+
+## 307. Resolve GOG PLAYER_NODE and cached world translation
+
+- **Static observations:** REA GDB disassembly at `0x7FFD8E` reads the common
+  script global `0xA3B590`, parameter pointer at node+0x18 and entity at
+  params+0x84 (evidence `ev_fa43ef352b43ee65eeb467284f5d556aa05a7d1109a09f8e193b3603d203a96a`).
+  The comparison at `0x80026C` also uses that entity and node+0x40 (parent),
+  evidence `ev_09190b1c2d7596171eeb9f45ee4b771af0deff37f87fd1c8f08aa8c771d62b2b`.
+  Existing source notes for `init_cache.h` identify the stored scene node as PlayerCharacter.
+- **Derived implementation:** probe the guarded pointer chain and find an exact
+  or unique descendant in the current character list, walking at most 32
+  parent links per entry. Duplicate entries are deduplicated, ambiguous matches
+  rejected, and the common chain/list header rechecked. Snapshot uses this
+  candidate for diagnostics only when player geometry is drawn.
+- **World position:** `0x892940` checks owner at matrix+0x60 and bit 1 of
+  owner+0x14 before refreshing the world matrix (evidence
+  `ev_4bff2632ba4c8d2059eee4d33b688ca501477405ac58320f7ef5b7014d154638`).
+  `0x88B910` copies matrix+0x20 through +0x5F (evidence
+  `ev_78d76242a838e69e942433b0bcb4d31e9c291040e1d1835ca14cf03a29ce903f`),
+  and `0x484370` extracts its translation row (evidence
+  `ev_e1bb6d68a1af176c0a7b62a6a629f9718a1f56574d4c2fcfeb0345a43bd9864f`).
+  The shim reads matrix+0x50 when clean, rejects dirty/nonfinite values and
+  rechecks the owner and matrix pointers. It does not call the refresh routine.
+- **Observed:** local GOG OpenGL Xvfb run with `TOD_COMPAT_BINK_FAST=1`,
+  `TOD_COMPAT_GHOST_RIDER_TRACE=1`, `--ghost-rider --renderer=opengl
+  --resolution=640x480 --mission=MM020_ContactMarco`. The common root
+  `0xDD200B38` identified one descendant `0xDD25E858` among 20 list entries.
+  The player flag hook remained unset. The same character's clean cached
+  world position changed from (-364.62,-123.90,-29.26) before mission selection
+  to (-98.15,5.71,181.27) in MM020; node-local y changed from 1.10 to 1.07.
+  Two candidate coordinates were (-82.01,5.63,228.62) and
+  (-39.05,5.70,195.63); a third candidate had an invalid/dirty cached matrix.
+  No crash was observed. The W input probe did not establish player movement.
+- **Verification:** `cmake -S compat -B ../build-ghost-rider -G Ninja`,
+  `cmake --build ../build-ghost-rider -j4`, and
+  `ctest --test-dir ../build-ghost-rider --output-on-failure` passed (41 objects,
+  14/14 tests). Tests cover ancestry, direct matches, ambiguity, missing
+  parameters, list membership, and clean versus dirty cached coordinates.
+  REA bundles remain local outside the repo.
+- **Unknowns:** active gameplay/cutscene distinction, enemy faction and
+  activity status, and the gameplay view/projection state. Live positions
+  alone do not establish which characters should receive attacks.
