@@ -36,6 +36,7 @@ add_executable(tod_compat
     src/mission_compat.cpp
     src/mod_loader.cpp
     src/ghost_rider.cpp
+    src/game_state.cpp
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
@@ -126,7 +127,11 @@ target_link_libraries(ghost_rider_tests PRIVATE
     avutil
 )
 
+add_executable(game_state_tests tests/game_state_tests.cpp src/game_state.cpp)
+target_include_directories(game_state_tests PRIVATE include)
+
 enable_testing()
+add_test(NAME game_state_tests COMMAND game_state_tests)
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
 add_test(NAME fps_overlay_tests COMMAND fps_overlay_tests)
 add_test(NAME render_backend_tests COMMAND render_backend_tests)

@@ -132,6 +132,11 @@ Implementation options:
 - Check pointer ranges before every read.
 - Reject null/tiny pointers (`< 0x10000`).
 
+Status (2026-12-24): implemented the checked read/write helpers using Linux
+`process_vm_readv` / `process_vm_writev`, plus a current mapping-range query.
+Writes require 32-bit alignment. Tests cover unmapped and protected pages,
+range overflow and failed-read output preservation.
+
 ### 1.2 Capture the player character pointer
 
 Preferred hook:
@@ -183,6 +188,11 @@ bool CompatProjectWorldToScreen(const float world[3],
 ```
 
 Add trace output for the nearest character candidates during a test run.
+
+Status (2026-12-24): implemented the D3D9 row-vector projection helper and
+unit tests for viewport offsets, depth clipping and nonfinite inputs.
+The compatibility build passes all 14 CTest tests. Player capture, character
+enumeration and runtime tracing are still pending.
 
 ### 1.5 Acceptance criteria
 

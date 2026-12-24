@@ -9,6 +9,11 @@ Last updated 2026-12-05.
 
 ## Progress summary
 
+Ghost Rider compatibility mod (2026-12-24):
+- [x] Add checked guest-memory access and world-to-screen projection helpers.
+- [ ] Verify player capture and character enumeration in the GOG executable.
+- [ ] Validate mission traces before enabling enemy-targeted gameplay.
+
 Option B compatibility follow-up (2026-12-23):
 - [x] Advertise 1366x768 and 1920x1080 through the D3D9 adapter mode list,
       retaining the existing mode indices.
