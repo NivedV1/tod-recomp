@@ -185,14 +185,14 @@ without SIGSEGV/SELinux exec denial; PE loader and virtual-memory tests pass.
 ### A3 — File system, storage and saves
 
 Tasks:
-- [ ] Add `compat/include/android_paths.h` (or extend `win32_paths.h`) to
+- [x] Add `compat/include/android_paths.h` (or extend `win32_paths.h`) to
       resolve:
       - game root from app external/internal files directory + config;
       - saves/profile under app files (`Documents/Total Overdose/...` mapped
         there);
       - temporary/cache paths if the engine asks for them.
-- [ ] Keep desktop Linux path behavior unchanged.
-- [ ] Map Android scoped storage/URI/file-picker access if game data is not in
+- [x] Keep desktop Linux path behavior unchanged.
+- [x] Map Android scoped storage/URI/file-picker access if game data is not in
       app external storage; for first release, document `adb push`/file manager
       push to `Android/data/<package>/files/TotalOverdose/`.
 - [ ] Check every path used by `CreateFileA/W`, `FindFirstFileA`,

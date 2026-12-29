@@ -2,6 +2,7 @@
 // layer. This file is only compiled into the Android build (see the ANDROID
 // branch in compat/CMakeLists.txt).
 
+#include "android_paths.h"
 #include "compat_run.h"
 #include "executor.h"
 #include "render_backend.h"
@@ -113,28 +114,23 @@ namespace
 
     bool FileExists(const std::string& path)
     {
-        struct stat info = {};
-        return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
+        return compat_android::PathIsRegularFile(path);
     }
 
     bool DirectoryExists(const std::string& path)
     {
-        struct stat info = {};
-        return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+        return compat_android::PathIsDirectory(path);
     }
 
     void EnsureDirectory(const std::string& path)
     {
-        if (path.empty() || DirectoryExists(path))
-            return;
-        const size_t slash = path.find_last_of('/');
-        if (slash != std::string::npos && slash > 0)
-            EnsureDirectory(path.substr(0, slash));
-        if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST)
+        std::string error;
+        if (!compat_android::MakeDirectoryRecursive(path, 0700, &error) &&
+            !error.empty())
         {
             __android_log_print(ANDROID_LOG_WARN, kLogTag,
                                 "mkdir(%s) failed: %s", path.c_str(),
-                                std::strerror(errno));
+                                error.c_str());
         }
     }
 
@@ -147,14 +143,6 @@ namespace
             return "/";
         return path.substr(0, slash);
     }
-
-    struct AndroidPaths
-    {
-        std::string internal;
-        std::string external;
-        std::string home;
-        std::string gameDirectory;
-    };
 
     bool ArgIsOptionWithSeparateValue(const char* arg)
     {
@@ -242,18 +230,6 @@ namespace
         return tokens;
     }
 
-    std::string FindConfigFile(const AndroidPaths& paths)
-    {
-        const std::vector<std::string> candidates = {
-            paths.external + "/config.txt",
-            paths.internal + "/config.txt",
-        };
-        for (const std::string& candidate : candidates)
-            if (FileExists(candidate))
-                return candidate;
-        return std::string();
-    }
-
     bool HasImageArgument(int argc, char** argv)
     {
         bool skipNext = false;
@@ -276,32 +252,47 @@ namespace
         return false;
     }
 
-    AndroidPaths PrepareEnvironment()
+    compat_android::StorageLayout PrepareEnvironment()
     {
-        AndroidPaths paths;
         const char* const internal = SDL_AndroidGetInternalStoragePath();
         const char* const external = SDL_AndroidGetExternalStoragePath();
-        if (internal && *internal)
-            paths.internal = internal;
-        if (external && *external)
-            paths.external = external;
+        compat_android::StorageLayout layout = compat_android::MakeStorageLayout(
+            internal ? internal : "", external ? external : "");
 
         __android_log_print(ANDROID_LOG_INFO, kLogTag,
                             "storage internal=%s external=%s",
-                            paths.internal.empty() ? "(none)" : paths.internal.c_str(),
-                            paths.external.empty() ? "(none)" : paths.external.c_str());
+                            layout.internal.empty() ? "(none)" : layout.internal.c_str(),
+                            layout.external.empty() ? "(none)" : layout.external.c_str());
 
-        if (!paths.internal.empty())
+        std::string error;
+        if (!compat_android::PrepareStorageDirectories(layout, &error))
         {
-            paths.home = paths.internal + "/home";
-            EnsureDirectory(paths.internal);
-            EnsureDirectory(paths.home);
-            EnsureDirectory(paths.home + "/Documents");
-            EnsureDirectory(paths.home + "/Documents/Total Overdose");
-            EnsureDirectory(paths.home + "/.config");
-            EnsureDirectory(paths.home + "/.local/share");
-            setenv("HOME", paths.home.c_str(), 1);
-            setenv("TMPDIR", paths.internal.c_str(), 0);
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                "storage setup failed: %s", error.c_str());
+        }
+        if (!layout.home.empty())
+        {
+            setenv("HOME", layout.home.c_str(), 1);
+            setenv("TMPDIR", layout.internal.c_str(), 0);
+        }
+
+        if (!layout.internal.empty())
+        {
+            const unsigned launchCount =
+                compat_android::IncrementLaunchMarker(layout.internal);
+            std::string probeError;
+            const bool writable =
+                compat_android::ProbeDirectoryWritable(layout.saveGames,
+                                                       &probeError);
+            __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                "storage check: launch=%u savegames=%s writable=%s%s%s",
+                                launchCount, layout.saveGames.c_str(),
+                                writable ? "yes" : "no",
+                                probeError.empty() ? "" : " (",
+                                probeError.empty() ? "" : probeError.c_str());
+            if (!probeError.empty())
+                __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                    "storage check error: %s)", probeError.c_str());
         }
 
         // Keep the full engine debug log visible in logcat unless the caller
@@ -310,26 +301,7 @@ namespace
         // Vulkan is the primary Android backend; the desktop OpenGL path uses
         // GLSL 120 and is not available on GLES.
         setenv("TOD_COMPAT_RENDERER", "vulkan", 0);
-        return paths;
-    }
-
-    std::string ResolveDefaultGamePath(const AndroidPaths& paths)
-    {
-        std::vector<std::string> candidates;
-        if (!paths.external.empty())
-        {
-            candidates.push_back(paths.external + "/TotalOverdose/TOD-GOG.exe");
-            candidates.push_back(paths.external + "/TOD-GOG.exe");
-        }
-        if (!paths.internal.empty())
-        {
-            candidates.push_back(paths.internal + "/TotalOverdose/TOD-GOG.exe");
-            candidates.push_back(paths.internal + "/TOD-GOG.exe");
-        }
-        for (const std::string& candidate : candidates)
-            if (FileExists(candidate))
-                return candidate;
-        return candidates.empty() ? std::string() : candidates.front();
+        return layout;
     }
 
     bool RunSelfTest(const char* name, bool (*test)(std::string&))
@@ -345,13 +317,29 @@ namespace
         return ok;
     }
 
-    void RunPlatformSelfTests()
+    std::string g_SaveDirectoryForTest;
+
+    bool SelfTestAndroidSaveFiles(std::string& error)
+    {
+        if (g_SaveDirectoryForTest.empty())
+        {
+            error = "no save directory available";
+            return false;
+        }
+        return compat_android::ProbeSaveFileSemantics(g_SaveDirectoryForTest,
+                                                      &error);
+    }
+
+    void RunPlatformSelfTests(const compat_android::StorageLayout& layout)
     {
         RunSelfTest("teb-fs", &CompatSelfTestTeb);
         RunSelfTest("exec-memory-rw-to-rx", &CompatSelfTestExecutableMemory);
         RunSelfTest("exec-memory-rwx", &CompatSelfTestRwxMapping);
         RunSelfTest("fixed-mmap-0x400000", &CompatSelfTestFixedImageMapping);
         RunSelfTest("virtual-memory", &CompatVirtualMemorySelfTest);
+        g_SaveDirectoryForTest = layout.saveGames;
+        RunSelfTest("android-save-file", &SelfTestAndroidSaveFiles);
+        g_SaveDirectoryForTest.clear();
     }
 
     // A minimal Vulkan render/present smoke test used before game data is
@@ -431,11 +419,11 @@ extern "C" int SDL_main(int argc, char** argv)
     SetupLogcatRedirect();
     LogInfo("android entry: SDL_main");
 
-    AndroidPaths paths = PrepareEnvironment();
-    RunPlatformSelfTests();
+    const compat_android::StorageLayout paths = PrepareEnvironment();
+    RunPlatformSelfTests(paths);
 
     std::vector<std::string> configTokens;
-    const std::string configPath = FindConfigFile(paths);
+    const std::string configPath = compat_android::FindConfigFile(paths);
     if (!configPath.empty())
     {
         configTokens = ReadConfigTokens(configPath);
@@ -468,7 +456,7 @@ extern "C" int SDL_main(int argc, char** argv)
     std::string gamePath;
     if (!HasImageArgument(static_cast<int>(arguments.size()), arguments.data()))
     {
-        gamePath = ResolveDefaultGamePath(paths);
+        gamePath = compat_android::FindDefaultGameImage(paths);
         if (gamePath.empty())
         {
             LogError("no game image path supplied and no app storage path available");
@@ -497,7 +485,6 @@ extern "C" int SDL_main(int argc, char** argv)
     const std::string gameDirectory = DirectoryOf(gamePath);
     if (!gameDirectory.empty())
     {
-        paths.gameDirectory = gameDirectory;
         if (chdir(gameDirectory.c_str()) != 0)
             __android_log_print(ANDROID_LOG_WARN, kLogTag,
                                 "chdir(%s) failed: %s", gameDirectory.c_str(),

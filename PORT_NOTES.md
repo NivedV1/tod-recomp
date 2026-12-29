@@ -8566,3 +8566,26 @@ SwiftShader Vulkan) running `compat/` as `libmain.so` inside an SDL2
   (A3) not yet verified across app restart; emulator Vulkan present is slow
   (A4/A7); ARM Android is out of scope until A8. Host build and all 12 CTest
   targets remain green.
+
+## 307. Android storage layout and save-file checks (A3, 2026-12-30)
+
+- **Observed:** on the API 30 x86 emulator the APK logs
+  `storage internal=/data/data/com.todrecomp.compat/files
+  external=/storage/emulated/0/Android/data/com.todrecomp.compat/files`.
+  `compat/include/android_paths.h` resolves `HOME=<internal>/home`,
+  `Documents=<HOME>/Documents`, saves under
+  `Documents/Total Overdose/savegames`, external-first `config.txt`, and
+  game image candidates (`external/TotalOverdose/TOD-GOG.exe` first). Device
+  startup creates the full tree and logs
+  `storage check: launch=N savegames=... writable=yes`; the launch counter in
+  `<internal>/.tod_storage_launch` incremented across `am force-stop` and
+  relaunch (`launch=1`, `2`, `3`).
+- **Observed:** the new `android-save-file` device self-test PASSes. It uses
+  `CompatOpenFile` on the real Android savegames directory to run
+  CREATE_ALWAYS write, OPEN_ALWAYS reopen+seek+append checksum, and
+  OPEN_EXISTING read-back, then removes the probe file. The same checks run in
+  the host CTest `android_paths_tests` (now 13 CTest targets).
+- **Remaining:** an in-game save slot was not written/loaded through the
+  menus yet (no touch controls, A5); external-storage unmount is only handled
+  by the default-image-not-found log path. Desktop Linux path behavior is
+  unchanged (`win32_path_tests` still passes).

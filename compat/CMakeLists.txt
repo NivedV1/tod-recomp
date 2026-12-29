@@ -150,6 +150,11 @@ add_executable(win32_path_tests
 )
 target_include_directories(win32_path_tests PRIVATE include)
 
+add_executable(android_paths_tests
+    tests/android_paths_tests.cpp
+)
+target_include_directories(android_paths_tests PRIVATE include)
+
 add_executable(virtual_memory_tests
     tests/virtual_memory_tests.cpp
     src/virtual_memory.cpp
@@ -186,6 +191,7 @@ add_test(NAME render_backend_tests COMMAND render_backend_tests)
 add_test(NAME resolution_tests COMMAND resolution_tests)
 add_test(NAME texture_combiner_tests COMMAND texture_combiner_tests)
 add_test(NAME win32_path_tests COMMAND win32_path_tests)
+add_test(NAME android_paths_tests COMMAND android_paths_tests)
 add_test(NAME virtual_memory_tests COMMAND virtual_memory_tests)
 add_test(NAME bink_timing_tests COMMAND bink_timing_tests)
 add_test(NAME mission_tests COMMAND mission_tests)
