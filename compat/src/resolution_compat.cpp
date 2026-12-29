@@ -1,4 +1,5 @@
 #include "resolution_compat.h"
+#include "executor.h"
 #include "inline_hook.h"
 #include "resolution.h"
 
@@ -14,7 +15,11 @@ namespace
 {
     // Game addresses (image base is 0x00400000).
     constexpr uint32_t kEnumDisplayModesRva = 0x508F0;
-    constexpr uint32_t kMapResolutionRva = 0x546920;
+    // The resolution-index mapper sits at a different RVA in the two known
+    // executables: 0x0AB940 in TOD-GOG.exe and 0x546920 in
+    // unpacked_no_dvd/TOD.exe.  Both share the same prologue, so the hook
+    // installer probes the candidates in order and selects the first match.
+    constexpr uint32_t kMapResolutionRvas[] = { 0xAB940, 0x546920 };
     constexpr uint32_t kTextBoxSetTextSlotIndexRva = 0x20FA50;
     constexpr uint32_t kTextBoxSetTextRva = 0x4FD8F0;
     constexpr uint32_t kTextBoxSetTextresModeRva = 0x4FFD70;
@@ -238,12 +243,11 @@ void CompatResolutionSetAspect(const uint32_t width, const uint32_t height)
 
     if (!g_ProjectionAspectInitialized || aspect != g_LastProjectionAspect)
     {
-        float* const cameraAspect = reinterpret_cast<float*>(
-            static_cast<uintptr_t>(g_ImageBase + kCameraAspectRva));
-        float* const wideCameraAspect = reinterpret_cast<float*>(
-            static_cast<uintptr_t>(g_ImageBase + kWideCameraAspectRva));
-        std::memcpy(cameraAspect, &aspect, sizeof(aspect));
-        std::memcpy(wideCameraAspect, &aspect, sizeof(aspect));
+        std::string patchError;
+        CompatWriteImageBytes(g_ImageBase + kCameraAspectRva, &aspect,
+                              sizeof(aspect), &patchError);
+        CompatWriteImageBytes(g_ImageBase + kWideCameraAspectRva, &aspect,
+                              sizeof(aspect), &patchError);
 
         // Only touch the projection instruction after confirming it is the
         // expected `push imm32` at 0x0044E631.
@@ -258,10 +262,8 @@ void CompatResolutionSetAspect(const uint32_t width, const uint32_t height)
         }
         if (g_ProjectionWidePatchReady)
         {
-            uint8_t* const immediate = reinterpret_cast<uint8_t*>(
-                static_cast<uintptr_t>(g_ImageBase +
-                                        kProjectionWideAspectRva));
-            std::memcpy(immediate, &aspect, sizeof(aspect));
+            CompatWriteImageBytes(g_ImageBase + kProjectionWideAspectRva,
+                                  &aspect, sizeof(aspect), &patchError);
         }
         g_LastProjectionAspect = aspect;
         g_ProjectionAspectInitialized = true;
@@ -269,9 +271,9 @@ void CompatResolutionSetAspect(const uint32_t width, const uint32_t height)
 
     if (!g_WideScreenInitialized || wideScreen != g_LastWideScreenFlag)
     {
-        uint8_t* const flag = reinterpret_cast<uint8_t*>(
-            static_cast<uintptr_t>(g_ImageBase + kWideScreenFlagRva));
-        *flag = wideScreen;
+        std::string patchError;
+        CompatWriteImageBytes(g_ImageBase + kWideScreenFlagRva, &wideScreen,
+                              sizeof(wideScreen), &patchError);
         g_LastWideScreenFlag = wideScreen;
         g_WideScreenInitialized = true;
     }
@@ -314,12 +316,26 @@ void CompatResolutionInstall(const uint32_t imageBase)
     {
         constexpr uint8_t prologue[9] = { 0x8B, 0x44, 0x24, 0x08, 0x8B,
                                             0x00, 0x83, 0xEC, 0x08 };
-        uint32_t trampoline = 0;
-        InstallHookFrom(
-            imageBase, kMapResolutionRva, prologue, sizeof(prologue),
-            static_cast<uint32_t>(
-                reinterpret_cast<uintptr_t>(&Hook_MapResolution)),
-            "MapResolution", &trampoline);
+        for (const uint32_t candidate : kMapResolutionRvas)
+        {
+            const uint8_t* const code = reinterpret_cast<const uint8_t*>(
+                static_cast<uintptr_t>(imageBase + candidate));
+            if (std::memcmp(code, prologue, sizeof(prologue)) != 0)
+                continue;
+            uint32_t trampoline = 0;
+            if (InstallHookFrom(
+                    imageBase, candidate, prologue, sizeof(prologue),
+                    static_cast<uint32_t>(
+                        reinterpret_cast<uintptr_t>(&Hook_MapResolution)),
+                    "MapResolution", &trampoline))
+            {
+                std::fprintf(stderr,
+                             "resolution: MapResolution hook at RVA 0x%X\n",
+                             candidate);
+                std::fflush(stderr);
+                break;
+            }
+        }
     }
 
     {

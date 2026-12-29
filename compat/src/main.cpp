@@ -1,3 +1,4 @@
+#include "compat_run.h"
 #include "executor.h"
 #include "mission.h"
 #include "mission_compat.h"
@@ -10,7 +11,7 @@
 #include <cstring>
 #include <string>
 
-int main(int argc, char** argv)
+int CompatRun(int argc, char** argv)
 {
     bool runImage = false;
     bool showFps = false;
@@ -158,3 +159,10 @@ int main(int argc, char** argv)
 
     return 0;
 }
+
+#ifndef __ANDROID__
+int main(int argc, char** argv)
+{
+    return CompatRun(argc, argv);
+}
+#endif

@@ -8,11 +8,16 @@
 #include "win32_shims.h"
 
 #include <asm/ldt.h>
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <mutex>
+#include <pthread.h>
 #include <strings.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -20,8 +25,18 @@
 #include <unistd.h>
 #include <vector>
 
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+#ifndef MAP_32BIT
+#define MAP_32BIT 0x40
+#endif
+
 namespace
 {
+    std::mutex g_ImagePageProtectionMutex;
+    std::map<uintptr_t, int> g_ImagePageProtections;
+
     // See PORT_NOTES §289. Keep the engine's allocation and count intact.
     using SetMode = uint32_t (__attribute__((thiscall)) *)(void*, uint32_t, uint32_t);
     SetMode setOriginal = nullptr;
@@ -119,21 +134,144 @@ namespace
         return nullptr;
     }
 
-    // Allocates one 16-byte thunk per import in a single executable mapping:
+    // W^X helper: mappings are created writable and only switched to
+    // executable after their code bytes are final. Android's SELinux policy
+    // can reject PROT_WRITE|PROT_EXEC anonymous mappings.
+    bool ProtectRange(void* const address, const size_t size,
+                      const int protection, const char* const what,
+                      std::string& error)
+    {
+        if (!size)
+            return true;
+        if (mprotect(address, size, protection) != 0)
+        {
+            error = std::string("mprotect(") + what + ") failed: " +
+                    std::strerror(errno);
+            return false;
+        }
+        return true;
+    }
+
+    bool ProtectExecutableRange(void* const address, const size_t size,
+                                const char* const what, std::string& error)
+    {
+        const long pageSize = sysconf(_SC_PAGESIZE);
+        if (pageSize <= 0)
+        {
+            error = "cannot determine page size";
+            return false;
+        }
+        const size_t rounded =
+            (size + static_cast<size_t>(pageSize) - 1) /
+            static_cast<size_t>(pageSize) * static_cast<size_t>(pageSize);
+        return ProtectRange(address, rounded, PROT_READ | PROT_EXEC, what, error);
+    }
+
+    // Allocates one 16-byte thunk per import in a single mapping:
     //   push <index>
     //   call ImportTrap
     //   int3
+    // The mapping starts writable and is finalized read+executable once all
+    // stubs have been written.
     uint8_t* AllocateThunks(const size_t count)
     {
         if (!count)
             return nullptr;
         const size_t stubSize = 16;
         void* const stubs = mmap(nullptr, count * stubSize,
-                                  PROT_READ | PROT_WRITE | PROT_EXEC,
+                                  PROT_READ | PROT_WRITE,
                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (stubs == MAP_FAILED)
             return nullptr;
         return static_cast<uint8_t*>(stubs);
+    }
+
+    bool FinalizeThunks(uint8_t* const thunks, const size_t count,
+                        std::string& error)
+    {
+        if (!thunks || !count)
+            return true;
+        return ProtectExecutableRange(thunks, count * 16, "import thunks", error);
+    }
+
+    // Applies the PE section characteristics as page protections after all
+    // loader writes (import patching, inline hooks) have finished. Code stays
+    // read+executable and data stays read+write, so no page is ever W+X.
+    bool ProtectImageSections(const PeImage& image, uint8_t* const loaded,
+                              std::string& error)
+    {
+        const long pageSize = sysconf(_SC_PAGESIZE);
+        if (pageSize <= 0)
+        {
+            error = "cannot determine page size";
+            return false;
+        }
+        const uint32_t imageSize = image.SizeOfImage();
+        const size_t pages =
+            (static_cast<size_t>(imageSize) + pageSize - 1) / pageSize;
+        std::vector<int> protections(pages, PROT_READ);
+
+        constexpr uint32_t kRead = 0x40000000u;
+        constexpr uint32_t kWrite = 0x80000000u;
+        constexpr uint32_t kExecute = 0x20000000u;
+        for (const PeSection& section : image.Sections())
+        {
+            if (section.virtualAddress >= imageSize)
+                continue;
+            const uint32_t span = std::max(section.virtualSize, section.rawSize);
+            const uint64_t end = std::min<uint64_t>(
+                imageSize, uint64_t(section.virtualAddress) + span);
+            if (end <= section.virtualAddress)
+                continue;
+            int prot = 0;
+            if (section.characteristics & kRead)
+                prot |= PROT_READ;
+            if (section.characteristics & kWrite)
+                prot |= PROT_WRITE;
+            if (section.characteristics & kExecute)
+                prot |= PROT_EXEC;
+            if (prot == 0)
+                prot = PROT_READ;
+            const size_t first =
+                static_cast<size_t>(section.virtualAddress) /
+                static_cast<size_t>(pageSize);
+            const size_t last =
+                (static_cast<size_t>(end) + static_cast<size_t>(pageSize) - 1) /
+                static_cast<size_t>(pageSize);
+            for (size_t page = first; page < last && page < pages; ++page)
+                protections[page] |= prot;
+        }
+
+        size_t runStart = 0;
+        while (runStart < pages)
+        {
+            if ((protections[runStart] & (PROT_WRITE | PROT_EXEC)) ==
+                (PROT_WRITE | PROT_EXEC))
+            {
+                error = "image section layout requires a writable+executable page";
+                return false;
+            }
+            size_t runEnd = runStart + 1;
+            while (runEnd < pages &&
+                   protections[runEnd] == protections[runStart])
+                ++runEnd;
+            if (!ProtectRange(loaded + runStart * static_cast<size_t>(pageSize),
+                              (runEnd - runStart) * static_cast<size_t>(pageSize),
+                              protections[runStart], "image section", error))
+                return false;
+            {
+                std::lock_guard<std::mutex> lock(g_ImagePageProtectionMutex);
+                for (size_t page = runStart; page < runEnd; ++page)
+                {
+                    const uintptr_t address =
+                        reinterpret_cast<uintptr_t>(loaded) +
+                        page * static_cast<size_t>(pageSize);
+                    g_ImagePageProtections[address] = protections[runStart];
+                }
+            }
+            runStart = runEnd;
+        }
+        return true;
     }
 
     void PatchImports(uint8_t* const loaded, const std::vector<PeImport>& imports,
@@ -259,6 +397,13 @@ namespace
         return selector;
     }
 
+    uint16_t ReadGsSelector()
+    {
+        uint16_t selector = 0;
+        asm volatile("mov %%gs, %0" : "=r"(selector));
+        return selector;
+    }
+
     void WriteFsSelector(const uint16_t selector)
     {
         asm volatile("mov %0, %%fs" : : "r"(selector));
@@ -272,7 +417,29 @@ namespace
     // Process PEB shared by every thread's TEB.
     uint32_t g_ProcessPebAddress = 0;
 
-    // Allocates a GDT entry addressing the given TEB and returns its selector.
+    // Android's i386 kernel exposes three GDT TLS slots (12..14 when the
+    // 32-bit process runs on an x86_64 kernel). The dynamic linker leaks its
+    // temporary TLS slot (12), bionic uses %gs (13), and ART uses %fs (14) on
+    // Java threads. Child threads also inherit the parent's tls_array, so the
+    // allocate-a-free-slot form (entry_number = -1) can fail with ESRCH. We
+    // explicitly reuse the linker's abandoned slot (12) for the Windows TEB
+    // without touching bionic's or ART's selectors. modify_ldt is blocked by
+    // Android's seccomp filter (SIGSYS), so it is only a desktop fallback.
+    std::atomic<uint32_t> g_NextLdtEntry{0};
+    std::atomic<uint16_t> g_HostFsSelector{0};
+    std::atomic<uint16_t> g_TebSelector{0};
+    constexpr uint32_t kLdtEntryCount = 8192;
+
+    // Per-thread selectors used by CompatHostFsScope. Android's ART keeps its
+    // thread state in %fs, so calls into SDL2/JNI must temporarily restore the
+    // selector that was active before we installed the Windows TEB. These use
+    // bionic %gs TLS (not %fs) and are safe while %fs points at our TEB.
+    thread_local uint16_t g_ThreadHostFsSelector = 0;
+    thread_local uint16_t g_ThreadTebSelector = 0;
+    thread_local int g_HostFsDepth = 0;
+
+    // Allocates a GDT (or desktop LDT) entry addressing the given TEB and
+    // returns its selector.
     bool CreateTebSelector(const uint32_t tebWord, uint16_t& selector,
                             std::string& error)
     {
@@ -287,14 +454,82 @@ namespace
         descriptor.seg_not_present = 0;
         descriptor.useable = 1;
 
-        if (syscall(SYS_set_thread_area, &descriptor) != 0)
+        if (syscall(SYS_set_thread_area, &descriptor) == 0)
         {
-            error = "set_thread_area failed for the Windows TEB";
+            selector = static_cast<uint16_t>((descriptor.entry_number << 3) | 3);
+            g_TebSelector.store(selector);
+            return true;
+        }
+
+        const int gdtErrno = errno;
+        std::string gdtError = "set_thread_area(-1) failed for the Windows TEB (errno " +
+                               std::to_string(gdtErrno) + ": " +
+                               std::strerror(gdtErrno) + ")";
+        const uint16_t fsSelector = ReadFsSelector();
+        const uint16_t gsSelector = ReadGsSelector();
+        const uint16_t hostFs = g_HostFsSelector.load();
+        const uint16_t tebSelector = g_TebSelector.load();
+
+        // Reuse a fixed GDT TLS slot explicitly. Slot 12 is the linker's
+        // abandoned temporary TLS entry on Android x86; 14 is the top TLS entry
+        // on x86_64 kernels; 8/7/6 cover a true 32-bit kernel. Never overwrite
+        // the selectors bionic uses for %gs or ART uses for %fs. A worker
+        // thread may inherit our TEB selector from its parent; in that case
+        // overwriting the same slot in the child's tls_array is intended.
+        const uint32_t candidates[] = { 12, 14, 8, 7, 6 };
+        for (const uint32_t entry : candidates)
+        {
+            const uint16_t candidateSelector =
+                static_cast<uint16_t>((entry << 3) | 3);
+            if (fsSelector != 0 && fsSelector == candidateSelector &&
+                candidateSelector != tebSelector)
+                continue;
+            if ((gsSelector != 0 && gsSelector == candidateSelector) ||
+                (hostFs != 0 && hostFs == candidateSelector))
+                continue;
+            descriptor.entry_number = entry;
+            if (syscall(SYS_set_thread_area, &descriptor) == 0)
+            {
+                selector = candidateSelector;
+                g_TebSelector.store(selector);
+                std::fprintf(stderr,
+                             "teb: %s; using explicit GDT entry %u selector 0x%04X (fs=0x%04X gs=0x%04X hostfs=0x%04X)\n",
+                             gdtError.c_str(), entry, selector,
+                             fsSelector, gsSelector, hostFs);
+                std::fflush(stderr);
+                return true;
+            }
+        }
+
+#ifndef __ANDROID__
+        const uint32_t slot = g_NextLdtEntry.fetch_add(1);
+        if (slot >= kLdtEntryCount)
+        {
+            error = gdtError + "; no LDT entries remain";
+            return false;
+        }
+        descriptor.entry_number = slot;
+        if (syscall(SYS_modify_ldt, 1, &descriptor, sizeof(descriptor)) != 0)
+        {
+            const int ldtErrno = errno;
+            error = gdtError + "; modify_ldt failed (errno " +
+                    std::to_string(ldtErrno) + ": " +
+                    std::strerror(ldtErrno) + ")";
             return false;
         }
 
-        selector = static_cast<uint16_t>((descriptor.entry_number << 3) | 3);
+        selector = static_cast<uint16_t>((slot << 3) | 4 | 3);
+        std::fprintf(stderr,
+                     "teb: %s; using LDT entry %u selector 0x%04X\n",
+                     gdtError.c_str(), slot, selector);
+        std::fflush(stderr);
         return true;
+#else
+        error = gdtError + "; no free GDT TLS entry (fs=" +
+                std::to_string(ReadFsSelector()) + ", gs=" +
+                std::to_string(gsSelector) + ")";
+        return false;
+#endif
     }
 
     // Fills a TEB page with the NT_TIB fields plus the process/thread fields
@@ -359,11 +594,16 @@ namespace
         Write32(peb + 0xA4, 0x00000A00u);  // OS version 10.0 (major/minor packed).
         g_ProcessPebAddress = pebWord;
 
+        previousSelector = ReadFsSelector();
+        if (previousSelector != 0)
+            g_HostFsSelector.store(previousSelector);
+
         uint16_t selector = 0;
         if (!CreateTebSelector(tebWord, selector, error))
             return false;
 
-        previousSelector = ReadFsSelector();
+        g_ThreadHostFsSelector = previousSelector;
+        g_ThreadTebSelector = selector;
         WriteFsSelector(selector);
         tebAddress = tebWord;
         return true;
@@ -377,8 +617,49 @@ uint16_t CompatCurrentFsSelector()
 
 void CompatSetFsSelector(const uint16_t selector)
 {
+    if (selector != 0)
+    {
+        // Remember whatever %fs was before the TEB became active so SDL/JNI
+        // calls on this thread can temporarily restore it.
+        const uint16_t current = ReadFsSelector();
+        if (current != selector && g_ThreadHostFsSelector == 0)
+            g_ThreadHostFsSelector = current;
+        g_ThreadTebSelector = selector;
+    }
     WriteFsSelector(selector);
 }
+
+#if defined(__ANDROID__) && defined(__i386__)
+void CompatEnterHostFs()
+{
+    if (g_HostFsDepth++ != 0)
+        return;
+    if (g_ThreadTebSelector != 0 &&
+        ReadFsSelector() == g_ThreadTebSelector &&
+        g_ThreadHostFsSelector != 0 &&
+        g_ThreadHostFsSelector != g_ThreadTebSelector)
+    {
+        WriteFsSelector(g_ThreadHostFsSelector);
+    }
+}
+
+void CompatLeaveHostFs()
+{
+    if (--g_HostFsDepth > 0)
+        return;
+    if (g_ThreadTebSelector == 0)
+        return;
+    const uint16_t current = ReadFsSelector();
+    if (current != g_ThreadTebSelector)
+    {
+        // SDL attached this thread to ART on its first JNI call; remember the
+        // selector ART allocated so subsequent SDL calls run on ART TLS.
+        if (g_ThreadHostFsSelector == 0 && current != 0)
+            g_ThreadHostFsSelector = current;
+        WriteFsSelector(g_ThreadTebSelector);
+    }
+}
+#endif
 
 uint32_t CompatCurrentTebAddress()
 {
@@ -392,6 +673,151 @@ uint32_t CompatCurrentThreadId()
     uint32_t value = 0;
     asm volatile("movl %%fs:0x24, %0" : "=r"(value));
     return value;
+}
+
+namespace
+{
+    struct TebTestArgs
+    {
+        WindowsTeb* teb = nullptr;
+        uint32_t threadId = 0;
+        bool ok = false;
+        std::string error;
+    };
+
+    void* TebTestThread(void* raw)
+    {
+        TebTestArgs* const args = static_cast<TebTestArgs*>(raw);
+        WindowsTeb teb;
+        if (!CompatCreateThreadTeb(args->threadId, teb, args->error))
+            return nullptr;
+        CompatSetFsSelector(teb.selector);
+        if (CompatCurrentTebAddress() != teb.tebAddress)
+        {
+            args->error = "worker %fs:0x18 TEB self pointer mismatch";
+            return nullptr;
+        }
+        if (CompatCurrentThreadId() != args->threadId)
+        {
+            args->error = "worker %fs:0x24 thread id mismatch";
+            return nullptr;
+        }
+        uint32_t peb = 0;
+        asm volatile("movl %%fs:0x30, %0" : "=r"(peb));
+        if (peb != teb.pebAddress)
+        {
+            args->error = "worker %fs:0x30 PEB pointer mismatch";
+            return nullptr;
+        }
+        args->ok = true;
+        return nullptr;
+    }
+}
+
+bool CompatSelfTestTeb(std::string& error)
+{
+    uint16_t previousSelector = 0;
+    uint32_t tebAddress = 0;
+    if (!InstallWindowsTeb(0x400000, previousSelector, tebAddress, error))
+        return false;
+
+    bool ok = true;
+    if (CompatCurrentTebAddress() != tebAddress)
+    {
+        error = "main %fs:0x18 TEB self pointer mismatch";
+        ok = false;
+    }
+    (void)previousSelector;
+
+    if (ok)
+    {
+        TebTestArgs args;
+        args.threadId = 0x1234u;
+        pthread_t thread;
+        if (pthread_create(&thread, nullptr, &TebTestThread, &args) != 0)
+        {
+            error = "pthread_create failed during TEB probe";
+            ok = false;
+        }
+        else
+        {
+            pthread_join(thread, nullptr);
+            if (!args.ok)
+            {
+                error = args.error;
+                ok = false;
+            }
+        }
+    }
+
+    WriteFsSelector(previousSelector);
+    g_ThreadTebSelector = 0;
+    g_ThreadHostFsSelector = previousSelector;
+    return ok;
+}
+
+bool CompatSelfTestExecutableMemory(std::string& error)
+{
+    // mov eax, 42; ret
+    constexpr uint8_t code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3 };
+    void* const memory = mmap(nullptr, 0x1000, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED)
+    {
+        error = "mmap for executable-memory probe failed";
+        return false;
+    }
+    std::memcpy(memory, code, sizeof(code));
+    if (mprotect(memory, 0x1000, PROT_READ | PROT_EXEC) != 0)
+    {
+        munmap(memory, 0x1000);
+        error = "mprotect(PROT_READ|PROT_EXEC) failed";
+        return false;
+    }
+    using Probe = int (*)();
+    const int result = reinterpret_cast<Probe>(memory)();
+    munmap(memory, 0x1000);
+    if (result != 42)
+    {
+        error = "executable-memory probe returned the wrong value";
+        return false;
+    }
+    return true;
+}
+
+bool CompatSelfTestRwxMapping(std::string& error)
+{
+    void* const memory = mmap(nullptr, 0x1000,
+                              PROT_READ | PROT_WRITE | PROT_EXEC,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED)
+    {
+        error = "anonymous RWX mmap failed";
+        return false;
+    }
+    munmap(memory, 0x1000);
+    return true;
+}
+
+bool CompatSelfTestFixedImageMapping(std::string& error)
+{
+    void* const preferred = reinterpret_cast<void*>(static_cast<uintptr_t>(0x400000u));
+    void* const memory = mmap(preferred, 0x1000, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+                              -1, 0);
+    if (memory == MAP_FAILED)
+    {
+        error = "fixed mmap at 0x400000 failed";
+        return false;
+    }
+    if (memory != preferred)
+    {
+        munmap(memory, 0x1000);
+        error = "fixed mmap at 0x400000 returned a different address";
+        return false;
+    }
+    munmap(memory, 0x1000);
+    return true;
 }
 
 bool CompatCreateThreadTeb(const uint32_t threadId, WindowsTeb& teb,
@@ -464,14 +890,14 @@ uint32_t CompatLoadLibraryA(const char* name)
     // and apply the base relocations for the chosen base.
     uint32_t loadBase = image.ImageBase();
     void* loaded = mmap(reinterpret_cast<void*>(static_cast<uintptr_t>(loadBase)),
-                         image.SizeOfImage(), PROT_READ | PROT_WRITE | PROT_EXEC,
+                         image.SizeOfImage(), PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
                          -1, 0);
     if (loaded == MAP_FAILED)
     {
         loaded = mmap(nullptr, image.SizeOfImage(),
-                       PROT_READ | PROT_WRITE | PROT_EXEC,
-                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+                       PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (loaded == MAP_FAILED)
         {
             std::fprintf(stderr, "LoadLibraryA: cannot map %s\n", name);
@@ -484,12 +910,17 @@ uint32_t CompatLoadLibraryA(const char* name)
             std::fprintf(stderr, "LoadLibraryA: relocation failed for %s: %s\n",
                          name, error.c_str());
             std::fflush(stderr);
+            munmap(loaded, image.SizeOfImage());
             return 0;
         }
     }
-    else
+    else if (!image.ApplyRelocations(loadBase, error))
     {
-        image.ApplyRelocations(loadBase, error);
+        std::fprintf(stderr, "LoadLibraryA: relocation validation failed for %s: %s\n",
+                     name, error.c_str());
+        std::fflush(stderr);
+        munmap(loaded, image.SizeOfImage());
+        return 0;
     }
 
     std::memcpy(loaded, image.Mapped().data(), image.SizeOfImage());
@@ -515,6 +946,14 @@ uint32_t CompatLoadLibraryA(const char* name)
         return 0;
     }
     PatchImports(static_cast<uint8_t*>(loaded), imports, thunkIndexBase, thunks);
+    if (!FinalizeThunks(thunks, imports.size(), error) ||
+        !ProtectImageSections(image, static_cast<uint8_t*>(loaded), error))
+    {
+        std::fprintf(stderr, "LoadLibraryA: cannot protect %s: %s\n",
+                     name, error.c_str());
+        std::fflush(stderr);
+        return 0;
+    }
 
     LoadedModule module;
     module.name = wanted;
@@ -589,9 +1028,82 @@ int CompatFreeLibrary(const uint32_t)
     return 1;
 }
 
+bool CompatWriteImageBytes(const uint32_t address, const void* const data,
+                           const size_t size, std::string* const error)
+{
+    if (!address || !data || !size)
+    {
+        if (error)
+            *error = "invalid image patch arguments";
+        return false;
+    }
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0)
+    {
+        if (error)
+            *error = "cannot determine page size";
+        return false;
+    }
+    const uintptr_t pageMask = static_cast<uintptr_t>(pageSize) - 1;
+    const uintptr_t start = static_cast<uintptr_t>(address) & ~pageMask;
+    const uintptr_t end =
+        (static_cast<uintptr_t>(address) + size + pageMask) & ~pageMask;
+
+    std::lock_guard<std::mutex> lock(g_ImagePageProtectionMutex);
+    std::vector<int> saved;
+    for (uintptr_t page = start; page < end; page += static_cast<uintptr_t>(pageSize))
+    {
+        const auto found = g_ImagePageProtections.find(page);
+        if (found == g_ImagePageProtections.end())
+        {
+            if (error)
+                *error = "patch target is not a loaded image page";
+            for (size_t i = 0; i < saved.size(); ++i)
+                mprotect(reinterpret_cast<void*>(start +
+                             i * static_cast<uintptr_t>(pageSize)),
+                         static_cast<size_t>(pageSize), saved[i]);
+            return false;
+        }
+        saved.push_back(found->second);
+        if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(pageSize),
+                     PROT_READ | PROT_WRITE) != 0)
+        {
+            if (error)
+                *error = std::string("mprotect(image patch writable) failed: ") +
+                         std::strerror(errno);
+            for (size_t i = 0; i < saved.size() - 1; ++i)
+                mprotect(reinterpret_cast<void*>(start +
+                             i * static_cast<uintptr_t>(pageSize)),
+                         static_cast<size_t>(pageSize), saved[i]);
+            return false;
+        }
+    }
+
+    std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(address)),
+                data, size);
+    __builtin___clear_cache(
+        reinterpret_cast<char*>(static_cast<uintptr_t>(address)),
+        reinterpret_cast<char*>(static_cast<uintptr_t>(address) + size));
+
+    bool ok = true;
+    for (size_t i = 0; i < saved.size(); ++i)
+    {
+        const uintptr_t page = start + i * static_cast<uintptr_t>(pageSize);
+        if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(pageSize),
+                     saved[i]) != 0)
+        {
+            if (error)
+                *error = std::string("mprotect(image patch restore) failed: ") +
+                         std::strerror(errno);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
 {
-    const uint32_t base = image.ImageBase();
+    uint32_t base = image.ImageBase();
     const uint32_t size = image.SizeOfImage();
     if (!base || !size)
     {
@@ -600,15 +1112,39 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     }
 
     // Preferred-base mapping keeps the original image's absolute assumptions
-    // intact while the loader is being brought up.
-    void* const loaded = mmap(reinterpret_cast<void*>(static_cast<uintptr_t>(base)),
-                              size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
-                              -1, 0);
+    // intact. If that address is unavailable, map anywhere and relocate.
+    // TOD_COMPAT_FORCE_RELOCATE lets diagnostics exercise the relocation path
+    // even when 0x400000 is free.
+    const bool forceRelocate =
+        std::getenv("TOD_COMPAT_FORCE_RELOCATE") != nullptr;
+    void* loaded = MAP_FAILED;
+    if (!forceRelocate)
+    {
+        loaded = mmap(reinterpret_cast<void*>(static_cast<uintptr_t>(base)),
+                      size, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+                      -1, 0);
+    }
     if (loaded == MAP_FAILED)
     {
-        error = "cannot map the image at its preferred base";
-        return false;
+        loaded = mmap(nullptr, size, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (loaded == MAP_FAILED)
+        {
+            error = "cannot map the image";
+            return false;
+        }
+        base = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(loaded));
+        if (!image.ApplyRelocations(base, error))
+        {
+            munmap(loaded, size);
+            error = "cannot relocate the image: " + error;
+            return false;
+        }
+        std::fprintf(stderr,
+                     "image: preferred base 0x%08X unavailable; loaded at 0x%08X\n",
+                     image.ImageBase(), base);
+        std::fflush(stderr);
     }
 
     std::memcpy(loaded, image.Mapped().data(), size);
@@ -634,6 +1170,8 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
         return false;
     }
     PatchImports(static_cast<uint8_t*>(loaded), imports, thunkIndexBase, thunks);
+    if (!FinalizeThunks(thunks, imports.size(), error))
+        return false;
 
     if (requestedMode.width && !InstallLaunchResolution(image, base, error))
         return false;
@@ -647,6 +1185,8 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     CompatInstallGameTrace(base);
     CompatMissionInstall(base);
     CompatResolutionInstall(base);
+    if (!ProtectImageSections(image, static_cast<uint8_t*>(loaded), error))
+        return false;
 
     std::fprintf(stderr, "entry: 0x%08X, imports trapped: %u, TEB: 0x%08X\n",
                  image.EntryPoint(), static_cast<unsigned>(imports.size()), tebAddress);
@@ -658,5 +1198,7 @@ bool ExecuteImage(PeImage& image, const char* moduleName, std::string& error)
     entry();
 
     WriteFsSelector(previousFs);
+    g_ThreadTebSelector = 0;
+    g_ThreadHostFsSelector = previousFs;
     return true;
 }

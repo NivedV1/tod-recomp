@@ -1,4 +1,5 @@
 #include "com_shims.h"
+#include "host_fs.h"
 #include "fps_overlay.h"
 #include "render_backend.h"
 #include "resolution.h"
@@ -1378,6 +1379,7 @@ namespace
 
     COMPAT_ALIGNED_STACK bool DisplayEnsure(const uint32_t width, const uint32_t height)
     {
+        CompatHostFsScope hostFs;
         if (EnvFlag("TOD_COMPAT_DISABLE_DISPLAY"))
             return false;
         if (!g_Display.attempted)
@@ -1684,6 +1686,7 @@ namespace
 
     COMPAT_ALIGNED_STACK void DisplayPresent(const Surface9* surface)
     {
+        CompatHostFsScope hostFs;
         if (!surface)
             return;
         Surface9* const mutableSurface =

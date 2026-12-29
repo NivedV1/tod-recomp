@@ -2717,6 +2717,11 @@ namespace
             vk::VkSemaphore frameDone = 0;
             vk::VkFence fence = 0;
             bool busy = false;
+            // Descriptor sets allocated in bulk because each individual
+            // vkAllocateDescriptorSets call is a synchronous round trip to
+            // the goldfish Vulkan host encoder on the Android emulator.
+            std::vector<vk::VkDescriptorSet> cachedSets;
+            uint32_t nextCachedSet = 0;
         };
         VulkanBatchSlot batchSlots[kBatchSlotCount];
         uint32_t batchSlotIndex = 0;
@@ -3380,7 +3385,7 @@ namespace
             v.library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
         if (!v.library)
             return SetVulkanError(error,
-                                   "could not load libvulkan.so.1");
+                                   "could not load libvulkan.so.1 or libvulkan.so");
 
         if (!LoadAddress(dlsym(v.library, "vkGetInstanceProcAddr"),
                           v.getInstanceProcAddr))
@@ -4908,6 +4913,8 @@ namespace
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkResetDescriptorPool failed (" +
                                               std::to_string(result) + ")");
+        slot.cachedSets.clear();
+        slot.nextCachedSet = 0;
         result = v.resetCommandBuffer(slot.commandBuffer, 0);
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkResetCommandBuffer failed (" +
@@ -5476,27 +5483,42 @@ namespace
             }
         }
 
-        vk::VkDescriptorSetAllocateInfo alloc{};
-        alloc.sType = vk::VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        alloc.descriptorPool = slot.drawPool;
-        alloc.descriptorSetCount = 1;
-        alloc.pSetLayouts = &v.drawSetLayout;
-        vk::VkDescriptorSet set = 0;
-        vk::VkResult result =
-            v.allocateDescriptorSets(v.device, &alloc, &set);
-        if (result != vk::VK_SUCCESS)
+        constexpr uint32_t kDescriptorChunk = 1024u;
+        auto allocateChunk = [&](VulkanPresenter::VulkanBatchSlot& s) {
+            const size_t base = s.cachedSets.size();
+            s.cachedSets.resize(base + kDescriptorChunk);
+            std::vector<vk::VkDescriptorSetLayout> layouts(
+                kDescriptorChunk, v.drawSetLayout);
+            vk::VkDescriptorSetAllocateInfo alloc{};
+            alloc.sType =
+                vk::VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            alloc.descriptorPool = s.drawPool;
+            alloc.descriptorSetCount = kDescriptorChunk;
+            alloc.pSetLayouts = layouts.data();
+            const vk::VkResult r =
+                v.allocateDescriptorSets(v.device, &alloc,
+                                         &s.cachedSets[base]);
+            if (r != vk::VK_SUCCESS)
+                s.cachedSets.resize(base);
+            return r;
+        };
+        if (slot.nextCachedSet >= slot.cachedSets.size())
         {
-            if (!FlushVulkanBatch(v, error))
-                return false;
-            if (!EnsureDrawBatch(v, error))
-                return false;
-            alloc.descriptorPool = slot.drawPool;
-            result = v.allocateDescriptorSets(v.device, &alloc, &set);
-            if (result != vk::VK_SUCCESS)
-                return SetVulkanError(
-                    error, "vkAllocateDescriptorSets failed (" +
-                               std::to_string(result) + ")");
+            vk::VkResult r = allocateChunk(slot);
+            if (r != vk::VK_SUCCESS)
+            {
+                if (!FlushVulkanBatch(v, error))
+                    return false;
+                if (!EnsureDrawBatch(v, error))
+                    return false;
+                r = allocateChunk(slot);
+                if (r != vk::VK_SUCCESS)
+                    return SetVulkanError(
+                        error, "vkAllocateDescriptorSets failed (" +
+                                   std::to_string(r) + ")");
+            }
         }
+        vk::VkDescriptorSet set = slot.cachedSets[slot.nextCachedSet++];
 
         for (uint32_t i = 0; i < 2; ++i)
         {

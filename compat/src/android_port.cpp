@@ -1,0 +1,524 @@
+// Android entry point and platform bring-up for the Option B compatibility
+// layer. This file is only compiled into the Android build (see the ANDROID
+// branch in compat/CMakeLists.txt).
+
+#include "compat_run.h"
+#include "executor.h"
+#include "render_backend.h"
+#include "virtual_memory.h"
+
+#include <SDL.h>
+#include <SDL_system.h>
+#include <android/log.h>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <pthread.h>
+#include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <vector>
+
+namespace
+{
+    constexpr const char* kLogTag = "TODCompat";
+
+    void LogInfo(const char* message)
+    {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag, "%s", message);
+    }
+
+    void LogError(const char* message)
+    {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "%s", message);
+    }
+
+    void LogErrorString(const std::string& context, const std::string& error)
+    {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "%s: %s",
+                            context.c_str(), error.c_str());
+    }
+
+    void* LogReaderThread(void* rawFd)
+    {
+        const int fd = static_cast<int>(reinterpret_cast<intptr_t>(rawFd));
+        char buffer[512];
+        std::string line;
+        for (;;)
+        {
+            const ssize_t count = read(fd, buffer, sizeof(buffer));
+            if (count <= 0)
+                break;
+            for (ssize_t i = 0; i < count; ++i)
+            {
+                const char ch = buffer[i];
+                if (ch == '\n')
+                {
+                    if (!line.empty())
+                        __android_log_print(ANDROID_LOG_INFO, kLogTag, "%s",
+                                            line.c_str());
+                    line.clear();
+                }
+                else if (ch != '\r')
+                {
+                    line.push_back(ch);
+                    if (line.size() >= 900)
+                    {
+                        __android_log_print(ANDROID_LOG_INFO, kLogTag, "%s",
+                                            line.c_str());
+                        line.clear();
+                    }
+                }
+            }
+        }
+        if (!line.empty())
+            __android_log_print(ANDROID_LOG_INFO, kLogTag, "%s", line.c_str());
+        close(fd);
+        return nullptr;
+    }
+
+    // Route stdout/stderr through a pipe to logcat so every existing
+    // fprintf/printf diagnostic from the compatibility layer is visible in
+    // `adb logcat`.
+    void SetupLogcatRedirect()
+    {
+        int pipes[2] = { -1, -1 };
+        if (pipe(pipes) != 0)
+        {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                                "cannot create log pipe: %s", std::strerror(errno));
+            return;
+        }
+        pthread_t thread;
+        void* const readFd = reinterpret_cast<void*>(
+            static_cast<intptr_t>(pipes[0]));
+        if (pthread_create(&thread, nullptr, &LogReaderThread, readFd) != 0)
+        {
+            close(pipes[0]);
+            close(pipes[1]);
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                                "cannot create log reader thread");
+            return;
+        }
+        pthread_detach(thread);
+        dup2(pipes[1], STDOUT_FILENO);
+        dup2(pipes[1], STDERR_FILENO);
+        close(pipes[1]);
+        setvbuf(stdout, nullptr, _IOLBF, 0);
+        setvbuf(stderr, nullptr, _IOLBF, 0);
+    }
+
+    bool FileExists(const std::string& path)
+    {
+        struct stat info = {};
+        return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
+    }
+
+    bool DirectoryExists(const std::string& path)
+    {
+        struct stat info = {};
+        return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+    }
+
+    void EnsureDirectory(const std::string& path)
+    {
+        if (path.empty() || DirectoryExists(path))
+            return;
+        const size_t slash = path.find_last_of('/');
+        if (slash != std::string::npos && slash > 0)
+            EnsureDirectory(path.substr(0, slash));
+        if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST)
+        {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                                "mkdir(%s) failed: %s", path.c_str(),
+                                std::strerror(errno));
+        }
+    }
+
+    std::string DirectoryOf(const std::string& path)
+    {
+        const size_t slash = path.find_last_of('/');
+        if (slash == std::string::npos)
+            return ".";
+        if (slash == 0)
+            return "/";
+        return path.substr(0, slash);
+    }
+
+    struct AndroidPaths
+    {
+        std::string internal;
+        std::string external;
+        std::string home;
+        std::string gameDirectory;
+    };
+
+    bool ArgIsOptionWithSeparateValue(const char* arg)
+    {
+        return arg && std::strcmp(arg, "--renderer") == 0;
+    }
+
+    // Reads whitespace-separated tokens from a config file. Double quotes group
+    // tokens containing spaces; '#' and ';' start comments. This lets the
+    // Android launcher pass the same options as the desktop CLI without a
+    // shell.
+    std::vector<std::string> ReadConfigTokens(const std::string& path)
+    {
+        std::vector<std::string> tokens;
+        FILE* const file = std::fopen(path.c_str(), "r");
+        if (!file)
+            return tokens;
+        std::string line;
+        int ch = 0;
+        while ((ch = std::fgetc(file)) != EOF)
+        {
+            if (ch == '\n')
+            {
+                // Tokenize the completed line.
+                std::string token;
+                bool inQuotes = false;
+                for (size_t i = 0; i < line.size(); ++i)
+                {
+                    const char c = line[i];
+                    if (c == '"')
+                    {
+                        inQuotes = !inQuotes;
+                        continue;
+                    }
+                    if (!inQuotes && (c == '#' || c == ';'))
+                        break;
+                    if (!inQuotes && (c == ' ' || c == '\t' || c == '\r'))
+                    {
+                        if (!token.empty())
+                        {
+                            tokens.push_back(token);
+                            token.clear();
+                        }
+                        continue;
+                    }
+                    token.push_back(c);
+                }
+                if (!token.empty())
+                    tokens.push_back(token);
+                line.clear();
+            }
+            else
+            {
+                line.push_back(static_cast<char>(ch));
+            }
+        }
+        if (!line.empty())
+        {
+            std::string token;
+            bool inQuotes = false;
+            for (size_t i = 0; i < line.size(); ++i)
+            {
+                const char c = line[i];
+                if (c == '"')
+                {
+                    inQuotes = !inQuotes;
+                    continue;
+                }
+                if (!inQuotes && (c == '#' || c == ';'))
+                    break;
+                if (!inQuotes && (c == ' ' || c == '\t' || c == '\r'))
+                {
+                    if (!token.empty())
+                    {
+                        tokens.push_back(token);
+                        token.clear();
+                    }
+                    continue;
+                }
+                token.push_back(c);
+            }
+            if (!token.empty())
+                tokens.push_back(token);
+        }
+        std::fclose(file);
+        return tokens;
+    }
+
+    std::string FindConfigFile(const AndroidPaths& paths)
+    {
+        const std::vector<std::string> candidates = {
+            paths.external + "/config.txt",
+            paths.internal + "/config.txt",
+        };
+        for (const std::string& candidate : candidates)
+            if (FileExists(candidate))
+                return candidate;
+        return std::string();
+    }
+
+    bool HasImageArgument(int argc, char** argv)
+    {
+        bool skipNext = false;
+        for (int i = 1; i < argc; ++i)
+        {
+            if (skipNext)
+            {
+                skipNext = false;
+                continue;
+            }
+            if (ArgIsOptionWithSeparateValue(argv[i]))
+            {
+                skipNext = true;
+                continue;
+            }
+            if (argv[i][0] == '-')
+                continue;
+            return true;
+        }
+        return false;
+    }
+
+    AndroidPaths PrepareEnvironment()
+    {
+        AndroidPaths paths;
+        const char* const internal = SDL_AndroidGetInternalStoragePath();
+        const char* const external = SDL_AndroidGetExternalStoragePath();
+        if (internal && *internal)
+            paths.internal = internal;
+        if (external && *external)
+            paths.external = external;
+
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "storage internal=%s external=%s",
+                            paths.internal.empty() ? "(none)" : paths.internal.c_str(),
+                            paths.external.empty() ? "(none)" : paths.external.c_str());
+
+        if (!paths.internal.empty())
+        {
+            paths.home = paths.internal + "/home";
+            EnsureDirectory(paths.internal);
+            EnsureDirectory(paths.home);
+            EnsureDirectory(paths.home + "/Documents");
+            EnsureDirectory(paths.home + "/Documents/Total Overdose");
+            EnsureDirectory(paths.home + "/.config");
+            EnsureDirectory(paths.home + "/.local/share");
+            setenv("HOME", paths.home.c_str(), 1);
+            setenv("TMPDIR", paths.internal.c_str(), 0);
+        }
+
+        // Keep the full engine debug log visible in logcat unless the caller
+        // explicitly overrode it.
+        setenv("TOD_COMPAT_DEBUG_OUTPUT", "1", 0);
+        // Vulkan is the primary Android backend; the desktop OpenGL path uses
+        // GLSL 120 and is not available on GLES.
+        setenv("TOD_COMPAT_RENDERER", "vulkan", 0);
+        return paths;
+    }
+
+    std::string ResolveDefaultGamePath(const AndroidPaths& paths)
+    {
+        std::vector<std::string> candidates;
+        if (!paths.external.empty())
+        {
+            candidates.push_back(paths.external + "/TotalOverdose/TOD-GOG.exe");
+            candidates.push_back(paths.external + "/TOD-GOG.exe");
+        }
+        if (!paths.internal.empty())
+        {
+            candidates.push_back(paths.internal + "/TotalOverdose/TOD-GOG.exe");
+            candidates.push_back(paths.internal + "/TOD-GOG.exe");
+        }
+        for (const std::string& candidate : candidates)
+            if (FileExists(candidate))
+                return candidate;
+        return candidates.empty() ? std::string() : candidates.front();
+    }
+
+    bool RunSelfTest(const char* name, bool (*test)(std::string&))
+    {
+        std::string error;
+        const bool ok = test(error);
+        if (ok)
+            __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                "selftest %s: PASS", name);
+        else
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                "selftest %s: FAIL (%s)", name, error.c_str());
+        return ok;
+    }
+
+    void RunPlatformSelfTests()
+    {
+        RunSelfTest("teb-fs", &CompatSelfTestTeb);
+        RunSelfTest("exec-memory-rw-to-rx", &CompatSelfTestExecutableMemory);
+        RunSelfTest("exec-memory-rwx", &CompatSelfTestRwxMapping);
+        RunSelfTest("fixed-mmap-0x400000", &CompatSelfTestFixedImageMapping);
+        RunSelfTest("virtual-memory", &CompatVirtualMemorySelfTest);
+    }
+
+    // A minimal Vulkan render/present smoke test used before game data is
+    // available (A0/A1 bring-up). It exercises SDL's Android window, the
+    // Vulkan swapchain, offscreen target clear and present.
+    void RunRenderProbe()
+    {
+        if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0)
+        {
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                "render probe SDL_Init failed: %s", SDL_GetError());
+            return;
+        }
+        const char* const driver = SDL_GetCurrentVideoDriver();
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "render probe video driver=%s",
+                            driver ? driver : "(unknown)");
+        SDL_Window* const window = SDL_CreateWindow(
+            "TODCompat Vulkan probe", 0, 0, 640, 360,
+            SDL_WINDOW_SHOWN | SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN_DESKTOP);
+        if (!window)
+        {
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                "render probe SDL_CreateWindow(Vulkan) failed: %s",
+                                SDL_GetError());
+            SDL_Quit();
+            return;
+        }
+
+        CompatHardwarePresenter* const presenter =
+            CompatHardwarePresenterCreate(CompatRendererKind::Vulkan, window);
+        std::string error;
+        if (!presenter ||
+            !CompatHardwarePresenterEnsure(presenter, 640, 360, &error))
+        {
+            LogErrorString("render probe Vulkan ensure failed", error);
+        }
+        else
+        {
+            __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                "render probe Vulkan device: %s",
+                                CompatHardwarePresenterDescription(presenter));
+            CompatGpuTarget* const target = CompatGpuTargetCreate();
+            if (!target ||
+                !CompatGpuTargetEnsure(presenter, target, 640, 360, &error) ||
+                !CompatGpuTargetClear(presenter, target, true, 0xFF204080u,
+                                      true, 1.0f, &error) ||
+                !CompatGpuPresent(presenter, target, nullptr, 0, 0, &error))
+            {
+                LogErrorString("render probe Vulkan present failed", error);
+            }
+            else
+            {
+                LogInfo("render probe Vulkan clear+present: PASS");
+            }
+        }
+
+        const uint32_t deadline = SDL_GetTicks() + 1500;
+        while (SDL_GetTicks() < deadline)
+        {
+            SDL_Event event;
+            while (SDL_PollEvent(&event))
+            {
+                if (event.type == SDL_QUIT)
+                    break;
+            }
+            SDL_Delay(16);
+        }
+        CompatHardwarePresenterDestroy(presenter);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+    }
+}
+
+extern "C" int SDL_main(int argc, char** argv)
+{
+    SetupLogcatRedirect();
+    LogInfo("android entry: SDL_main");
+
+    AndroidPaths paths = PrepareEnvironment();
+    RunPlatformSelfTests();
+
+    std::vector<std::string> configTokens;
+    const std::string configPath = FindConfigFile(paths);
+    if (!configPath.empty())
+    {
+        configTokens = ReadConfigTokens(configPath);
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "loaded config %s (%u tokens)", configPath.c_str(),
+                            static_cast<unsigned>(configTokens.size()));
+    }
+
+    std::vector<std::string> argumentStrings;
+    argumentStrings.reserve(static_cast<size_t>(argc) + configTokens.size() + 2);
+    for (int i = 0; i < argc; ++i)
+        argumentStrings.push_back(argv[i]);
+    for (const std::string& token : configTokens)
+        argumentStrings.push_back(token);
+
+    // Android has no shell command line: launching the APK always means
+    // "run the game", unlike the desktop CLI where --run is opt-in.
+    bool hasRunFlag = false;
+    for (size_t i = 1; i < argumentStrings.size(); ++i)
+        if (argumentStrings[i] == "--run")
+            hasRunFlag = true;
+    if (!hasRunFlag)
+        argumentStrings.insert(argumentStrings.begin() + 1, "--run");
+
+    std::vector<char*> arguments;
+    arguments.reserve(argumentStrings.size() + 1);
+    for (std::string& value : argumentStrings)
+        arguments.push_back(const_cast<char*>(value.c_str()));
+
+    std::string gamePath;
+    if (!HasImageArgument(static_cast<int>(arguments.size()), arguments.data()))
+    {
+        gamePath = ResolveDefaultGamePath(paths);
+        if (gamePath.empty())
+        {
+            LogError("no game image path supplied and no app storage path available");
+            return 2;
+        }
+        argumentStrings.push_back(gamePath);
+        arguments.clear();
+        for (std::string& value : argumentStrings)
+            arguments.push_back(const_cast<char*>(value.c_str()));
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "using default game image: %s", gamePath.c_str());
+    }
+    else
+    {
+        for (size_t i = 1; i < arguments.size(); ++i)
+        {
+            if (!arguments[i] || arguments[i][0] == '-')
+                continue;
+            if (i > 1 && ArgIsOptionWithSeparateValue(arguments[i - 1]))
+                continue;
+            gamePath = arguments[i];
+            break;
+        }
+    }
+
+    const std::string gameDirectory = DirectoryOf(gamePath);
+    if (!gameDirectory.empty())
+    {
+        paths.gameDirectory = gameDirectory;
+        if (chdir(gameDirectory.c_str()) != 0)
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                                "chdir(%s) failed: %s", gameDirectory.c_str(),
+                                std::strerror(errno));
+    }
+
+    if (!FileExists(gamePath))
+    {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "game image missing at %s; running render probe",
+                            gamePath.c_str());
+        RunRenderProbe();
+        return 0;
+    }
+
+    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                        "starting game image: %s (cwd %s)", gamePath.c_str(),
+                        gameDirectory.c_str());
+    const int result = CompatRun(static_cast<int>(arguments.size()),
+                                 arguments.data());
+    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                        "CompatRun returned %d", result);
+    return result;
+}

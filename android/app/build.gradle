@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application'
+}
+
+def sdl2Root = System.getenv('TOD_SDL2_ROOT') ?: "${rootDir}/../../android-deps/sdl2-android-x86"
+def ffmpegRoot = System.getenv('TOD_FFMPEG_ROOT') ?: "${rootDir}/../../android-deps/ffmpeg-android-x86"
+
+android {
+    namespace 'com.todrecomp.compat'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.todrecomp.compat'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '0.1'
+        ndk {
+            abiFilters 'x86'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DSDL2_ROOT=${sdl2Root}",
+                          "-DFFMPEG_ROOT=${ffmpegRoot}",
+                          "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            jniDebuggable true
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+}

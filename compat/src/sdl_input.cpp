@@ -1,4 +1,5 @@
 #include "sdl_input.h"
+#include "host_fs.h"
 #include "stack_align.h"
 
 #include <SDL.h>
@@ -31,6 +32,7 @@ namespace
     // Caller must hold g_InputMutex.
     void ApplyMouseCaptureLocked()
     {
+    CompatHostFsScope hostFs;
         if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
             return;
         if (!g_MouseCaptured)
@@ -323,6 +325,7 @@ bool CompatInputTraceEnabled()
 
 COMPAT_ALIGNED_STACK void CompatPumpSdlInput()
 {
+    CompatHostFsScope hostFs;
     if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
         return;
     pthread_mutex_lock(&g_InputMutex);
@@ -400,6 +403,7 @@ COMPAT_ALIGNED_STACK uint32_t CompatDrainMouseEvents(CompatInputEvent* out,
 
 COMPAT_ALIGNED_STACK bool CompatGetSdlCursorPosition(int32_t* x, int32_t* y)
 {
+    CompatHostFsScope hostFs;
     if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
         return false;
     int mouseX = 0;
@@ -414,6 +418,7 @@ COMPAT_ALIGNED_STACK bool CompatGetSdlCursorPosition(int32_t* x, int32_t* y)
 
 COMPAT_ALIGNED_STACK void CompatSetMouseCapture(const bool captured)
 {
+    CompatHostFsScope hostFs;
     pthread_mutex_lock(&g_InputMutex);
     g_MouseCaptured = captured;
     if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))

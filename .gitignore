@@ -15,3 +15,15 @@ REA_TOD_*.json
 __pycache__/
 # Locally generated decompilation output; keep it outside source history.
 decompiled_pseudocode/
+# Android build outputs / local SDK configuration
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+*.apk
+*.aab
+*.so
+*.o
+*.a
+

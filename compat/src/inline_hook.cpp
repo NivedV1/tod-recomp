@@ -49,8 +49,10 @@ bool CompatInstallInlineHook(const uint32_t targetAddress,
         return false;
     }
 
+    // Allocate the trampoline writable, fill it, then switch it to
+    // read+executable so no page is ever mapped W+X.
     void* const trampoline = mmap(nullptr, static_cast<size_t>(pageSize),
-                                   PROT_READ | PROT_WRITE | PROT_EXEC,
+                                   PROT_READ | PROT_WRITE,
                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (trampoline == MAP_FAILED)
     {
@@ -64,25 +66,6 @@ bool CompatInstallInlineHook(const uint32_t targetAddress,
 
     // Relocated stolen prologue followed by a jump back to the next
     // instruction of the original function.
-    std::memcpy(copy, original, stolenBytes);
-    WriteAbsoluteJump(copy + stolenBytes, targetAddress + stolenBytes);
-    __builtin___clear_cache(reinterpret_cast<char*>(copy),
-                             reinterpret_cast<char*>(copy + stolenBytes + kJumpSize));
-
-    // Make sure the target page is writable before patching it.
-    const uintptr_t pageMask = static_cast<uintptr_t>(pageSize) - 1;
-    const uintptr_t pageStart =
-        reinterpret_cast<uintptr_t>(original) & ~pageMask;
-    const uintptr_t pageEnd = (reinterpret_cast<uintptr_t>(original) +
-                                stolenBytes + pageMask) & ~pageMask;
-    if (mprotect(reinterpret_cast<void*>(pageStart), pageEnd - pageStart,
-                  PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
-    {
-        munmap(trampoline, static_cast<size_t>(pageSize));
-        SetError(error, "cannot make target page writable");
-        return false;
-    }
-
     uint8_t patch[64];
     if (stolenBytes > sizeof(patch))
     {
@@ -90,11 +73,45 @@ bool CompatInstallInlineHook(const uint32_t targetAddress,
         SetError(error, "stolen byte count is too large");
         return false;
     }
+    std::memcpy(copy, original, stolenBytes);
+    WriteAbsoluteJump(copy + stolenBytes, targetAddress + stolenBytes);
+    __builtin___clear_cache(reinterpret_cast<char*>(copy),
+                             reinterpret_cast<char*>(copy + stolenBytes + kJumpSize));
+    if (mprotect(trampoline, static_cast<size_t>(pageSize),
+                  PROT_READ | PROT_EXEC) != 0)
+    {
+        munmap(trampoline, static_cast<size_t>(pageSize));
+        SetError(error, "cannot make trampoline executable");
+        return false;
+    }
+
+    // Temporarily make the target code page writable, patch it, then restore
+    // read+executable permissions (never W+X).
+    const uintptr_t pageMask = static_cast<uintptr_t>(pageSize) - 1;
+    const uintptr_t pageStart =
+        reinterpret_cast<uintptr_t>(original) & ~pageMask;
+    const uintptr_t pageEnd = (reinterpret_cast<uintptr_t>(original) +
+                                stolenBytes + pageMask) & ~pageMask;
+    if (mprotect(reinterpret_cast<void*>(pageStart), pageEnd - pageStart,
+                  PROT_READ | PROT_WRITE) != 0)
+    {
+        munmap(trampoline, static_cast<size_t>(pageSize));
+        SetError(error, "cannot make target page writable");
+        return false;
+    }
+
     WriteAbsoluteJump(patch, replacementAddress);
     std::memset(patch + kJumpSize, 0x90, stolenBytes - kJumpSize);
     std::memcpy(original, patch, stolenBytes);
     __builtin___clear_cache(reinterpret_cast<char*>(original),
                              reinterpret_cast<char*>(original + stolenBytes));
+    if (mprotect(reinterpret_cast<void*>(pageStart), pageEnd - pageStart,
+                  PROT_READ | PROT_EXEC) != 0)
+    {
+        munmap(trampoline, static_cast<size_t>(pageSize));
+        SetError(error, "cannot restore target page protection");
+        return false;
+    }
 
     *trampolineAddress =
         static_cast<uint32_t>(reinterpret_cast<uintptr_t>(trampoline));

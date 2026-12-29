@@ -15,6 +15,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <map>
+#include <mutex>
 #include <string>
 #include <strings.h>
 #include <sys/mman.h>
@@ -244,21 +245,77 @@ namespace
     }
 
     // --- Heap family -------------------------------------------------------
-    // Each HeapAlloc block carries an 8-byte header so HeapSize and HeapFree
-    // work without a side table, and returned pointers stay 8-byte aligned.
+    // Each block carries a 16-byte header so HeapSize/HeapReAlloc work without
+    // a side table and returned pointers stay 16-byte aligned. HeapReAlloc
+    // keeps shrinking allocations in place (and grows in place when the
+    // rounded capacity permits), matching Windows heap behaviour; the game
+    // container code compares old/new pointers after HeapReAlloc.
     struct HeapHeader
     {
-        uint32_t size;
+        uint32_t size;      // requested payload size
         uint32_t magic;
+        uint32_t capacity;  // allocated payload capacity (>= size)
+        uint32_t reserved;
     };
+    static_assert(sizeof(HeapHeader) == 16, "HeapHeader layout");
 
     constexpr uint32_t kHeapMagic = 0x48454150u; // "HEAP"
+    constexpr uint32_t kHeapGuardMagic = 0x47415244u; // "DRAG"
     constexpr uint32_t kHeapHandleMagic = 0x484E444Cu; // "HNDL"
+    constexpr size_t kHeapGuardBytes = 16;
+    constexpr uint32_t kHeapMaxSize = 0x7FFFFF00u;
 
     struct HeapState
     {
         uint32_t magic;
     };
+
+    struct HeapAllocationRecord
+    {
+        uint32_t size;
+        uint32_t thread;
+    };
+
+    std::mutex g_HeapDebugMutex;
+    std::unordered_map<uint32_t, HeapAllocationRecord> g_HeapLiveAllocations;
+    uint32_t g_HeapIssueLogs = 0;
+
+    void HeapLogIssueLocked(const char* what, const uint32_t address,
+                            const uint32_t size)
+    {
+        if (g_HeapIssueLogs >= 32)
+            return;
+        ++g_HeapIssueLogs;
+        std::fprintf(stderr,
+                     "heap: %s addr=0x%08X size=%u (thread %u)\n",
+                     what, address, size, static_cast<uint32_t>(gettid()));
+        std::fflush(stderr);
+    }
+
+    uint32_t RoundHeapCapacity(const uint32_t size)
+    {
+        uint32_t capacity = (size + 15u) & ~15u;
+        if (capacity < 16u)
+            capacity = 16u;
+        return capacity;
+    }
+
+    void WriteHeapGuard(uint8_t* block, const uint32_t capacity)
+    {
+        uint32_t* const guard = reinterpret_cast<uint32_t*>(block + capacity);
+        guard[0] = kHeapGuardMagic;
+        guard[1] = kHeapGuardMagic;
+        guard[2] = kHeapGuardMagic;
+        guard[3] = kHeapGuardMagic;
+    }
+
+    bool CheckHeapGuard(const uint8_t* block, const uint32_t capacity)
+    {
+        const uint32_t* const guard =
+            reinterpret_cast<const uint32_t*>(block + capacity);
+        return guard[0] == kHeapGuardMagic && guard[1] == kHeapGuardMagic &&
+               guard[2] == kHeapGuardMagic && guard[3] == kHeapGuardMagic;
+    }
 
     HeapState* AsHeap(const uint32_t handle)
     {
@@ -298,20 +355,29 @@ namespace
     extern "C" uint32_t __attribute__((stdcall, force_align_arg_pointer)) Shim_HeapAlloc(
         const uint32_t handle, const uint32_t flags, const uint32_t bytes)
     {
-        if (!AsHeap(handle))
+        if (!AsHeap(handle) || bytes > kHeapMaxSize)
             return 0;
 
-        const uint32_t size = bytes ? bytes : 1;
-        HeapHeader* const header = static_cast<HeapHeader*>(
-            std::malloc(sizeof(HeapHeader) + size));
+        const uint32_t capacity = RoundHeapCapacity(bytes);
+        const size_t total = sizeof(HeapHeader) + capacity + kHeapGuardBytes;
+        HeapHeader* const header =
+            static_cast<HeapHeader*>(std::malloc(total));
         if (!header)
             return 0;
         header->size = bytes;
         header->magic = kHeapMagic;
+        header->capacity = capacity;
+        header->reserved = 0;
+        uint8_t* const block = reinterpret_cast<uint8_t*>(header + 1);
+        WriteHeapGuard(block, capacity);
 
-        void* const block = header + 1;
         if (flags & 0x8) // HEAP_ZERO_MEMORY
-            std::memset(block, 0, size);
+            std::memset(block, 0, bytes);
+        {
+            std::lock_guard<std::mutex> lock(g_HeapDebugMutex);
+            g_HeapLiveAllocations[static_cast<uint32_t>(
+                reinterpret_cast<uintptr_t>(block))] = { bytes, static_cast<uint32_t>(gettid()) };
+        }
         return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(block));
     }
 
@@ -326,6 +392,28 @@ namespace
             static_cast<uintptr_t>(address)) - 1;
         if (header->magic != kHeapMagic)
             return 0;
+
+        {
+            std::lock_guard<std::mutex> lock(g_HeapDebugMutex);
+            const auto found = g_HeapLiveAllocations.find(address);
+            if (found == g_HeapLiveAllocations.end())
+            {
+                // A stale/second free of a block whose address was already
+                // returned to malloc. Ignore instead of corrupting the host
+                // allocator.
+                HeapLogIssueLocked("free-unknown", address, header->size);
+                header->magic = 0;
+                return 0;
+            }
+            const uint32_t size = found->second.size;
+            g_HeapLiveAllocations.erase(found);
+            if (!CheckHeapGuard(reinterpret_cast<const uint8_t*>(
+                                    static_cast<uintptr_t>(address)),
+                                header->capacity))
+            {
+                HeapLogIssueLocked("free-guard-corrupt", address, size);
+            }
+        }
         header->magic = 0;
         std::free(header);
         return 1;
@@ -336,7 +424,7 @@ namespace
         const uint32_t handle, const uint32_t flags, const uint32_t address,
         const uint32_t bytes)
     {
-        if (!AsHeap(handle) || !address)
+        if (!AsHeap(handle) || !address || bytes > kHeapMaxSize)
             return 0;
 
         HeapHeader* const header = reinterpret_cast<HeapHeader*>(
@@ -345,18 +433,51 @@ namespace
             return 0;
 
         const uint32_t oldSize = header->size;
-        const uint32_t size = bytes ? bytes : 1;
-        HeapHeader* const grown = static_cast<HeapHeader*>(
-            std::realloc(header, sizeof(HeapHeader) + size));
+        const uint32_t oldCapacity = header->capacity;
+        uint8_t* const oldBlock =
+            reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(address));
+
+        if (bytes <= oldCapacity)
+        {
+            // Shrink (or grow within the rounded capacity) in place. This
+            // keeps the returned pointer identical to the input pointer.
+            if ((flags & 0x8) && bytes > oldSize) // HEAP_ZERO_MEMORY
+                std::memset(oldBlock + oldSize, 0, bytes - oldSize);
+            header->size = bytes;
+            std::lock_guard<std::mutex> lock(g_HeapDebugMutex);
+            const auto found = g_HeapLiveAllocations.find(address);
+            if (found != g_HeapLiveAllocations.end())
+                found->second.size = bytes;
+            else
+                g_HeapLiveAllocations[address] = { bytes, static_cast<uint32_t>(gettid()) };
+            return address;
+        }
+
+        const uint32_t capacity = RoundHeapCapacity(bytes);
+        const size_t total = sizeof(HeapHeader) + capacity + kHeapGuardBytes;
+        HeapHeader* const grown = static_cast<HeapHeader*>(std::malloc(total));
         if (!grown)
             return 0;
         grown->size = bytes;
         grown->magic = kHeapMagic;
+        grown->capacity = capacity;
+        grown->reserved = 0;
+        uint8_t* const newBlock = reinterpret_cast<uint8_t*>(grown + 1);
+        std::memcpy(newBlock, oldBlock, oldSize);
+        if (flags & 0x8) // HEAP_ZERO_MEMORY
+            std::memset(newBlock + oldSize, 0, bytes - oldSize);
+        WriteHeapGuard(newBlock, capacity);
 
-        void* const block = grown + 1;
-        if ((flags & 0x8) && bytes > oldSize) // HEAP_ZERO_MEMORY
-            std::memset(static_cast<uint8_t*>(block) + oldSize, 0, bytes - oldSize);
-        return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(block));
+        const uint32_t newAddress =
+            static_cast<uint32_t>(reinterpret_cast<uintptr_t>(newBlock));
+        {
+            std::lock_guard<std::mutex> lock(g_HeapDebugMutex);
+            g_HeapLiveAllocations.erase(address);
+            g_HeapLiveAllocations[newAddress] = { bytes, static_cast<uint32_t>(gettid()) };
+        }
+        header->magic = 0;
+        std::free(header);
+        return newAddress;
     }
 
     // SIZE_T WINAPI HeapSize(HANDLE hHeap, DWORD dwFlags, LPCVOID lpMem).

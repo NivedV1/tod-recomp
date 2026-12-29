@@ -298,6 +298,8 @@ namespace
             static const char empty[] = "";
             return reinterpret_cast<uint32_t>(&empty[0]);
         }
+        std::fprintf(stderr, "bink: error: %s\n", g_LastBinkError.c_str());
+        std::fflush(stderr);
         return reinterpret_cast<uint32_t>(g_LastBinkError.c_str());
     }
 

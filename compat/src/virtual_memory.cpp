@@ -1,9 +1,16 @@
 #include "virtual_memory.h"
 
 #include <cstddef>
+#include <cstdio>
+#include <cstring>
 #include <map>
 #include <mutex>
+#include <string>
 #include <sys/mman.h>
+
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
 
 namespace
 {
@@ -147,4 +154,82 @@ bool CompatVirtualFree(uint32_t address, uint32_t size, uint32_t freeType)
     // address range stays reserved and cannot be reused by another mmap.
     return mmap(Pointer(start), end - start, PROT_NONE,
                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED;
+}
+
+bool CompatVirtualMemorySelfTest(std::string& error)
+{
+    constexpr uint32_t reserve = 0x2000, commit = 0x1000;
+    constexpr uint32_t decommit = 0x4000, release = 0x8000;
+    constexpr uint32_t readWrite = 4, region = 0x100000, chunk = 0x8000;
+    const uint32_t base = CompatVirtualAlloc(0, region, reserve, readWrite);
+    if (!base || base % 65536)
+    {
+        error = "reservation base is missing or not 64 KiB aligned";
+        return false;
+    }
+    const uint32_t start = base + chunk;
+    if (CompatVirtualAlloc(start, chunk, commit, readWrite) != start ||
+        CompatVirtualAlloc(start + chunk, chunk, commit, readWrite) != start + chunk)
+    {
+        error = "commit inside reservation failed";
+        return false;
+    }
+    auto* const bytes = reinterpret_cast<unsigned char*>(static_cast<uintptr_t>(start));
+    std::memset(bytes, 0xab, chunk * 2);
+    for (int cycle = 0; cycle < 100; ++cycle)
+    {
+        if (!CompatVirtualFree(start, chunk, decommit))
+        {
+            error = "decommit failed";
+            return false;
+        }
+        void* const stolen = mmap(bytes, chunk, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+                                  -1, 0);
+        if (stolen != MAP_FAILED)
+        {
+            error = "unrelated mapping claimed a decommitted page";
+            return false;
+        }
+        if (CompatVirtualAlloc(start, chunk, commit, readWrite) != start)
+        {
+            error = "recommit failed";
+            return false;
+        }
+        for (uint32_t i = 0; i < chunk; ++i)
+        {
+            if (bytes[i] || bytes[chunk + i] != 0xab)
+            {
+                error = "recommit did not zero the page or clobbered its neighbour";
+                return false;
+            }
+        }
+        std::memset(bytes, 0xab, chunk);
+    }
+    if (CompatVirtualAlloc(start, chunk, commit, readWrite) != start || bytes[0] != 0xab)
+    {
+        error = "re-committing a committed page changed its contents";
+        return false;
+    }
+    if (!CompatVirtualFree(base, 0, release))
+    {
+        error = "release failed";
+        return false;
+    }
+    if (CompatVirtualAlloc(start, chunk, commit, readWrite))
+    {
+        error = "commit succeeded after release";
+        return false;
+    }
+    void* const reclaimed = mmap(reinterpret_cast<void*>(static_cast<uintptr_t>(base)),
+                                 region, PROT_NONE,
+                                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+                                 -1, 0);
+    if (reclaimed != reinterpret_cast<void*>(static_cast<uintptr_t>(base)))
+    {
+        error = "released range was not unmapped";
+        return false;
+    }
+    munmap(reclaimed, region);
+    return true;
 }

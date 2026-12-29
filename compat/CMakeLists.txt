@@ -5,11 +5,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# The original image and every pointer in it are 32-bit. The Windows code only
-# guarantees 4-byte stack alignment, so realign at entry to functions that call
-# into SSE-using Linux libraries (SDL2, FFmpeg).
-add_compile_options(-m32 -msse2 -mfpmath=sse -O3 -Wall -Wextra -Wpedantic)
-add_link_options(-m32)
+if(NOT ANDROID)
+    # The original image and every pointer in it are 32-bit. The Windows code
+    # only guarantees 4-byte stack alignment, so realign at entry to functions
+    # that call into SSE-using Linux libraries (SDL2, FFmpeg).
+    add_compile_options(-m32 -msse2 -mfpmath=sse -O3 -Wall -Wextra -Wpedantic)
+    add_link_options(-m32)
+endif()
 
 add_library(pe_loader STATIC
     src/pe_image.cpp
@@ -18,7 +20,30 @@ target_include_directories(pe_loader PUBLIC include)
 
 find_package(Threads REQUIRED)
 
-add_executable(tod_compat
+# Functions that can be entered directly from the 2005 Windows game code use
+# force_align_arg_pointer, but the game only guarantees 4-byte stack alignment
+# at call sites.  Clang otherwise copies incoming arguments with aligned SSE
+# moves from ebp+8 (movaps), which faults when the Windows caller's stack is
+# not 16-byte aligned.  Disable SSE codegen for those translation units so
+# arguments are read with unaligned scalar/x87 loads while the prologue still
+# realigns esp for outgoing calls into SDL/FFmpeg/Vulkan.
+set(TOD_COMPAT_GAME_ENTRY_SOURCES
+    src/win32_shims.cpp
+    src/d3d9_shims.cpp
+    src/dsound_shims.cpp
+    src/dinput_shims.cpp
+    src/bink_shims.cpp
+    src/executor.cpp
+    src/game_trace.cpp
+    src/mission_compat.cpp
+    src/resolution_compat.cpp
+)
+if(NOT ANDROID OR CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set_source_files_properties(${TOD_COMPAT_GAME_ENTRY_SOURCES}
+        PROPERTIES COMPILE_OPTIONS "-mno-sse")
+endif()
+
+set(TOD_COMPAT_SOURCES
     src/main.cpp
     src/executor.cpp
     src/win32_shims.cpp
@@ -36,6 +61,48 @@ add_executable(tod_compat
     src/resolution_compat.cpp
     src/mission_compat.cpp
 )
+
+if(ANDROID)
+    if(NOT SDL2_ROOT)
+        message(FATAL_ERROR "SDL2_ROOT must point to the Android SDL2 prefix")
+    endif()
+    if(NOT FFMPEG_ROOT)
+        message(FATAL_ERROR "FFMPEG_ROOT must point to the Android FFmpeg prefix")
+    endif()
+
+    add_library(tod_compat SHARED
+        ${TOD_COMPAT_SOURCES}
+        src/android_port.cpp
+    )
+    target_include_directories(tod_compat PRIVATE
+        include
+        ${SDL2_ROOT}/include/SDL2
+        ${FFMPEG_ROOT}/include
+    )
+    target_compile_options(tod_compat PRIVATE -O2 -Wall -Wextra -Wpedantic)
+    target_link_libraries(tod_compat PRIVATE
+        pe_loader
+        Threads::Threads
+        ${SDL2_ROOT}/lib/libSDL2.so
+        ${FFMPEG_ROOT}/lib/libavformat.a
+        ${FFMPEG_ROOT}/lib/libavcodec.a
+        ${FFMPEG_ROOT}/lib/libswscale.a
+        ${FFMPEG_ROOT}/lib/libavutil.a
+        log
+        android
+        dl
+        m
+        z
+    )
+    target_link_options(tod_compat PRIVATE -Wl,--no-undefined)
+    set_target_properties(tod_compat PROPERTIES
+        OUTPUT_NAME main
+        PREFIX lib
+    )
+    return()
+endif()
+
+add_executable(tod_compat ${TOD_COMPAT_SOURCES})
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
 

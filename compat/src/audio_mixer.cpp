@@ -1,4 +1,5 @@
 #include "audio_mixer.h"
+#include "host_fs.h"
 
 #include <SDL.h>
 
@@ -330,6 +331,7 @@ void CompatAudioMixerMix(int16_t* const out, const uint32_t frames,
 
 bool CompatAudioMixerStart()
 {
+    CompatHostFsScope hostFs;
     CompatAudioMixerLock();
     if (g_Device)
     {
@@ -415,6 +417,7 @@ bool CompatAudioMixerStart()
 
 void CompatAudioMixerStop()
 {
+    CompatHostFsScope hostFs;
     CompatAudioMixerLock();
     const SDL_AudioDeviceID device = g_Device;
     g_Device = 0;

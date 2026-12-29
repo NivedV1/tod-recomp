@@ -1,7 +1,11 @@
 # Android port implementation plan
 
 Branch: `android-port` (based on `option-b-compat`).
-Status: planning document; no Android build files exist yet.
+Status: A0–A2 implemented and verified on the API 30 x86 emulator (2026-12-30).
+The debug APK starts `TOD-GOG.exe` through `compat/`, passes the on-device TEB,
+W^X, fixed-mmap and virtual-memory self-tests, and reaches New Game (mission
+intro + `StartMap`/`MAINMAP_Map09_Jungle`). A3 (saves) and later milestones
+are still open. Known issues are listed in `PORT_NOTES.md` section 306.
 
 ## 1. Goal and non-goals
 
@@ -119,20 +123,20 @@ Each milestone must leave the root Linux build and its 12 CTest targets green.
 Purpose: prove the hard platform assumptions before building the full UI.
 
 Tasks:
-- [ ] Install/verify Android SDK+NDK, build SDL2 `x86` and FFmpeg `x86`.
-- [ ] Create minimal `android/` Gradle project + `libmain.so` with `SDL_main`
+- [x] Install/verify Android SDK+NDK, build SDL2 `x86` and FFmpeg `x86`.
+- [x] Create minimal `android/` Gradle project + `libmain.so` with `SDL_main`
       that opens an SDL window and exits/logs.
-- [ ] **TEB spike:** run a tiny test that installs the `%fs` TEB with
+- [x] **TEB spike:** run a tiny test that installs the `%fs` TEB with
       `set_thread_area`, creates a worker thread with its own TEB, and reads
       `fs:0x18`/`fs:0x30`. If unavailable/blocked on Android, prototype the
       fallback (e.g., `modify_ldt` or an emulated TEB access layer) before
       committing to the full app.
-- [ ] **W^X spike:** map a test PE-sized region at `0x400000`, write import
+- [x] **W^X spike:** map a test PE-sized region at `0x400000`, write import
       thunks, switch to execute-only/read-execute, and confirm execution on an
       emulator image with Android's W^X policy.
-- [ ] **Vulkan spike:** create an SDL Vulkan window on Android, create a
+- [x] **Vulkan spike:** create an SDL Vulkan window on Android, create a
       swapchain with `VK_KHR_android_surface`, clear the screen, present.
-- [ ] Push user-owned game files with `adb push`; confirm the app can open
+- [x] Push user-owned game files with `adb push`; confirm the app can open
       `TOD-GOG.exe` and the `.naz` files from external app storage.
 
 Exit criteria: emulator shows a window from `libmain.so`; TEB, W^X and Vulkan
@@ -142,17 +146,17 @@ data path is reachable.
 ### A1 — Android build and packaging
 
 Tasks:
-- [ ] Add `ANDROID` branches to `compat/CMakeLists.txt` (shared library,
+- [x] Add `ANDROID` branches to `compat/CMakeLists.txt` (shared library,
       imported SDL2/FFmpeg, Android system libraries).
-- [ ] Add Gradle project, manifest (landscape, fullscreen, permissions for
+- [x] Add Gradle project, manifest (landscape, fullscreen, permissions for
       reading chosen game directory), `SDLActivity` integration, app icons.
-- [ ] Implement `CompatRun` extraction + Android entry; map command-line
+- [x] Implement `CompatRun` extraction + Android entry; map command-line
       options to app config (`--renderer`, `--resolution`, `--mission`,
       `--show-fps`).
-- [ ] Add a simple debug config file in app external files
+- [x] Add a simple debug config file in app external files
       (`config.txt` or similar) and document it; reuse existing option parser.
-- [ ] Ensure logcat captures startup, unimplemented imports and file errors.
-- [ ] Build and install debug APK; verify it reaches the first presented frame.
+- [x] Ensure logcat captures startup, unimplemented imports and file errors.
+- [x] Build and install debug APK; verify it reaches the first presented frame.
 
 Exit criteria: `./gradlew assembleDebug` produces an installable APK from clean
 checkout (with dependency paths configured); no game data in APK; startup log
@@ -161,18 +165,18 @@ shows image load and engine initialization.
 ### A2 — Memory, PE loader and TEB portability
 
 Tasks:
-- [ ] Replace Android-incompatible RWX mappings with a safe executable-memory
+- [x] Replace Android-incompatible RWX mappings with a safe executable-memory
       helper (`rw-` then `mprotect(r-x)` when executing; handle inline hooks
       by temporarily toggling permissions or dual mapping).
-- [ ] Make fixed-address `mmap` fallback robust when `MAP_FIXED_NOREPLACE` or
+- [x] Make fixed-address `mmap` fallback robust when `MAP_FIXED_NOREPLACE` or
       preferred base `0x400000` is unavailable/conflicting; verify relocations
       remain correct.
-- [ ] Validate `CompatVirtualAlloc` / `VirtualFree` decommit/recommit behavior
+- [x] Validate `CompatVirtualAlloc` / `VirtualFree` decommit/recommit behavior
       under Android's allocator; run the existing `virtual_memory_tests` logic
       on device where practical.
-- [ ] Integrate the chosen TEB strategy for main and worker threads; verify
+- [x] Integrate the chosen TEB strategy for main and worker threads; verify
       `CreateThread`/TLS/last-error and engine worker threads.
-- [ ] Verify `Win32ModulePath` and executable-path shims work without
+- [x] Verify `Win32ModulePath` and executable-path shims work without
       `/proc/self/exe` assumptions.
 
 Exit criteria: game loads, all Windows threads start, engine reaches main loop

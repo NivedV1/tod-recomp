@@ -672,6 +672,114 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
 Use a copy of the game that you own. Game binaries and data are never
 committed to this repository.
 
+## Android (x86 emulator / x86 devices)
+
+A debug APK runs this compatibility layer as a shared library (`libmain.so`)
+inside SDL2's `SDLActivity` shell. The APK targets the 32-bit `x86` ABI only
+(Android 24+, `compileSdk 34`); normal ARM phones are not supported in this
+phase. No game data is packaged in the APK.
+
+### Dependencies (outside the repository)
+
+Set `ANDROID_NDK_HOME` (NDK r26+) and run:
+
+```bash
+ANDROID_NDK_HOME=/path/to/android-ndk scripts/build_android_deps.sh
+```
+
+The script downloads/builds SDL2 2.30.9 (`libSDL2.so` + headers) and FFmpeg
+6.1.1 static libraries (`libavformat.a`, `libavcodec.a`, `libswscale.a`,
+`libavutil.a`, Bink demuxer/`binkvideo`/`binkaudio` decoders only) for
+`ANDROID_ABI=x86`, `ANDROID_PLATFORM=android-24` into
+`../android-deps/sdl2-android-x86` and `../android-deps/ffmpeg-android-x86`.
+Override with `TOD_SDL2_ROOT` / `TOD_FFMPEG_ROOT` or
+`TOD_ANDROID_DEPS`.
+
+### Build and install the debug APK
+
+```bash
+cd android
+ANDROID_HOME=/path/to/android-sdk ANDROID_SDK_ROOT=/path/to/android-sdk \
+JAVA_HOME=/path/to/jdk17 GRADLE_USER_HOME=/path/to/gradle-home \
+TOD_SDL2_ROOT=/path/to/android-deps/sdl2-android-x86 \
+TOD_FFMPEG_ROOT=/path/to/android-deps/ffmpeg-android-x86 \
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The host Linux build and its CTest suite are unaffected by the Android branch
+in `compat/CMakeLists.txt`.
+
+### Game files and configuration
+
+Package `com.todrecomp.compat`. Push a game copy you own to the app's
+external files directory (the app reads it through `SDL_AndroidGetExternalStoragePath`):
+
+```bash
+adb push /path/to/TotalOverdose /sdcard/Android/data/com.todrecomp.compat/files/
+# expected: .../files/TotalOverdose/TOD-GOG.exe plus the .naz archives and
+#           DieselPowerImplementation.dll / binkw32.dll next to it
+```
+
+The default image is
+`/storage/emulated/0/Android/data/com.todrecomp.compat/files/TotalOverdose/TOD-GOG.exe`
+(or the same path under internal files as a fallback). Launching the APK
+always runs the game.
+
+Optional options are read from `files/config.txt` (external first, then
+internal), one or more whitespace-separated tokens per line, `#`/`;` comments,
+double quotes for tokens with spaces. The tokens are appended to the normal
+`tod_compat` command line (`--renderer vulkan` is the default via
+`TOD_COMPAT_RENDERER`; other examples: `--show-fps`, `--resolution=1280x720`,
+`--mission=5`). `--run` is always implied.
+
+`HOME` is mapped to the app-internal `<files>/home` directory, with
+`Documents/Total Overdose`, `.config` and `.local/share` created at startup;
+`SHGetFolderPathA` saves therefore live under app storage. `TMPDIR` points at
+internal files. `TOD_COMPAT_DEBUG_OUTPUT=1` is set unless overridden.
+
+### Diagnostics
+
+All stdout/stderr (shim diagnostics, engine logs, resolution/FPS lines) is
+forwarded through a pipe to logcat:
+
+```bash
+adb logcat -s TODCompat:V
+```
+
+At startup the app runs platform self-tests (`teb-fs`,
+`exec-memory-rw-to-rx`, `exec-memory-rwx`, `fixed-mmap-0x400000`,
+`virtual-memory`) and logs PASS/FAIL. If no game image is found it runs the
+built-in Vulkan clear+present render probe instead.
+
+### Android-specific behaviour
+
+- TEB/ART coexistence: game code runs with the Windows TEB on `%fs`
+  (GDT entry 12); SDL/JNI/FFmpeg/Vulkan calls are wrapped in
+  `CompatHostFsScope` to restore ART's `%fs` selector and switch back.
+- Executable images/thunks/trampolines are mapped `rw-` and switched to `r-x`
+  with `mprotect`. Fixed-base `mmap` at `0x400000` falls back to relocation
+  (`TOD_COMPAT_FORCE_RELOCATE=1` forces the fallback).
+- `TOD_COMPAT_GAME_ENTRY_SOURCES` are compiled with `-mno-sse` on 32-bit to
+  avoid clang emitting aligned SSE moves for 4-byte-aligned Windows call
+  stacks.
+- `HeapReAlloc` shrinks/grows in place within rounded capacity; the game
+  expects the old pointer to stay valid.
+- Vulkan is the default/primary backend; the desktop OpenGL path (GLSL 120)
+  is not used on Android.
+
+### Known limitations
+
+- `x86` only; ARM64 is deferred to the A8 decision gate.
+- No touch controls yet (A5); a Bluetooth/USB keyboard or the emulator's
+  host keyboard is required to play.
+- Vulkan present on the SwiftShader emulator runs at about 2.3 fps; this is
+  the emulator host present path, not a game-logic limit.
+- Save persistence across app restart and screenshots on device are not yet
+  verified (A3/A4).
+- `MapResolution` hook probes RVAs `0xAB940` (`TOD-GOG.exe`) and `0x546920`
+  (`unpacked_no_dvd/TOD.exe`); other binaries may need another candidate.
+
 ## Design notes
 
 - The PE image is kept in an image-shaped buffer indexed by RVA.

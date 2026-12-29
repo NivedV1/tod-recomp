@@ -8481,3 +8481,88 @@ and radar visible. Distant terrain still has streaks. FOV parity is unknown.
   positions 0.698, 4.698, 9.698, 14.698, 19.698 and 20.698, respectively.
   The audio path preserved its 1x rate with no skipped intervals in these
   samples. The Bad Son ending cue itself has not been independently reproduced.
+
+## 306. Android x86 port of the Option B compatibility layer (A0–A2, 2026-12-30)
+
+All findings below are on the API 30 `x86` emulator (`TodApi30`, Android 11,
+SwiftShader Vulkan) running `compat/` as `libmain.so` inside an SDL2
+`SDLActivity` APK. No game data is in the APK; the user-supplied
+`TOD-GOG.exe` and `.naz` archives were pushed with `adb push` to
+`/storage/emulated/0/Android/data/com.todrecomp.compat/files/TotalOverdose/`.
+
+- **Observed A0/A1 launch:** the debug APK (`app-debug.apk`, 3,374,916 bytes)
+  contains only `lib/x86/libSDL2.so`, `libc++_shared.so` and `libmain.so`.
+  Logcat shows `TODCompat: android entry: SDL_main`, the storage paths, the
+  config file `/storage/emulated/0/Android/data/com.todrecomp.compat/files/config.txt`
+  (2 tokens, `--renderer vulkan`), the image load and engine initialisation,
+  and a Vulkan swapchain `1280x612 format=37 images=4 presentMode=1`
+  (MAILBOX). The missing-image path runs the built-in Vulkan render probe.
+- **Observed device self-tests:** `selftest teb-fs: PASS`,
+  `selftest exec-memory-rw-to-rx: PASS`, `selftest exec-memory-rwx: PASS`
+  (Android 11 does not enforce W^X on this image), `selftest
+  fixed-mmap-0x400000: PASS`, and `selftest virtual-memory: PASS`.
+  `executor.cpp`'s image/thunk mappings are nevertheless created `rw-` and
+  switched to `r-x` with `mprotect` once their bytes are final; inline-hook
+  trampolines use the same pattern.
+- **Derived TEB/ART coexistence:** ART keeps its `Thread` pointer in `%fs` on
+  Android x86, so leaving the Windows TEB selector installed while calling
+  into SDL/JNI crashes ART. The Windows TEB is installed via
+  `set_thread_area` on an abandoned GDT entry (12); `CompatHostFsScope`
+  (`compat/include/host_fs.h`) saves the Windows selector, restores the host
+  selector for the duration of SDL/FFmpeg/Vulkan calls, and switches back on
+  exit. Worker threads created by `CreateThread` get their own TEB and the
+  same host-selector handling. `compare`/device logcat shows worker `teb:`
+  lines using entry 12 (`fs=0x0073 gs=0x006B hostfs=0x0073`).
+- **Derived heap behaviour:** the game's container code compares the pointer
+  returned by `HeapReAlloc` against the old pointer and double-frees the old
+  block when it moved. `HeapReAlloc` now shrinks (and grows within rounded
+  capacity) in place, copies-and-frees only when the capacity is exceeded,
+  and keeps a live-allocation map plus a 16-byte trailing guard for stale
+  frees and overflow logging (rate-limited to 32 lines). The rounded capacity
+  and guard are host-build compatible.
+- **Observed crash root cause (Android New Game):** clang emitted
+  `movaps 8(%rbp),%xmm0` in stdcall/cdecl shims whose incoming Windows stack
+  is only 4-byte aligned. `TOD_COMPAT_GAME_ENTRY_SOURCES` in
+  `compat/CMakeLists.txt` are compiled with `-mno-sse` on 32-bit
+  (`if(NOT ANDROID OR CMAKE_SIZEOF_VOID_P EQUAL 4)`); `force_align_arg_pointer`
+  still realigns `esp` for outgoing calls into SDL/FFmpeg/Vulkan. Verified by
+  disassembling `Shim_VirtualAlloc` in the APK: no `movaps`.
+- **Observed fixed-base fallback:** the preferred base `0x400000` is not
+  always available on Android. `TOD_COMPAT_FORCE_RELOCATE=1` forces the
+  fallback; the host relocated run from the game directory using
+  `/mnt/usb_hdd/Tod_recomp/TOD-GOG.exe` printed
+  `image: preferred base 0x00400000 unavailable; loaded at 0xDD389000`,
+  `LoadLibraryA: DieselPowerImplementation.dll -> 0x10000000`,
+  `DllMain -> 1`, `d3d9: Present #1` and `bink: BinkOpen(...)`.
+- **Observed Vulkan slowdown (Android emulator):** gameplay runs about
+  2.3 fps on SwiftShader. Sampling placed the main thread in
+  `CompatGpuPresent` -> `vkQueuePresentKHR` ->
+  `vkQueueSignalReleaseImageANDROID` -> `qemu_pipe_read`, i.e. blocked in
+  the host present path, not in descriptor allocation. The previous
+  per-draw `vkAllocateDescriptorSets` cost was reduced with a per-batch-slot
+  bulk cache (`kDescriptorChunk=1024`, pool `maxSets=16384`), but
+  `EnsureDrawBatch` still resets the descriptor pool and clears the cache for
+  every new batch/frame, and `FlushVulkanBatch` still waits synchronously
+  (`WaitForAllBatchSlotsIdle`, `vkQueueWaitIdle`). Neither is the measured
+  present bottleneck; present remains the next target.
+- **Observed MapResolution RVA difference:** in `TOD-GOG.exe` the
+  index-to-resolution mapper (`8b 44 24 08 8b 00 83 ec 08 ...`, switch 0..4
+  calling `0x853F0` with 640x480/800x600/1024x768/1280x1024/1600x1200) is at
+  RVA `0xAB940` (raw file offset 702784); RVA `0x546920` is a different
+  function there. In `unpacked_no_dvd/TOD.exe` the expected prologue is at
+  RVA `0x546920`, while `0xAB940` contains jump thunks. All other tested
+  RVAs (`EnumDisplayModes` `0x508F0`, `TextBoxSetTextSlotIndex` `0x20FA50`,
+  `TextBoxSetText` `0x4FD8F0`, `TextBoxSetTextresMode` `0x4FFD70`,
+  `BuiltinSetScreenResolution` `0x853F0`, `NodeTriggerGlobalScript`
+  `0x46A340`, `NodeTriggerScript` `0x46A2B0`, `NodeCallPropertySetter`
+  `0x46A6C0`, `ControlGetStateInfo` `0x524B40`, `BulletShootImpl`
+  `0x4CA120`) match between both binaries.
+- **Fix:** `compat/src/resolution_compat.cpp` now probes the candidate RVAs
+  (`0xAB940`, then `0x546920`) and installs the hook where the prologue
+  matches, logging `resolution: MapResolution hook at RVA 0xAB940`. The
+  forced-relocation host run of `TOD-GOG.exe` now logs the hook, projection
+  aspect and `d3d9: Present` frames without the previous prologue mismatch.
+- **Remaining / limitations:** no touch controls yet (A5); saves on Android
+  (A3) not yet verified across app restart; emulator Vulkan present is slow
+  (A4/A7); ARM Android is out of scope until A8. Host build and all 12 CTest
+  targets remain green.
