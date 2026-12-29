@@ -301,6 +301,24 @@ namespace
         // Vulkan is the primary Android backend; the desktop OpenGL path uses
         // GLSL 120 and is not available on GLES.
         setenv("TOD_COMPAT_RENDERER", "vulkan", 0);
+
+        // Android port A4 diagnostics: optional frame capture on device. The
+        // defaults point at the app-internal files directory, which is always
+        // writable for the app and reachable with `adb shell run-as`/root.
+        // Both are off unless explicitly requested (setenv keeps caller
+        // values, including empty strings to disable them).
+        if (!layout.internal.empty())
+        {
+            std::string dirError;
+            if (!compat_android::MakeDirectoryRecursive(
+                    layout.internal + "/screenshots", 0700, &dirError))
+                __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                                    "screenshots dir: %s", dirError.c_str());
+        }
+        setenv("TOD_COMPAT_SCREENSHOT_DIR",
+               (layout.internal + "/screenshots").c_str(), 0);
+        setenv("TOD_COMPAT_SCREENSHOT_FIRST", "0", 0);
+        setenv("TOD_COMPAT_SCREENSHOT_EVERY", "0", 0);
         return layout;
     }
 

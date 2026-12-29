@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <strings.h>
 #include <vector>
 
 // Software Direct3D 9 implementation for the compatibility layer.
@@ -1773,7 +1774,10 @@ namespace
         }
         const char* const shotFirst =
             std::getenv("TOD_COMPAT_SCREENSHOT_FIRST");
-        if (shotFirst && *shotFirst && g_Display.presents == 1)
+        const bool firstShotEnabled =
+            shotFirst && *shotFirst && std::strcmp(shotFirst, "0") != 0 &&
+            strcasecmp(shotFirst, "false") != 0;
+        if (firstShotEnabled && g_Display.presents == 1)
             SaveScreenshot(surface, g_Display.screenshots++);
         ++g_Display.presents;
     }
