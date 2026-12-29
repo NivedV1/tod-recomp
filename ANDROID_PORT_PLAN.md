@@ -1,0 +1,351 @@
+# Android port implementation plan
+
+Branch: `android-port` (based on `option-b-compat`).
+Status: planning document; no Android build files exist yet.
+
+## 1. Goal and non-goals
+
+**Goal:** run the playable Option B compatibility layer on Android as a
+sideloadable APK on **x86/x86_64 Android** (emulator images that still support
+the 32-bit `x86` ABI, x86 tablets/Chromebooks), using the user's own copy of
+the game files. A successful first release can play the intro, main menu, New
+Game, first mission and saves with touch controls.
+
+**Non-goals for the first release:**
+
+- Normal ARM64 phones. The compatibility layer executes the original 32-bit
+  x86 `TOD.exe`; ARM requires an x86→ARM translator or the unfinished native
+  reimplementation. This plan only includes a decision gate for that work.
+- Redistributing `TOD-GOG.exe`, `DieselPowerImplementation.dll`, `binkw32.dll`,
+  `.naz` archives, extracted assets or any other game data. The APK contains
+  only our code and third-party libraries; the user supplies/copies the game
+  files to the device.
+- Play Store distribution (32-bit-only `x86` APKs cannot ship on Play).
+- Replacing the native Linux port on `master`.
+
+## 2. Current constraints that shape the plan
+
+The Option B layer (`compat/`) already starts the original game and reaches
+gameplay on Linux. Its assumptions are the Android port's work items:
+
+| Area | Current implementation | Android implication |
+| --- | --- | --- |
+| Binary/ABI | Linux 32-bit x86 executable, `-m32`, 32-bit PE pointers | Build NDK ABI `x86`; keep 32-bit pointers. ARM is a separate project. |
+| Entry point | `main()` in `compat/src/main.cpp` with CLI parsing | Android needs `SDL_main`/JNI entry from SDLActivity; args come from config/intent, not a shell command line. |
+| TEB | `%fs` TEB installed with `set_thread_area` in `compat/src/executor.cpp`; worker threads use `CompatCreateThreadTeb` | Must verify on Android x86; may need a different TEB strategy if the syscall is unavailable or restricted. |
+| Executable memory | PE image and import thunks are `mmap`ed `PROT_READ|WRITE|EXEC` (plus fixed `0x400000` mapping and `MAP_FIXED_NOREPLACE`) | Android 10+ W^X/SELinux typically rejects RWX anonymous mappings. Plan for `rw-`→`mprotect(r-x)` and fallbacks. |
+| Virtual memory | `compat/src/virtual_memory.cpp` reserves/commits/decommits with `mmap`/`mprotect` | Verify `VirtualAlloc` semantics under Android's allocator/ASLR and 64 KiB alignment path. |
+| Paths | `/proc/self`, `Win32ModulePath`, `SHGetFolderPathA` maps to `$HOME/Documents` | Replace with Android app-internal/external files directories; saves must survive restarts. |
+| Presentation | SDL2 desktop window; `software`, `opengl` (desktop GLSL 120), `vulkan` (custom 32-bit Vulkan loader) | Use SDL2 Android window with **Vulkan as the primary backend**; add GLES3 path later; software fallback is diagnostic only. |
+| Input | SDL keyboard/mouse mapped to DirectInput; no touch UI | Add touch overlay and SDL finger→DIK/mouse translation; map Back to Escape/Pause; optional gamepad. |
+| Audio/video | SDL2 audio mixer and FFmpeg Bink decoder | Link Android SDL2 and FFmpeg `x86` libraries; test through OpenSL ES/AAudio and cutscene synchronization. |
+| Game files | Read from current working directory/executable directory | Copy user-owned game folder to app external files (`Android/data/<pkg>/files/...`); no assets in APK. |
+
+## 3. Build architecture
+
+### 3.1 APK layout
+
+Use SDL2's Android project/`SDLActivity` template (Gradle + CMake) with:
+
+- `android/` — Gradle project, `AndroidManifest.xml`, `SDLActivity` Java/Kotlin
+  shell, icons, landscape/fullscreen configuration.
+- `compat/` — existing compatibility layer sources, built as a shared library
+  `libmain.so` (or `libtod_compat.so`) instead of an executable.
+- Native dependencies (kept outside the repository and built/cached by the
+  script or local property):
+  - SDL2 Android `x86` shared library `libSDL2.so` (+ headers)
+  - FFmpeg Android `x86` static libraries: `libavformat.a`, `libavcodec.a`,
+    `libswscale.a`, `libavutil.a` with Bink demuxer/decoders enabled
+  - NDK system libraries: `log`, `android`, `vulkan` (and `EGL`/`GLESv2` for
+    the optional GLES backend)
+
+The APK must **not** contain game binaries, DLLs, `.naz` files or extracted
+assets.
+
+### 3.2 CMake changes
+
+Add an `ANDROID` branch to `compat/CMakeLists.txt`:
+
+- Keep Linux behavior unchanged when `NOT ANDROID`.
+- For Android:
+  - Do not add `-m32`/`-msse2`/`-mfpmath=sse`; the NDK toolchain supplies the
+    target flags for `ANDROID_ABI=x86`.
+  - Build `tod_compat` as `SHARED` with a stable JNI/SDL entry symbol.
+  - Replace `pkg_check_modules(SDL2 ...)` with an imported SDL2 target
+    (`SDL2_DIR`/`SDL2_ROOT` cache path).
+  - Link prebuilt FFmpeg static libraries by path; link `log`, `android`,
+    `vulkan`, and `-Wl,--no-undefined`.
+  - Keep host unit tests Linux-only; add Android-portable tests where useful
+    (path mapping, touch mapping, command/config parsing).
+
+Expected configure shape (after scaffolding):
+
+```bash
+cmake -S compat -B build-android-x86 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=x86 \
+  -DANDROID_PLATFORM=android-24 \
+  -DSDL2_ROOT=/path/to/sdl2-android-x86 \
+  -DFFMPEG_ROOT=/path/to/ffmpeg-android-x86
+```
+
+A Gradle module or `scripts/build_android_deps.sh` will document/setup the
+SDL2 and FFmpeg cross-builds. Dependency builds are not committed.
+
+### 3.3 Native entry and lifecycle
+
+Refactor `compat/src/main.cpp`:
+
+1. Extract parsing and execution into a callable
+   `int CompatRun(int argc, char** argv)` that returns a status.
+2. Keep desktop `main()` as a thin wrapper.
+3. Add an Android-only wrapper that:
+   - reads configuration (game path, renderer, resolution, mission, FPS) from
+     a config file/intent extras or defaults;
+   - locates the game directory via an Android path helper;
+   - `chdir()`s to the game directory (the game opens many relative files);
+   - calls `CompatRun` in a dedicated thread/task as SDL2 Android expects;
+   - forwards stdout/stderr to logcat (`__android_log_print` or SDL logging).
+4. Handle Android lifecycle events (`SDL_APP_WILLENTERBACKGROUND`,
+   `SDL_APP_WILLENTERFOREGROUND`, `SDL_APP_TERMINATING`) so host threads,
+   audio and rendering pause/resume cleanly and saves flush.
+
+## 4. Milestones
+
+Each milestone must leave the root Linux build and its 12 CTest targets green.
+
+### A0 — Toolchain and launch spike (risk-first)
+
+Purpose: prove the hard platform assumptions before building the full UI.
+
+Tasks:
+- [ ] Install/verify Android SDK+NDK, build SDL2 `x86` and FFmpeg `x86`.
+- [ ] Create minimal `android/` Gradle project + `libmain.so` with `SDL_main`
+      that opens an SDL window and exits/logs.
+- [ ] **TEB spike:** run a tiny test that installs the `%fs` TEB with
+      `set_thread_area`, creates a worker thread with its own TEB, and reads
+      `fs:0x18`/`fs:0x30`. If unavailable/blocked on Android, prototype the
+      fallback (e.g., `modify_ldt` or an emulated TEB access layer) before
+      committing to the full app.
+- [ ] **W^X spike:** map a test PE-sized region at `0x400000`, write import
+      thunks, switch to execute-only/read-execute, and confirm execution on an
+      emulator image with Android's W^X policy.
+- [ ] **Vulkan spike:** create an SDL Vulkan window on Android, create a
+      swapchain with `VK_KHR_android_surface`, clear the screen, present.
+- [ ] Push user-owned game files with `adb push`; confirm the app can open
+      `TOD-GOG.exe` and the `.naz` files from external app storage.
+
+Exit criteria: emulator shows a window from `libmain.so`; TEB, W^X and Vulkan
+spikes have a clear pass or a documented fallback; a logcat log shows the game
+data path is reachable.
+
+### A1 — Android build and packaging
+
+Tasks:
+- [ ] Add `ANDROID` branches to `compat/CMakeLists.txt` (shared library,
+      imported SDL2/FFmpeg, Android system libraries).
+- [ ] Add Gradle project, manifest (landscape, fullscreen, permissions for
+      reading chosen game directory), `SDLActivity` integration, app icons.
+- [ ] Implement `CompatRun` extraction + Android entry; map command-line
+      options to app config (`--renderer`, `--resolution`, `--mission`,
+      `--show-fps`).
+- [ ] Add a simple debug config file in app external files
+      (`config.txt` or similar) and document it; reuse existing option parser.
+- [ ] Ensure logcat captures startup, unimplemented imports and file errors.
+- [ ] Build and install debug APK; verify it reaches the first presented frame.
+
+Exit criteria: `./gradlew assembleDebug` produces an installable APK from clean
+checkout (with dependency paths configured); no game data in APK; startup log
+shows image load and engine initialization.
+
+### A2 — Memory, PE loader and TEB portability
+
+Tasks:
+- [ ] Replace Android-incompatible RWX mappings with a safe executable-memory
+      helper (`rw-` then `mprotect(r-x)` when executing; handle inline hooks
+      by temporarily toggling permissions or dual mapping).
+- [ ] Make fixed-address `mmap` fallback robust when `MAP_FIXED_NOREPLACE` or
+      preferred base `0x400000` is unavailable/conflicting; verify relocations
+      remain correct.
+- [ ] Validate `CompatVirtualAlloc` / `VirtualFree` decommit/recommit behavior
+      under Android's allocator; run the existing `virtual_memory_tests` logic
+      on device where practical.
+- [ ] Integrate the chosen TEB strategy for main and worker threads; verify
+      `CreateThread`/TLS/last-error and engine worker threads.
+- [ ] Verify `Win32ModulePath` and executable-path shims work without
+      `/proc/self/exe` assumptions.
+
+Exit criteria: game loads, all Windows threads start, engine reaches main loop
+without SIGSEGV/SELinux exec denial; PE loader and virtual-memory tests pass.
+
+### A3 — File system, storage and saves
+
+Tasks:
+- [ ] Add `compat/include/android_paths.h` (or extend `win32_paths.h`) to
+      resolve:
+      - game root from app external/internal files directory + config;
+      - saves/profile under app files (`Documents/Total Overdose/...` mapped
+        there);
+      - temporary/cache paths if the engine asks for them.
+- [ ] Keep desktop Linux path behavior unchanged.
+- [ ] Map Android scoped storage/URI/file-picker access if game data is not in
+      app external storage; for first release, document `adb push`/file manager
+      push to `Android/data/<package>/files/TotalOverdose/`.
+- [ ] Check every path used by `CreateFileA/W`, `FindFirstFileA`,
+      `SHGetFolderPathA`, and `Win32ModulePath` under Android.
+- [ ] Verify saves write, close, reopen and persist across app restart;
+      preserve existing slot files.
+- [ ] Handle external storage unmount/permission loss with a clear log/error.
+
+Exit criteria: intro assets, `.main`/`.naz` archives and saves load from
+Android storage; save/reload works after killing and relaunching the app.
+
+### A4 — Graphics and presentation
+
+Tasks:
+- [ ] Make **Vulkan** the Android default/primary backend:
+  - load `libvulkan.so` on Android (instead of `libvulkan.so.1`) and link the
+    NDK Vulkan loader;
+  - create the Android surface through `SDL_Vulkan_CreateSurface`;
+  - validate swapchain format/modes and mailbox/immediate/FIFO selection on
+    mobile GPUs;
+  - verify shader/pipeline path and `CompatGpuTargetReadBgra` readbacks.
+- [ ] Implement/verify resize and rotation: landscape locked, resolution from
+      config/default matching the window, fullscreen immersive, safe-area
+      handling for notches.
+- [ ] Add an optional **GLES3** path if Vulkan is unavailable on a target
+      emulator/device: request `SDL_GL_CONTEXT_PROFILE_ES`, compile the
+    draw/present shaders as GLSL ES 3.00, replace desktop-only GL calls, and
+    fall back to the software present path only for diagnostics.
+- [ ] Verify `SDL_WINDOW_OPENGL`/`SDL_WINDOW_VULKAN` flags, `SDL_GL_GetDrawableSize`
+      and `SDL_Vulkan_GetInstanceExtensions` behave under Android.
+- [ ] Check the 4:3/16:9 widescreen constants still work with mobile viewports
+    and mission aspect culling.
+- [ ] Capture screenshots on device (using existing PPM screenshot facility
+      pointed at app storage, or a debug readback path).
+
+Exit criteria: intro cutscene and in-mission scene render on Vulkan on emulator
+with an x86 image; audio/video stay synchronized; OpenGL if implemented passes
+the same visual checks; no GPU fallback errors on the default path.
+
+### A5 — Input, touch controls and UI
+
+Tasks:
+- [ ] Add a touch control layer in `compat/src/` (e.g.
+      `android_touch.cpp`) that maps SDL finger events to DirectInput state:
+  - left virtual stick → movement (`W/A/S/D`);
+  - right drag area → mouse look deltas (`lX`/`lY`);
+  - fire/aim/use/jump/reload buttons → mouse button / DIK keys;
+  - menu buttons: Enter, Escape/Pause, Space (skip), Back.
+- [ ] Draw the touch overlay in the present path (scaled to display, no
+      interference with game render target/screenshots when diagnostics want
+      raw frames).
+- [ ] Map Android hardware Back to Escape/Pause; handle focus loss/mouse
+      capture semantics without needing `ClipCursor` on touch.
+- [ ] Optional: map SDL_GameController axes/buttons to DIK/mouse state for
+      physical gamepads.
+- [ ] Ensure menus (`PRESS ENTER TO START`, settings, save/load) are fully
+      navigable with touch/mapped keys; verify tutorial prompt and firing.
+- [ ] Unit tests for touch→DIK/mouse mapping and button layout math.
+
+Exit criteria: a touch-only playthrough can start the game, reach the first
+mission, move, look, shoot, pause and open menus; no host keyboard required.
+
+### A6 — Audio and video on Android
+
+Tasks:
+- [ ] Build FFmpeg `x86` with Bink demuxer and `binkvideo`/`binkaudio`
+      decoders enabled; link statically into `libmain.so`.
+- [ ] Verify SDL2 audio opens an Android device (OpenSL ES/AAudio); check the
+      DirectSound mixer's callback thread and volume/pan/frequency behavior.
+- [ ] Test cutscene audio/video through `bink_shims.cpp` and
+      `bink_timing.cpp` at real-time pacing (not just fast mode); handle
+      background/foreground suspend and resume.
+- [ ] Verify streamed music notifications/cursor interpolation on Android
+      timing (audio callback jitter can differ from desktop).
+- [ ] Make audio failure non-fatal (silent fallback as on desktop); document
+      latency findings.
+
+Exit criteria: intro cutscene plays with synchronized soundtrack; in-game
+music/effects play; app backgrounding/resume does not hang audio threads.
+
+### A7 — Integration, performance and release packaging
+
+Tasks:
+- [ ] Full emulator playthrough: title → main menu → settings → New Game →
+      tutorial/first mission → save → exit/relaunch → load save.
+- [ ] Test direct mission loading (`--mission=...` equivalent via config) and
+      widescreen resolutions (e.g. `1280x720`, `1920x1080` if emulator supports).
+- [ ] Performance pass on emulator/device: target smooth gameplay on Vulkan;
+      record FPS; profile startup/asset loading and shader compilation hitches.
+- [ ] Verify no game assets/binaries are in the APK; verify repo has no game
+      data; review third-party licenses (SDL2/FFmpeg).
+- [ ] Add `compat/README.md` Android section with dependency build steps,
+      `adb push` layout, APK install/build commands, known limitations, and
+      the x86-only requirement.
+- [ ] Optional release artifact: debug APK instructions only; do not publish
+      a binary with game data.
+- [ ] Keep host Linux CI green; add Android build job if SDK/NDK deps can be
+      fetched reproducibly in CI without game files.
+
+Exit criteria: documented, reproducible debug APK build; complete scripted or
+manual playthrough on x86 Android emulator; known limitations listed.
+
+### A8 — ARM Android decision gate (later)
+
+Only after A0–A7: decide between:
+1. integrating an x86→ARM binary translator (QEMU user-mode/Box86-style) with
+   the compat layer's SDL/GL callbacks, or
+2. finishing the native reimplementation on `master`, removing 32-bit pointer
+   assumptions for arm64 and implementing Android GLES/Vulkan + touch.
+
+Do not start ARM work before the x86 Android path is stable; document findings
+in a separate design note.
+
+## 5. Testing strategy
+
+- **Host (Linux) regression:** every `compat` change keeps clean configure/build
+  and all 12 CTest targets passing. New Android-portable logic (paths, touch
+  mapping, config parsing) gets host unit tests.
+- **Android static/build checks:** APK built with no game files; inspect APK
+  contents; run `aapt`/`unzip -l` checks in a script.
+- **Emulator matrix:**
+  - API 30/33 x86_64 image with `x86` in `ro.product.cpu.abilist`;
+  - software GPU (SwiftShader) sanity run and host-GPU Vulkan run;
+  - landscape/fullscreen and one widescreen resolution.
+- **Device (if available):** x86 tablet/Chromebook; otherwise document that
+  ARM is unsupported in this phase.
+- **Runtime evidence:** `adb logcat` captures, PPM screenshots, save files
+  inspected from app storage, audio capture via device loopback/log if
+  available.
+- **Crash triage:** tombstone/backtrace symbols from unstripped `libmain.so`
+  (keep a symbol dir outside the APK).
+
+## 6. Risks and mitigations
+
+| Risk | Impact | Mitigation / early check |
+| --- | --- | --- |
+| `set_thread_area`/`%fs` blocked or incompatible on Android x86 | Game cannot run without TEB | A0 spike; fallback `modify_ldt`/TEB emulation; decide before UI work |
+| Android W^X blocks PE image/import thunk execution | Loader cannot execute original code | A0/A2 spike; rw→rx transitions, dual mapping, target platform compatibility check |
+| Preferred base `0x400000` unavailable/conflicting | Relocations or fixed mappings fail | Test relocations with alternate base; make mapping fallback robust |
+| Vulkan surface/swapchain differences on Android | Black screen/fallback to slow software | A0 Vulkan spike; validate on SwiftShader and host GPU; GLES3 fallback |
+| Touch mapping can't drive menus/gameplay | Unplayable without keyboard | A5 incremental mapping + unit tests; keep Bluetooth keyboard/mouse path working |
+| FFmpeg/SDL2 Android `x86` dependency builds fragile | Blocked build | Pin versions, script dependency builds, cache prebuilts outside repo |
+| Game data ~1.7 GB and scoped storage | Cannot load assets | External app files + `adb push` documented; optional file-picker import later |
+| Audio callback/timing differences | Cutscene drift/missing sound | Reuse Bink timing and audio cursor tests on device; log durations/frames |
+| App background/suspend lifecycle | Hangs/crashes on resume | Lifecycle hooks, pause audio/render threads, test background/resume/save |
+
+## 7. Immediate next actions
+
+1. Run the A0 SDK/NDK setup and build SDL2+FFmpeg `x86` locally.
+2. Create the minimal `android/` Gradle project and `libmain.so` SDL window.
+3. Execute the TEB, W^X and Vulkan spikes on an x86 emulator image and record
+   results in `PORT_NOTES.md`.
+4. Then proceed to A1 CMake/Android packaging.
+
+## 8. Legal / repository boundary
+
+No game binaries, DLLs, `.naz`/`.main` archives, extracted assets, saves or
+screenshots containing game content are committed to this repository. Build
+scripts and docs reference local paths only. The user must obtain and copy
+their own game files to the test device.
