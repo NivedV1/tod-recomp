@@ -50,6 +50,7 @@ set(TOD_COMPAT_SOURCES
     src/virtual_memory.cpp
     src/dinput_shims.cpp
     src/sdl_input.cpp
+    src/android_touch.cpp
     src/dsound_shims.cpp
     src/audio_mixer.cpp
     src/d3d9_shims.cpp
@@ -180,9 +181,16 @@ target_link_libraries(audio_mixer_tests PRIVATE ${SDL2_LIBRARIES} Threads::Threa
 add_executable(input_tests
     tests/input_tests.cpp
     src/sdl_input.cpp
+    src/android_touch.cpp
 )
 target_include_directories(input_tests PRIVATE include ${SDL2_INCLUDE_DIRS})
 target_link_libraries(input_tests PRIVATE ${SDL2_LIBRARIES} Threads::Threads)
+
+add_executable(android_touch_tests
+    tests/android_touch_tests.cpp
+    src/android_touch.cpp
+)
+target_include_directories(android_touch_tests PRIVATE include)
 
 enable_testing()
 add_test(NAME pe_loader_tests COMMAND pe_loader_tests)
@@ -197,6 +205,7 @@ add_test(NAME bink_timing_tests COMMAND bink_timing_tests)
 add_test(NAME mission_tests COMMAND mission_tests)
 add_test(NAME audio_mixer_tests COMMAND audio_mixer_tests)
 add_test(NAME input_tests COMMAND input_tests)
+add_test(NAME android_touch_tests COMMAND android_touch_tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

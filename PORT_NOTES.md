@@ -8632,3 +8632,42 @@ SwiftShader Vulkan) running `compat/` as `libmain.so` inside an SDL2
   and is deferred to A7. Safe-area notch insets are not queried (fullscreen
   landscape uses SDLActivity's default immersive layout); touch controls and
   interactive save-slot verification are still A5/A7.
+## 309. Android A5: touch controls, overlay and hardware Back (2026-12-30)
+
+- **Derived/observed:** the touch layer is split into a pure, SDL-independent
+  module (`compat/include/android_touch.h`, `compat/src/android_touch.cpp`)
+  and the SDL wiring in `compat/src/sdl_input.cpp`. The layout has 13
+  hit-tested buttons plus a virtual stick: stick (`kButtonStick`, left bottom,
+  radius 0.125 of the smaller dimension), FIRE (mouse button 0), AIM (mouse
+  button 1), USE (`F`), RLD (`R`), JMP (`LSHIFT`), DGE (`SPACE`), ESC
+  (`Escape`), GO (`Return`) and menu arrows (`Up/Down/Left/Right`). Stick axes
+  map to `W/A/S/D` with a 0.35 dead zone; right-half drag produces relative
+  mouse `lX/lY` deltas; right-half non-button touches are drag; a short tap
+  on the non-button half clicks the left mouse button at the touch point.
+  Touch-held state is tracked separately from physical key/mouse state and
+  merged into the DirectInput state and event queues only on change; focus
+  loss releases all touch input. `--no-touch` / `TOD_COMPAT_NO_TOUCH`
+  disables the layer; the hardware Back button always arrives as
+  `SDL_SCANCODE_AC_BACK` (mapped to DIK `0x01` Escape) because
+  `SDL_HINT_ANDROID_TRAP_BACK_BUTTON=1` is set before SDL video init.
+- **Observed (host tests):** `android_touch_tests` covers layout/hit-testing,
+  stick axes and key-mask dead zones, drag rounding, RGBA overlay output,
+  BGRA blend alpha/untouched pixels, and `ComposeOverlayRgba` composition;
+  CTest is 14/14 passing on the host build.
+- **Observed (device, API 30 x86 emulator, SwiftShader):** with only
+  `adb shell input` events the touch overlay renders over both the intro
+  cutscene and the in-mission scene (Vulkan present path, single composed RGBA
+  overlay quad), tapping GO launches the game from the title screen, LMB taps
+  select New Game in the main menu, the stick sends W/A/S/D (DIK 0x11/0x1E
+  logged), FIRE sends mouse button 0 (GetDeviceState buttons=0x80 and buffered
+  GetDeviceData offset 12 0x80), right-half drags emit mouse deltas, GO sends
+  DIK 0x1C, ESC button and hardware Back send DIK 0x01, and USE/RLD/JMP/DGE/AIM
+  send DIK 0x21/0x13/0x2A/0x39 and mouse button 1. ESC pause/objectives opens
+  with a hold; a sub-frame quick tap can be missed at the emulator's ~0.5–2 fps
+  mission rate. Screenshots (`adb exec-out screencap`) show the overlay
+  aligned to the 1280x720 surface; diagnostics/`--screenshot-every` PPM frames
+  stay raw.
+- **Remaining / limitations:** settings and save/load menus were not exercised
+  with touch yet (A5/A7); physical gamepad mapping (A5 optional) is not done;
+  stick sensitivity/dead zone feel has not been tuned on real hardware; no
+  GLES3 fallback (A4 optional).

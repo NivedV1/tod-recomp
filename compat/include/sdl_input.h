@@ -1,5 +1,7 @@
 #pragma once
 
+#include "android_touch.h"
+
 #include <cstdint>
 
 // SDL2 event pump shared between the display backend and the DirectInput
@@ -42,3 +44,28 @@ bool CompatGetSdlCursorPosition(int32_t* x, int32_t* y);
 // mouse back to the desktop.  Driven by the game's ClipCursor calls.
 void CompatSetMouseCapture(bool captured);
 bool CompatGetMouseCapture();
+
+// ----- Android touch controls (A5) ------------------------------------------
+//
+// Finger events are translated into the same DirectInput keyboard/mouse
+// state as a physical device (see android_touch.h for the layout).  The
+// overlay painter is driven from the display present paths.
+
+// Returns true when the touch layer is enabled.  On Android it is on unless
+// TOD_COMPAT_NO_TOUCH / --no-touch is set; on other platforms only an
+// explicit CompatTouchSetEnabled(true) turns it on.
+bool CompatTouchEnabled();
+void CompatTouchSetEnabled(bool enabled);
+
+// Must be called before SDL video is initialised so SDL does not synthesize
+// mouse events from touches (which would double the input) and the hardware
+// Back button arrives as SDL_SCANCODE_AC_BACK.
+void CompatTouchPrepareSdlHints();
+
+// Refreshes the overlay snapshot (showing the current touch state).
+bool CompatTouchOverlayState(compat_touch::OverlayState* out);
+
+// Touch cursor position in client (render) coordinates, valid once a finger
+// has touched the screen and the surface size is known.
+bool CompatTouchGetCursor(int32_t* x, int32_t* y);
+void CompatTouchSetSurfaceSize(uint32_t width, uint32_t height);

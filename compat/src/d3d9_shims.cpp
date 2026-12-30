@@ -1387,6 +1387,7 @@ namespace
         {
             g_Display.attempted = true;
             TraceLog("d3d9: SDL_InitSubSystem...\n");
+            CompatTouchPrepareSdlHints();
             if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0)
             {
                 TraceLog("d3d9: SDL video init ok driver=%s\n",
@@ -1457,6 +1458,7 @@ namespace
         }
         if (!g_Display.ready)
             return false;
+        CompatTouchSetSurfaceSize(width, height);
         if (g_Display.width != width || g_Display.height != height)
         {
             if (g_Display.window && !requestedFullscreen)
@@ -1538,12 +1540,26 @@ namespace
         const uint8_t* overlayRgba = nullptr;
         uint32_t overlayWidth = 0;
         uint32_t overlayHeight = 0;
-        if (showFps)
+        const uint8_t* fpsRgba = nullptr;
+        uint32_t fpsWidth = 0;
+        uint32_t fpsHeight = 0;
+        if (showFps &&
+            !CompatFpsOverlayBuildRgba(surface->width, surface->height,
+                                        currentFps, &fpsRgba, &fpsWidth,
+                                        &fpsHeight))
         {
-            // Filled in by the FPS overlay RGBA helper when available.
-            if (!CompatFpsOverlayBuildRgba(surface->width, surface->height,
-                                            currentFps, &overlayRgba,
-                                            &overlayWidth, &overlayHeight))
+            fpsRgba = nullptr;
+            fpsWidth = 0;
+            fpsHeight = 0;
+        }
+        compat_touch::OverlayState touchState = {};
+        const bool touchOverlay = CompatTouchOverlayState(&touchState);
+        if (fpsRgba || touchOverlay)
+        {
+            if (!compat_touch::ComposeOverlayRgba(
+                    surface->width, surface->height,
+                    touchOverlay ? &touchState : nullptr, fpsRgba, fpsWidth,
+                    fpsHeight, &overlayRgba, &overlayWidth, &overlayHeight))
             {
                 overlayRgba = nullptr;
                 overlayWidth = 0;
@@ -1563,20 +1579,28 @@ namespace
                                                       std::string* error)
     {
         const std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        compat_touch::OverlayState touchState = {};
+        const bool touchOverlay = CompatTouchOverlayState(&touchState);
+        const bool drawOverlay = showFps || touchOverlay;
         if (surface->format == kFormatA8R8G8B8 ||
             surface->format == kFormatX8R8G8B8)
         {
             const uint32_t pitch =
                 TexturePitch(surface->width, surface->format);
-            if (showFps)
+            if (drawOverlay)
             {
                 const size_t size =
                     static_cast<size_t>(pitch) * surface->height;
                 std::vector<uint8_t> overlay(pixels.begin(),
                                               pixels.begin() + size);
-                CompatFpsOverlayDrawArgb8888(
-                    overlay.data(), surface->width, surface->height, pitch,
-                    currentFps);
+                if (showFps)
+                    CompatFpsOverlayDrawArgb8888(
+                        overlay.data(), surface->width, surface->height, pitch,
+                        currentFps);
+                if (touchOverlay)
+                    compat_touch::PaintOverlay(
+                        overlay.data(), surface->width, surface->height, pitch,
+                        true, touchState);
                 return CompatHardwarePresenterPresent(
                     g_Display.presenter, overlay.data(), surface->width,
                     surface->height, pitch, error);
@@ -1611,6 +1635,10 @@ namespace
             CompatFpsOverlayDrawArgb8888(converted.data(), surface->width,
                                           surface->height,
                                           surface->width * 4, currentFps);
+        if (touchOverlay)
+            compat_touch::PaintOverlay(converted.data(), surface->width,
+                                       surface->height, surface->width * 4,
+                                       true, touchState);
         return CompatHardwarePresenterPresent(
             g_Display.presenter, converted.data(), surface->width,
             surface->height, surface->width * 4, error);
@@ -1623,12 +1651,15 @@ namespace
         if (!g_Display.ready || !g_Display.texture)
             return;
         const std::vector<uint8_t>& pixels = SurfacePixels(surface);
+        compat_touch::OverlayState touchState = {};
+        const bool touchOverlay = CompatTouchOverlayState(&touchState);
+        const bool drawOverlay = showFps || touchOverlay;
         if (surface->format == kFormatA8R8G8B8 ||
             surface->format == kFormatX8R8G8B8)
         {
             const uint32_t pitch =
                 TexturePitch(surface->width, surface->format);
-            if (showFps)
+            if (drawOverlay)
             {
                 // Draw the overlay into a scratch copy so the game's
                 // render target is not modified.
@@ -1636,9 +1667,14 @@ namespace
                     static_cast<size_t>(pitch) * surface->height;
                 std::vector<uint8_t> overlay(pixels.begin(),
                                               pixels.begin() + size);
-                CompatFpsOverlayDrawArgb8888(
-                    overlay.data(), surface->width, surface->height, pitch,
-                    currentFps);
+                if (showFps)
+                    CompatFpsOverlayDrawArgb8888(
+                        overlay.data(), surface->width, surface->height, pitch,
+                        currentFps);
+                if (touchOverlay)
+                    compat_touch::PaintOverlay(
+                        overlay.data(), surface->width, surface->height, pitch,
+                        true, touchState);
                 SDL_UpdateTexture(g_Display.texture, nullptr, overlay.data(),
                                    static_cast<int>(pitch));
             }
@@ -1678,6 +1714,11 @@ namespace
                 CompatFpsOverlayDrawArgb8888(converted.data(), surface->width,
                                               surface->height,
                                               surface->width * 4, currentFps);
+            if (touchOverlay)
+                compat_touch::PaintOverlay(converted.data(), surface->width,
+                                           surface->height,
+                                           surface->width * 4, true,
+                                           touchState);
             SDL_UpdateTexture(g_Display.texture, nullptr, converted.data(),
                                static_cast<int>(surface->width * 4));
         }

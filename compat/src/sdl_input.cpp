@@ -29,10 +29,428 @@ namespace
     bool g_WindowFocused = true;
     bool g_RelativeMouseErrorLogged = false;
 
+    // ----- Touch layer state (A5) ----------------------------------------
+    // Physical device state is kept separate from touch-held state so
+    // releasing a touch button never clears a key the user is still holding
+    // on a real keyboard (and vice versa).
+    uint8_t g_PhysicalKeys[256];
+    uint8_t g_PhysicalMouse[8];
+    uint8_t g_TouchKeys[256];
+    uint8_t g_TouchMouse[8];
+    bool g_TouchButtonHeld[compat_touch::kButtonCount];
+    bool g_TouchStickActive = false;
+    float g_TouchStickX = 0.0f;
+    float g_TouchStickY = 0.0f;
+    uint32_t g_TouchStickMask = 0;
+    bool g_TouchExplicitSet = false;
+    bool g_TouchExplicitEnabled = false;
+    uint32_t g_TouchSurfaceWidth = 0;
+    uint32_t g_TouchSurfaceHeight = 0;
+    bool g_TouchCursorValid = false;
+    int32_t g_TouchCursorX = 0;
+    int32_t g_TouchCursorY = 0;
+
+    constexpr int kMaxTouchFingers = 16;
+    struct TouchFingerInfo
+    {
+        bool active = false;
+        long long id = 0;
+        int role = 0; // 0 = none, 1 = stick, 2 = button, 3 = drag, 4 = tap
+        int button = -1;
+        float startX = 0.0f;
+        float startY = 0.0f;
+        float lastX = 0.0f;
+        float lastY = 0.0f;
+        uint32_t downTime = 0;
+    };
+    TouchFingerInfo g_TouchFingers[kMaxTouchFingers];
+
+    bool TouchLayerEnabledUnlocked()
+    {
+        const char* const noTouch = std::getenv("TOD_COMPAT_NO_TOUCH");
+        if (noTouch && *noTouch && std::strcmp(noTouch, "0") != 0)
+            return false;
+        if (g_TouchExplicitSet)
+            return g_TouchExplicitEnabled;
+#ifdef __ANDROID__
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    void PushEvent(std::deque<CompatInputEvent>& queue, const uint32_t offset,
+                   const int32_t data, const uint32_t timestamp);
+
+    void RefreshKeyboardStateLocked(const uint8_t dik, const bool pushEvent,
+                                    const uint32_t timestamp)
+    {
+        const uint8_t state =
+            (g_PhysicalKeys[dik] || g_TouchKeys[dik]) ? 0x80u : 0x00u;
+        const uint8_t previous = g_KeyboardState[dik];
+        g_KeyboardState[dik] = state;
+        if (pushEvent && previous != state)
+            PushEvent(g_KeyboardEvents, dik, state == 0x80u ? 0x80 : 0x00,
+                      timestamp);
+    }
+
+    void RefreshMouseButtonLocked(const int index, const bool pushEvent,
+                                  const uint32_t timestamp)
+    {
+        if (index < 0 || index >= 8)
+            return;
+        const uint8_t state =
+            (g_PhysicalMouse[index] || g_TouchMouse[index]) ? 0x80u : 0x00u;
+        const uint8_t previous = g_MouseButtons[index];
+        g_MouseButtons[index] = state;
+        if (pushEvent && previous != state)
+            PushEvent(g_MouseEvents, static_cast<uint32_t>(12 + index),
+                      state == 0x80u ? 0x80 : 0x00, timestamp);
+    }
+
+    void SetTouchKeyLocked(const uint8_t dik, const bool held,
+                           const uint32_t timestamp)
+    {
+        if (dik == 0)
+            return;
+        const uint8_t value = held ? 1 : 0;
+        if (g_TouchKeys[dik] == value)
+            return;
+        g_TouchKeys[dik] = value;
+        RefreshKeyboardStateLocked(dik, true, timestamp);
+        if (CompatInputTraceEnabled())
+        {
+            std::fprintf(stderr, "input: touch key DIK=0x%02X %s\n", dik,
+                         held ? "down" : "up");
+            std::fflush(stderr);
+        }
+    }
+
+    void SetTouchMouseLocked(const int index, const bool held,
+                             const uint32_t timestamp)
+    {
+        if (index < 0 || index >= 8)
+            return;
+        const uint8_t value = held ? 1 : 0;
+        if (g_TouchMouse[index] == value)
+            return;
+        g_TouchMouse[index] = value;
+        RefreshMouseButtonLocked(index, true, timestamp);
+        if (CompatInputTraceEnabled())
+        {
+            std::fprintf(stderr, "input: touch mouse button %d %s\n", index,
+                         held ? "down" : "up");
+            std::fflush(stderr);
+        }
+    }
+
+    const compat_touch::TouchButton* FindTouchButton(const int id)
+    {
+        int count = 0;
+        const compat_touch::TouchButton* const buttons =
+            compat_touch::Buttons(&count);
+        for (int i = 0; i < count; ++i)
+            if (static_cast<int>(buttons[i].id) == id)
+                return &buttons[i];
+        return nullptr;
+    }
+
+    void UpdateTouchStickLocked(const float x, const float y,
+                                const uint32_t timestamp)
+    {
+        const uint32_t width = g_TouchSurfaceWidth;
+        const uint32_t height = g_TouchSurfaceHeight;
+        if (!width || !height)
+            return;
+        float axisX = 0.0f;
+        float axisY = 0.0f;
+        compat_touch::StickAxes(x, y, width, height, &axisX, &axisY);
+        g_TouchStickX = axisX;
+        g_TouchStickY = axisY;
+        const uint32_t mask = compat_touch::StickKeyMask(axisX, axisY);
+        const uint32_t changed = mask ^ g_TouchStickMask;
+        if (changed)
+        {
+            struct KeyBit
+            {
+                uint32_t bit;
+                uint8_t dik;
+            };
+            static const KeyBit kBinds[4] = {
+                { 1u << 0, compat_touch::kDikW },
+                { 1u << 1, compat_touch::kDikS },
+                { 1u << 2, compat_touch::kDikA },
+                { 1u << 3, compat_touch::kDikD },
+            };
+            for (const KeyBit& bind : kBinds)
+            {
+                if (changed & bind.bit)
+                    SetTouchKeyLocked(bind.dik, (mask & bind.bit) != 0,
+                                      timestamp);
+            }
+            g_TouchStickMask = mask;
+        }
+    }
+
+    void UpdateTouchCursorLocked(const float x, const float y)
+    {
+        if (!g_TouchSurfaceWidth || !g_TouchSurfaceHeight)
+            return;
+        const float clampedX = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
+        const float clampedY = y < 0.0f ? 0.0f : y > 1.0f ? 1.0f : y;
+        g_TouchCursorX = static_cast<int32_t>(
+            clampedX * static_cast<float>(g_TouchSurfaceWidth - 1));
+        g_TouchCursorY = static_cast<int32_t>(
+            clampedY * static_cast<float>(g_TouchSurfaceHeight - 1));
+        g_TouchCursorValid = true;
+    }
+
+    void ReleaseAllTouchLocked(const uint32_t timestamp)
+    {
+        for (uint8_t dik = 1; dik < 0xFF; ++dik)
+        {
+            if (g_TouchKeys[dik])
+            {
+                g_TouchKeys[dik] = 0;
+                RefreshKeyboardStateLocked(dik, true, timestamp);
+            }
+        }
+        for (int index = 0; index < 8; ++index)
+        {
+            if (g_TouchMouse[index])
+            {
+                g_TouchMouse[index] = 0;
+                RefreshMouseButtonLocked(index, true, timestamp);
+            }
+        }
+        for (int i = 0; i < compat_touch::kButtonCount; ++i)
+            g_TouchButtonHeld[i] = false;
+        g_TouchStickMask = 0;
+        g_TouchStickActive = false;
+        g_TouchStickX = 0.0f;
+        g_TouchStickY = 0.0f;
+        for (TouchFingerInfo& finger : g_TouchFingers)
+            finger = TouchFingerInfo();
+    }
+
+    TouchFingerInfo* FindTouchFinger(const long long id)
+    {
+        for (TouchFingerInfo& finger : g_TouchFingers)
+            if (finger.active && finger.id == id)
+                return &finger;
+        return nullptr;
+    }
+
+    void ProcessFingerEvent(const SDL_Event& event)
+    {
+        if (!TouchLayerEnabledUnlocked())
+            return;
+        if (!g_TouchSurfaceWidth || !g_TouchSurfaceHeight)
+            return;
+        const long long id = static_cast<long long>(event.tfinger.fingerId);
+        const float x = event.tfinger.x;
+        const float y = event.tfinger.y;
+        if (event.type == SDL_FINGERDOWN)
+        {
+            TouchFingerInfo* freeFinger = nullptr;
+            for (TouchFingerInfo& finger : g_TouchFingers)
+            {
+                if (!finger.active)
+                {
+                    freeFinger = &finger;
+                    break;
+                }
+            }
+            if (!freeFinger)
+                return;
+            *freeFinger = TouchFingerInfo();
+            freeFinger->active = true;
+            freeFinger->id = id;
+            freeFinger->startX = x;
+            freeFinger->startY = y;
+            freeFinger->lastX = x;
+            freeFinger->lastY = y;
+            freeFinger->downTime = event.tfinger.timestamp;
+            const compat_touch::ButtonId hit = compat_touch::HitTest(
+                x, y, g_TouchSurfaceWidth, g_TouchSurfaceHeight);
+            if (hit == compat_touch::kButtonStick)
+            {
+                freeFinger->role = 1;
+                g_TouchStickActive = true;
+                UpdateTouchStickLocked(x, y, event.tfinger.timestamp);
+            }
+            else if (hit < compat_touch::kButtonCount)
+            {
+                freeFinger->role = 2;
+                freeFinger->button = static_cast<int>(hit);
+                const compat_touch::TouchButton* const button =
+                    FindTouchButton(freeFinger->button);
+                if (button && !g_TouchButtonHeld[hit])
+                {
+                    g_TouchButtonHeld[hit] = true;
+                    if (button->kind == compat_touch::kActionMouseButton)
+                        SetTouchMouseLocked(button->code, true,
+                                            event.tfinger.timestamp);
+                    else
+                        SetTouchKeyLocked(button->code, true,
+                                          event.tfinger.timestamp);
+                }
+            }
+            else
+            {
+                freeFinger->role = x >= 0.5f ? 3 : 4;
+                UpdateTouchCursorLocked(x, y);
+            }
+            if (CompatInputTraceEnabled())
+            {
+                std::fprintf(stderr,
+                             "input: touch down id=%lld x=%.3f y=%.3f "
+                             "role=%d hit=%d\n",
+                             id, x, y, freeFinger->role,
+                             static_cast<int>(hit));
+                std::fflush(stderr);
+            }
+            return;
+        }
+        TouchFingerInfo* const finger = FindTouchFinger(id);
+        if (!finger)
+            return;
+        if (event.type == SDL_FINGERMOTION)
+        {
+            const float prevX = finger->lastX;
+            const float prevY = finger->lastY;
+            finger->lastX = x;
+            finger->lastY = y;
+            if (finger->role == 1)
+            {
+                UpdateTouchStickLocked(x, y, event.tfinger.timestamp);
+            }
+            else if (finger->role == 3 || finger->role == 4)
+            {
+                UpdateTouchCursorLocked(x, y);
+                if (finger->role == 3)
+                {
+                    const float dxPixels =
+                        (x - prevX) * static_cast<float>(g_TouchSurfaceWidth);
+                    const float dyPixels =
+                        (y - prevY) * static_cast<float>(g_TouchSurfaceHeight);
+                    int32_t dx = 0;
+                    int32_t dy = 0;
+                    compat_touch::DragDelta(dxPixels, dyPixels, &dx, &dy);
+                    if (dx || dy)
+                    {
+                        g_MouseDeltaX += dx;
+                        g_MouseDeltaY += dy;
+                        if (CompatInputTraceEnabled())
+                        {
+                            std::fprintf(stderr,
+                                         "input: touch drag dx=%d dy=%d\n",
+                                         dx, dy);
+                            std::fflush(stderr);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if (event.type == SDL_FINGERUP)
+        {
+            if (finger->role == 1)
+            {
+                if (g_TouchStickMask)
+                {
+                    struct KeyBit
+                    {
+                        uint32_t bit;
+                        uint8_t dik;
+                    };
+                    static const KeyBit kBinds[4] = {
+                        { 1u << 0, compat_touch::kDikW },
+                        { 1u << 1, compat_touch::kDikS },
+                        { 1u << 2, compat_touch::kDikA },
+                        { 1u << 3, compat_touch::kDikD },
+                    };
+                    for (const KeyBit& bind : kBinds)
+                        if (g_TouchStickMask & bind.bit)
+                            SetTouchKeyLocked(bind.dik, false,
+                                              event.tfinger.timestamp);
+                    g_TouchStickMask = 0;
+                }
+                g_TouchStickActive = false;
+                g_TouchStickX = 0.0f;
+                g_TouchStickY = 0.0f;
+            }
+            else if (finger->role == 2 && finger->button >= 0 &&
+                     finger->button < compat_touch::kButtonCount)
+            {
+                if (g_TouchButtonHeld[finger->button])
+                {
+                    g_TouchButtonHeld[finger->button] = false;
+                    const compat_touch::TouchButton* const button =
+                        FindTouchButton(finger->button);
+                    if (button && button->kind ==
+                                      compat_touch::kActionMouseButton)
+                        SetTouchMouseLocked(button->code, false,
+                                            event.tfinger.timestamp);
+                    else if (button)
+                        SetTouchKeyLocked(button->code, false,
+                                          event.tfinger.timestamp);
+                }
+            }
+            else if (finger->role == 4)
+            {
+                // Tap in the left half (not on a button): click the left
+                // mouse button at the touch cursor, so menu sprites can be
+                // clicked directly by touch.
+                const float movedX =
+                    (x - finger->startX) *
+                    static_cast<float>(g_TouchSurfaceWidth);
+                const float movedY =
+                    (y - finger->startY) *
+                    static_cast<float>(g_TouchSurfaceHeight);
+                const bool smallMove =
+                    movedX * movedX + movedY * movedY <= 20.0f * 20.0f;
+                const uint32_t duration =
+                    event.tfinger.timestamp - finger->downTime;
+                UpdateTouchCursorLocked(x, y);
+                if (smallMove && duration <= 500u)
+                {
+                    SetTouchMouseLocked(0, true, event.tfinger.timestamp);
+                    SetTouchMouseLocked(0, false, event.tfinger.timestamp);
+                }
+            }
+            if (CompatInputTraceEnabled())
+            {
+                std::fprintf(stderr, "input: touch up id=%lld role=%d\n", id,
+                             finger->role);
+                std::fflush(stderr);
+            }
+            *finger = TouchFingerInfo();
+        }
+    }
+
+    // Caller must hold g_InputMutex.
+    bool AnyTouchActiveUnlocked()
+    {
+        for (const TouchFingerInfo& finger : g_TouchFingers)
+            if (finger.active)
+                return true;
+        for (const bool held : g_TouchButtonHeld)
+            if (held)
+                return true;
+        for (const uint8_t key : g_TouchKeys)
+            if (key)
+                return true;
+        for (const uint8_t button : g_TouchMouse)
+            if (button)
+                return true;
+        return g_TouchStickActive || g_TouchStickMask != 0;
+    }
+
     // Caller must hold g_InputMutex.
     void ApplyMouseCaptureLocked()
     {
-    CompatHostFsScope hostFs;
+        [[maybe_unused]] CompatHostFsScope hostFs;
         if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
             return;
         if (!g_MouseCaptured)
@@ -87,6 +505,7 @@ namespace
         switch (code)
         {
         case SDL_SCANCODE_ESCAPE: return 0x01;
+        case SDL_SCANCODE_AC_BACK: return 0x01;
         case SDL_SCANCODE_1: return 0x02;
         case SDL_SCANCODE_2: return 0x03;
         case SDL_SCANCODE_3: return 0x04;
@@ -227,9 +646,8 @@ namespace
             if (!dik)
                 break;
             const bool down = event.type == SDL_KEYDOWN;
-            g_KeyboardState[dik] = down ? 0x80u : 0x00u;
-            PushEvent(g_KeyboardEvents, dik, down ? 0x80 : 0x00,
-                      event.key.timestamp);
+            g_PhysicalKeys[dik] = down ? 1 : 0;
+            RefreshKeyboardStateLocked(dik, true, event.key.timestamp);
             if (CompatInputTraceEnabled())
             {
                 std::fprintf(stderr,
@@ -241,6 +659,8 @@ namespace
             break;
         }
         case SDL_MOUSEMOTION:
+            if (event.motion.which == SDL_TOUCH_MOUSEID && TouchLayerEnabledUnlocked())
+                break;
             g_MouseDeltaX += event.motion.xrel;
             g_MouseDeltaY += event.motion.yrel;
             if (CompatInputTraceEnabled() && (event.motion.xrel || event.motion.yrel))
@@ -254,15 +674,23 @@ namespace
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
         {
+            if (event.button.which == SDL_TOUCH_MOUSEID && TouchLayerEnabledUnlocked())
+                break;
             const int index = MouseButtonIndex(event.button.button);
             if (index < 0)
                 break;
             const bool down = event.type == SDL_MOUSEBUTTONDOWN;
             if (index < 8)
-                g_MouseButtons[index] = down ? 0x80u : 0x00u;
-            // Data-format button objects start at offset 12 in c_dfDIMouse.
-            PushEvent(g_MouseEvents, static_cast<uint32_t>(12 + index),
-                      down ? 0x80 : 0x00, event.button.timestamp);
+            {
+                g_PhysicalMouse[index] = down ? 1 : 0;
+                RefreshMouseButtonLocked(index, true, event.button.timestamp);
+            }
+            else
+            {
+                // Data-format button objects start at offset 12 in c_dfDIMouse.
+                PushEvent(g_MouseEvents, static_cast<uint32_t>(12 + index),
+                          down ? 0x80 : 0x00, event.button.timestamp);
+            }
             if (CompatInputTraceEnabled())
             {
                 std::fprintf(stderr, "input: mouse button %d %s\n", index,
@@ -271,6 +699,11 @@ namespace
             }
             break;
         }
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION:
+        case SDL_FINGERUP:
+            ProcessFingerEvent(event);
+            break;
         case SDL_MOUSEWHEEL:
         {
             double wheel = static_cast<double>(event.wheel.y);
@@ -294,6 +727,8 @@ namespace
             if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
             {
                 g_WindowFocused = false;
+                if (AnyTouchActiveUnlocked())
+                    ReleaseAllTouchLocked(event.window.timestamp);
                 if (g_RelativeMouseActive)
                 {
                     SDL_SetRelativeMouseMode(SDL_FALSE);
@@ -325,14 +760,15 @@ bool CompatInputTraceEnabled()
 
 COMPAT_ALIGNED_STACK void CompatPumpSdlInput()
 {
-    CompatHostFsScope hostFs;
+    [[maybe_unused]] CompatHostFsScope hostFs;
     if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
         return;
     pthread_mutex_lock(&g_InputMutex);
     SDL_Event event;
     while (SDL_PollEvent(&event))
         ProcessSdlEvent(event);
-    if (g_MouseCaptured && g_WindowFocused && !g_RelativeMouseActive)
+    if (g_MouseCaptured && g_WindowFocused && !g_RelativeMouseActive &&
+        !TouchLayerEnabledUnlocked())
         ApplyMouseCaptureLocked();
     pthread_mutex_unlock(&g_InputMutex);
 }
@@ -403,7 +839,23 @@ COMPAT_ALIGNED_STACK uint32_t CompatDrainMouseEvents(CompatInputEvent* out,
 
 COMPAT_ALIGNED_STACK bool CompatGetSdlCursorPosition(int32_t* x, int32_t* y)
 {
-    CompatHostFsScope hostFs;
+    [[maybe_unused]] CompatHostFsScope hostFs;
+    pthread_mutex_lock(&g_InputMutex);
+    const bool touchCursor =
+        g_TouchCursorValid && TouchLayerEnabledUnlocked();
+    const int32_t touchX = g_TouchCursorX;
+    const int32_t touchY = g_TouchCursorY;
+    pthread_mutex_unlock(&g_InputMutex);
+    if (touchCursor)
+    {
+        // Touch drives the game cursor directly in client (render)
+        // coordinates; the Win32 shims treat it as window-relative.
+        if (x)
+            *x = touchX;
+        if (y)
+            *y = touchY;
+        return true;
+    }
     if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
         return false;
     int mouseX = 0;
@@ -416,9 +868,95 @@ COMPAT_ALIGNED_STACK bool CompatGetSdlCursorPosition(int32_t* x, int32_t* y)
     return true;
 }
 
+COMPAT_ALIGNED_STACK bool CompatTouchEnabled()
+{
+    pthread_mutex_lock(&g_InputMutex);
+    const bool enabled = TouchLayerEnabledUnlocked();
+    pthread_mutex_unlock(&g_InputMutex);
+    return enabled;
+}
+
+COMPAT_ALIGNED_STACK void CompatTouchSetEnabled(const bool enabled)
+{
+    pthread_mutex_lock(&g_InputMutex);
+    g_TouchExplicitSet = true;
+    g_TouchExplicitEnabled = enabled;
+    if (!enabled)
+        ReleaseAllTouchLocked(0);
+    pthread_mutex_unlock(&g_InputMutex);
+}
+
+COMPAT_ALIGNED_STACK void CompatTouchPrepareSdlHints()
+{
+    // Always trap the hardware Back button so it arrives as
+    // SDL_SCANCODE_AC_BACK (mapped to DIK Escape) instead of finishing the
+    // activity, even when the touch layer itself is disabled.
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    if (!CompatTouchEnabled())
+        return;
+    // Touch is handled directly from SDL_FINGER* events, so disable SDL's
+    // synthetic mouse events from touches (they would double the input).
+    SDL_SetHintWithPriority(SDL_HINT_TOUCH_MOUSE_EVENTS, "0",
+                            SDL_HINT_OVERRIDE);
+}
+
+COMPAT_ALIGNED_STACK bool CompatTouchOverlayState(
+    compat_touch::OverlayState* out)
+{
+    if (!out)
+        return false;
+    pthread_mutex_lock(&g_InputMutex);
+    std::memset(out, 0, sizeof(*out));
+    if (!TouchLayerEnabledUnlocked())
+    {
+        pthread_mutex_unlock(&g_InputMutex);
+        return false;
+    }
+    for (int i = 0; i < compat_touch::kButtonCount; ++i)
+        out->active[i] = g_TouchButtonHeld[i];
+    out->stickActive = g_TouchStickActive;
+    out->stickX = g_TouchStickX;
+    out->stickY = g_TouchStickY;
+    pthread_mutex_unlock(&g_InputMutex);
+    return true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatTouchGetCursor(int32_t* x, int32_t* y)
+{
+    pthread_mutex_lock(&g_InputMutex);
+    const bool valid = g_TouchCursorValid && TouchLayerEnabledUnlocked();
+    const int32_t cx = g_TouchCursorX;
+    const int32_t cy = g_TouchCursorY;
+    pthread_mutex_unlock(&g_InputMutex);
+    if (!valid)
+        return false;
+    if (x)
+        *x = cx;
+    if (y)
+        *y = cy;
+    return true;
+}
+
+COMPAT_ALIGNED_STACK void CompatTouchSetSurfaceSize(const uint32_t width,
+                                                    const uint32_t height)
+{
+    pthread_mutex_lock(&g_InputMutex);
+    if (width == g_TouchSurfaceWidth && height == g_TouchSurfaceHeight)
+    {
+        pthread_mutex_unlock(&g_InputMutex);
+        return;
+    }
+    g_TouchSurfaceWidth = width;
+    g_TouchSurfaceHeight = height;
+    // Finger coordinates are normalized; re-derive nothing here and clear
+    // cursor validity so stale pixel coordinates are not reused.
+    g_TouchCursorValid = false;
+    pthread_mutex_unlock(&g_InputMutex);
+}
+
 COMPAT_ALIGNED_STACK void CompatSetMouseCapture(const bool captured)
 {
-    CompatHostFsScope hostFs;
+    [[maybe_unused]] CompatHostFsScope hostFs;
     pthread_mutex_lock(&g_InputMutex);
     g_MouseCaptured = captured;
     if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO))
@@ -428,7 +966,8 @@ COMPAT_ALIGNED_STACK void CompatSetMouseCapture(const bool captured)
     }
     if (captured)
     {
-        ApplyMouseCaptureLocked();
+        if (!TouchLayerEnabledUnlocked())
+            ApplyMouseCaptureLocked();
     }
     else
     {

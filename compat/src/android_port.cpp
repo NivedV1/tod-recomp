@@ -7,6 +7,7 @@
 #include "executor.h"
 #include "render_backend.h"
 #include "resolution.h"
+#include "sdl_input.h"
 #include "virtual_memory.h"
 
 #include <SDL.h>
@@ -243,9 +244,12 @@ namespace
         // The Android display mode is only populated after SDL's video
         // subsystem is initialised; DisplayEnsure would do this later, and
         // SDL_InitSubSystem is idempotent.
-        if (!SDL_WasInit(SDL_INIT_VIDEO) &&
-            SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
-            return false;
+        if (!SDL_WasInit(SDL_INIT_VIDEO))
+        {
+            CompatTouchPrepareSdlHints();
+            if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
+                return false;
+        }
         SDL_DisplayMode mode{};
         if (SDL_GetCurrentDisplayMode(0, &mode) != 0 || mode.w <= 0 ||
             mode.h <= 0)
@@ -253,6 +257,20 @@ namespace
         *width = static_cast<uint32_t>(mode.w);
         *height = static_cast<uint32_t>(mode.h);
         return true;
+    }
+
+    // Mirrors the --no-touch handling in main.cpp: the SDL hints must agree
+    // with the touch layer flag before SDL video initialises.
+    void ApplyNoTouchArgument(int argc, char** argv)
+    {
+        for (int i = 1; i < argc; ++i)
+        {
+            if (argv[i] && std::strcmp(argv[i], "--no-touch") == 0)
+            {
+                setenv("TOD_COMPAT_NO_TOUCH", "1", 1);
+                return;
+            }
+        }
     }
 
     bool HasResolutionArgument(int argc, char** argv)
@@ -402,6 +420,7 @@ namespace
     // Vulkan swapchain, offscreen target clear and present.
     void RunRenderProbe()
     {
+        CompatTouchPrepareSdlHints();
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0)
         {
             __android_log_print(ANDROID_LOG_ERROR, kLogTag,
@@ -517,6 +536,15 @@ extern "C" int SDL_main(int argc, char** argv)
         argumentStrings.push_back(argv[i]);
     for (const std::string& token : configTokens)
         argumentStrings.push_back(token);
+
+    {
+        std::vector<char*> hintArgs;
+        hintArgs.reserve(argumentStrings.size() + 1);
+        for (std::string& value : argumentStrings)
+            hintArgs.push_back(const_cast<char*>(value.c_str()));
+        ApplyNoTouchArgument(static_cast<int>(hintArgs.size()),
+                             hintArgs.data());
+    }
 
     // Android has no shell command line: launching the APK always means
     // "run the game", unlike the desktop CLI where --run is opt-in.

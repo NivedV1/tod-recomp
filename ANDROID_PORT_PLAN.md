@@ -1,14 +1,19 @@
 # Android port implementation plan
 
 Branch: `android-port` (based on `option-b-compat`).
-Status: A0–A3 implemented and verified on the API 30 x86 emulator (2026-12-30);
-A4 in progress (Vulkan default, immersive fullscreen, display-matched
-resolution, device screenshots and GPU readback verified; emulator SwiftShader
-performance and the optional GLES3 fallback remain open). The debug APK starts
-`TOD-GOG.exe` through `compat/`, passes the on-device TEB, W^X, fixed-mmap,
-virtual-memory and save-file self-tests, and reaches the title screen, intro
-cutscene and New Game (mission intro + `StartMap`/`MAINMAP_Map09_Jungle`).
-Known issues are listed in `PORT_NOTES.md` sections 306–308.
+Status: A0–A4 implemented; A5 implemented and mostly verified on the API 30 x86
+emulator (2026-12-30): the touch layer maps fingers to DIK/mouse state, the
+overlay is composed in the Vulkan/GPU and CPU present paths, hardware Back maps
+to Escape, and a touch-only session starts the game, navigates the title and
+main menu, starts New Game and controls the first mission (stick, mouselook,
+fire, aim/use/reload/jump/space, Escape/Return/menu arrows). A4 open items:
+SwiftShader performance (A7) and the optional GLES3 fallback. A5 open items:
+settings/save-load menu navigation, physical gamepad mapping, and verification
+of touch with a full save/reload cycle. The debug APK starts `TOD-GOG.exe`
+through `compat/`, passes the on-device TEB, W^X, fixed-mmap, virtual-memory
+and save-file self-tests, and reaches the title screen, intro cutscene and New
+Game (mission intro + `StartMap`/`MAINMAP_Map09_Jungle`). Known issues are
+listed in `PORT_NOTES.md` sections 306–309.
 
 ## 1. Goal and non-goals
 
@@ -242,22 +247,24 @@ the same visual checks; no GPU fallback errors on the default path.
 ### A5 — Input, touch controls and UI
 
 Tasks:
-- [ ] Add a touch control layer in `compat/src/` (e.g.
+- [x] Add a touch control layer in `compat/src/` (e.g.
       `android_touch.cpp`) that maps SDL finger events to DirectInput state:
   - left virtual stick → movement (`W/A/S/D`);
   - right drag area → mouse look deltas (`lX`/`lY`);
   - fire/aim/use/jump/reload buttons → mouse button / DIK keys;
   - menu buttons: Enter, Escape/Pause, Space (skip), Back.
-- [ ] Draw the touch overlay in the present path (scaled to display, no
+- [x] Draw the touch overlay in the present path (scaled to display, no
       interference with game render target/screenshots when diagnostics want
       raw frames).
-- [ ] Map Android hardware Back to Escape/Pause; handle focus loss/mouse
+- [x] Map Android hardware Back to Escape/Pause; handle focus loss/mouse
       capture semantics without needing `ClipCursor` on touch.
 - [ ] Optional: map SDL_GameController axes/buttons to DIK/mouse state for
       physical gamepads.
 - [ ] Ensure menus (`PRESS ENTER TO START`, settings, save/load) are fully
       navigable with touch/mapped keys; verify tutorial prompt and firing.
-- [ ] Unit tests for touch→DIK/mouse mapping and button layout math.
+      (Title, New Game, pause/objectives and first-mission controls verified
+      on the emulator; settings and save/load menus still to check.)
+- [x] Unit tests for touch→DIK/mouse mapping and button layout math.
 
 Exit criteria: a touch-only playthrough can start the game, reach the first
 mission, move, look, shoot, pause and open menus; no host keyboard required.

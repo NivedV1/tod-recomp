@@ -38,6 +38,8 @@ int CompatRun(int argc, char** argv)
             setenv("TOD_COMPAT_NO_TOUCH", "1", 1);
         else if (std::strcmp(argv[i], "--profile") == 0)
             setenv("TOD_COMPAT_PROFILE", "1", 1);
+        else if (std::strcmp(argv[i], "--input-trace") == 0)
+            setenv("TOD_COMPAT_INPUT_TRACE", "1", 1);
         else if (std::strcmp(argv[i], "--screenshot-every") == 0 ||
                  std::strncmp(argv[i], "--screenshot-every=", 19) == 0)
         {
@@ -103,7 +105,7 @@ int CompatRun(int argc, char** argv)
                      "[--resolution=WIDTHxHEIGHT] "
                      "[--mission=NAME|INDEX] "
                      "[--renderer=auto|software|opengl|vulkan] "
-                     "[--profile] [--screenshot-first] "
+                     "[--profile] [--input-trace] [--screenshot-first] "
                      "[--screenshot-every=N] [--no-touch] <TOD.exe>\n",
                      argv[0]);
         return 2;

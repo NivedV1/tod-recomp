@@ -737,7 +737,9 @@ given, chooses the supported mode closest to the display aspect ratio (e.g.
 1280x720 on a 16:9 emulator, enabling the wide HUD). Android-diagnostics
 options: `--profile` (log per-window Vulkan stage timings),
 `--screenshot-every N` / `--screenshot-first` (PPM frames under the internal
-`files/screenshots/` directory), `--no-touch` (reserved for A5).
+`files/screenshots/` directory), `--input-trace` (log DirectInput events and
+touch gestures to logcat), `--no-touch` (disable the touch overlay and gesture
+translation).
 
 `HOME` is mapped to the app-internal `<files>/home` directory, with
 `Documents/Total Overdose`, `.config` and `.local/share` created at startup;
@@ -779,8 +781,14 @@ clear+present.
 ### Known limitations
 
 - `x86` only; ARM64 is deferred to the A8 decision gate.
-- No touch controls yet (A5); a Bluetooth/USB keyboard or the emulator's
-  host keyboard is required to play.
+- Touch controls are enabled by default on Android: a left virtual stick maps
+  to W/A/S/D, right-half drag maps to mouse look deltas, and on-screen buttons
+  emit FIRE/AIM/USE/RLD/JMP/DGE/ESC/GO/arrow keys; the hardware Back button maps
+  to Escape. Left-half taps click the game at the touch point. The overlay is
+  composed into the GPU present image (one RGBA quad) and into CPU present
+  paths; `--no-touch` disables it for physical keyboard/mouse or gamepad use.
+  Settings and save/load menus are not yet exercised with touch, and physical
+  gamepad mapping (A5 optional) is not done.
 - Vulkan on the SwiftShader emulator is software-rasterized: `--profile`
   shows ~90% of frame time in `vkQueueWaitIdle`/`vkQueuePresentKHR`, scaling
   with pixel count (~3.4 fps at 1280x720 fullscreen, ~5–6 fps at 640x480).
@@ -788,7 +796,7 @@ clear+present.
   emulator (`-gpu host`) or an x86 device with real Vulkan for playable speed.
 - Screenshots (`--screenshot-every`) and the GPU readback probe are verified
   on device; interactive save persistence through the menus is still pending
-  touch controls (A5/A7).
+  (A7).
 - `MapResolution` hook probes RVAs `0xAB940` (`TOD-GOG.exe`) and `0x546920`
   (`unpacked_no_dvd/TOD.exe`); other binaries may need another candidate.
 
