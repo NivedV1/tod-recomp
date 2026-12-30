@@ -74,10 +74,20 @@ uint32_t CompatAudioPlayPositionAt(CompatAudioBuffer* buffer, uint64_t nowNs);
 // SDL audio device to be running, which makes it usable from unit tests.
 void CompatAudioMixerMix(int16_t* out, uint32_t frames, uint32_t deviceRate);
 
-// Starts/stops the SDL2 audio device. Start is lazy, logs failures once and is
-// safe to call repeatedly; the game keeps running silently if audio is
-// unavailable.
+// Starts/stops the SDL2 audio device. Start is lazy and safe to call
+// repeatedly; if no audio device can be opened, Start logs the failure once
+// and starts the silent fallback clock so buffer cursors and end-of-stream
+// flags still advance (the game keeps running silently).
 bool CompatAudioMixerStart();
 void CompatAudioMixerStop();
 bool CompatAudioMixerIsRunning();
+bool CompatAudioMixerUsingSilentFallback();
 uint32_t CompatAudioMixerDeviceRate();
+
+// Optional overrides (Android diagnostics):
+// - SetDriver forces the SDL audio backend name (e.g. "dummy" or a nonexistent
+//   name to exercise the silent fallback).
+// - SetTrace logs the interval, min, max and average between audio mixer
+//   callbacks (TOD_COMPAT_AUDIO_TRACE) to measure Android AAudio jitter.
+void CompatAudioMixerSetDriver(const char* driver);
+void CompatAudioMixerSetTrace(bool enabled);

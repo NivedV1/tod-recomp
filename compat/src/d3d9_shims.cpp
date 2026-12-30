@@ -1765,6 +1765,24 @@ namespace
                 {
                     presented = true;
                 }
+                else if (CompatHardwarePresenterSurfaceTransient(
+                             g_Display.presenter))
+                {
+                    // Android background/resume window transition: skip this
+                    // frame and keep the GPU device and its textures alive.
+                    static bool reportedTransient = false;
+                    if (!reportedTransient)
+                    {
+                        reportedTransient = true;
+                        std::fprintf(stderr,
+                                     "render: %s present skipped, surface "
+                                     "not ready (%s)\n",
+                                     CompatRenderBackendName(g_Display.active),
+                                     error.empty() ? "unknown error"
+                                                   : error.c_str());
+                        std::fflush(stderr);
+                    }
+                }
                 else
                 {
                     SyncSurfaceFromGpu(mutableSurface);
@@ -1785,7 +1803,24 @@ namespace
                 std::string error;
                 presented = DisplayPresentHardware(
                     surface, showFps, currentFps, &error);
-                if (!presented)
+                if (!presented &&
+                    CompatHardwarePresenterSurfaceTransient(
+                        g_Display.presenter))
+                {
+                    static bool reportedTransient = false;
+                    if (!reportedTransient)
+                    {
+                        reportedTransient = true;
+                        std::fprintf(stderr,
+                                     "render: %s present skipped, surface "
+                                     "not ready (%s)\n",
+                                     CompatRenderBackendName(g_Display.active),
+                                     error.empty() ? "unknown error"
+                                                   : error.c_str());
+                        std::fflush(stderr);
+                    }
+                }
+                else if (!presented)
                 {
                     std::fprintf(
                         stderr,

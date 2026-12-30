@@ -150,6 +150,7 @@ namespace
     {
         return arg &&
                (std::strcmp(arg, "--renderer") == 0 ||
+                std::strcmp(arg, "--audio-driver") == 0 ||
                 std::strcmp(arg, "--screenshot-every") == 0);
     }
 

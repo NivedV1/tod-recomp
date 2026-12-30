@@ -8671,3 +8671,78 @@ SwiftShader Vulkan) running `compat/` as `libmain.so` inside an SDL2
   with touch yet (A5/A7); physical gamepad mapping (A5 optional) is not done;
   stick sensitivity/dead zone feel has not been tuned on real hardware; no
   GLES3 fallback (A4 optional).
+
+## 310. Android A6: audio, Bink cutscenes and background/resume (2026-12-30)
+
+- **Observed (FFmpeg):** the prebuilt Android `x86` FFmpeg 6.1.1 static
+  libraries (`libavformat.a`, `libavcodec.a`, `libswscale.a`, `libavutil.a`,
+  `android-deps/ffmpeg-android-x86`) were configured with
+  `--disable-everything --enable-demuxer=bink --enable-decoder=bink
+  --enable-decoder=binkaudio_dct --enable-decoder=binkaudio_rdft
+  --enable-parser=bink --enable-protocol=file --enable-swscale`; the
+  symbols `ff_bink_demuxer`, `ff_bink_decoder`, `ff_binkaudio_dct_decoder`
+  and `ff_binkaudio_rdft_decoder` are present and linked into `libmain.so`
+  (APK contains only `lib/x86/libSDL2.so`, `libc++_shared.so`, `libmain.so`).
+- **Observed (AAudio):** on the API 30 `x86` emulator the game logs
+  `audio: SDL2 device opened (AAudio, 44100 Hz, 2 ch, 1024 samples)` and
+  `dumpsys audio` reports `type:AAudio ... state:started` for the app's
+  player. `AAudioStream_requestPause/requestStart` fire on background and
+  resume, so SDL's AAudio backend owns the pause/resume of the output stream.
+- **Observed (callback jitter, `--audio-trace`):** the new
+  `TOD_COMPAT_AUDIO_TRACE` / `--audio-trace` trace logs callback intervals:
+  callbacks arrive in pairs (two fills per buffer, ~0.1 ms apart) with a
+  stable mean period of 23.20 ms (1024 frames / 44100 Hz) and observed max
+  jitter ~83 ms on the SwiftShader emulator (callbacks delayed by the software
+  rasterizer's `vkQueueWaitIdle`). The cursor interpolation in
+  `CompatAudioPlayPositionAt` holds and advances at 1x over these intervals;
+  `audio_mixer_tests` covers the jitter-hold and wrap cases, and streamed
+  `mainmenu_music_loop.ogg` / cutscene audio play at 1x (Bink real-time pacing
+  `frames=647 elapsed=21.9s skipped=624` and `frames=211 elapsed=7.0s` on
+  the slow emulator).
+- **Observed (audio failure is non-fatal):** with
+  `--audio-driver tod-no-such-driver` the game logs
+  `audio: SDL_InitSubSystem(SDL_INIT_AUDIO) failed: Audio target
+  'tod-no-such-driver' not available` and
+  `audio: SDL audio init failed; using silent mixer clock (1024 frames at
+  44100 Hz)`; no AAudio player is created, the game keeps running and reaches
+  the title screen. The new silent fallback thread in `audio_mixer.cpp` mixes
+  into a scratch buffer at the callback cadence so buffer positions, loop
+  wraps and end-of-stream flags still advance without a device.
+  `--audio-driver NAME` / `--audio-driver=NAME` and `--audio-trace` were added
+  to `compat/src/main.cpp`; `audio_mixer_tests` now covers the silent fallback
+  (start without a device, cursor advance, stop, restart with `dummy`) and
+  CTest is 14/14.
+- **Observed (background/resume crash fix):** previously returning from HOME
+  destroyed the `VkDevice` because the Android `surfaceDestroyed()` invalidates
+  the `VkSurfaceKHR`; the SwiftShader emulator then crashed with
+  `FATAL | Failed to unbox VkImage ...` when the game reused its old-device
+  GPU textures. Fix in `compat/src/render_backend.cpp`: the presenter now
+  tracks the `ANativeWindow` the surface was created from, resolves
+  `vkCreateAndroidSurfaceKHR`, and on
+  `SDL_WINDOWEVENT_RESTORED` / `SDL_APP_DIDENTERFOREGROUND`
+  (`CompatHardwarePresenterNotifyWindowRestored`, hooked in
+  `compat/src/sdl_input.cpp`) or on `VK_ERROR_SURFACE_LOST_KHR` /
+  `OUT_OF_DATE` / `SUBOPTIMAL` rebuilds only the `VkSurfaceKHR` and swapchain
+  while keeping the `VkDevice` and all GPU textures/targets alive. A transient
+  missing-window state between `surfaceDestroyed` and `surfaceCreated` marks
+  `CompatHardwarePresenterSurfaceTransient`, and `d3d9_shims.cpp` skips the
+  frame instead of tearing down the presenter / falling back to software.
+  Logs: `render: vulkan surface recreated for new Android window 0x...` and
+  `render: vulkan swapchain 1280x720 format=37 images=4 presentMode=1`.
+- **Observed (device verification, API 30 x86 emulator, SwiftShader):**
+  repeated HOME → `am start com.todrecomp.compat/.TodActivity` cycles kept
+  the same process (`pid` unchanged): the emulator log shows one
+  `Created VkDevice` at startup and no `Destroyed VkDevice`/`FATAL` line on
+  resume; logcat shows `render: vulkan surface recreated for new Android
+  window 0xecdd4788` followed by `render: vulkan swapchain 1280x720
+  format=37 images=4 presentMode=1`, AAudio `state:paused` →
+  `state:started`, and the game continued from the intro to the title screen
+  (screenshot verified) with `mainmenu_music_loop.ogg` playback. The final
+  build was rebuilt and re-verified for another HOME/resume cycle with the
+  same result.
+- **Remaining / limitations:** no dedicated in-game sound capture/loopback was
+  recorded on the emulator (audio verified via `dumpsys audio`/AAudio state and
+  the host `SDL_AUDIODRIVER=disk` captures in §296/§304/§305); latency is
+  the AAudio buffer (~2×1024 frames at 44.1 kHz ≈ 46 ms plus device latency,
+  measured from the callback trace); interactive save/load and full menu
+  playthrough remain A7; no GLES3 fallback (A4 optional).

@@ -1,5 +1,6 @@
 #include "sdl_input.h"
 #include "host_fs.h"
+#include "render_backend.h"
 #include "stack_align.h"
 
 #include <SDL.h>
@@ -741,6 +742,19 @@ namespace
                 g_WindowFocused = true;
                 ApplyMouseCaptureLocked();
             }
+#if defined(SDL_VIDEO_DRIVER_ANDROID) || defined(__ANDROID__)
+            else if (event.window.event == SDL_WINDOWEVENT_RESTORED)
+            {
+                // Android resumed from the background: the ANativeWindow was
+                // recreated, so the Vulkan surface/swapchain must be rebuilt.
+                CompatHardwarePresenterNotifyWindowRestored();
+            }
+#endif
+            break;
+        case SDL_APP_DIDENTERFOREGROUND:
+#if defined(SDL_VIDEO_DRIVER_ANDROID) || defined(__ANDROID__)
+            CompatHardwarePresenterNotifyWindowRestored();
+#endif
             break;
         default:
             break;

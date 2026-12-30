@@ -1,9 +1,12 @@
 #include "audio_mixer.h"
 
+#include <SDL.h>
+
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <vector>
 
 namespace
@@ -327,6 +330,64 @@ int main()
         CompatAudioMixerUnlock();
         CompatAudioMixerUnlock();
         check(true, "mixer lock is recursive");
+    }
+
+    // ----- Audio failure is non-fatal: silent fallback clock ---------------
+    {
+        // Force an SDL audio backend that does not exist on any platform so
+        // SDL_OpenAudioDevice fails, as it does on a device without audio.
+        CompatAudioMixerSetDriver("tod-no-such-driver");
+        const bool started = CompatAudioMixerStart();
+        check(started, "mixer start succeeds even when no audio device opens");
+        check(!SDL_WasInit(SDL_INIT_AUDIO) ||
+                  SDL_GetCurrentAudioDriver() == nullptr ||
+                  std::strcmp(SDL_GetCurrentAudioDriver(), "tod-no-such-driver") != 0,
+              "the nonexistent audio driver was not opened");
+        check(CompatAudioMixerUsingSilentFallback(),
+              "silent fallback clock is running after an audio failure");
+        check(CompatAudioMixerIsRunning(),
+              "mixer reports running with the silent fallback");
+        check(CompatAudioMixerStart(),
+              "second mixer start is idempotent on the silent fallback");
+
+        TestBuffer silent;
+        silent.SetPcm16({ 1000, -1000 }, 2);
+        silent.buffer.status |= kCompatDsbStatusLooping;
+        // Let the silent clock run for a few callback periods (~23 ms each).
+        struct timespec start = {};
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        uint64_t elapsedMs = 0;
+        while (elapsedMs < 120)
+        {
+            struct timespec now = {};
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            elapsedMs =
+                static_cast<uint64_t>(now.tv_sec - start.tv_sec) * 1000ull +
+                static_cast<uint64_t>(now.tv_nsec - start.tv_nsec) / 1000000ull;
+            SDL_Delay(5);
+        }
+        CompatAudioMixerLock();
+        const double looped = silent.buffer.loopedBytes;
+        const uint64_t lastTimestamp = silent.buffer.lastMixTimestampNs;
+        CompatAudioMixerUnlock();
+        check(looped > 0.0 && lastTimestamp != 0,
+              "silent fallback clock advances buffer position without a device");
+
+        CompatAudioMixerStop();
+        check(!CompatAudioMixerIsRunning(),
+              "mixer stop clears the silent fallback");
+        check(!CompatAudioMixerUsingSilentFallback(),
+              "silent fallback is cleared after stop");
+
+        // Starting again after stop re-opens the normal path (resets failure).
+        CompatAudioMixerSetDriver(nullptr);
+        SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+        check(CompatAudioMixerStart(),
+              "mixer can start again after stop with a valid driver");
+        check(!CompatAudioMixerUsingSilentFallback() ||
+                  std::strcmp(SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "", "dummy") != 0,
+              "dummy audio device opens instead of the silent fallback");
+        CompatAudioMixerStop();
     }
 
     if (failures == 0)

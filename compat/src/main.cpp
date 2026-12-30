@@ -1,4 +1,5 @@
 #include "compat_run.h"
+#include "audio_mixer.h"
 #include "executor.h"
 #include "mission.h"
 #include "mission_compat.h"
@@ -40,6 +41,21 @@ int CompatRun(int argc, char** argv)
             setenv("TOD_COMPAT_PROFILE", "1", 1);
         else if (std::strcmp(argv[i], "--input-trace") == 0)
             setenv("TOD_COMPAT_INPUT_TRACE", "1", 1);
+        else if (std::strcmp(argv[i], "--audio-trace") == 0)
+        {
+            CompatAudioMixerSetTrace(true);
+        }
+        else if (std::strcmp(argv[i], "--audio-driver") == 0)
+        {
+            if (i + 1 < argc)
+                CompatAudioMixerSetDriver(argv[++i]);
+            else
+                rendererMissing = true;
+        }
+        else if (std::strncmp(argv[i], "--audio-driver=", 15) == 0)
+        {
+            CompatAudioMixerSetDriver(argv[i] + 15);
+        }
         else if (std::strcmp(argv[i], "--screenshot-every") == 0 ||
                  std::strncmp(argv[i], "--screenshot-every=", 19) == 0)
         {
@@ -105,7 +121,8 @@ int CompatRun(int argc, char** argv)
                      "[--resolution=WIDTHxHEIGHT] "
                      "[--mission=NAME|INDEX] "
                      "[--renderer=auto|software|opengl|vulkan] "
-                     "[--profile] [--input-trace] [--screenshot-first] "
+                     "[--profile] [--input-trace] [--audio-trace] "
+                     "[--audio-driver=NAME] [--screenshot-first] "
                      "[--screenshot-every=N] [--no-touch] <TOD.exe>\n",
                      argv[0]);
         return 2;

@@ -272,16 +272,16 @@ mission, move, look, shoot, pause and open menus; no host keyboard required.
 ### A6 — Audio and video on Android
 
 Tasks:
-- [ ] Build FFmpeg `x86` with Bink demuxer and `binkvideo`/`binkaudio`
+- [x] Build FFmpeg `x86` with Bink demuxer and `binkvideo`/`binkaudio`
       decoders enabled; link statically into `libmain.so`.
-- [ ] Verify SDL2 audio opens an Android device (OpenSL ES/AAudio); check the
+- [x] Verify SDL2 audio opens an Android device (OpenSL ES/AAudio); check the
       DirectSound mixer's callback thread and volume/pan/frequency behavior.
-- [ ] Test cutscene audio/video through `bink_shims.cpp` and
+- [x] Test cutscene audio/video through `bink_shims.cpp` and
       `bink_timing.cpp` at real-time pacing (not just fast mode); handle
       background/foreground suspend and resume.
-- [ ] Verify streamed music notifications/cursor interpolation on Android
+- [x] Verify streamed music notifications/cursor interpolation on Android
       timing (audio callback jitter can differ from desktop).
-- [ ] Make audio failure non-fatal (silent fallback as on desktop); document
+- [x] Make audio failure non-fatal (silent fallback as on desktop); document
       latency findings.
 
 Exit criteria: intro cutscene plays with synchronized soundtrack; in-game

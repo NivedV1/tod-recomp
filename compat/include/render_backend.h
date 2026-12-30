@@ -72,6 +72,18 @@ bool CompatHardwarePresenterPresent(CompatHardwarePresenter* presenter,
 // Releases all backend resources (the SDL window remains owned by the caller).
 void CompatHardwarePresenterDestroy(CompatHardwarePresenter* presenter);
 
+// Android: called when the window is restored / the app returns to the
+// foreground so the Vulkan presenter rebuilds its VkSurfaceKHR and swapchain
+// from the new ANativeWindow without destroying the VkDevice.
+void CompatHardwarePresenterNotifyWindowRestored();
+
+// True when the last Ensure/Present failure was transient because the native
+// window was not available yet (activity between surfaceDestroyed and
+// surfaceCreated).  The caller should skip the frame and keep the presenter
+// (and its GPU resources) alive instead of falling back to software.
+bool CompatHardwarePresenterSurfaceTransient(
+    const CompatHardwarePresenter* presenter);
+
 // Returns a description of the initialized backend, for example the OpenGL
 // version/renderer or the Vulkan device name; empty before Ensure succeeds.
 const char* CompatHardwarePresenterDescription(

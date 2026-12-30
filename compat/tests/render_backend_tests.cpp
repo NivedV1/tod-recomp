@@ -231,6 +231,19 @@ int main()
     check(!CompatGpuDraw(presenter, gpuTarget, &state, &vertex, 0, &error),
           "GPU draw rejects zero vertex count");
 
+    // Android surface-loss / window-restore helpers (A6): an uninitialised
+    // presenter is not transient, and the restore notification is a no-op
+    // that is safe to call without a window.
+    check(!CompatHardwarePresenterSurfaceTransient(nullptr),
+          "null presenter is not a transient surface failure");
+    check(!CompatHardwarePresenterSurfaceTransient(vulkanPresenter),
+          "fresh Vulkan presenter is not transient");
+    check(!CompatHardwarePresenterSurfaceTransient(presenter),
+          "fresh OpenGL presenter is not transient");
+    CompatHardwarePresenterNotifyWindowRestored();
+    check(!CompatHardwarePresenterSurfaceTransient(vulkanPresenter),
+          "window-restore notification alone does not mark a failure");
+
     CompatHardwarePresenterDestroy(presenter);
     CompatHardwarePresenterDestroy(vulkanPresenter);
     CompatHardwarePresenterDestroy(nullptr);

@@ -92,9 +92,11 @@ The compatibility layer now includes:
   music/cutscene buffers advance at 1x playback speed instead of at the
   frame/update rate. The device is
   opened lazily on the first non-primary `Play`; if no audio device is
-  available the error is logged once and the game keeps running silently.
-  `SDL_AUDIODRIVER=disk` with `SDL_DISKAUDIOFILE=/path/out.raw` captures the
-  mixed PCM for testing.
+  available the error is logged once and a silent fallback clock thread mixes
+  into a scratch buffer at the same 1024-frame/44.1 kHz cadence, so buffer
+  cursors, loop wraps and end-of-stream flags keep advancing while the game
+  runs without sound. `SDL_AUDIODRIVER=disk` with
+  `SDL_DISKAUDIOFILE=/path/out.raw` captures the mixed PCM for testing.
 - **Software Direct3D 9 rendering:** the device records render state, texture
   stages, sampler state, transforms, vertex/index streams, render targets,
   viewports and scissor rectangles, and rasterizes triangles and lines into
@@ -149,6 +151,12 @@ options take precedence where noted (`--renderer` overrides
 - `TOD_COMPAT_BINK_FAST=1` — disable Bink real-time frame pacing (useful for
   fast-forwarding cutscenes in automated runs; unset/`0` keeps natural pacing).
 - `TOD_COMPAT_DISABLE_DISPLAY=1` — skip SDL window creation and presentation.
+- `TOD_COMPAT_AUDIO_TRACE=1` — log the interval, min, max and average between
+  audio mixer callbacks (`audio: callback n=...`), equivalent to
+  `--audio-trace`.
+- `TOD_COMPAT_AUDIO_DRIVER=<name>` — force an SDL audio backend for the mixer
+  (e.g. `dummy`, `aaudio`, `opensles`, or a nonexistent name to exercise the
+  silent fallback), equivalent to `--audio-driver NAME`.
 - `TOD_COMPAT_INPUT_TRACE=1` — log SDL key, mouse motion, mouse button and
   wheel events (including mapped DirectInput `DIK_*` codes) to stderr, plus
   the events delivered to the game through `IDirectInputDevice8A`:
@@ -239,6 +247,8 @@ one path to the Windows executable:
 | `--resolution=WIDTHxHEIGHT` | see the list below | Override the launch resolution. Must use a lowercase `x` and match one of the supported modes exactly. Rejected values exit with status 2. Omit the option to use the game's normal resolution handling (800x600 default, changeable in SETTINGS). |
 | `--fullscreen` | none | Create the SDL window in borderless fullscreen desktop mode (`SDL_WINDOW_FULLSCREEN_DESKTOP`) instead of the default resizable window. The internal render resolution still comes from the game/`--resolution`, scaled to fill the display. Omit for windowed mode. |
 | `--mission=NAME\|INDEX` | a mission name (case-insensitive) or a decimal `Start_Mission` index | Load that mission directly when its start script runs instead of following the New Game tutorial/next-mission sequence. Invalid values exit with status 2. Omit the option for normal New Game/load-game behavior. |
+| `--audio-trace` | none | Log the interval, min, max and average between audio mixer callbacks (`audio: callback n=...`) to measure device jitter. |
+| `--audio-driver NAME` or `--audio-driver=NAME` | SDL audio backend name | Force an SDL audio backend (e.g. `dummy`, `aaudio`, `opensles`, or a nonexistent name to exercise the silent fallback). Overrides any `SDL_AUDIODRIVER` hint for the mixer's SDL_InitSubSystem. |
 | `<TOD.exe>` | path (required, exactly one positional argument) | The Windows PE32 image to load and run, for example `/path/to/TOD-GOG.exe` or `../unpacked_no_dvd/TOD_full.exe`. A missing image path or more than one positional argument prints the usage line and exits with status 2; an unreadable image path reports `load failed` and exits with status 1. |
 
 Examples:
@@ -738,8 +748,10 @@ given, chooses the supported mode closest to the display aspect ratio (e.g.
 options: `--profile` (log per-window Vulkan stage timings),
 `--screenshot-every N` / `--screenshot-first` (PPM frames under the internal
 `files/screenshots/` directory), `--input-trace` (log DirectInput events and
-touch gestures to logcat), `--no-touch` (disable the touch overlay and gesture
-translation).
+touch gestures to logcat), `--audio-trace` (log audio mixer callback
+intervals to measure AAudio jitter), `--audio-driver NAME` (force an SDL
+audio backend, e.g. `dummy` or a nonexistent name to exercise the silent
+fallback), `--no-touch` (disable the touch overlay and gesture translation).
 
 `HOME` is mapped to the app-internal `<files>/home` directory, with
 `Documents/Total Overdose`, `.config` and `.local/share` created at startup;
@@ -777,6 +789,21 @@ clear+present.
   expects the old pointer to stay valid.
 - Vulkan is the default/primary backend; the desktop OpenGL path (GLSL 120)
   is not used on Android.
+- Audio uses SDL2's AAudio backend (44100 Hz stereo S16, 1024 frames). On
+  background the system pauses the AAudio stream and on resume restarts it
+  (`AAudioStream_requestPause/Start`). If no audio device can be opened (or
+  `--audio-driver` names an unavailable one), the mixer logs the failure once
+  and runs a silent fallback clock thread at the same 1024-frame/44.1 kHz
+  cadence so buffer positions and streamed notifications keep advancing; the
+  game keeps running silently.
+- Background/resume on Android: `surfaceDestroyed()` invalidates the
+  `VkSurfaceKHR`. The Vulkan presenter keeps the `VkDevice` and all GPU
+  textures alive and, on `SDL_WINDOWEVENT_RESTORED` /
+  `SDL_APP_DIDENTERFOREGROUND` (`VK_ERROR_SURFACE_LOST_KHR` as well),
+  recreates only the surface from the new `ANativeWindow` and rebuilds the
+  swapchain (`render: vulkan surface recreated for new Android window ...`).
+  Frames presented before the new window exists are skipped instead of
+  tearing the device down.
 
 ### Known limitations
 

@@ -2,6 +2,9 @@
 #include "stack_align.h"
 
 #include <SDL.h>
+#ifdef __ANDROID__
+#include <SDL_syswm.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -1685,6 +1688,7 @@ namespace
         constexpr VkResult VK_SUCCESS = 0;
         constexpr VkResult VK_SUBOPTIMAL_KHR = 1000001003;
         constexpr VkResult VK_ERROR_OUT_OF_DATE_KHR = -1000001004;
+        constexpr VkResult VK_ERROR_SURFACE_LOST_KHR = -1000000000;
 
         constexpr uint32_t VK_STRUCTURE_TYPE_APPLICATION_INFO = 0;
         constexpr uint32_t VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1;
@@ -1724,6 +1728,15 @@ namespace
         constexpr uint32_t VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR =
             1000001000;
         constexpr uint32_t VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 1000001001;
+        constexpr uint32_t VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR =
+            1000008000;
+        struct VkAndroidSurfaceCreateInfoKHR
+        {
+            uint32_t sType;
+            const void* pNext;
+            uint32_t flags;
+            void* window;
+        };
 
         constexpr uint32_t VK_QUEUE_GRAPHICS_BIT = 0x00000001;
         constexpr uint32_t VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU = 1;
@@ -2528,6 +2541,9 @@ namespace
                                                  const void*);
         using PFN_vkGetDeviceQueue = void (*)(VkDevice, uint32_t, uint32_t,
                                                VkQueue*);
+        using PFN_vkCreateAndroidSurfaceKHR = VkResult (*)(
+            VkInstance, const VkAndroidSurfaceCreateInfoKHR*, const void*,
+            VkSurfaceKHR*);
         using PFN_vkCreateSwapchainKHR = VkResult (*)(
             VkDevice, const VkSwapchainCreateInfoKHR*, const void*,
             VkSwapchainKHR*);
@@ -2682,6 +2698,19 @@ namespace
 
         VkInstance instance = nullptr;
         VkSurfaceKHR surface = 0;
+        // Android: the ANativeWindow behind the SDL window is destroyed when
+        // the activity is backgrounded and a new one is created on resume.
+        // The VkSurfaceKHR (and swapchain) then have to be recreated from
+        // the new window while the VkDevice and all game textures stay
+        // alive. surfaceNativeWindow records the window the current surface
+        // was created from; surfaceDirty forces a recreation on the next
+        // present.
+        void* surfaceNativeWindow = nullptr;
+        bool surfaceDirty = false;
+        // Set when the last ensure/present failed only because the native
+        // window was not available yet; the caller should skip the frame
+        // instead of tearing the device down.
+        bool surfaceTransient = false;
         vk::VkPhysicalDevice physicalDevice = nullptr;
         vk::VkDevice device = nullptr;
         vk::VkQueue queue = nullptr;
@@ -2705,6 +2734,7 @@ namespace
             getPhysicalDeviceMemoryProperties = nullptr;
         vk::PFN_vkCreateDevice createDevice = nullptr;
         vk::PFN_vkDestroyDevice destroyDevice = nullptr;
+        vk::PFN_vkCreateAndroidSurfaceKHR createAndroidSurfaceKHR = nullptr;
         vk::PFN_vkDestroySurfaceKHR destroySurfaceKHR = nullptr;
         vk::PFN_vkGetDeviceQueue getDeviceQueue = nullptr;
         vk::PFN_vkCreateSwapchainKHR createSwapchainKHR = nullptr;
@@ -3269,6 +3299,125 @@ namespace
     }
 
     bool CreateVulkanSwapchain(VulkanPresenter& v, uint32_t width,
+                                uint32_t height, std::string* error);
+
+    // Set by CompatHardwarePresenterNotifyWindowRestored() (called from the
+    // SDL event pump on SDL_WINDOWEVENT_RESTORED / app foreground) so the
+    // next present rebuilds the Vulkan surface even if the new ANativeWindow
+    // happens to reuse the same address as the destroyed one.
+    bool g_VulkanSurfaceRecreateRequested = false;
+
+    // Android: the ANativeWindow backing the SDL window is destroyed while
+    // the activity is in the background and recreated on resume.  The
+    // VkSurfaceKHR is bound to that window, so once the window changes the
+    // surface (and its swapchain) must be rebuilt; the VkDevice and every
+    // GPU texture/target allocated from it stay valid.  On other platforms
+    // this is a no-op.
+    bool VulkanAndroidSurfaceChanged(VulkanPresenter& v)
+    {
+#ifdef __ANDROID__
+        if (g_VulkanSurfaceRecreateRequested)
+            return true;
+        if (!v.window)
+            return false;
+        SDL_SysWMinfo wmInfo;
+        SDL_VERSION(&wmInfo.version);
+        if (!SDL_GetWindowWMInfo(v.window, &wmInfo) ||
+            wmInfo.subsystem != SDL_SYSWM_ANDROID)
+            return false;
+        return wmInfo.info.android.window != v.surfaceNativeWindow;
+#else
+        (void)v;
+        return false;
+#endif
+    }
+
+    bool RecreateVulkanSurface(VulkanPresenter& v, std::string* error)
+    {
+#ifdef __ANDROID__
+        if (!v.window || !v.instance || !v.createAndroidSurfaceKHR ||
+            !v.destroySurfaceKHR)
+            return SetVulkanError(
+                error, "cannot recreate the Android Vulkan surface");
+        SDL_SysWMinfo wmInfo;
+        SDL_VERSION(&wmInfo.version);
+        if (!SDL_GetWindowWMInfo(v.window, &wmInfo) ||
+            wmInfo.subsystem != SDL_SYSWM_ANDROID ||
+            !wmInfo.info.android.window)
+        {
+            // No surface exists between surfaceDestroyed() and
+            // surfaceCreated(); the frame is simply skipped.
+            v.surfaceTransient = true;
+            return SetVulkanError(
+                error, "Android native window is not available yet");
+        }
+        if (v.queue)
+            v.queueWaitIdle(v.queue);
+        DestroyVulkanSwapchain(v);
+        const VkInstance instance = v.instance;
+        const VkSurfaceKHR oldSurface = v.surface;
+        v.surface = 0;
+        if (oldSurface)
+            v.destroySurfaceKHR(instance, oldSurface, nullptr);
+        vk::VkAndroidSurfaceCreateInfoKHR createInfo{};
+        createInfo.sType =
+            vk::VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+        createInfo.window = wmInfo.info.android.window;
+        const vk::VkResult result = v.createAndroidSurfaceKHR(
+            v.instance, &createInfo, nullptr, &v.surface);
+        if (result != vk::VK_SUCCESS)
+        {
+            v.surface = 0;
+            v.surfaceDirty = true;
+            // The old window is gone and the new one was not ready for a
+            // surface yet: skip frames and retry on the next present.
+            v.surfaceTransient = true;
+            return SetVulkanError(
+                error, "vkCreateAndroidSurfaceKHR failed (" +
+                           std::to_string(result) + ")");
+        }
+        v.surfaceNativeWindow = wmInfo.info.android.window;
+        v.surfaceDirty = false;
+        std::fprintf(stderr,
+                     "render: vulkan surface recreated for new Android window "
+                     "%p\n",
+                     wmInfo.info.android.window);
+        std::fflush(stderr);
+        return true;
+#else
+        (void)v;
+        (void)error;
+        return false;
+#endif
+    }
+
+    // Called when acquire/present reports OUT_OF_DATE, SUBOPTIMAL or
+    // SURFACE_LOST: rebuild the surface (only when the Android window changed
+    // or the surface was actually lost) and then the swapchain, without
+    // touching the VkDevice.
+    bool RecoverVulkanSurface(VulkanPresenter& v, const uint32_t width,
+                               const uint32_t height,
+                               const bool forceRecreateSurface,
+                               std::string* error)
+    {
+        if (forceRecreateSurface || v.surfaceDirty ||
+            VulkanAndroidSurfaceChanged(v))
+        {
+            if (!RecreateVulkanSurface(v, error))
+                return false;
+        }
+        DestroyVulkanSwapchain(v);
+        if (!CreateVulkanSwapchain(v, width, height, error))
+        {
+            // Keep the device alive; the new window may not accept a
+            // swapchain until it has been fully (re)created.
+            v.surfaceTransient = true;
+            return false;
+        }
+        return true;
+    }
+
+    bool CreateVulkanSwapchain(VulkanPresenter& v, uint32_t width,
                                 uint32_t height, std::string* error)
     {
         vk::VkSurfaceCapabilitiesKHR caps{};
@@ -3573,6 +3722,17 @@ namespace
             return SetVulkanError(
                 error, std::string("SDL_Vulkan_CreateSurface failed: ") +
                            SDL_GetError());
+        v.surfaceNativeWindow = nullptr;
+        v.surfaceDirty = false;
+#ifdef __ANDROID__
+        {
+            SDL_SysWMinfo wmInfo;
+            SDL_VERSION(&wmInfo.version);
+            if (SDL_GetWindowWMInfo(v.window, &wmInfo) &&
+                wmInfo.subsystem == SDL_SYSWM_ANDROID)
+                v.surfaceNativeWindow = wmInfo.info.android.window;
+        }
+#endif
 
         bool ok = true;
         ok = ok && ResolveInstance(v.getInstanceProcAddr, v.instance,
@@ -3609,6 +3769,13 @@ namespace
                        v.getPhysicalDeviceMemoryProperties);
         ok = ok && ResolveInstance(v.getInstanceProcAddr, v.instance,
                                     "vkCreateDevice", v.createDevice);
+#ifdef __ANDROID__
+        // Optional: only needed to rebuild the surface when the ANativeWindow
+        // changes (activity going to the background and back).
+        ResolveInstance(v.getInstanceProcAddr, v.instance,
+                        "vkCreateAndroidSurfaceKHR",
+                        v.createAndroidSurfaceKHR);
+#endif
         ok = ok && ResolveInstance(v.getInstanceProcAddr, v.instance,
                                     "vkDestroySurfaceKHR",
                                     v.destroySurfaceKHR);
@@ -3994,11 +4161,40 @@ namespace
                              v.requestedHeight != height);
         v.requestedWidth = width;
         v.requestedHeight = height;
+        // Android: a new ANativeWindow (resumed activity) invalidates the
+        // VkSurfaceKHR even when the requested size did not change.
+        v.surfaceTransient = false;
+        bool recreatedSurface = false;
+        if (v.surfaceDirty || (v.swapchain && VulkanAndroidSurfaceChanged(v)))
+        {
+            g_VulkanSurfaceRecreateRequested = false;
+            if (!RecreateVulkanSurface(v, error))
+            {
+                // Retry the surface rebuild on the next present; frames in
+                // between are skipped while the device stays alive.
+                v.surfaceDirty = true;
+                return false;
+            }
+            v.recreatePending = true;
+            recreatedSurface = true;
+        }
         if (!v.swapchain || v.recreatePending || sizeChanged)
         {
             DestroyVulkanSwapchain(v);
             if (!CreateVulkanSwapchain(v, width, height, error))
             {
+                // After a surface recreation the new window may not be
+                // ready for a swapchain yet; keep the VkDevice (and every
+                // texture allocated from it) alive and retry next frame
+                // instead of tearing everything down.
+                if ((recreatedSurface || v.surfaceDirty ||
+                     g_VulkanSurfaceRecreateRequested) &&
+                    v.device)
+                {
+                    v.surfaceDirty = true;
+                    v.surfaceTransient = true;
+                    return false;
+                }
                 DestroyVulkan(v);
                 return false;
             }
@@ -4019,10 +4215,12 @@ namespace
         result = v.acquireNextImageKHR(v.device, v.swapchain, 0xFFFFFFFFFFFFFFFFull,
                                         v.imageAvailable, 0, &imageIndex);
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
-            result == vk::VK_SUBOPTIMAL_KHR)
+            result == vk::VK_SUBOPTIMAL_KHR ||
+            result == vk::VK_ERROR_SURFACE_LOST_KHR)
         {
-            DestroyVulkanSwapchain(v);
-            if (!CreateVulkanSwapchain(v, width, height, error))
+            if (!RecoverVulkanSurface(
+                    v, width, height,
+                    result == vk::VK_ERROR_SURFACE_LOST_KHR, error))
                 return false;
             result = v.acquireNextImageKHR(v.device, v.swapchain,
                                             0xFFFFFFFFFFFFFFFFull,
@@ -4128,8 +4326,11 @@ namespace
         // rasterizer's frame pacing simple.
         v.queueWaitIdle(v.queue);
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
-            result == vk::VK_SUBOPTIMAL_KHR)
+            result == vk::VK_SUBOPTIMAL_KHR ||
+            result == vk::VK_ERROR_SURFACE_LOST_KHR)
         {
+            if (result == vk::VK_ERROR_SURFACE_LOST_KHR)
+                v.surfaceDirty = true;
             v.recreatePending = true;
             return true;
         }
@@ -5925,11 +6126,12 @@ namespace
                 slot.imageAvailable, 0, &imageIndex);
         }
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
-            result == vk::VK_SUBOPTIMAL_KHR)
+            result == vk::VK_SUBOPTIMAL_KHR ||
+            result == vk::VK_ERROR_SURFACE_LOST_KHR)
         {
-            DestroyVulkanSwapchain(v);
-            if (!CreateVulkanSwapchain(v, target->width, target->height,
-                                        error))
+            if (!RecoverVulkanSurface(
+                    v, target->width, target->height,
+                    result == vk::VK_ERROR_SURFACE_LOST_KHR, error))
                 return false;
             if (!EnsureVulkanSwapchainGpu(v, error))
                 return false;
@@ -6137,8 +6339,11 @@ namespace
         }
         resetBatch();
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
-            result == vk::VK_SUBOPTIMAL_KHR)
+            result == vk::VK_SUBOPTIMAL_KHR ||
+            result == vk::VK_ERROR_SURFACE_LOST_KHR)
         {
+            if (result == vk::VK_ERROR_SURFACE_LOST_KHR)
+                v.surfaceDirty = true;
             v.recreatePending = true;
             return true;
         }
@@ -6189,6 +6394,10 @@ namespace
         v.device = nullptr;
         v.instance = nullptr;
         v.surface = 0;
+        v.surfaceNativeWindow = nullptr;
+        v.surfaceDirty = false;
+        v.surfaceTransient = false;
+        g_VulkanSurfaceRecreateRequested = false;
         v.library = nullptr;
         v.description.clear();
         v.swapchainImages.clear();
@@ -7060,6 +7269,18 @@ void CompatHardwarePresenterDestroy(CompatHardwarePresenter* presenter)
     else if (presenter->kind == CompatRendererKind::Vulkan)
         DestroyVulkan(presenter->vulkan);
     delete presenter;
+}
+
+COMPAT_ALIGNED_STACK void CompatHardwarePresenterNotifyWindowRestored()
+{
+    g_VulkanSurfaceRecreateRequested = true;
+}
+
+COMPAT_ALIGNED_STACK bool CompatHardwarePresenterSurfaceTransient(
+    const CompatHardwarePresenter* presenter)
+{
+    return presenter && presenter->kind == CompatRendererKind::Vulkan &&
+           presenter->vulkan.surfaceTransient;
 }
 
 const char* CompatHardwarePresenterDescription(
