@@ -8,6 +8,7 @@
 #include "render_backend.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -18,6 +19,11 @@ int CompatRun(int argc, char** argv)
     const char* renderer = nullptr;
     bool rendererMissing = false;
     const char* imagePath = nullptr;
+#ifdef __ANDROID__
+    // Phones/tablets have no desktop window manager; default to borderless
+    // fullscreen (immersive) unless the config explicitly asks for --windowed.
+    requestedFullscreen = true;
+#endif
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--run") == 0)
@@ -26,6 +32,29 @@ int CompatRun(int argc, char** argv)
             showFps = true;
         else if (std::strcmp(argv[i], "--fullscreen") == 0)
             requestedFullscreen = true;
+        else if (std::strcmp(argv[i], "--windowed") == 0)
+            requestedFullscreen = false;
+        else if (std::strcmp(argv[i], "--no-touch") == 0)
+            setenv("TOD_COMPAT_NO_TOUCH", "1", 1);
+        else if (std::strcmp(argv[i], "--profile") == 0)
+            setenv("TOD_COMPAT_PROFILE", "1", 1);
+        else if (std::strcmp(argv[i], "--screenshot-every") == 0 ||
+                 std::strncmp(argv[i], "--screenshot-every=", 19) == 0)
+        {
+            const char* value = nullptr;
+            if (argv[i][18] == '=')
+                value = argv[i] + 19;
+            else if (i + 1 < argc)
+                value = argv[++i];
+            if (!value)
+            {
+                std::fprintf(stderr, "--screenshot-every needs a number\n");
+                return 2;
+            }
+            setenv("TOD_COMPAT_SCREENSHOT_EVERY", value, 1);
+        }
+        else if (std::strcmp(argv[i], "--screenshot-first") == 0)
+            setenv("TOD_COMPAT_SCREENSHOT_FIRST", "1", 1);
         else if (std::strcmp(argv[i], "--renderer") == 0)
         {
             if (i + 1 < argc)
@@ -70,10 +99,12 @@ int CompatRun(int argc, char** argv)
     if (!imagePath || rendererMissing)
     {
         std::fprintf(stderr,
-                     "usage: %s [--run] [--show-fps] [--fullscreen] "
+                     "usage: %s [--run] [--show-fps] [--fullscreen|--windowed] "
                      "[--resolution=WIDTHxHEIGHT] "
                      "[--mission=NAME|INDEX] "
-                     "[--renderer=auto|software|opengl|vulkan] <TOD.exe>\n",
+                     "[--renderer=auto|software|opengl|vulkan] "
+                     "[--profile] [--screenshot-first] "
+                     "[--screenshot-every=N] [--no-touch] <TOD.exe>\n",
                      argv[0]);
         return 2;
     }

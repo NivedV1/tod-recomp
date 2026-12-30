@@ -6,6 +6,7 @@
 #include "compat_run.h"
 #include "executor.h"
 #include "render_backend.h"
+#include "resolution.h"
 #include "virtual_memory.h"
 
 #include <SDL.h>
@@ -146,7 +147,9 @@ namespace
 
     bool ArgIsOptionWithSeparateValue(const char* arg)
     {
-        return arg && std::strcmp(arg, "--renderer") == 0;
+        return arg &&
+               (std::strcmp(arg, "--renderer") == 0 ||
+                std::strcmp(arg, "--screenshot-every") == 0);
     }
 
     // Reads whitespace-separated tokens from a config file. Double quotes group
@@ -228,6 +231,40 @@ namespace
         }
         std::fclose(file);
         return tokens;
+    }
+
+    // Android display width/height from SDL's Android video data (filled by
+    // Android_SetScreenResolution before SDL_main).  Falls back to the SDL
+    // desktop display mode once SDL video is up.
+    bool QueryAndroidDisplaySize(uint32_t* width, uint32_t* height)
+    {
+        if (!width || !height)
+            return false;
+        // The Android display mode is only populated after SDL's video
+        // subsystem is initialised; DisplayEnsure would do this later, and
+        // SDL_InitSubSystem is idempotent.
+        if (!SDL_WasInit(SDL_INIT_VIDEO) &&
+            SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
+            return false;
+        SDL_DisplayMode mode{};
+        if (SDL_GetCurrentDisplayMode(0, &mode) != 0 || mode.w <= 0 ||
+            mode.h <= 0)
+            return false;
+        *width = static_cast<uint32_t>(mode.w);
+        *height = static_cast<uint32_t>(mode.h);
+        return true;
+    }
+
+    bool HasResolutionArgument(int argc, char** argv)
+    {
+        for (int i = 1; i < argc; ++i)
+        {
+            if (!argv[i])
+                continue;
+            if (std::strncmp(argv[i], "--resolution", 12) == 0)
+                return true;
+        }
+        return false;
     }
 
     bool HasImageArgument(int argc, char** argv)
@@ -404,14 +441,38 @@ namespace
             if (!target ||
                 !CompatGpuTargetEnsure(presenter, target, 640, 360, &error) ||
                 !CompatGpuTargetClear(presenter, target, true, 0xFF204080u,
-                                      true, 1.0f, &error) ||
-                !CompatGpuPresent(presenter, target, nullptr, 0, 0, &error))
+                                      true, 1.0f, &error))
             {
-                LogErrorString("render probe Vulkan present failed", error);
+                LogErrorString("render probe Vulkan ensure/clear failed", error);
             }
             else
             {
-                LogInfo("render probe Vulkan clear+present: PASS");
+                // A4: verify the GPU->CPU readback path (CompatGpuTargetReadBgra)
+                // returns the cleared colour in BGRA order.
+                std::vector<uint8_t> pixels(640u * 360u * 4u, 0);
+                if (!CompatGpuTargetReadBgra(presenter, target, pixels.data(),
+                                             640, 360, 640 * 4, &error))
+                {
+                    LogErrorString("render probe Vulkan readback failed", error);
+                }
+                else
+                {
+                    const uint8_t* const p = pixels.data() +
+                        (180u * 640u + 320u) * 4u;
+                    if (p[0] == 0x80u && p[1] == 0x40u && p[2] == 0x20u &&
+                        p[3] == 0xFFu)
+                        LogInfo("render probe Vulkan readback: PASS");
+                    else
+                        __android_log_print(
+                            ANDROID_LOG_ERROR, kLogTag,
+                            "render probe Vulkan readback: FAIL (BGRA %02X %02X %02X %02X)",
+                            p[0], p[1], p[2], p[3]);
+                }
+                if (!CompatGpuPresent(presenter, target, nullptr, 0, 0,
+                                       &error))
+                    LogErrorString("render probe Vulkan present failed", error);
+                else
+                    LogInfo("render probe Vulkan clear+present: PASS");
             }
         }
 
@@ -465,6 +526,37 @@ extern "C" int SDL_main(int argc, char** argv)
             hasRunFlag = true;
     if (!hasRunFlag)
         argumentStrings.insert(argumentStrings.begin() + 1, "--run");
+
+    // Android: pick a default back-buffer mode matching the display aspect
+    // ratio (16:9 phones/tablets otherwise get the 4:3 800x600 default
+    // stretched to the screen) unless config/args already chose one.
+    {
+        std::vector<char*> probeArgs;
+        probeArgs.reserve(argumentStrings.size() + 1);
+        for (std::string& value : argumentStrings)
+            probeArgs.push_back(const_cast<char*>(value.c_str()));
+        if (!HasResolutionArgument(static_cast<int>(probeArgs.size()),
+                                   probeArgs.data()))
+        {
+            uint32_t displayWidth = 0;
+            uint32_t displayHeight = 0;
+            Resolution chosen{};
+            if (QueryAndroidDisplaySize(&displayWidth, &displayHeight) &&
+                CompatResolutionChooseForDisplay(displayWidth, displayHeight,
+                                                 &chosen) &&
+                (chosen.width != 800 || chosen.height != 600))
+            {
+                char mode[32] = {};
+                std::snprintf(mode, sizeof(mode), "--resolution=%ux%u",
+                              chosen.width, chosen.height);
+                argumentStrings.push_back(mode);
+                __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                    "default resolution %ux%u for display %ux%u",
+                                    chosen.width, chosen.height, displayWidth,
+                                    displayHeight);
+            }
+        }
+    }
 
     std::vector<char*> arguments;
     arguments.reserve(argumentStrings.size() + 1);

@@ -8589,3 +8589,46 @@ SwiftShader Vulkan) running `compat/` as `libmain.so` inside an SDL2
   menus yet (no touch controls, A5); external-storage unmount is only handled
   by the default-image-not-found log path. Desktop Linux path behavior is
   unchanged (`win32_path_tests` still passes).
+
+## 308. Android A4 presentation: Vulkan, fullscreen, resolution, profiling (2026-12-30)
+
+- **Observed:** on Android `libvulkan.so` is loaded first (falling back to
+  `libvulkan.so.1`); the device log shows
+  `render: backend=vulkan (Vulkan SwiftShader Device (Subzero) (other))
+  (requested=vulkan)` and `render: vulkan swapchain 1280x720 format=37
+  images=4 presentMode=1` (B8G8R8A8_UNORM + MAILBOX had been chosen by the
+  existing format/present-mode search). `SDL_Vulkan_GetInstanceExtensions` and
+  `SDL_Vulkan_CreateSurface` complete on the Android surface.
+- **Derived/observed:** Android now defaults to borderless immersive
+  fullscreen (`requestedFullscreen = true` in `compat/src/main.cpp` under
+  `__ANDROID__`; `--windowed` opts out) and, when no `--resolution` is given,
+  picks the supported mode closest to the display aspect (new
+  `CompatResolutionChooseForDisplay`, host-tested in `resolution_tests`). On
+  the 1280x720 emulator this logs
+  `default resolution 1280x720 for display 1280x720` and
+  `resolution: projection aspect 1.777778 (1280x720), wide HUD enabled`;
+  `dumpsys` still reports `mStable=[0,36][1280,648]`, but a screencap shows
+  the full 1280x720 frame with no navigation bar.
+- **Observed:** the on-device Vulkan render probe (started when the configured
+  image is missing) now also calls `CompatGpuTargetReadBgra` after clearing
+  to `0xFF204080`; logcat shows `render probe Vulkan readback: PASS` and
+  `render probe Vulkan clear+present: PASS` (BGRA bytes 80 40 20 FF).
+- **Observed:** PPM screenshots on device via config
+  `--screenshot-every N` / `--screenshot-first` write under
+  `/data/data/com.todrecomp.compat/files/screenshots/` (P6, surface size,
+  e.g. 800x600 left the 1280x720 swapchain letterboxed in windowed mode).
+  Verified content by pulling a frame.
+- **Observed (profiling, `--profile`):** the Vulkan presenter logs per-window
+  stage timings. At 1280x720 on the SwiftShader emulator (~3.3–3.5 fps
+  fullscreen, ~1.7 fps forced `--resolution=1280x720` in windowed, ~4.9–6.5
+  fps at 640x480) roughly 750 ms/window is `vk_flush_submit`
+  (`vkQueueWaitIdle` after each batch submit, ~190 ms × 4 batches) and
+  ~320 ms/window is `vk_present` (`vkQueuePresentKHR`, ~80 ms × 4); our draw
+  recording (`vk_draw` ~1.4 ms × 16, `vk_batch_reset` ~2 ms × 8) is ~1–2%.
+  The cost is fill-rate bound in SwiftShader and scales with pixel count; it
+  is not a compat-layer CPU bottleneck.
+- **Remaining / limitations:** no GLES3 fallback yet (optional in A4; Vulkan
+  works on the emulator); smooth performance on SwiftShader is not achievable
+  and is deferred to A7. Safe-area notch insets are not queried (fullscreen
+  landscape uses SDLActivity's default immersive layout); touch controls and
+  interactive save-slot verification are still A5/A7.

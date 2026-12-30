@@ -34,6 +34,28 @@ int main()
               mode.width == 2560 && mode.height == 1440,
           "parse 2560x1440");
 
+    Resolution chosen{};
+    check(CompatResolutionChooseForDisplay(1280, 720, &chosen) &&
+              chosen.width == 1280 && chosen.height == 720,
+          "default mode for 1280x720 display is 1280x720 (16:9)");
+    check(CompatResolutionChooseForDisplay(1920, 1080, &chosen) &&
+              chosen.width == 1920 && chosen.height == 1080,
+          "default mode for 1920x1080 display is 1920x1080");
+    check(CompatResolutionChooseForDisplay(800, 1280, &chosen) &&
+              chosen.width == 1280 && chosen.height == 720,
+          "portrait display is rotated before choosing a mode");
+    check(CompatResolutionChooseForDisplay(720, 1280, &chosen) &&
+              chosen.width == 1280 && chosen.height == 720,
+          "720x1280 phone chooses 1280x720");
+    check(CompatResolutionChooseForDisplay(2048, 1536, &chosen) &&
+              chosen.width == 1600 && chosen.height == 1200,
+          "4:3 tablet chooses the largest 4:3 mode that fits");
+    check(CompatResolutionChooseForDisplay(1024, 600, &chosen) &&
+              chosen.width == 800 && chosen.height == 600,
+          "small 16:9 display falls back to the largest mode that fits");
+    check(!CompatResolutionChooseForDisplay(320, 240, &chosen),
+          "display smaller than every supported mode has no choice");
+
     check(CompatResolutionAspect(640, 480) == 640.0f / 480.0f,
           "aspect 640x480 is 4:3");
     check(CompatResolutionAspect(800, 600) == 800.0f / 600.0f,

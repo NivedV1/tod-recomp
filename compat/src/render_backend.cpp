@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <cstring>
 #include <dlfcn.h>
 #include <map>
@@ -76,6 +77,137 @@ namespace
         }
         return *a == '\0' && *b == '\0';
     }
+
+    // ----- Optional stage profiling (TOD_COMPAT_PROFILE=1) ------------------
+    // Accumulates wall-clock nanoseconds per named stage and logs a summary
+    // once per second.  Disabled entirely unless the environment variable is
+    // non-empty and not "0", so normal runs pay only one branch per stage.
+    bool ProfileEnabled()
+    {
+        static const bool enabled = []
+        {
+            const char* const value = std::getenv("TOD_COMPAT_PROFILE");
+            return value && *value && std::strcmp(value, "0") != 0;
+        }();
+        return enabled;
+    }
+
+    using ProfileClock = std::chrono::steady_clock;
+
+    struct ProfileStage
+    {
+        const char* name = nullptr;
+        uint64_t totalNs = 0;
+        uint64_t maxNs = 0;
+        uint64_t count = 0;
+    };
+
+    struct ProfileState
+    {
+        ProfileStage stages[16];
+        uint32_t stageCount = 0;
+        ProfileClock::time_point lastLog = ProfileClock::now();
+    };
+
+    ProfileState& Profile()
+    {
+        static ProfileState state;
+        return state;
+    }
+
+    inline uint64_t ProfileNowNs()
+    {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                ProfileClock::now().time_since_epoch())
+                .count());
+    }
+
+    uint32_t ProfileStageIndex(const char* const name)
+    {
+        ProfileState& state = Profile();
+        for (uint32_t i = 0; i < state.stageCount; ++i)
+            if (state.stages[i].name == name)
+                return i;
+        if (state.stageCount >= 16)
+            return 0;
+        const uint32_t index = state.stageCount++;
+        state.stages[index].name = name;
+        return index;
+    }
+
+    void ProfileRecord(const uint32_t index, const uint64_t elapsedNs)
+    {
+        if (index >= 16)
+            return;
+        ProfileState& state = Profile();
+        ProfileStage& stage = state.stages[index];
+        stage.totalNs += elapsedNs;
+        if (elapsedNs > stage.maxNs)
+            stage.maxNs = elapsedNs;
+        ++stage.count;
+    }
+
+    // Emits a one-line summary (avg/max per stage and per-second totals) and
+    // resets the counters.  Called once per second from ProfileTick().
+    void ProfileDump(const double window)
+    {
+        ProfileState& state = Profile();
+        std::fprintf(stderr, "profile: window=%.2fs", window);
+        for (uint32_t i = 0; i < state.stageCount; ++i)
+        {
+            ProfileStage& s = state.stages[i];
+            if (!s.count)
+                continue;
+            const double totalMs = static_cast<double>(s.totalNs) / 1e6;
+            std::fprintf(stderr, " %s=%.1fms avg=%.2f x%llu max=%.1fms",
+                         s.name, totalMs,
+                         totalMs / static_cast<double>(s.count),
+                         static_cast<unsigned long long>(s.count),
+                         static_cast<double>(s.maxNs) / 1e6);
+            s.totalNs = 0;
+            s.maxNs = 0;
+            s.count = 0;
+        }
+        std::fprintf(stderr, "\n");
+        std::fflush(stderr);
+    }
+
+    // Cheap per-present check: writes the summary once a second elapses even
+    // when a stage (e.g. submit) is still inside a single long call.
+    void ProfileTick()
+    {
+        if (!ProfileEnabled())
+            return;
+        ProfileState& state = Profile();
+        const ProfileClock::time_point now = ProfileClock::now();
+        const double window =
+            std::chrono::duration<double>(now - state.lastLog).count();
+        if (window < 1.0)
+            return;
+        state.lastLog = now;
+        ProfileDump(window);
+    }
+
+    // RAII stage timer: records one sample when it goes out of scope.
+    struct ProfileScope
+    {
+        uint32_t index = 0;
+        uint64_t startNs = 0;
+        explicit ProfileScope(const char* const name)
+        {
+            if (!ProfileEnabled())
+                return;
+            index = ProfileStageIndex(name);
+            startNs = ProfileNowNs();
+        }
+        ~ProfileScope()
+        {
+            if (!ProfileEnabled() || !startNs)
+                return;
+            ProfileRecord(index, ProfileNowNs() - startNs);
+        }
+    };
 
     template <typename Fn>
     bool LoadAddress(void* address, Fn& out)
@@ -3380,9 +3512,17 @@ namespace
 
     bool InitVulkanDevice(VulkanPresenter& v, std::string* error)
     {
+#ifdef __ANDROID__
+        // Android's NDK Vulkan loader is always libvulkan.so; older Android
+        // releases may not ship the libvulkan.so.1 compatibility symlink.
+        v.library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+        if (!v.library)
+            v.library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#else
         v.library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
         if (!v.library)
             v.library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+#endif
         if (!v.library)
             return SetVulkanError(error,
                                    "could not load libvulkan.so.1 or libvulkan.so");
@@ -4013,8 +4153,11 @@ namespace
 
     bool FlushVulkanBatch(VulkanPresenter& v, std::string* error)
     {
-        if (!WaitForAllBatchSlotsIdle(v, error))
-            return false;
+        {
+            ProfileScope profileWait("vk_flush_wait");
+            if (!WaitForAllBatchSlotsIdle(v, error))
+                return false;
+        }
         if (!v.batchRecording)
             return true;
         VulkanPresenter::VulkanBatchSlot& slot =
@@ -4028,11 +4171,12 @@ namespace
         submit.sType = vk::VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &slot.commandBuffer;
-        result = v.queueSubmit(v.queue, 1, &submit, 0);
-        if (result != vk::VK_SUCCESS)
-            return SetVulkanError(error, "vkQueueSubmit failed (" +
-                                              std::to_string(result) + ")");
-        result = v.queueWaitIdle(v.queue);
+        {
+            ProfileScope profileFlush("vk_flush_submit");
+            result = v.queueSubmit(v.queue, 1, &submit, 0);
+            if (result == vk::VK_SUCCESS)
+                result = v.queueWaitIdle(v.queue);
+        }
         if (result != vk::VK_SUCCESS)
             return SetVulkanError(error, "vkQueueWaitIdle failed (" +
                                               std::to_string(result) + ")");
@@ -4908,6 +5052,7 @@ namespace
             v.batchSlots[v.batchSlotIndex];
         if (!WaitForBatchSlotIdle(v, v.batchSlotIndex, error))
             return false;
+        ProfileScope profileReset("vk_batch_reset");
         vk::VkResult result =
             v.resetDescriptorPool(v.device, slot.drawPool, 0);
         if (result != vk::VK_SUCCESS)
@@ -5402,12 +5547,16 @@ namespace
             return SetVulkanError(error, "invalid GPU draw arguments");
         if (state->primitiveType < 1u || state->primitiveType > 6u)
             return SetVulkanError(error, "unsupported primitive type");
+        ProfileScope profileDraw("vk_draw");
         if (!EnsureVulkanGpu(v, error))
             return false;
 
         vk::VkPipeline pipeline = 0;
-        if (!GetVulkanDrawPipeline(v, state, &pipeline, error))
-            return false;
+        {
+            ProfileScope profilePipeline("vk_pipeline");
+            if (!GetVulkanDrawPipeline(v, state, &pipeline, error))
+                return false;
+        }
 
         const uint32_t stageCount =
             state->stageCount > 2 ? 2 : state->stageCount;
@@ -5605,6 +5754,7 @@ namespace
         bufferInfo.offset = uniformOffset;
         bufferInfo.range = sizeof(VkDrawUniforms);
 
+        ProfileScope profileRecord("vk_record");
         vk::VkWriteDescriptorSet writes[3]{};
         writes[0].sType = vk::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[0].dstSet = set;
@@ -5725,14 +5875,18 @@ namespace
     {
         if (!target || !target->color.vkImage)
             return SetVulkanError(error, "GPU target is not initialized");
+        ProfileTick();
         if (!EnsureVulkanGpu(v, error))
             return false;
         if (!EnsureVulkan(v, target->width, target->height, error))
             return false;
         if (!EnsureVulkanSwapchainGpu(v, error))
             return false;
-        if (!EnsureDrawBatch(v, error))
-            return false;
+        {
+            ProfileScope profileEnsure("vk_ensure_batch");
+            if (!EnsureDrawBatch(v, error))
+                return false;
+        }
         VulkanPresenter::VulkanBatchSlot& slot =
             v.batchSlots[v.batchSlotIndex];
 
@@ -5763,9 +5917,13 @@ namespace
         }
 
         uint32_t imageIndex = 0;
-        vk::VkResult result = v.acquireNextImageKHR(
-            v.device, v.swapchain, 0xFFFFFFFFFFFFFFFFull,
-            slot.imageAvailable, 0, &imageIndex);
+        vk::VkResult result = vk::VK_SUCCESS;
+        {
+            ProfileScope profileAcquire("vk_acquire");
+            result = v.acquireNextImageKHR(
+                v.device, v.swapchain, 0xFFFFFFFFFFFFFFFFull,
+                slot.imageAvailable, 0, &imageIndex);
+        }
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
             result == vk::VK_SUBOPTIMAL_KHR)
         {
@@ -5953,7 +6111,10 @@ namespace
         submit.pCommandBuffers = &slot.commandBuffer;
         submit.signalSemaphoreCount = 2;
         submit.pSignalSemaphores = signalSemaphores;
-        result = v.queueSubmit(v.queue, 1, &submit, slot.fence);
+        {
+            ProfileScope profileSubmit("vk_submit");
+            result = v.queueSubmit(v.queue, 1, &submit, slot.fence);
+        }
         if (result != vk::VK_SUCCESS)
         {
             resetBatch();
@@ -5970,7 +6131,10 @@ namespace
         present.swapchainCount = 1;
         present.pSwapchains = &v.swapchain;
         present.pImageIndices = &imageIndex;
-        result = v.queuePresentKHR(v.queue, &present);
+        {
+            ProfileScope profilePresent("vk_present");
+            result = v.queuePresentKHR(v.queue, &present);
+        }
         resetBatch();
         if (result == vk::VK_ERROR_OUT_OF_DATE_KHR ||
             result == vk::VK_SUBOPTIMAL_KHR)

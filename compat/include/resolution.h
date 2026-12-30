@@ -78,6 +78,51 @@ inline bool CompatResolutionIsSupported(const uint32_t width,
     return false;
 }
 
+// Picks the best supported back-buffer mode for a display whose dimensions
+// are given in either orientation.  Prefers the closest aspect ratio, then
+// the largest mode that fits inside the display, so a 16:9 phone gets
+// 1280x720/1920x1080 (wide HUD) instead of the 4:3 engine default.
+inline bool CompatResolutionChooseForDisplay(const uint32_t displayWidth,
+                                              const uint32_t displayHeight,
+                                              Resolution* const out)
+{
+    if (!out || !displayWidth || !displayHeight)
+        return false;
+    const uint32_t width =
+        displayWidth >= displayHeight ? displayWidth : displayHeight;
+    const uint32_t height =
+        displayWidth >= displayHeight ? displayHeight : displayWidth;
+    const float displayAspect = CompatResolutionAspect(width, height);
+    const Resolution* best = nullptr;
+    float bestAspectDelta = 0.f;
+    uint64_t bestArea = 0;
+    for (uint32_t i = 0; i < kSupportedResolutionCount; ++i)
+    {
+        const Resolution& mode = kSupportedResolutions[i];
+        if (mode.width > width || mode.height > height)
+            continue;
+        float delta = CompatResolutionAspect(mode.width, mode.height) -
+                      displayAspect;
+        if (delta < 0.f)
+            delta = -delta;
+        // Aspect is the primary key; ignore differences under 1% so a larger
+        // exact-ish mode wins on area.
+        const bool sameAspect = delta <= bestAspectDelta * 1.01f + 0.005f;
+        const uint64_t area = static_cast<uint64_t>(mode.width) * mode.height;
+        if (!best || (!sameAspect && delta < bestAspectDelta) ||
+            (sameAspect && area > bestArea))
+        {
+            best = &mode;
+            bestAspectDelta = delta;
+            bestArea = area;
+        }
+    }
+    if (!best)
+        return false;
+    *out = *best;
+    return true;
+}
+
 inline bool CompatResolutionParse(const char* const text, Resolution* const out)
 {
     if (!text || !out)

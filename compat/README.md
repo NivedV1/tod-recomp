@@ -731,7 +731,13 @@ internal), one or more whitespace-separated tokens per line, `#`/`;` comments,
 double quotes for tokens with spaces. The tokens are appended to the normal
 `tod_compat` command line (`--renderer vulkan` is the default via
 `TOD_COMPAT_RENDERER`; other examples: `--show-fps`, `--resolution=1280x720`,
-`--mission=5`). `--run` is always implied.
+`--mission=5`). `--run` is always implied. Android defaults to immersive
+landscape fullscreen (`--windowed` opts out) and, when `--resolution` is not
+given, chooses the supported mode closest to the display aspect ratio (e.g.
+1280x720 on a 16:9 emulator, enabling the wide HUD). Android-diagnostics
+options: `--profile` (log per-window Vulkan stage timings),
+`--screenshot-every N` / `--screenshot-first` (PPM frames under the internal
+`files/screenshots/` directory), `--no-touch` (reserved for A5).
 
 `HOME` is mapped to the app-internal `<files>/home` directory, with
 `Documents/Total Overdose`, `.config` and `.local/share` created at startup;
@@ -749,8 +755,10 @@ adb logcat -s TODCompat:V
 
 At startup the app runs platform self-tests (`teb-fs`,
 `exec-memory-rw-to-rx`, `exec-memory-rwx`, `fixed-mmap-0x400000`,
-`virtual-memory`) and logs PASS/FAIL. If no game image is found it runs the
-built-in Vulkan clear+present render probe instead.
+`virtual-memory`, `android-save-file`) and logs PASS/FAIL. If no game image is
+found it runs the built-in Vulkan render probe: device creation, 640x360
+target clear, `CompatGpuTargetReadBgra` readback (BGRA order check) and
+clear+present.
 
 ### Android-specific behaviour
 
@@ -773,10 +781,14 @@ built-in Vulkan clear+present render probe instead.
 - `x86` only; ARM64 is deferred to the A8 decision gate.
 - No touch controls yet (A5); a Bluetooth/USB keyboard or the emulator's
   host keyboard is required to play.
-- Vulkan present on the SwiftShader emulator runs at about 2.3 fps; this is
-  the emulator host present path, not a game-logic limit.
-- Save persistence across app restart and screenshots on device are not yet
-  verified (A3/A4).
+- Vulkan on the SwiftShader emulator is software-rasterized: `--profile`
+  shows ~90% of frame time in `vkQueueWaitIdle`/`vkQueuePresentKHR`, scaling
+  with pixel count (~3.4 fps at 1280x720 fullscreen, ~5–6 fps at 640x480).
+  This is the emulator's software GPU, not a game-logic limit; use a host-GPU
+  emulator (`-gpu host`) or an x86 device with real Vulkan for playable speed.
+- Screenshots (`--screenshot-every`) and the GPU readback probe are verified
+  on device; interactive save persistence through the menus is still pending
+  touch controls (A5/A7).
 - `MapResolution` hook probes RVAs `0xAB940` (`TOD-GOG.exe`) and `0x546920`
   (`unpacked_no_dvd/TOD.exe`); other binaries may need another candidate.
 

@@ -1,11 +1,14 @@
 # Android port implementation plan
 
 Branch: `android-port` (based on `option-b-compat`).
-Status: A0–A2 implemented and verified on the API 30 x86 emulator (2026-12-30).
-The debug APK starts `TOD-GOG.exe` through `compat/`, passes the on-device TEB,
-W^X, fixed-mmap and virtual-memory self-tests, and reaches New Game (mission
-intro + `StartMap`/`MAINMAP_Map09_Jungle`). A3 (saves) and later milestones
-are still open. Known issues are listed in `PORT_NOTES.md` section 306.
+Status: A0–A3 implemented and verified on the API 30 x86 emulator (2026-12-30);
+A4 in progress (Vulkan default, immersive fullscreen, display-matched
+resolution, device screenshots and GPU readback verified; emulator SwiftShader
+performance and the optional GLES3 fallback remain open). The debug APK starts
+`TOD-GOG.exe` through `compat/`, passes the on-device TEB, W^X, fixed-mmap,
+virtual-memory and save-file self-tests, and reaches the title screen, intro
+cutscene and New Game (mission intro + `StartMap`/`MAINMAP_Map09_Jungle`).
+Known issues are listed in `PORT_NOTES.md` sections 306–308.
 
 ## 1. Goal and non-goals
 
@@ -207,26 +210,30 @@ Android storage; save/reload works after killing and relaunching the app.
 ### A4 — Graphics and presentation
 
 Tasks:
-- [ ] Make **Vulkan** the Android default/primary backend:
+- [x] Make **Vulkan** the Android default/primary backend:
   - load `libvulkan.so` on Android (instead of `libvulkan.so.1`) and link the
     NDK Vulkan loader;
   - create the Android surface through `SDL_Vulkan_CreateSurface`;
   - validate swapchain format/modes and mailbox/immediate/FIFO selection on
     mobile GPUs;
   - verify shader/pipeline path and `CompatGpuTargetReadBgra` readbacks.
-- [ ] Implement/verify resize and rotation: landscape locked, resolution from
+- [x] Implement/verify resize and rotation: landscape locked, resolution from
       config/default matching the window, fullscreen immersive, safe-area
       handling for notches.
 - [ ] Add an optional **GLES3** path if Vulkan is unavailable on a target
       emulator/device: request `SDL_GL_CONTEXT_PROFILE_ES`, compile the
     draw/present shaders as GLSL ES 3.00, replace desktop-only GL calls, and
     fall back to the software present path only for diagnostics.
-- [ ] Verify `SDL_WINDOW_OPENGL`/`SDL_WINDOW_VULKAN` flags, `SDL_GL_GetDrawableSize`
+- [x] Verify `SDL_WINDOW_OPENGL`/`SDL_WINDOW_VULKAN` flags, `SDL_GL_GetDrawableSize`
       and `SDL_Vulkan_GetInstanceExtensions` behave under Android.
-- [ ] Check the 4:3/16:9 widescreen constants still work with mobile viewports
+- [x] Check the 4:3/16:9 widescreen constants still work with mobile viewports
     and mission aspect culling.
-- [ ] Capture screenshots on device (using existing PPM screenshot facility
+- [x] Capture screenshots on device (using existing PPM screenshot facility
       pointed at app storage, or a debug readback path).
+- [ ] Emulator performance (A7 target): SwiftShader spends ~90% of the frame
+      in `vkQueueWaitIdle`/`vkQueuePresentKHR` (fill-rate bound, scales with
+      pixel count). Profile with `--profile`; still ~2–3 fps at 800x600 and
+      ~1.6 fps at 1280x720 on the emulator.
 
 Exit criteria: intro cutscene and in-mission scene render on Vulkan on emulator
 with an x86 image; audio/video stay synchronized; OpenGL if implemented passes
