@@ -8746,3 +8746,86 @@ SwiftShader Vulkan) running `compat/` as `libmain.so` inside an SDL2
   the AAudio buffer (~2×1024 frames at 44.1 kHz ≈ 46 ms plus device latency,
   measured from the callback trace); interactive save/load and full menu
   playthrough remain A7; no GLES3 fallback (A4 optional).
+
+## 311. Android A7: playthrough, direct missions, performance and packaging (2026-12-31)
+
+- **Observed (touch-only playthrough, API 30 `x86` emulator, SwiftShader,
+  1280x720):** with the touch overlay only (`adb shell input` swipes) the app
+  went title screen → `GO` → main menu → `OPTIONS` → `SETTINGS` (changed
+  `HORIZONTAL AXIS` to `INVERTED` with `<` and back with `>`) → back → `NEW
+  GAME` → tutorial → first mission. The log shows
+  `BLOCK LOAD: (mission) MM010_ErnestoCruz` with the 3D scene rendered and the
+  objective "Get to the plane on the airstrip"; `ESC` opened `OBJECTIVES` and
+  `GO` the pause menu, and `LOAD GAME` reported "No save data present"
+  before any slot existed.
+- **Observed (load path):** the host-produced slot `~/Documents/Total
+  Overdose/savegames/Slot00` (327680 bytes) was pushed to
+  `/data/data/com.todrecomp.compat/files/home/Documents/Total Overdose/savegames/Slot00`
+  (owner `u0_a167`, mode 600). `LOAD GAME` then listed
+  `AUTO SAVE — LOS TOROS / ZONA INDUSTRIAL / Global Score: 67971`, and
+  selecting it printed `Loading...` followed by
+  `BLOCK LOAD: (map) MAINMAP_Map03_LosToros_Industrial`,
+  `(submap) SUBMAP03_Map03_LosToros_Industrial`,
+  `(mission) InterMission_AFTER_GetTheCar` and
+  `(playerdata) PlayerData_Conquistador`; the screenshot shows the mission
+  running with HUD, score 61911 and the touch overlay, and pause → Resume Game
+  returns to gameplay.
+- **Observed (direct mission from `config.txt`):** `--mission=MM020_ContactMarco`
+  in `files/config.txt` logs `mission: selecting MM020_ContactMarco
+  (Start_Mission=3, offset=23)` at the `MissionCtrl` start script and then
+  `BLOCK LOAD: (map) MAINMAP_Map02_LosToros_Downtown` /
+  `BLOCK LOAD: (mission) MM020_ContactMarco`, rendering the mission at
+  1280x720 with the objective and FPS overlay. `--mission` alone does not
+  bypass the intro: the hook fires when `MissionCtrl`'s script `0x2ED` runs,
+  which still needs `NEW GAME`/`GO` (the first `GO` launches the game from the
+  title screen, the second confirms New Game).
+- **Observed (widescreen):** `--resolution=1280x720` (and the Android default on
+  the 1280x720 display) logs `resolution: projection aspect 1.777778
+  (1280x720), wide HUD enabled` and `render: vulkan swapchain 1280x720
+  format=37 images=4 presentMode=1`. With `wm size 1920x1080` and
+  `--resolution=1920x1080` the same lines report `(1920x1080)` and
+  `vulkan swapchain 1920x1080`; a screencap of the cutscene shows the full
+  1920x1080 frame with the touch overlay scaled to the larger surface. The
+  display was returned to 1280x720 with `wm size reset`.
+- **Observed (performance, `--show-fps` / `--profile`):** on SwiftShader the
+  intro/title runs at 1.6–1.7 fps at 1280x720 and ~4.3–4.5 fps at 640x480
+  (1080p: 0.7 fps). One 1280x720 profile window (`window=1.18s`) is dominated
+  by `vk_flush_submit=736.3ms avg=368.17 x2 max=373.7ms` and
+  `vk_present=381.9ms avg=190.96 x2 max=192.6ms`, while our recording is
+  `vk_draw=10.8ms avg=1.35 x8`, `vk_batch_reset=8.1ms` and
+  `vk_wait=0.6ms`; the cost scales with pixel count, so it is the software
+  rasterizer (fill rate/Vulkan queue), not compat-layer CPU work. Startup
+  asset loading and the first Bink frames are likewise dominated by the same
+  present path (`bink: playback complete frames=3371 elapsed=112.577s
+  skipped=3188` on a full-length intro run).
+- **Derived/observed (packaging):** new `scripts/check_android_apk.sh` fails on
+  game extensions (`.naz/.main/.mission/.fragment/.playerdata/.bik/.ogg/.dll/
+  .exe/...`), any `assets/` directory, non-`lib/x86` or unexpected native
+  libraries, a non-x86 `native-code` manifest, a wrong package/activity, and
+  on tracked game files or `.so/.a/.o/.apk` in git. It passes for the
+  Gradle-wrapper build (`./gradlew --no-daemon assembleDebug`, 3,399,044-byte
+  debug APK, 14 entries: `lib/x86/{libSDL2,libmain,libc++_shared}.so`, dex,
+  manifest, `resources.arsc`, launcher icons). `android/THIRD_PARTY_NOTICES.md`
+  records SDL2 (zlib), FFmpeg 6.1.1 (LGPL-2.1-or-later; the dependency build's
+  `config.h` reports `FFMPEG_LICENSE "LGPL version 2.1 or later"`,
+  `CONFIG_GPL 0`, `CONFIG_VERSION3 0`), `libc++_shared` (Apache-2.0 with LLVM
+  exceptions) and the Gradle wrapper, plus how the static-FFmpeg relinking
+  obligation is met (unmodified upstream source, published build script, all
+  of `libmain.so`'s object code shipped as source).
+- **Derived:** `.github/workflows/android-build.yml` reproduces the APK build on
+  a stock runner (NDK `26.3.11579264`, `scripts/build_android_deps.sh` cached
+  by script hash, Gradle wrapper `assembleDebug`, the packaging script, and a
+  7-day debug-APK artifact). It needs no game files and only runs on
+  `workflow_dispatch` or changes to `android/`, `compat/` or the two Android
+  scripts, so `linux-build.yml` stays unaffected. The same recipe was run
+  locally through the wrapper (`BUILD SUCCESSFUL in 45s`) to confirm the
+  wrapper path, not just the system Gradle install.
+- **Remaining / limitations:** *Total Overdose* exposes no manual save slot in
+  its menus (only `LOAD GAME`); saves are written by the authored
+  `SAVEPOINT`/autosave scripts, so a save produced by playing a mission to its
+  checkpoint was not captured. The write path is covered by the
+  `android-save-file` self-test (§307) and the load path is verified above
+  with a real slot. `1920x1080` was only tested through `wm size` on the same
+  emulator (no native 1080p device); no GLES3 fallback (A4 optional); physical
+  gamepad mapping (A5 optional) still open; smooth performance still requires a
+  real Vulkan device rather than SwiftShader.

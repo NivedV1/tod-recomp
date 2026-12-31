@@ -717,8 +717,24 @@ TOD_FFMPEG_ROOT=/path/to/android-deps/ffmpeg-android-x86 \
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Check the package before installing or sharing it (no game data, x86 only,
+expected libraries, package/activity ids, and no tracked build outputs in the
+repository):
+
+```bash
+scripts/check_android_apk.sh android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+`android/THIRD_PARTY_NOTICES.md` lists the licences of everything in the APK
+(SDL2 zlib, FFmpeg LGPL-2.1-or-later built without GPL parts, libc++, Gradle
+wrapper) and how the static FFmpeg relinking obligation is met.
+
 The host Linux build and its CTest suite are unaffected by the Android branch
-in `compat/CMakeLists.txt`.
+in `compat/CMakeLists.txt`. `.github/workflows/android-build.yml` runs the same
+steps in CI (NDK `26.3.11579264`, dependency build cached by script hash, APK
+assembled with the Gradle wrapper, packaging checks, 7-day debug APK artifact);
+it needs no game files and is triggered by `workflow_dispatch` or changes to
+`android/`, `compat/` or the two Android scripts.
 
 ### Game files and configuration
 
@@ -814,16 +830,28 @@ clear+present.
   to Escape. Left-half taps click the game at the touch point. The overlay is
   composed into the GPU present image (one RGBA quad) and into CPU present
   paths; `--no-touch` disables it for physical keyboard/mouse or gamepad use.
-  Settings and save/load menus are not yet exercised with touch, and physical
-  gamepad mapping (A5 optional) is not done.
+  Title/main menu, Options/Settings, Load Game, New Game confirmation,
+  Objectives/HUD and mission pause menus were all driven with the overlay, and
+  the virtual stick walks the player on foot; physical gamepad mapping (A5
+  optional) is not done.
 - Vulkan on the SwiftShader emulator is software-rasterized: `--profile`
   shows ~90% of frame time in `vkQueueWaitIdle`/`vkQueuePresentKHR`, scaling
-  with pixel count (~3.4 fps at 1280x720 fullscreen, ~5–6 fps at 640x480).
-  This is the emulator's software GPU, not a game-logic limit; use a host-GPU
-  emulator (`-gpu host`) or an x86 device with real Vulkan for playable speed.
+  with pixel count. Measured on an API 30 x86 emulator at 1280x720: 1.6–1.7
+  fps during the intro/title, with a 1.18 s frame window dominated by
+  `vk_flush_submit` 736 ms (2 waits) and `vk_present` 382 ms; the same scene at
+  640x480 runs at ~4.3 fps. This is the emulator's software GPU, not a
+  game-logic limit; use a host-GPU emulator (`-gpu host`) or an x86 device with
+  real Vulkan for playable speed.
+- The game exposes no manual save slot in its menus (only `LOAD GAME`); saves
+  are written by the authored autosave/`SAVEPOINT` scripts at mission
+  checkpoints. Loading a host-produced `Slot00` through `LOAD GAME` works on
+  Android (`InterMission_AFTER_GetTheCar` resumed on
+  `MAINMAP_Map03_LosToros_Industrial`), and the platform `android-save-file`
+  self-test verifies that the mapped `$HOME/Documents/Total Overdose/savegames`
+  directory is writable, but a save produced by playing a mission to its
+  checkpoint has not been captured yet.
 - Screenshots (`--screenshot-every`) and the GPU readback probe are verified
-  on device; interactive save persistence through the menus is still pending
-  (A7).
+  on device.
 - `MapResolution` hook probes RVAs `0xAB940` (`TOD-GOG.exe`) and `0x546920`
   (`unpacked_no_dvd/TOD.exe`); other binaries may need another candidate.
 

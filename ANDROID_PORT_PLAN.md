@@ -1,19 +1,18 @@
 # Android port implementation plan
 
 Branch: `android-port` (based on `option-b-compat`).
-Status: A0–A4 implemented; A5 implemented and mostly verified on the API 30 x86
-emulator (2026-12-30): the touch layer maps fingers to DIK/mouse state, the
-overlay is composed in the Vulkan/GPU and CPU present paths, hardware Back maps
-to Escape, and a touch-only session starts the game, navigates the title and
-main menu, starts New Game and controls the first mission (stick, mouselook,
-fire, aim/use/reload/jump/space, Escape/Return/menu arrows). A4 open items:
-SwiftShader performance (A7) and the optional GLES3 fallback. A5 open items:
-settings/save-load menu navigation, physical gamepad mapping, and verification
-of touch with a full save/reload cycle. The debug APK starts `TOD-GOG.exe`
+Status: A0–A7 implemented (2026-12-31). The debug APK starts `TOD-GOG.exe`
 through `compat/`, passes the on-device TEB, W^X, fixed-mmap, virtual-memory
-and save-file self-tests, and reaches the title screen, intro cutscene and New
-Game (mission intro + `StartMap`/`MAINMAP_Map09_Jungle`). Known issues are
-listed in `PORT_NOTES.md` sections 306–309.
+and save-file self-tests, plays the intro cutscene with AAudio soundtrack,
+reaches the title screen and a touch-only main menu, runs New Game, the
+tutorial and the first mission, and loads a save slot through `LOAD GAME`.
+A7 verified a direct `--mission=` launch, 1280x720 and 1920x1080 presentation,
+SwiftShader performance figures, the packaging/licence checks and the Android
+CI build job. Open items: the game exposes no manual save, so an autosave
+produced by gameplay is still to be captured; the optional GLES3 fallback, the
+optional physical gamepad mapping and ARM (`A8` decision gate) remain. Details
+and limitations are in `PORT_NOTES.md` sections 306–311 and
+`compat/README.md`.
 
 ## 1. Goal and non-goals
 
@@ -290,21 +289,41 @@ music/effects play; app backgrounding/resume does not hang audio threads.
 ### A7 — Integration, performance and release packaging
 
 Tasks:
-- [ ] Full emulator playthrough: title → main menu → settings → New Game →
+- [x] Full emulator playthrough: title → main menu → settings → New Game →
       tutorial/first mission → save → exit/relaunch → load save.
-- [ ] Test direct mission loading (`--mission=...` equivalent via config) and
+      Done touch-only on the API 30 `x86` emulator up to a running mission
+      (`MM010_ErnestoCruz`) with `OBJECTIVES`/pause menus and a `LOAD GAME`
+      round trip that resumed `InterMission_AFTER_GetTheCar` on
+      `MAINMAP_Map03_LosToros_Industrial`. Caveat: the game has no manual save
+      slot (only `LOAD GAME`); saves come from the authored autosave scripts,
+      so the loaded slot was produced on the host. The on-device write path is
+      covered by the `android-save-file` self-test (PORT_NOTES §307, §311).
+- [x] Test direct mission loading (`--mission=...` equivalent via config) and
       widescreen resolutions (e.g. `1280x720`, `1920x1080` if emulator supports).
-- [ ] Performance pass on emulator/device: target smooth gameplay on Vulkan;
+      `--mission=MM020_ContactMarco` in `files/config.txt` loads
+      `MAINMAP_Map02_LosToros_Downtown`; 1280x720 and `wm size 1920x1080` both
+      report the matching projection aspect, wide HUD and swapchain.
+- [x] Performance pass on emulator/device: target smooth gameplay on Vulkan;
       record FPS; profile startup/asset loading and shader compilation hitches.
-- [ ] Verify no game assets/binaries are in the APK; verify repo has no game
+      Recorded 1.6–1.7 fps at 1280x720, ~4.3 fps at 640x480, 0.7 fps at
+      1920x1080 on SwiftShader; `--profile` shows ~95% of the frame window in
+      `vk_flush_submit`/`vk_present`, i.e. software-rasterizer fill rate, not
+      compat CPU work. Smooth gameplay needs a real Vulkan device.
+- [x] Verify no game assets/binaries are in the APK; verify repo has no game
       data; review third-party licenses (SDL2/FFmpeg).
-- [ ] Add `compat/README.md` Android section with dependency build steps,
+      `scripts/check_android_apk.sh` enforces this in one command;
+      `android/THIRD_PARTY_NOTICES.md` records the licences and the LGPL
+      relinking route.
+- [x] Add `compat/README.md` Android section with dependency build steps,
       `adb push` layout, APK install/build commands, known limitations, and
       the x86-only requirement.
-- [ ] Optional release artifact: debug APK instructions only; do not publish
+- [x] Optional release artifact: debug APK instructions only; do not publish
       a binary with game data.
-- [ ] Keep host Linux CI green; add Android build job if SDK/NDK deps can be
+- [x] Keep host Linux CI green; add Android build job if SDK/NDK deps can be
       fetched reproducibly in CI without game files.
+      `.github/workflows/android-build.yml` builds, checks and uploads the
+      debug APK (workflow_dispatch + path-filtered pushes); `linux-build.yml`
+      is unchanged.
 
 Exit criteria: documented, reproducible debug APK build; complete scripted or
 manual playthrough on x86 Android emulator; known limitations listed.
