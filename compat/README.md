@@ -823,7 +823,13 @@ clear+present.
 
 ### Known limitations
 
-- `x86` only; ARM64 is deferred to the A8 decision gate.
+- `x86` only; ARM64 is deferred to the A8 decision gate, whose inputs,
+  options and gate conditions are written up in
+  [`../ANDROID_ARM_DESIGN_NOTE.md`](../ANDROID_ARM_DESIGN_NOTE.md) (2026-12-31).
+  Short version: no off-the-shelf x86→ARM translator can be combined with this
+  layer (Box64/Box32 and FEX target Linux ELF and reach Windows through Wine),
+  so ARM means writing a guest CPU engine inside `compat/`; the decision is
+  deferred until guest CPU/frame is measured on real arm64 hardware.
 - Touch controls are enabled by default on Android: a left virtual stick maps
   to W/A/S/D, right-half drag maps to mouse look deltas, and on-screen buttons
   emit FIRE/AIM/USE/RLD/JMP/DGE/ESC/GO/arrow keys; the hardware Back button maps

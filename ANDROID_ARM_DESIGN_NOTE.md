@@ -1,0 +1,268 @@
+# Android ARM (A8) decision gate — design note
+
+Status: **analysis only. No ARM work started** (per `ANDROID_PORT_PLAN.md` §A8:
+"Do not start ARM work before the x86 Android path is stable; document findings
+in a separate design note"). Date: 2026-12-31, after A0–A7 were implemented and
+verified on the API 30 `x86` emulator (`PORT_NOTES.md` §311).
+
+This note records (a) the measured inputs for the decision, (b) the two options
+with their real work items and risks, and (c) the gate conditions that must be
+satisfied before any ARM code is written. It deliberately does **not** add a
+dependency, change the build system, or touch the x86 APK path.
+
+## 1. The question
+
+`ANDROID_PORT_PLAN.md` §A8 asks to choose between:
+
+1. integrating an x86→ARM binary translator with the compat layer's
+   SDL/GL callbacks, or
+2. finishing the native reimplementation on `master` for arm64 (removing 32-bit
+   pointer assumptions, implementing Android GLES/Vulkan + touch).
+
+The x86 Android APK (A0–A7) is effectively an emulator/Chromebook target:
+current arm64-only phone SoCs (Cortex-A510/A715/X3-class, armv9) are the
+majority of real devices, so a decision matters for anything beyond emulators.
+
+## 2. Measured inputs (this session)
+
+All numbers below were produced with the commands shown; nothing here is a
+guess or an execution claim from static analysis.
+
+### 2.1 Guest image shape
+
+```
+$ objdump -f TOD-GOG.exe
+TOD-GOG.exe:     file format pei-i386      (PE32, 5 sections, 6,860,800 bytes)
+$ objdump -h TOD-GOG.exe
+  0 .text   005b1394  00401000   ...      (5,970,836 bytes of code)
+$ objdump -d --no-show-raw-insn TOD-GOG.exe | awk '/^ +[0-9a-f]+:/{print $2}' \
+    | sort | uniq -c | sort -rn
+1,688,711 decoded instructions / 459 distinct mnemonics
+```
+
+Instruction mix (static counts, whole `.text`):
+
+| family | count | note |
+| --- | --- | --- |
+| `mov` | 551,133 | integer core |
+| `push` / `pop` | 215,124 / 46,238 | x86 stack discipline is load-bearing |
+| `movss` | 140,312 | SSE scalar float: the game's main FP path |
+| `call` | 111,323 | incl. indirect; `ret` 18,264 |
+| `int3` | 94,661 | inter-function padding, never executed |
+| `lea` | 55,291 | address arithmetic |
+| `je`/`jne`/`jmp` | 46,775 / 25,221 / 19,939 | branchy control flow |
+| `mulss`/`addss`/`subss` | 23,569 / 15,145 / 7,747 | SSE |
+| `movaps`/`xorps` | 11,190 / 5,918 | SSE |
+| x87 total | 24,157 | `flds` 8,347, `fstps` 6,054, `fmuls` 4,812, `fadd` 159, `fsub` 106, `fdiv` 18 |
+
+SSE-family instructions (`…ss/…ps/…sd/…pd`) total **218,139**; x87 **24,157**.
+Rare but mandatory legacy forms: `lahf` 865, `sahf` 70, `daa` 150, `das` 35,
+`aaa` 33, `into` 31, `loop` 31, `shld` 11, `shrd` 4, `fsin` 8, `fcos` 5,
+`fpatan` 16, `f2xm1` 10, `fprem` 7.
+
+### 2.2 Compat surface that a translator would reuse
+
+`compat/` already implements the entire Win32 environment the game needs:
+
+```
+$ grep -c "__attribute__((stdcall" compat/src/{win32,d3d9,dsound,dinput,bink}_shims.cpp
+win32_shims  202   d3d9_shims 121   dsound_shims 81   dinput_shims 87   bink_shims 7
+```
+
+→ **498 guest-facing stubs**, plus 199 entries in the `win32_shims.cpp` import
+table, the PE32 loader (`compat/src/pe_image.cpp`, which rejects non-i386 via
+`kMachineI386`), the `%fs` TEB/PEB with a terminated SEH chain
+(`executor.cpp:541`), the Vulkan/CPU present paths, SDL2 audio/input, the Bink
+decoder and the touch overlay. None of this is CPU-specific except the way the
+guest code is executed.
+
+### 2.3 Guest CPU budget per frame
+
+`--profile` windows on the API 30 `x86` emulator (KVM-backed `/dev/kvm`
+present), subtracting the instrumented Vulkan phases from the window:
+
+| resolution | window | frames | instrumented `vk_*` | residual (guest + frontend) |
+| --- | --- | --- | --- | --- |
+| 1280x720 | 1.18 s | 2 | ~1138 ms (`vk_flush_submit` 736 + `vk_present` 382) | **~21 ms/frame** |
+| 640x480 | 1.12 s | 5 | ~1002 ms (`vk_flush_submit` 636 + `vk_present` 316) | **~23.6 ms/frame** |
+
+The residual is resolution-independent, so it is CPU work, not fill rate; the
+SwiftShader GPU work that dominates these frames is an emulator artifact.
+Interpretation (inferred, not measured): a mid-range arm64 phone is roughly
+2–4× slower than this desktop-class x86 host for single-thread integer/FP
+code, so guest work would be ~45–90 ms/frame there before any emulation
+overhead.
+
+### 2.4 Native-reimplementation audit surface (`../TOD_tools`)
+
+```
+TOD1: 155 .cpp + 160 .h        Linux backends: 31 .cpp
+338 TODO/FIXME/stub markers    214 PLATFORM_LINUX conditionals
+12 files use __rdtsc           46 files use DirectXMath XMMATRIX
+8 inline __asm blocks
+```
+
+and `AGENTS.md` §3: the script compiler / `ScriptThread` tick is still
+unported (M6) and the renderer still stubs scene geometry, effects and shaders,
+so the native path has no playable state today.
+
+## 3. Option 1 — x86→ARM translation inside `compat/`
+
+### 3.1 No off-the-shelf translator can be dropped in
+
+Checked this session against the upstream projects:
+
+- **Box64 / Box32** (`ptitseb/box64`): translates **Linux ELF** guests and wraps
+  host libraries; 32-bit x86 support (`-DBOX32=1`) is still experimental
+  (issue #196), and Windows binaries need Wine (WoW64). It loads ELF, not PE.
+- **FEX-Emu** (`FEX-Emu/FEX`): "run x86 applications on ARM64 **Linux**
+  devices", needs an x86-64 rootfs and a glibc distro, and reaches Windows only
+  through Wine/Proton. An open discussion asks explicitly for a "Windows on
+  Arm" variant because the current design targets Linux (`fex#5367`).
+- **QEMU user-mode i386**: Linux ELF again; there is no Win32 loader in it.
+- **Android's own native bridge** (`libhoudini`, `libndk_translation`) goes the
+  other way (ARM guest on x86 host) and is not available to third-party apps in
+  reverse.
+
+Consequence: the game is a Win32 PE32 that **our** compat layer maps and
+executes itself; Wine is not usable as an Android bionic APK, and every
+translator above would replace the compat layer rather than plug into it. So
+"integrate a translator" in practice means **adding a CPU engine to `compat/`**,
+keeping every one of the 498 API stubs above.
+
+### 3.2 Architecture
+
+- **Guest address space**: reserve one contiguous 4 GB arena at a fixed host
+  address (arm64 39-bit VA leaves room) and keep the identity
+  `host = arena + guest`, so all guest-visible pointers stay 32-bit words in
+  the existing on-disk/in-memory formats and `pe_image.cpp` keeps loading at
+  the PE's preferred base (`0x400000`). Guest page size stays 4 KB; the arena
+  mapping itself must respect the host page size (16 KB on newer Android).
+- **Boundary marshalling**: the shims already take `uint32_t` handles (e.g.
+  `Shim_GetProcAddress(uint32_t handle, const void* nameOrOrdinal)`), so a
+  per-function thunk table (498 entries, mechanical) converts guest `uint32_t`
+  arguments to arena addresses and results back. Guest callbacks into shim
+  code and shim calls back into guest code (D3D9 device callbacks, threads)
+  both cross that boundary.
+- **ABI**: the engine keeps the guest `esp`/`ebp` stack inside the arena and
+  must reproduce x86 `call`/`ret`, callee-pops (`stdcall`) and `thiscall`
+  (D3D9 vtables) semantics. Flags (`lahf`/`sahf`, 935 uses) must be maintained
+  or lazily reconstructed.
+- **TEB**: `%fs:0x18`/`%fs:0x24`/`%fs:0x30`/`%fs:0` become JIT-side address
+  computations. arm64 has no user-settable segment register, but `TPIDR_EL0`
+  is readable/writable from EL0 (bionic stores TLS there), so the guest TEB
+  base can live in `TPIDR_EL0` and `fs:` accesses lower to `[tpidr_el0 + disp]`
+  with arena-offset values. The GDT/LDT trick in `executor.cpp` becomes
+  unnecessary on arm64.
+- **FP**: SSE2 (218k uses) maps to NEON/FP with the same rounding modes. x87
+  (24k uses) is the fidelity risk: arm64 has no 80-bit extended format, so
+  `fld/fst/fadd/fmul/fdiv` need either 64-bit doubles (subtle divergence) or a
+  software 80-bit type; the transcendentals (`fsin`, `fcos`, `fpatan`,
+  `f2xm1`, `fprem`) need argument-reduction-correct implementations.
+- **Self-modifying code**: static analysis in this session cannot rule it out
+  (bounded negative). Plan a write-protect hook that invalidates translated
+  blocks; the loader already has `CompatWriteImageBytes` for runtime patches.
+
+### 3.3 Work items and relative size
+
+1. Guest arena + page manager + PE loader adaptation — **small**.
+2. Interpreter covering the 459 mnemonics/forms (integer core, SSE2, x87,
+   legacy forms) — **largest single item**; also the correctness baseline.
+3. arm64 DynaRec/JIT on top of the interpreter (block cache, lazy flags,
+   register allocation) — **large**, optional for the first playable build.
+4. Thunk/marshalling layer for the 498 stubs + guest callback entry — **medium,
+   mechanical**.
+5. Thread support: guest `CreateThread` → host threads with per-thread TEB and
+   engine context (`CompatCreateThreadTeb` already does the x86 side).
+6. Licensing: reusing **QEMU TCG (GPL-2.0)** would force the distributed APK to
+   GPL-2.0 and must be recorded in `android/THIRD_PARTY_NOTICES.md`; Box64 and
+   FEX are MIT but (see §3.1) do not fit. An in-house engine avoids the
+   question entirely.
+
+Estimated translated code size: 5.97 MB of x86 → ~7–14 MB of arm64 code plus
+block metadata, which is small next to the game's own footprint.
+
+### 3.4 Performance ceiling (inferred)
+
+With ~22 ms/frame of guest work measured on a desktop-class x86 (§2.3): an
+interpreter (typically 5–20× slower) is not viable; a JIT at 1.5–3× penalty
+gives ~35–70 ms/frame on a fast x86, i.e. **maybe 10–25 fps on a good arm64
+phone before GPU cost**, less on mid-range hardware. That figure is the single
+most important unknown and must be measured on real arm64 hardware.
+
+## 4. Option 2 — native arm64 reimplementation
+
+Strengths: no emulation penalty, clean 64-bit code, and the Android platform
+layer already proven by A0–A7 (touch overlay, SDL2 input/audio, Vulkan present,
+app paths, save-file mapping) can be reused by a native renderer/input path.
+
+Gaps and audit items:
+
+- Blocking: M6 (script compiler / `ScriptThread` tick) and the M3 renderer
+  slices (scene geometry, effects, shaders) are unported; without them the
+  native build cannot run a mission, so there is no playable baseline to port.
+- arm64 audit: 12 files use `__rdtsc` (→ `cntvct_el0`/`clock_gettime`; e.g.
+  `Utils::UniqueId` in `TOD1/Globals.h`), 46 files use DirectXMath
+  `XMMATRIX` (verify the bundled version's arm64/NEON path), 8 inline `__asm`
+  blocks, 214 `PLATFORM_LINUX` conditionals, 338 TODO/stub markers.
+- On-disk formats (`.naz`/`.main`/`.scene`/save points) must keep fixed-width
+  fields; `SavePoint.h` (`SAVEPOINT_SAVE_SIZE`) and `MemoryCards.h`
+  (`unsigned int` sizes, `Utils::UniqueId`) look width-explicit but need a
+  dedicated audit before arm64.
+- Android rendering: the desktop port uses OpenGL; an Android renderer needs
+  GLES3 or Vulkan implementations of the same `GfxInternal` interface.
+
+Cost: finishing the engine port **plus** an Android renderer is a multi-milestone
+effort that shares nothing with A0–A7 except the platform layer.
+
+## 5. Criteria and recommendation
+
+| criterion | option 1 (translator in `compat/`) | option 2 (native arm64) |
+| --- | --- | --- |
+| Ships on arm64-only devices | yes, once the engine exists | yes |
+| Reuses the 498 verified Win32/D3D9/DSound/DInput/Bink stubs | yes (100%) | no (reimplemented) |
+| Needs the user's original EXE | yes (as today) | no |
+| Preserves verified game behaviour (script VM, missions) | yes (same code) | no (new bugs, M6 unfinished) |
+| New work | guest CPU engine (interpreter + optional JIT) | finish port + arm64 + GLES/Vulkan |
+| Behavioural-divergence risk | low | high |
+| Licensing risk | only if QEMU/Box/FEX code is reused | none |
+| Performance ceiling | 1.5–3× penalty (JIT) | native |
+
+**Recommendation: defer the decision, and if ARM is pursued, pursue option 1**
+— a guest CPU engine inside `compat/` — because it keeps the entire verified
+environment and game logic, and because option 2's critical path (M6 + renderer)
+has no playable state today and does not benefit from any A0–A7 work. The A8
+gate stays closed until the five items below are resolved; the note above is
+the "separate design note" the plan requires, not a start of ARM work.
+
+### Gate conditions before any ARM code
+
+1. **arm64 hardware measurement**: run this APK's workload on a real arm64
+   Android device with a hardware Vulkan driver (or an arm64 emulator with GPU
+   passthrough) and record guest CPU/frame. §2.3's budget is the decisive
+   number and is currently an extrapolation.
+2. **Engine choice and licence**: decide in-house interpreter/JIT vs. reuse
+   (QEMU TCG GPL-2.0; Box64 MIT but ELF/Wine-only; FEX MIT but Linux/rootfs
+   only) and record the outcome in `android/THIRD_PARTY_NOTICES.md`. Note that
+   Box64/Box32 and FEX cannot be combined with `compat/` without importing
+   Wine's PE loader.
+3. **Direct measurement instead of subtraction**: add a `guest` phase to
+   `--profile` (currently only `vk_*` phases exist) so the per-frame guest cost
+   is measured, not inferred from the window residual.
+4. **arm64 platform probes**: confirm JIT-executable memory allocation under
+   Android app SELinux policy and EL0 access to `TPIDR_EL0` on the target; the
+   x86 side already passes `CompatSelfTestExecutableMemory` and the W^X
+   self-tests.
+5. **x87 policy**: choose 80-bit fidelity vs. 64-bit doubles and validate with a
+   golden trace of math-heavy guest functions (the `stack_emulator.py`
+   single-function tracing workflow is the model).
+
+## 6. What this note does not do
+
+- No ARM code, no new dependency, no CMake/Gradle change; the x86 APK built by
+  `.github/workflows/android-build.yml` is unchanged and still green.
+- No claim that a JIT would reach a specific frame rate on arm64; §3.4 is
+  explicitly inferred from x86 measurements.
+- The negative results in §3.1 are bounded to the projects and pages inspected
+  in this session; they are not a claim that no translator anywhere could be
+  adapted.

@@ -8829,3 +8829,60 @@ SwiftShader Vulkan) running `compat/` as `libmain.so` inside an SDL2
   emulator (no native 1080p device); no GLES3 fallback (A4 optional); physical
   gamepad mapping (A5 optional) still open; smooth performance still requires a
   real Vulkan device rather than SwiftShader.
+
+## 312. Android A8 gate: x86→ARM translator vs native arm64 (2026-12-31)
+
+Design note: `ANDROID_ARM_DESIGN_NOTE.md`. Analysis only — no ARM code, no
+dependency, no build change; the x86 APK path is untouched.
+
+- **Observed (guest image shape, `objdump -f/-h/-d TOD-GOG.exe`):** PE32 i386,
+  5 sections, `.text` 5,970,836 bytes; 1,688,711 decoded instructions across 459
+  distinct mnemonics. Mix: `mov` 551,133, `push` 215,124, `movss` 140,312,
+  `call` 111,323, `int3` 94,661 (padding), `lea` 55,291, `je` 46,775,
+  `pop` 46,238, `movaps` 11,190. SSE-family instructions 218,139; x87 24,157
+  (`flds` 8,347 / `fstps` 6,054 / `fmuls` 4,812). Legacy forms still present:
+  `lahf` 865, `sahf` 70, `daa` 150, `aaa` 33, `into` 31, `loop` 31,
+  `shld` 11, `shrd` 4, `fsin` 8, `fcos` 5, `fpatan` 16, `f2xm1` 10, `fprem` 7.
+  Consequence: an interpreter/JIT must cover SSE2 plus an x87 stack with
+  80-bit semantics that arm64 hardware does not provide.
+- **Observed (compat surface reused by option 1):** `grep -c
+  "__attribute__((stdcall"` gives 202 (`win32_shims`) + 121 (`d3d9_shims`) +
+  81 (`dsound_shims`) + 87 (`dinput_shims`) + 7 (`bink_shims`) = **498
+  guest-facing stubs**, plus 199 import-table entries in `win32_shims.cpp`, the
+  `pe_image.cpp` loader (rejects anything but `kMachineI386`), and the `%fs`
+  TEB/PEB with `ExceptionList = 0xFFFFFFFF` (`executor.cpp:541`). A translator
+  inserted into `compat/` keeps all of this; the native reimplementation keeps
+  none of it.
+- **Observed (guest CPU budget, `--profile` on the API 30 x86 emulator with
+  KVM):** subtracting the instrumented `vk_*` phases from each window leaves a
+  resolution-independent residual: 1.18 s window / 2 frames at 1280x720 with
+  `vk_flush_submit` 736 ms and `vk_present` 382 ms → ~21 ms/frame; 1.12 s
+  window / 5 frames at 640x480 with `vk_flush_submit` 636 ms and
+  `vk_present` 316 ms → ~23.6 ms/frame. That residual is guest + frontend CPU;
+  the 90%+ GPU share is SwiftShader. **Inferred:** a mid-range arm64 phone is
+  roughly 2–4× slower for this single-thread mix, so a JIT at 1.5–3× penalty
+  would be ~10–25 fps at best — the decisive number must be measured on real
+  arm64 hardware before any engine work.
+- **Observed (translator landscape, this session's reading of upstream):**
+  Box64 translates Linux x86_64 ELF and its 32-bit path is the experimental
+  `BOX32` option (issue #196); FEX states it runs "x86 applications on ARM64
+  Linux devices", needs an x86-64 rootfs, and reaches Windows through
+  Wine/Proton (an open discussion `fex#5367` asks for a Windows-on-ARM variant);
+  QEMU user-mode i386 is Linux ELF-only; Android's native bridge
+  (`libhoudini`/`libndk_translation`) maps ARM guests onto x86 hosts and is not
+  available to apps in reverse. None can be combined with a PE32 loader of our
+  own, so option 1 means writing the CPU engine in-house (or accepting QEMU
+  TCG's GPL-2.0 in the APK).
+- **Observed (native arm64 audit surface, `../TOD_tools`):** 155 `.cpp` + 160
+  `.h` in `TOD1/`, 31 Linux backend files, 338 TODO/FIXME/stub markers, 214
+  `PLATFORM_LINUX` conditionals, 12 files using `__rdtsc` (e.g.
+  `Utils::UniqueId` in `TOD1/Globals.h`), 46 using `XMMATRIX`, 8 inline `__asm`
+  blocks. `AGENTS.md` §3 still lists the script compiler/`ScriptThread` tick
+  (M6) and the renderer's scene/effect/shader slices as unported, so option 2
+  has no playable baseline to port to arm64 today.
+- **Derived outcome:** decision deferred; if ARM is pursued, option 1 (guest
+  CPU engine in `compat/`, identity-mapped 4 GB guest arena, `TPIDR_EL0` for
+  the TEB base, 498 thunks) is preferred over finishing the native port first.
+  Gate conditions recorded in the note: arm64 device measurement, engine
+  licence decision, a `guest` `--profile` phase, arm64 exec-memory/`TPIDR_EL0`
+  probes, and an x87 fidelity policy.

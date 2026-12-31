@@ -339,6 +339,16 @@ Only after A0–A7: decide between:
 Do not start ARM work before the x86 Android path is stable; document findings
 in a separate design note.
 
+Gate note: **`ANDROID_ARM_DESIGN_NOTE.md`** (2026-12-31) records the measured
+inputs (guest image instruction mix from `objdump`, the 498 guest-facing stubs
+in `compat/`, ~21–24 ms/frame guest CPU on the KVM x86 emulator, the native
+port's arm64 audit surface), the analysis of both options, and five gate
+conditions that must be satisfied before any ARM code is written. Outcome:
+decision **deferred**; if ARM is pursued, the note recommends option 1 (a guest
+CPU engine inside `compat/`, preserving the already-verified Win32/D3D9
+environment and game logic) over finishing the native reimplementation first.
+No ARM work has started; the x86 APK is unchanged.
+
 ## 5. Testing strategy
 
 - **Host (Linux) regression:** every `compat` change keeps clean configure/build
