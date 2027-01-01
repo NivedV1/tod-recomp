@@ -389,6 +389,45 @@ and the Win32/D3D9 environment ported off the x86 `%fs`-based TEB path, which
 are the next slices. The x86 APK is unchanged and still the only installable
 artifact.
 
+#### A8 slice 2 — MMX and SSE2 packed integers (2027-01-01)
+
+Status: **done**. The image's MMX helpers and packed-integer SSE2 math (its
+geometry/vertex and skinning paths) were the largest real gap after slice 1:
+
+- [x] MMX register file. `VectorState::mm[8][8]` is modelled beside `xmm`, and
+      `Instruction::mmx` selects the file inside `Interpreter::VectorRegister`
+      — the same executor then serves the 64-bit MMX encoding and the 128-bit
+      66-prefixed XMM encoding, with the width taken from `vectorSize`.
+- [x] Packed arithmetic/logic: `padd/psub` (byte/word/dword/qword plus the
+      signed and unsigned saturating forms), `paddusb/w`, `pavgb/w`,
+      `pmin/maxub`, `pmins/maxsw`, `pcmpeqb/w/d`, `pcmpgtb/w/d`,
+      `pand/pandn/por/pxor`, `pmullw`, `pmulhw`, `pmulhuw`, `pmuludq`,
+      `pmaddwd`, `psadbw`.
+- [x] Pack/unpack/shift/shuffle: `punpckl/h*` (bw/wd/dq/qdq), `packsswb`,
+      `packuswb`, `packssdw`, the `0F 71/72/73` shift-by-immediate group
+      (`psll/psrl/psra w/d/q`) plus the register/`xmm`-count forms,
+      `pshufd`/`pshufw`, `pmovmskb`, `pinsrw`/`pextrw`, and the `movd`/`movq`
+      GPR↔vector transfers (`0F 6E/6F/7E/7F`, `66 0F 6E/7E/D6`, `F3 0F 7E`).
+- [x] Non-temporal stores `movntps`/`movntq`/`movntdq` execute as ordinary
+      stores, and `lfence`/`mfence`/`sfence` are no-ops (the interpreter is
+      single-threaded and strictly sequential). `emms` stays a no-op because
+      the two register files are separate.
+- [x] `IsExecutable` no longer lists `pand/por/pxor/paddd/psubd/pmullw/
+      punpckldq/pcmpeqd/pcmpgtd/pandn` as gaps.
+
+Measured coverage of the same `.text`: **1,686,623 executable = 99.538%**
+(1,694,444 decoded instructions, 218 distinct mnemonics, 46 undecodable bytes).
+The round-trip sweep executes all 1,686,623 (271,975 traps: 168,114 memory
+faults and 94,715 halts) with **0 length mismatches**; the unit suite is 154
+assertions. Remaining gaps: `invalid` 7,313, `x87?` 358, `iret` 51, `into` 44,
+`sse?` 34, `cpuid` 12, `fnstenv` 9. Restricting the sweep to everything outside
+the `0x970000–0x9B0000` data region leaves only 2,283 gaps (1,953 of them
+`invalid`, i.e. ASCII/jump-table bytes), so what is *left* in the code is a few
+hundred instructions: `iret`, `into`, `cpuid`, the float↔int/`cvt*ps` forms and
+`ldmxcsr`. arm64 validation was repeated for this slice: NDK r26 static build,
+`PT_TLS` alignment patch, unit suite, scanner (identical 99.538%) and the full
+round-trip sweep all clean under `qemu-aarch64`.
+
 ## 5. Testing strategy
 
 - **Host (Linux) regression:** every `compat` change keeps clean configure/build

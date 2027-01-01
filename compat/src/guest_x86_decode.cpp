@@ -539,6 +539,25 @@ namespace tod::guest
                 return true;
             };
 
+            // Packed-integer operand shape shared by the MMX/SSE2 groups: the
+            // 66 prefix selects the 128-bit XMM form, otherwise the operands
+            // are the 64-bit MMX registers. F2/F3 on these opcodes encode
+            // SSE3/SSE4 instructions the image does not use, so they stay
+            // unsupported (but still consume a ModRM so lengths stay right).
+            const auto packedOp = [&](Mnemonic mnemonic)
+            {
+                const bool mm = !cursor.operand16;
+                if (out.repPrefix || out.repnePrefix)
+                {
+                    withModRm(Mnemonic::kUnsupportedSse, 4, 0);
+                    out.mnemonic = Mnemonic::kUnsupportedSse;
+                    return;
+                }
+                if (!withModRm(mnemonic, 4, static_cast<uint8_t>(mm ? 8 : 16)))
+                    return;
+                out.mmx = mm;
+            };
+
             switch (secondOpcode)
             {
             case 0x05: out.mnemonic = Mnemonic::kInvalid; break;     // syscall
@@ -603,6 +622,16 @@ namespace tod::guest
             case 0x2A:
             case 0x2B:
             {
+                if (secondOpcode == 0x2B && !out.repPrefix && !out.repnePrefix)
+                {
+                    // movntps/movntpd: a 16-byte non-temporal store. The hint
+                    // is meaningless to a single-threaded guest, so it stores
+                    // like any other 16-byte vector store.
+                    withModRm(Mnemonic::kMovntps, 4, 16);
+                    out.mnemonic = Mnemonic::kMovntps;
+                    out.storeBackwards = true;
+                    break;
+                }
                 const Mnemonic mnemonic = out.repPrefix ? Mnemonic::kCvtsi2ss
                                         : out.repnePrefix ? Mnemonic::kCvtsi2sd
                                         : Mnemonic::kUnsupportedSse; // 66: cvtpi2pd
@@ -689,40 +718,140 @@ namespace tod::guest
                 out.mnemonic = mnemonic;
                 break;
             }
-            case 0x60: case 0x61: case 0x62: case 0x63: case 0x64: case 0x65:
-            case 0x66: case 0x67: case 0x68: case 0x69: case 0x6A: case 0x6B:
-            case 0x6C:
-                withModRm(Mnemonic::kUnsupportedSse, 4, 8);
-                out.mnemonic = Mnemonic::kUnsupportedSse;
+            case 0x60: case 0x61: case 0x62: case 0x63:
+            case 0x64: case 0x65: case 0x66: case 0x67:
+            case 0x68: case 0x69: case 0x6A: case 0x6B:
+            {
+                static const Mnemonic packed[] = {
+                    Mnemonic::kPunpcklbw, Mnemonic::kPunpcklwd,
+                    Mnemonic::kPunpckldq, Mnemonic::kPacksswb,
+                    Mnemonic::kPcmpgtb, Mnemonic::kPcmpgtw,
+                    Mnemonic::kPcmpgtd, Mnemonic::kPackuswb,
+                    Mnemonic::kPunpckhbw, Mnemonic::kPunpckhwd,
+                    Mnemonic::kPunpckhdq, Mnemonic::kPackssdw };
+                packedOp(packed[secondOpcode - 0x60]);
+                break;
+            }
+            case 0x6C: case 0x6D:
+                // punpcklqdq/punpckhqdq exist only in the 66 (XMM) form.
+                if (!cursor.operand16)
+                {
+                    withModRm(Mnemonic::kInvalid, 4, 0);
+                    break;
+                }
+                packedOp(secondOpcode == 0x6C ? Mnemonic::kPunpcklqdq
+                                              : Mnemonic::kPunpckhqdq);
                 break;
             case 0x6E:
-                withModRm(Mnemonic::kMovd, 4, 4);
+            {
+                // movd mm, r/m32 (no prefix) or movd xmm, r/m32 (66 0F 6E).
+                if (!withModRm(Mnemonic::kMovd, 4, 4))
+                    break;
                 out.mnemonic = Mnemonic::kMovd;
+                out.gprOperand = true;
+                out.mmx = !cursor.operand16;
                 break;
+            }
             case 0x6F:
-                withModRm(cursor.operand16 ? Mnemonic::kMovdqa : Mnemonic::kMovdqu, 4, 16);
-                out.mnemonic = cursor.operand16 ? Mnemonic::kMovdqa : Mnemonic::kMovdqu;
+                if (!cursor.operand16)
+                {
+                    // 0F 6F: movq mm, mm/m64.
+                    withModRm(Mnemonic::kMovq, 4, 8);
+                    out.mnemonic = Mnemonic::kMovq;
+                    out.mmx = true;
+                    break;
+                }
+                withModRm(Mnemonic::kMovdqa, 4, 16);
+                out.mnemonic = Mnemonic::kMovdqa;
                 break;
             case 0x70:
-                withModRm(Mnemonic::kPshufd, 4, 16);
-                out.mnemonic = Mnemonic::kPshufd;
+                // pshufw mm, mm/m64, imm8 / pshufd xmm, xmm/m128, imm8.
+                if (out.repPrefix || out.repnePrefix)
+                {
+                    // F3/F2 select pshufhw/pshuflw, which the image never uses.
+                    withModRm(Mnemonic::kUnsupportedSse, 4, 16);
+                    out.mnemonic = Mnemonic::kUnsupportedSse;
+                    TakeImmediate(cursor, out, 1, false);
+                    break;
+                }
+                packedOp(cursor.operand16 ? Mnemonic::kPshufd : Mnemonic::kPshufw);
                 TakeImmediate(cursor, out, 1, false);
                 break;
+            case 0x71: case 0x72: case 0x73:
+            {
+                // Packed shift by immediate: the ModRM reg field selects the
+                // operation and the r/m operand (always a register) is both
+                // source and destination.
+                uint8_t mod = 0, reg = 0, rm = 0;
+                if (!DecodeModRm(cursor, out, mod, reg, rm))
+                {
+                    out.mnemonic = Mnemonic::kInvalid;
+                    break;
+                }
+                Mnemonic mnemonic = Mnemonic::kUnsupportedSse;
+                if (secondOpcode == 0x71)
+                    mnemonic = reg == 2 ? Mnemonic::kPsrlw
+                             : reg == 4 ? Mnemonic::kPsraw
+                             : reg == 6 ? Mnemonic::kPsllw
+                                        : Mnemonic::kInvalid;
+                else if (secondOpcode == 0x72)
+                    mnemonic = reg == 2 ? Mnemonic::kPsrld
+                             : reg == 4 ? Mnemonic::kPsrad
+                             : reg == 6 ? Mnemonic::kPslld
+                                        : Mnemonic::kInvalid;
+                else
+                    mnemonic = reg == 2 ? Mnemonic::kPsrlq
+                             : reg == 6 ? Mnemonic::kPsllq
+                                        : Mnemonic::kInvalid; // psrldq/pslldq unused
+                if (mod != 3 && mnemonic != Mnemonic::kInvalid)
+                    mnemonic = Mnemonic::kInvalid;
+                out.mnemonic = mnemonic;
+                out.operandSize = 4;
+                out.vectorSize = static_cast<uint8_t>(cursor.operand16 ? 16 : 8);
+                out.mmx = !cursor.operand16;
+                out.resultInRm = true;
+                out.shiftImmediate = true;
+                TakeImmediate(cursor, out, 1, false);
+                break;
+            }
             case 0x74: case 0x75: case 0x76:
-                withModRm(Mnemonic::kPcmpeqd, 4, 8);
-                out.mnemonic = secondOpcode == 0x74 ? Mnemonic::kPcmpeqd
-                              : secondOpcode == 0x75 ? Mnemonic::kUnsupportedSse
-                              : Mnemonic::kUnsupportedSse;
+                packedOp(secondOpcode == 0x74 ? Mnemonic::kPcmpeqb
+                         : secondOpcode == 0x75 ? Mnemonic::kPcmpeqw
+                                                : Mnemonic::kPcmpeqd);
                 break;
             case 0x77: out.mnemonic = Mnemonic::kEmmS; break; // emms
             case 0x7E:
-                withModRm(Mnemonic::kMovd, 4, 4);
+                if (out.repPrefix)
+                {
+                    // F3 0F 7E: movq xmm, xmm/m64 (load the low qword).
+                    withModRm(Mnemonic::kMovq, 4, 8);
+                    out.mnemonic = Mnemonic::kMovq;
+                    break;
+                }
+                // movd r/m32, mm (no prefix) or movd r/m32, xmm (66 0F 7E).
+                if (!withModRm(Mnemonic::kMovd, 4, 4))
+                    break;
                 out.mnemonic = Mnemonic::kMovd;
                 out.storeBackwards = true;
+                out.gprOperand = true;
+                out.mmx = !cursor.operand16;
                 break;
             case 0x7F:
-                withModRm(cursor.operand16 ? Mnemonic::kMovdqa : Mnemonic::kMovdqu, 4, 16);
-                out.mnemonic = cursor.operand16 ? Mnemonic::kMovdqa : Mnemonic::kMovdqu;
+                if (!cursor.operand16)
+                {
+                    // 0F 7F: movq mm/m64, mm.
+                    withModRm(Mnemonic::kMovq, 4, 8);
+                    out.mnemonic = Mnemonic::kMovq;
+                    out.mmx = true;
+                }
+                else
+                {
+                    const Mnemonic mnemonic = (out.repPrefix || out.repnePrefix)
+                                                  ? Mnemonic::kMovdqu
+                                                  : Mnemonic::kMovdqa;
+                    withModRm(mnemonic, 4, 16);
+                    out.mnemonic = mnemonic;
+                }
                 out.storeBackwards = true;
                 break;
             case 0x80: case 0x81: case 0x82: case 0x83:
@@ -772,9 +901,20 @@ namespace tod::guest
                     TakeImmediate(cursor, out, 1, false);
                 break;
             case 0xAE:
-                withModRm(Mnemonic::kUnsupportedSse, 4, 0); // fence/clflush family
-                out.mnemonic = Mnemonic::kUnsupportedSse;
+            {
+                uint8_t mod = 0, reg = 0, rm = 0;
+                if (!DecodeModRm(cursor, out, mod, reg, rm))
+                {
+                    out.mnemonic = Mnemonic::kInvalid;
+                    break;
+                }
+                // lfence/mfence/sfence (/5, /6, /7) are ordering hints with no
+                // effect on a single-threaded interpreter. fxsave, fxrstor,
+                // ldmxcsr, stmxcsr and clflush touch state the core does not
+                // model, so they stay unsupported.
+                out.mnemonic = reg >= 5 ? Mnemonic::kSseFence : Mnemonic::kUnsupportedSse;
                 break;
+            }
             case 0xAF: withModRm(Mnemonic::kImul, 4, 0); break;
             case 0xB0: case 0xB1:
                 withModRm(Mnemonic::kCmpxchg, secondOpcode == 0xB0 ? 1 : 4, 0);
@@ -813,6 +953,22 @@ namespace tod::guest
                 withModRm(Mnemonic::kXadd, secondOpcode == 0xC0 ? 1 : 4, 0);
                 out.operandSize = secondOpcode == 0xC0 ? 1 : 4;
                 break;
+            case 0xC4: case 0xC5:
+            {
+                // pinsrw mm, r32/m16, imm8 / pextrw r32, mm, imm8 (and their
+                // 66 XMM forms). The r/m side is a GPR or a 16-bit memory
+                // operand, so the interpreter handles these operand widths
+                // itself instead of the generic vector helpers.
+                const Mnemonic mnemonic = (secondOpcode == 0xC4) ? Mnemonic::kPinsrw
+                                                                : Mnemonic::kPextrw;
+                const bool mm = !cursor.operand16;
+                if (!withModRm(mnemonic, 4, static_cast<uint8_t>(mm ? 8 : 16)))
+                    break;
+                out.mnemonic = mnemonic;
+                out.mmx = mm;
+                TakeImmediate(cursor, out, 1, false);
+                break;
+            }
             case 0xC6:
                 withModRm(Mnemonic::kShufps, 4, 16);
                 TakeImmediate(cursor, out, 1, false);
@@ -825,9 +981,66 @@ namespace tod::guest
                 withModRm(Mnemonic::kMovq, 4, 8);
                 out.storeBackwards = true;
                 break;
-            case 0xEF:
-                withModRm(Mnemonic::kPxor, 4, 16);
+            case 0xD1: case 0xD2: case 0xD3:
+                packedOp(secondOpcode == 0xD1 ? Mnemonic::kPsrlw
+                         : secondOpcode == 0xD2 ? Mnemonic::kPsrld
+                                                : Mnemonic::kPsrlq);
                 break;
+            case 0xD4: packedOp(Mnemonic::kPaddq); break;
+            case 0xD5: packedOp(Mnemonic::kPmullw); break;
+            case 0xD7: packedOp(Mnemonic::kPmovmskb); break;
+            case 0xD8: packedOp(Mnemonic::kPsubusb); break;
+            case 0xD9: packedOp(Mnemonic::kPsubusw); break;
+            case 0xDA: packedOp(Mnemonic::kPminub); break;
+            case 0xDB: packedOp(Mnemonic::kPand); break;
+            case 0xDC: packedOp(Mnemonic::kPaddusb); break;
+            case 0xDD: packedOp(Mnemonic::kPaddusw); break;
+            case 0xDE: packedOp(Mnemonic::kPmaxub); break;
+            case 0xDF: packedOp(Mnemonic::kPandn); break;
+            case 0xE0: packedOp(Mnemonic::kPavgb); break;
+            case 0xE1: packedOp(Mnemonic::kPsraw); break;
+            case 0xE2: packedOp(Mnemonic::kPsrad); break;
+            case 0xE3: packedOp(Mnemonic::kPavgw); break;
+            case 0xE4: packedOp(Mnemonic::kPmulhuw); break;
+            case 0xE5: packedOp(Mnemonic::kPmulhw); break;
+            case 0xE7:
+                // movntq/movntdq: non-temporal store, stored normally here.
+                if (!cursor.operand16)
+                {
+                    withModRm(Mnemonic::kMovntq, 4, 8);
+                    out.mnemonic = Mnemonic::kMovntq;
+                    out.mmx = true;
+                }
+                else
+                {
+                    withModRm(Mnemonic::kMovntq, 4, 16);
+                    out.mnemonic = Mnemonic::kMovntq;
+                }
+                out.storeBackwards = true;
+                break;
+            case 0xE8: packedOp(Mnemonic::kPsubsb); break;
+            case 0xE9: packedOp(Mnemonic::kPsubsw); break;
+            case 0xEA: packedOp(Mnemonic::kPminsw); break;
+            case 0xEB: packedOp(Mnemonic::kPor); break;
+            case 0xEC: packedOp(Mnemonic::kPaddsb); break;
+            case 0xED: packedOp(Mnemonic::kPaddsw); break;
+            case 0xEE: packedOp(Mnemonic::kPmaxsw); break;
+            case 0xEF: packedOp(Mnemonic::kPxor); break;
+            case 0xF1: case 0xF2: case 0xF3:
+                packedOp(secondOpcode == 0xF1 ? Mnemonic::kPsllw
+                         : secondOpcode == 0xF2 ? Mnemonic::kPslld
+                                                : Mnemonic::kPsllq);
+                break;
+            case 0xF4: packedOp(Mnemonic::kPmuludq); break;
+            case 0xF5: packedOp(Mnemonic::kPmaddwd); break;
+            case 0xF6: packedOp(Mnemonic::kPsadbw); break;
+            case 0xF8: packedOp(Mnemonic::kPsubb); break;
+            case 0xF9: packedOp(Mnemonic::kPsubw); break;
+            case 0xFA: packedOp(Mnemonic::kPsubd); break;
+            case 0xFB: packedOp(Mnemonic::kPsubq); break;
+            case 0xFC: packedOp(Mnemonic::kPaddb); break;
+            case 0xFD: packedOp(Mnemonic::kPaddw); break;
+            case 0xFE: packedOp(Mnemonic::kPaddd); break;
             default:
                 out.mnemonic = Mnemonic::kInvalid;
                 break;
@@ -1413,15 +1626,6 @@ namespace tod::guest
         case Mnemonic::kFdecstp:
         case Mnemonic::kFstsw:
         case Mnemonic::kBswap:
-        case Mnemonic::kPand:
-        case Mnemonic::kPor:
-        case Mnemonic::kPaddd:
-        case Mnemonic::kPsubd:
-        case Mnemonic::kPmullw:
-        case Mnemonic::kPunpckldq:
-        case Mnemonic::kPcmpeqd:
-        case Mnemonic::kPcmpgtd:
-        case Mnemonic::kPandn:
         case Mnemonic::kCmpps:
         case Mnemonic::kCmpss:
         case Mnemonic::kRcpss:
@@ -1601,6 +1805,60 @@ namespace tod::guest
         case Mnemonic::kPcmpgtd: return "pcmpgtd";
         case Mnemonic::kPandn: return "pandn";
         case Mnemonic::kEmmS: return "emms";
+        case Mnemonic::kPunpcklbw: return "punpcklbw";
+        case Mnemonic::kPunpcklwd: return "punpcklwd";
+        case Mnemonic::kPunpckhbw: return "punpckhbw";
+        case Mnemonic::kPunpckhwd: return "punpckhwd";
+        case Mnemonic::kPunpckhdq: return "punpckhdq";
+        case Mnemonic::kPunpcklqdq: return "punpcklqdq";
+        case Mnemonic::kPunpckhqdq: return "punpckhqdq";
+        case Mnemonic::kPacksswb: return "packsswb";
+        case Mnemonic::kPackuswb: return "packuswb";
+        case Mnemonic::kPackssdw: return "packssdw";
+        case Mnemonic::kPcmpeqb: return "pcmpeqb";
+        case Mnemonic::kPcmpeqw: return "pcmpeqw";
+        case Mnemonic::kPcmpgtb: return "pcmpgtb";
+        case Mnemonic::kPcmpgtw: return "pcmpgtw";
+        case Mnemonic::kPaddb: return "paddb";
+        case Mnemonic::kPaddw: return "paddw";
+        case Mnemonic::kPaddq: return "paddq";
+        case Mnemonic::kPsubb: return "psubb";
+        case Mnemonic::kPsubw: return "psubw";
+        case Mnemonic::kPsubq: return "psubq";
+        case Mnemonic::kPaddsb: return "paddsb";
+        case Mnemonic::kPaddsw: return "paddsw";
+        case Mnemonic::kPaddusb: return "paddusb";
+        case Mnemonic::kPaddusw: return "paddusw";
+        case Mnemonic::kPsubsb: return "psubsb";
+        case Mnemonic::kPsubsw: return "psubsw";
+        case Mnemonic::kPsubusb: return "psubusb";
+        case Mnemonic::kPsubusw: return "psubusw";
+        case Mnemonic::kPmulhw: return "pmulhw";
+        case Mnemonic::kPmulhuw: return "pmulhuw";
+        case Mnemonic::kPmaddwd: return "pmaddwd";
+        case Mnemonic::kPmuludq: return "pmuludq";
+        case Mnemonic::kPsadbw: return "psadbw";
+        case Mnemonic::kPavgb: return "pavgb";
+        case Mnemonic::kPavgw: return "pavgw";
+        case Mnemonic::kPminub: return "pminub";
+        case Mnemonic::kPmaxub: return "pmaxub";
+        case Mnemonic::kPminsw: return "pminsw";
+        case Mnemonic::kPmaxsw: return "pmaxsw";
+        case Mnemonic::kPsllw: return "psllw";
+        case Mnemonic::kPslld: return "pslld";
+        case Mnemonic::kPsllq: return "psllq";
+        case Mnemonic::kPsrlw: return "psrlw";
+        case Mnemonic::kPsrld: return "psrld";
+        case Mnemonic::kPsrlq: return "psrlq";
+        case Mnemonic::kPsraw: return "psraw";
+        case Mnemonic::kPsrad: return "psrad";
+        case Mnemonic::kPshufw: return "pshufw";
+        case Mnemonic::kPmovmskb: return "pmovmskb";
+        case Mnemonic::kPinsrw: return "pinsrw";
+        case Mnemonic::kPextrw: return "pextrw";
+        case Mnemonic::kMovntps: return "movntps";
+        case Mnemonic::kMovntq: return "movntq";
+        case Mnemonic::kSseFence: return "sse-fence";
         case Mnemonic::kUnsupportedSse: return "sse?";
         case Mnemonic::kFld: return "fld";
         case Mnemonic::kFst: return "fst";

@@ -90,6 +90,41 @@ namespace
             std::memcpy(&value, interpreter.Vectors().xmm[index], 4);
             return value;
         }
+        void SetXmmBytes(const int index, const std::vector<uint8_t>& bytes)
+        {
+            std::memset(interpreter.Vectors().xmm[index], 0, 16);
+            std::memcpy(interpreter.Vectors().xmm[index], bytes.data(), bytes.size());
+        }
+        void SetXmmDwords(const int index, const uint32_t low, const uint32_t high)
+        {
+            std::memcpy(interpreter.Vectors().xmm[index], &low, 4);
+            std::memcpy(interpreter.Vectors().xmm[index] + 4, &high, 4);
+        }
+        uint32_t XmmDword(const int index, const int lane) const
+        {
+            uint32_t value = 0;
+            std::memcpy(&value, interpreter.Vectors().xmm[index] + lane * 4, 4);
+            return value;
+        }
+        uint8_t XmmByte(const int index, const int offset) const
+        {
+            return interpreter.Vectors().xmm[index][offset];
+        }
+        void SetMmBytes(const int index, const std::vector<uint8_t>& bytes)
+        {
+            std::memset(interpreter.Vectors().mm[index], 0, 8);
+            std::memcpy(interpreter.Vectors().mm[index], bytes.data(), bytes.size());
+        }
+        uint8_t MmByte(const int index, const int offset) const
+        {
+            return interpreter.Vectors().mm[index][offset];
+        }
+        uint32_t MmDword(const int index, const int lane) const
+        {
+            uint32_t value = 0;
+            std::memcpy(&value, interpreter.Vectors().mm[index] + lane * 4, 4);
+            return value;
+        }
     };
 
     bool FlagSet(const CpuState& cpu, const uint32_t bit) { return (cpu.eflags & bit) != 0; }
@@ -548,6 +583,257 @@ namespace
     }
 
     // -----------------------------------------------------------------
+    // MMX / SSE2 packed integers
+    // -----------------------------------------------------------------
+    void PackedTests()
+    {
+        {
+            // 66 0F FC C1: paddb xmm0, xmm1 -- byte lanes wrap, no saturation.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xFC, 0xC1}));
+            m.SetXmmBytes(0, {0xF0, 0x7F, 0x01, 0x00, 0x10, 0x20, 0x30, 0x40,
+                              0x50, 0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0, 0xC0});
+            m.SetXmmBytes(1, {0x20, 0x01, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
+                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+            m.Run(1);
+            check(m.XmmByte(0, 0) == 0x10, "packed: paddb wraps the low byte (0xF0 + 0x20)");
+            check(m.XmmByte(0, 1) == 0x80, "packed: paddb 0x7F + 0x01 wraps to 0x80");
+            check(m.XmmByte(0, 2) == 0x00, "packed: paddb 0x01 + 0xFF wraps to 0x00");
+        }
+        {
+            // 66 0F EC C1: paddsb xmm0, xmm1 -- signed saturation stops at 0x7F.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xEC, 0xC1}));
+            m.SetXmmBytes(0, {0x7F, 0x80, 0x40, 0xFF});
+            m.SetXmmBytes(1, {0x01, 0x80, 0x40, 0x01});
+            m.Run(1);
+            check(m.XmmByte(0, 0) == 0x7F, "packed: paddsb saturates 0x7F + 1 to 0x7F");
+            check(m.XmmByte(0, 1) == 0x80, "packed: paddsb saturates 0x80 + 0x80 to 0x80");
+            check(m.XmmByte(0, 2) == 0x7F, "packed: paddsb saturates 0x40 + 0x40 to 0x7F");
+            check(m.XmmByte(0, 3) == 0x00, "packed: paddsb 0xFF(-1) + 1 is 0");
+        }
+        {
+            // 66 0F D8 C1: psubusb xmm0, xmm1 -- unsigned saturating subtract.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xD8, 0xC1}));
+            m.SetXmmBytes(0, {0x10, 0x80, 0xFF});
+            m.SetXmmBytes(1, {0x20, 0x01, 0x01});
+            m.Run(1);
+            check(m.XmmByte(0, 0) == 0x00, "packed: psubusb clamps 0x10 - 0x20 to 0");
+            check(m.XmmByte(0, 1) == 0x7F, "packed: psubusb 0x80 - 0x01 is 0x7F");
+            check(m.XmmByte(0, 2) == 0xFE, "packed: psubusb 0xFF - 0x01 is 0xFE");
+        }
+        {
+            // 66 0F D5 C1: pmullw keeps the low word, 66 0F E5 C1: pmulhw the high.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xD5, 0xC1,              // pmullw xmm0, xmm1
+                          0x66, 0x0F, 0xE5, 0xC2}));           // pmulhw xmm0, xmm2
+            m.SetXmmDwords(0, 0x00030004u, 0xFFFF0100u);       // words 4, 3, 0x0100, -1
+            m.SetXmmDwords(1, 0x00050006u, 0x00010001u);       // words 6, 5, 1, 1
+            m.SetXmmDwords(2, 0x00050006u, 0x00010001u);
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x000F0018u, "packed: pmullw keeps the low 16 bits");
+            check(m.XmmDword(0, 1) == 0xFFFF0100u,
+                  "packed: pmullw keeps the low word of 0x0100 * 1");
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x00000000u,
+                  "packed: pmulhw keeps the high 16 bits (4*6, 3*5 both < 0x10000)");
+            check(m.XmmDword(0, 1) == 0xFFFF0000u,
+                  "packed: pmulhw of 0x0100 * 1 is 0 and -1 * 1 is -1");
+            check(static_cast<int16_t>(m.XmmDword(0, 1) >> 16) == -1,
+                  "packed: pmulhw sign-extends the high word");
+        }
+        {
+            // 66 0F 74 C1: pcmpeqb -> 0xFF per matching byte; 66 0F D7 C1:
+            // pmovmskb collects the sign bits into eax.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x74, 0xC1,              // pcmpeqb xmm0, xmm1
+                          0x66, 0x0F, 0xD7, 0xC8}));           // pmovmskb ecx, xmm0
+            m.SetXmmBytes(0, {0x01, 0x02, 0x03, 0x04});
+            m.SetXmmBytes(1, {0x01, 0xFF, 0x03, 0x00});
+            m.Run(2);
+            check(m.XmmByte(0, 0) == 0xFF && m.XmmByte(0, 1) == 0x00 &&
+                      m.XmmByte(0, 2) == 0xFF && m.XmmByte(0, 3) == 0x00,
+                  "packed: pcmpeqb sets 0xFF per equal byte");
+            // Bytes 4..15 are zero in both operands, so they compare equal as
+            // well and contribute 0xFF to the mask.
+            check(m.cpu.reg[kEcx] == 0xFFF5u, "packed: pmovmskb collects the sign bits");
+        }
+        {
+            // 66 0F 70 C1 1B: pshufd xmm0, xmm1, 0x1B reverses the four dwords.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x70, 0xC1, 0x1B}));
+            m.SetXmmDwords(1, 0x11111111u, 0x22222222u);
+            std::memcpy(m.interpreter.Vectors().xmm[1] + 8, "\x33\x33\x33\x33\x44\x44\x44\x44", 8);
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x44444444u && m.XmmDword(0, 1) == 0x33333333u &&
+                      m.XmmDword(0, 2) == 0x22222222u && m.XmmDword(0, 3) == 0x11111111u,
+                  "packed: pshufd 0x1B reverses the dword lanes");
+        }
+        {
+            // 66 0F 71 F1 04: psllw xmm1, 4 (ModRM /6 puts the target in r/m).
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x71, 0xF1, 0x04}));
+            m.SetXmmDwords(1, 0x00010002u, 0x8000FFFFu);
+            m.Run(1);
+            check(m.XmmDword(1, 0) == 0x00100020u, "packed: psllw shifts each word left");
+            check(m.XmmDword(1, 1) == 0x0000FFF0u,
+                  "packed: psllw drops the bits shifted out of each word");
+        }
+        {
+            // 66 0F D2 C1: psrld xmm0, xmm1 -- the count is the low qword of xmm1.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xD2, 0xC1}));
+            m.SetXmmDwords(0, 0x80000000u, 0x0000F000u);
+            m.SetXmmDwords(1, 4, 0);
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x08000000u && m.XmmDword(0, 1) == 0x00000F00u,
+                  "packed: psrld shifts logically by the count operand");
+        }
+        {
+            // 66 0F E1 C1: psraw xmm0, xmm1 -- arithmetic, sign bits fill in.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xE1, 0xC1}));
+            m.SetXmmDwords(0, 0x8000FFFFu, 0x0000);
+            m.SetXmmDwords(1, 42, 0);   // any count >= 16 saturates
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0xFFFFFFFFu,
+                  "packed: psraw with a large count fills with the sign bit");
+        }
+        {
+            // 66 0F 60 C1: punpcklbw interleaves the low bytes.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x60, 0xC1}));
+            m.SetXmmBytes(0, {0xAA, 0xBB, 0xCC, 0xDD});
+            m.SetXmmBytes(1, {0x11, 0x22, 0x33, 0x44});
+            m.Run(1);
+            check(m.XmmByte(0, 0) == 0xAA && m.XmmByte(0, 1) == 0x11 &&
+                      m.XmmByte(0, 2) == 0xBB && m.XmmByte(0, 3) == 0x22 &&
+                      m.XmmByte(0, 6) == 0xDD && m.XmmByte(0, 7) == 0x44 &&
+                      m.XmmByte(0, 8) == 0x00, // only the low half is interleaved
+                  "packed: punpcklbw interleaves the low bytes");
+        }
+        {
+            // 66 0F 6B C1: packssdw saturates two dword vectors into words.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x6B, 0xC1}));
+            m.SetXmmDwords(0, 0x00010000u, 0x80000000u);   // 65536, -2147483648
+            m.SetXmmDwords(1, 0xFFFFFFFFu, 0x00000007u);   // -1, 7
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x80007FFFu,
+                  "packed: packssdw saturates 65536 to 0x7FFF and -2^31 to 0x8000");
+            check(m.XmmDword(0, 1) == 0x00000000u,
+                  "packed: packssdw packs the high dwords of the first operand next");
+            check(m.XmmDword(0, 2) == 0x0007FFFFu,
+                  "packed: packssdw packs the second operand after it (0xFFFF, 0x0007)");
+        }
+        {
+            // 66 0F F5 C1: pmaddwd -- pairs of words multiply and add into dwords.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xF5, 0xC1}));
+            m.SetXmmDwords(0, 0x00030002u, 0xFFFFFFFFu);   // words 2,3,-1,-1
+            m.SetXmmDwords(1, 0x00050004u, 0x00020002u);   // words 4,5,2,2
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 23u, "packed: pmaddwd 2*4 + 3*5 = 23");
+            check(m.XmmDword(0, 1) == 0xFFFFFFFCu, "packed: pmaddwd -1*2 + -1*2 = -4");
+        }
+        {
+            // 66 0F F6 C1: psadbw sums absolute byte differences per qword.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xF6, 0xC1}));
+            m.SetXmmBytes(0, {0x10, 0x08, 0x00});
+            m.SetXmmBytes(1, {0x00, 0x00, 0x04});
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x10 + 0x08 + 0x04 && m.XmmDword(0, 1) == 0,
+                  "packed: psadbw sums the absolute byte differences");
+            check(m.XmmDword(0, 2) == 0, "packed: psadbw zeroes the high lanes");
+        }
+        {
+            // 0F FC C1: paddb mm0, mm1 -- the no-prefix form uses the MMX file.
+            Machine m;
+            m.Load(Bytes({0x0F, 0xFC, 0xC1,                    // paddb mm0, mm1
+                          0x0F, 0x7E, 0xC8}));                 // movd eax, mm1
+            m.SetMmBytes(0, {0x01, 0x02});
+            m.SetMmBytes(1, {0xFF, 0x01, 0x00, 0x00});
+            m.Run(2);
+            check(m.MmByte(0, 0) == 0x00 && m.MmByte(0, 1) == 0x03,
+                  "packed: paddb on MMX registers");
+            check(m.cpu.reg[kEax] == 0x000001FFu, "packed: movd eax, mm1 reads the MMX file");
+        }
+        {
+            // 0F 6F / 0F 7F move whole qwords between MMX registers and memory.
+            Machine m;
+            m.LoadAt(kScratch, {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88});
+            m.Load(Bytes({0x0F, 0x6F, 0x05, 0x00, 0x7F, 0x40, 0x00,  // movq mm0, [0x407F00]
+                          0x0F, 0x7F, 0xC1}));                     // movq mm1, mm0
+            m.Run(2);
+            check(m.MmByte(1, 0) == 0x11 && m.MmByte(1, 7) == 0x88,
+                  "packed: movq mm0, [mem] / movq mm1, mm0");
+        }
+        {
+            // 66 0F 6E C0 / 66 0F 7E C8: movd across the GPR/vector boundary.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x6E, 0xC0,              // movd xmm0, eax
+                          0x66, 0x0F, 0x7E, 0xC8}));           // movd eax, xmm1
+            m.cpu.reg[kEax] = 0xDEADBEEFu;
+            m.SetXmmDwords(1, 0x12345678u, 0xFFFFFFFFu);
+            m.Run(2);
+            check(m.cpu.reg[kEax] == 0x12345678u, "packed: movd copies dwords both ways");
+            check(m.XmmByte(0, 0) == 0xEF && m.XmmByte(0, 4) == 0x00,
+                  "packed: movd zero-extends the destination register");
+        }
+        {
+            // 66 0F C4 C1 02 / 66 0F C5 C3 01: pinsrw/pextrw move one word.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xC4, 0xC1, 0x02,        // pinsrw xmm0, ecx, 2
+                          0x66, 0x0F, 0xC5, 0xD8, 0x02}));     // pextrw ebx, xmm0, 2
+            m.cpu.reg[kEcx] = 0x0000ABCDu;
+            m.Run(2);
+            check(m.XmmByte(0, 4) == 0xCD && m.XmmByte(0, 5) == 0xAB,
+                  "packed: pinsrw writes the selected word");
+            check(m.cpu.reg[kEbx] == 0x0000ABCDu, "packed: pextrw reads the selected word");
+        }
+        {
+            // 66 0F 29 / 0F E7: movaps and movntdq both store 16 bytes.
+            Machine m;
+            m.LoadAt(kScratch, std::vector<uint8_t>(32, 0));
+            m.Load(Bytes({0x66, 0x0F, 0x29, 0x05, 0x00, 0x7F, 0x40, 0x00,  // movaps [0x407F00], xmm0
+                          0x66, 0x0F, 0xE7, 0x0D, 0x10, 0x7F, 0x40, 0x00})); // movntdq [0x407F10], xmm1
+            m.SetXmmDwords(0, 0xAABBCCDDu, 0x11223344u);
+            m.SetXmmDwords(1, 0x01020304u, 0x05060708u);
+            m.Run(2);
+            uint32_t first = 0, second = 0;
+            m.ReadDword(kScratch, first);
+            m.ReadDword(kScratch + 0x10, second);
+            check(first == 0xAABBCCDDu, "packed: movaps stores 16 bytes");
+            check(second == 0x01020304u, "packed: movntdq stores like a normal store");
+        }
+        {
+            // 0F AE E8: lfence is an ordering hint the interpreter no-ops.
+            Machine m;
+            m.Load(Bytes({0x0F, 0xAE, 0xE8}));
+            const StopReason reason = m.Run(1);
+            check(reason == StopReason::kNone && m.cpu.eip == kCodeBase + 3,
+                  "packed: lfence executes as a no-op");
+        }
+        {
+            // 66 0F D9 C1: psubusw, and 66 0F DA C1: pminub.
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0xD9, 0xC1,              // psubusw xmm0, xmm1
+                          0x66, 0x0F, 0xDA, 0xC2}));           // pminub xmm0, xmm2
+            m.SetXmmDwords(0, 0x00010002u, 0x00050000u);       // words 2, 1, 0, 5
+            m.SetXmmDwords(1, 0x00040000u, 0x00010000u);       // words 0, 4, 0, 1
+            m.SetXmmDwords(2, 0x000000FFu, 0x00000000u);
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x00000002u,
+                  "packed: psubusw clamps 1 - 4 to 0 and keeps 2 - 0");
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 0x00000002u,
+                  "packed: pminub keeps the smaller bytes");
+        }
+    }
+
+    // -----------------------------------------------------------------
     // x87
     // -----------------------------------------------------------------
     void X87Tests()
@@ -977,6 +1263,7 @@ int main(const int argc, char** argv)
     DecoderTests();
     IntegerTests();
     SseTests();
+    PackedTests();
     X87Tests();
     StringAndMiscTests();
 

@@ -8998,3 +8998,49 @@ dependency, no build change; the x86 APK path is untouched.
   `guest` phase in `--profile`); the physical phone went unreachable this session
   (`No route to host` on both wireless-adb ports), so arm64 evidence is
   qemu-user, not silicon.
+
+## 316. A8 slice 2: MMX and SSE2 packed integers (2027-01-01)
+
+- **Observed (host build):** `compat/src/guest_x86_decode.cpp` now decodes the
+  packed-integer `0F 60`–`0F FE` group in both encodings (no prefix → MMX,
+  `66` → XMM), the `0F 71/72/73` shift-by-immediate group, `0F 70`
+  `pshufd`/`pshufw`, `0F C4/C5` `pinsrw`/`pextrw`, `0F AE /5,/6,/7` fences and
+  `0F 2B`/`0F E7` non-temporal stores. `compat/src/guest_x86_exec.cpp` executes
+  them; `compat/include/guest_x86.h` gained `Instruction::mmx`,
+  `Instruction::gprOperand`, `Instruction::shiftImmediate`, the `VectorState::mm`
+  register file and const accessors for `Vectors()`/`X87()`. Both files compile
+  warning-free with `-Wall -Wextra` and `ctest --test-dir build-option-b` stays
+  **15/15 green**.
+- **Observed (coverage, same `.text`: 5,968,788 B at VMA `0x401000`):**
+  `guest_x86_scan` reports 1,694,444 instructions, **1,686,623 executable
+  (99.538%)**, 7,821 not executable, 46 undecodable bytes and 218 distinct
+  mnemonics — up from 1,686,003 / 99.357% / 163 in §315.
+- **Observed (round trip):** `guest_x86_tests --roundtrip` executes all
+  1,686,623 with **0 length mismatches** (271,975 traps: 168,114 memory faults,
+  94,715 halts, of which the great majority are the image's `INT3` padding).
+- **Observed (remaining gaps):** `invalid` 7,313, `x87?` 358, `iret` 51,
+  `into` 44, `sse?` 34, `cpuid` 12, `fnstenv` 9. Filtering the sweep to
+  everything outside the `0x970000–0x9B0000` data region leaves 2,283 gaps of
+  which 1,953 are `invalid`, so the residual instruction gaps in actual code are
+  a few hundred (`iret`, `into`, `cpuid`, `cvtps2pd`/`cvtdq2ps`/`cvtpi2ps`,
+  `ldmxcsr`). The `invalid` sites inspected are data: `9A` (2,742) is the first
+  byte of rel32/table bytes, `0F 0F` (1,265) is the image's alignment fill, and
+  the `D4`/`6D`/`6E`/`6F`/`27`/`1E`/`1F`/`62`/`63` runs are ASCII literals and
+  jump tables. Bounded to the sites sampled this session, not a proof that no
+  `9A` in the image is a real far call.
+- **Derived:** MMX is modelled as a separate `mm[8][8]` file rather than aliased
+  onto the x87 stack. Real hardware aliases them, so the two models differ only
+  for code that mixes x87 and MMX without `emms`; the image's MMX helpers are
+  `emms`-delimited, and keeping the files separate keeps `X87State` (which the
+  x87 executor uses) out of the packed executor's way. `movntps`/`movntq` store
+  like ordinary stores and the fences are no-ops because the interpreter is
+  single-threaded and strictly sequential in program order.
+- **Observed (arm64):** the same three files built with
+  `aarch64-linux-android26-clang++ -O2 -static`, `PT_TLS p_align` patched to 64
+  for the host-side `qemu-aarch64` harness: 154/154 assertions pass, the scanner
+  prints the identical 99.538%, and the full round-trip sweep reports 0 length
+  mismatches.
+- **Inferred / open:** the interpreter now covers the packed maths but is still
+  not linked into `libmain.so`, so there is no arm64 per-frame measurement; the
+  physical phone stayed unreachable this session, so all arm64 evidence is
+  qemu-user rather than Snapdragon 870 silicon.

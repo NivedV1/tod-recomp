@@ -298,15 +298,18 @@ The decision gate below was opened at the user's direction and the first slice
 | --- | --- | --- |
 | guest contract (`CpuState`, `FlatMemory`, `Instruction`, `Trap`) | `compat/include/guest_x86.h` | done |
 | x86-32 decoder | `compat/src/guest_x86_decode.cpp` | 99.999% of `.text` bytes decode |
-| interpreter | `compat/src/guest_x86_exec.cpp` | 99.357% of instructions executable |
+| interpreter | `compat/src/guest_x86_exec.cpp` | 99.538% of instructions executable (slice 2 added MMX + SSE2 packed integers) |
 | coverage scanner | `compat/tools/guest_x86_scan.cpp` | shares the decoder with the interpreter |
-| unit tests + `--roundtrip` sweep | `compat/tests/guest_x86_tests.cpp` | 112 assertions, 0 length mismatches over 1,686,003 executed instructions |
+| unit tests + `--roundtrip` sweep | `compat/tests/guest_x86_tests.cpp` | 154 assertions, 0 length mismatches over 1,686,623 executed instructions |
 
-Numbers are from the reference image's `.text` (5,968,788 B at VMA `0x401000`,
-1,696,910 instructions). Open gaps: MMX `0F 62/6A` (893), packed-integer SSE2
-(`pand/por/pxor`, `padd/psub`, `pack/unpack`, 281), x87 `413`, `iret` 57,
-`into` 53, `cpuid` 12. The 9,184 `invalid` decodes are data islands (fill runs,
-jump tables), not missing instructions.
+Numbers are from the reference image's `.text` (5,968,788 B at VMA `0x401000`).
+After slice 2 the sweep decodes 1,694,444 instructions in 218 mnemonics and
+executes **1,686,623 of them (99.538%)**. Open gaps: `invalid` 7,313 (data
+islands: fill runs, jump tables, ASCII), `x87?` 358, `iret` 51, `into` 44,
+`sse?` 34, `cpuid` 12, `fnstenv` 9. Outside the `0x970000–0x9B0000` data
+region only 2,283 gaps remain, 1,953 of them `invalid`, so the real instruction
+gaps left in code are a few hundred: `iret`, `into`, `cpuid`, the
+float↔int/`cvt*ps` conversions and `ldmxcsr`.
 
 Gate-condition progress, none of it closed:
 
@@ -332,7 +335,8 @@ Gate-condition progress, none of it closed:
    the guest on the other, which is why the golden-trace comparison is still
    required before switching.
 
-The remaining slices are, in order: the ~1,300 remaining instruction encodings;
+The remaining slices are, in order: the remaining instruction encodings (after
+slice 2 that is `iret`/`into`/`cpuid`, the SSE conversions and `fnstenv`);
 `FlatMemory` → real guest address space (image mapping, TEB/`%fs` emulation,
 import thunks); the Win32/COM and D3D9 → GLES/Vulkan bridge that already exists
 for x86; arm64 SDL2/FFmpeg prebuilts; then the arm64 `libmain.so` and a device

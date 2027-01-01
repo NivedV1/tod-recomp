@@ -876,8 +876,15 @@ objcopy -O binary --only-section=.text <local game exe> /tmp/opencode/gx/text.bi
 ```
 
 The scanner and the interpreter share one decoder, so the reported coverage is
-what the interpreter can execute, not merely decode. Never commit the blob or
-the scanner output: both are derived from the game image.
+what the interpreter can execute, not merely decode. Against the reference
+image's `.text` (5,968,788 bytes at VMA `0x401000`) the current core decodes
+1,694,444 instructions and executes **1,686,623 of them (99.538%)** across 218
+mnemonics, including the MMX and SSE2 packed-integer set (`padd*`/`psub*`,
+`pmul*`, `pmaddwd`, `pack*`/`punpck*`, `psll`/`psrl`/`psra`, `pshufd`/`pshufw`,
+`pinsrw`/`pextrw`, `pand`/`por`/`pxor`) with the 64-bit MMX and 128-bit XMM
+forms sharing one implementation. What is left is `iret`/`into`/`cpuid`, a few
+SSE conversions and data islands. Never commit the blob or the scanner output:
+both are derived from the game image.
 
 arm64 sanity check without a device (NDK r26, then `qemu-aarch64`):
 
@@ -903,7 +910,7 @@ the Android build.
   layer (Box64/Box32 and FEX target Linux ELF and reach Windows through Wine),
   so ARM means writing a guest CPU engine inside `compat/`; the decision is
   deferred until guest CPU/frame is measured on real arm64 hardware.
-  Slice 1 of that engine now exists as a host-independent port of the guest
+  Slices 1–2 of that engine now exist as a host-independent port of the guest
   CPU (see "Guest CPU core (A8)" above); it is not yet wired into
   `libmain.so`, so the APK is still `x86`-only.
   Installing the debug APK on a normal arm64 phone fails structurally with

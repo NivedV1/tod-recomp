@@ -135,6 +135,18 @@ namespace tod::guest
         kComisd, kUcomisd,
         kPand, kPor, kPaddd, kPsubd, kPmullw, kPshufd, kMovdqa, kMovdqu,
         kPunpckldq, kPcmpeqd, kPcmpgtd, kPandn, kEmmS, kUnsupportedSse,
+        // MMX / SSE2 packed-integer group (same opcodes; the 66 prefix selects
+        // the 128-bit XMM form, no prefix the 64-bit MMX form).
+        kPunpcklbw, kPunpcklwd, kPunpckhbw, kPunpckhwd, kPunpckhdq,
+        kPunpcklqdq, kPunpckhqdq, kPacksswb, kPackuswb, kPackssdw,
+        kPcmpeqb, kPcmpeqw, kPcmpgtb, kPcmpgtw,
+        kPaddb, kPaddw, kPaddq, kPsubb, kPsubw, kPsubq,
+        kPaddsb, kPaddsw, kPaddusb, kPaddusw, kPsubsb, kPsubsw,
+        kPsubusb, kPsubusw, kPmulhw, kPmulhuw, kPmaddwd, kPmuludq, kPsadbw,
+        kPavgb, kPavgw, kPminub, kPmaxub, kPminsw, kPmaxsw,
+        kPsllw, kPslld, kPsllq, kPsrlw, kPsrld, kPsrlq, kPsraw, kPsrad,
+        kPshufw, kPmovmskb, kPinsrw, kPextrw,
+        kMovntps, kMovntq, kSseFence,
         // x87
         kFld, kFst, kFstp, kFild, kFist, kFistp, kFadd, kFsub, kFsubr,
         kFmul, kFdiv, kFdivr, kFchs, kFabs, kFsqrt, kFxch, kFcom, kFcomp,
@@ -197,6 +209,9 @@ namespace tod::guest
         bool resultInRm = false;         // rm is the destination
         bool storeBackwards = false;     // SSE 0x11/0x29/0x7F store forms
         bool shiftByCl = false;          // shift count comes from CL
+        bool mmx = false;                // operands are MMX registers, 64-bit
+        bool gprOperand = false;         // movd/movq r/m side is a general register
+        bool shiftImmediate = false;     // packed shift whose count is the imm8
         bool exchangeAccumulator = false; // xchg eax, reg
         bool accumulatorImmediate = false; // short form: eax/al, imm
     };
@@ -263,12 +278,18 @@ namespace tod::guest
             int top = 0;
         };
         X87State& X87() { return x87_; }
-        // Vector register file (SSE): 8 x 128-bit registers on IA-32.
+        const X87State& X87() const { return x87_; }
+        // Vector register file (SSE): 8 x 128-bit registers on IA-32, plus the
+        // eight 64-bit MMX registers. Real hardware aliases MMX onto the x87
+        // stack; modelling them separately is equivalent for code that issues
+        // EMMS between the two uses, which is what the image's MMX helpers do.
         struct VectorState
         {
             uint8_t xmm[8][16] = {};
+            uint8_t mm[8][8] = {};
         };
         VectorState& Vectors() { return vectors_; }
+        const VectorState& Vectors() const { return vectors_; }
 
     private:
         bool ReadOperand(const Instruction& instruction, bool useRm, uint32_t& value,
@@ -280,6 +301,11 @@ namespace tod::guest
         bool WriteBytes(uint32_t address, const void* in, size_t size, Trap& trap);
         bool ReadVector(const Instruction& instruction, bool useRm, uint8_t* out,
                         size_t size, Trap& trap);
+        uint8_t* VectorRegister(const Instruction& instruction, uint8_t index);
+        bool ReadPacked(const Instruction& instruction, bool useRm, uint8_t* out,
+                        size_t width, Trap& trap);
+        bool WritePacked(const Instruction& instruction, bool useRm, const uint8_t* in,
+                         size_t width, Trap& trap);
         bool WriteVector(const Instruction& instruction, bool useRm, const uint8_t* in,
                          size_t size, Trap& trap);
         uint32_t ReadReg(uint8_t index, uint8_t size) const;

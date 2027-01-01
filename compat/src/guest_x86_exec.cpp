@@ -6,8 +6,8 @@
 // work — on arm64 the guest code cannot be executed natively.
 //
 // Not implemented yet (reported as faults, and counted by the coverage
-// scanner): MMX packed ops, common SSE2 packed-integer ops (pand/por/pxor,
-// padd/psub, pcmpeq/pcmpgt, pack/unpack), BCD adjust, iret/into/cpuid and the
+// scanner): BCD adjust, iret/into/cpuid, the float->int and reciprocal SSE
+// conversions, mmx/xmm byte shuffles (pshufhw/pshuflw, psrldq/pslldq) and the
 // x87 environment save/restore forms.
 
 #include "guest_x86.h"
@@ -15,6 +15,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <type_traits>
 
 namespace tod::guest
 {
@@ -106,6 +108,323 @@ namespace tod::guest
             uint32_t bits = 0;
             std::memcpy(&bits, &value, sizeof(bits));
             return bits;
+        }
+
+        // ------------------------------------------------------------------
+        // Packed-integer helpers (MMX/SSE2). Every operation works on a byte
+        // buffer as wide as the operand (8 bytes for an MMX register, 16 for
+        // an XMM register), so one implementation serves both encodings.
+        // ------------------------------------------------------------------
+        template <typename T>
+        T LoadPacked(const uint8_t* bytes)
+        {
+            T value;
+            std::memcpy(&value, bytes, sizeof(T));
+            return value;
+        }
+
+        template <typename T>
+        void StorePacked(uint8_t* bytes, T value)
+        {
+            std::memcpy(bytes, &value, sizeof(T));
+        }
+
+        // Clamps to the range of T; used for the saturating adds/subtracts and
+        // for packss*/packus*.
+        template <typename T, typename Wide>
+        T SaturateSigned(const Wide value)
+        {
+            const Wide minimum = static_cast<Wide>(std::numeric_limits<T>::min());
+            const Wide maximum = static_cast<Wide>(std::numeric_limits<T>::max());
+            if (value < minimum)
+                return std::numeric_limits<T>::min();
+            if (value > maximum)
+                return std::numeric_limits<T>::max();
+            return static_cast<T>(value);
+        }
+
+        // punpck*: interleaves the low or high halves of both operands.
+        void InterleavePacked(const uint8_t* lhs, const uint8_t* rhs, uint8_t* result,
+                              size_t width, size_t element, bool high)
+        {
+            const size_t count = width / 2 / element;
+            const size_t offset = high ? width / 2 : 0;
+            for (size_t i = 0; i < count; ++i)
+            {
+                std::memcpy(result + i * element * 2, lhs + offset + i * element, element);
+                std::memcpy(result + i * element * 2 + element, rhs + offset + i * element,
+                            element);
+            }
+        }
+
+        // packsswb/packuswb/packssdw: saturating narrowing of both operands.
+        template <typename To, typename From>
+        void PackPacked(const uint8_t* lhs, const uint8_t* rhs, uint8_t* result, size_t width)
+        {
+            const size_t half = width / 2 / sizeof(To);
+            for (size_t i = 0; i < half; ++i)
+            {
+                StorePacked<To>(result + i * sizeof(To),
+                                SaturateSigned<To, From>(LoadPacked<From>(lhs + i * sizeof(From))));
+                StorePacked<To>(result + (half + i) * sizeof(To),
+                                SaturateSigned<To, From>(LoadPacked<From>(rhs + i * sizeof(From))));
+            }
+        }
+
+        // psll*/psrl*/psra*: kind 0 = logical left, 1 = logical right,
+        // 2 = arithmetic right.
+        template <typename T>
+        void ShiftPacked(uint8_t* values, size_t width, unsigned count, int kind)
+        {
+            using Unsigned = typename std::make_unsigned<T>::type;
+            constexpr unsigned kBits = static_cast<unsigned>(sizeof(T) * 8);
+            for (size_t i = 0; i < width; i += sizeof(T))
+            {
+                const T value = LoadPacked<T>(values + i);
+                T shifted = 0;
+                if (count >= kBits)
+                    shifted = (kind == 2 && value < 0) ? static_cast<T>(-1) : static_cast<T>(0);
+                else if (kind == 0)
+                    shifted = static_cast<T>(static_cast<Unsigned>(value) << count);
+                else if (kind == 1)
+                    shifted = static_cast<T>(static_cast<Unsigned>(value) >> count);
+                else
+                    shifted = static_cast<T>(value >> count);
+                StorePacked<T>(values + i, shifted);
+            }
+        }
+
+        void ApplyPackedShift(Mnemonic mnemonic, uint8_t* values, size_t width, unsigned count)
+        {
+            switch (mnemonic)
+            {
+            case Mnemonic::kPsllw: ShiftPacked<uint16_t>(values, width, count, 0); break;
+            case Mnemonic::kPsrlw: ShiftPacked<uint16_t>(values, width, count, 1); break;
+            case Mnemonic::kPsraw: ShiftPacked<int16_t>(values, width, count, 2); break;
+            case Mnemonic::kPslld: ShiftPacked<uint32_t>(values, width, count, 0); break;
+            case Mnemonic::kPsrld: ShiftPacked<uint32_t>(values, width, count, 1); break;
+            case Mnemonic::kPsrad: ShiftPacked<int32_t>(values, width, count, 2); break;
+            case Mnemonic::kPsllq: ShiftPacked<uint64_t>(values, width, count, 0); break;
+            case Mnemonic::kPsrlq: ShiftPacked<uint64_t>(values, width, count, 1); break;
+            default: break;
+            }
+        }
+
+        // Executes one packed-integer operation: reads lhs/rhs, writes result.
+        // Returns false for the mnemonics handled directly by Step (shifts,
+        // shuffles, mask extraction, ...).
+        bool ExecutePacked(Mnemonic mnemonic, const uint8_t* lhs, const uint8_t* rhs,
+                           uint8_t* result, size_t width)
+        {
+            switch (mnemonic)
+            {
+            case Mnemonic::kPaddb: case Mnemonic::kPsubb:
+                for (size_t i = 0; i < width; ++i)
+                    result[i] = static_cast<uint8_t>(mnemonic == Mnemonic::kPaddb
+                                                         ? lhs[i] + rhs[i]
+                                                         : lhs[i] - rhs[i]);
+                return true;
+            case Mnemonic::kPaddw: case Mnemonic::kPsubw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const uint16_t a = LoadPacked<uint16_t>(lhs + i);
+                    const uint16_t b = LoadPacked<uint16_t>(rhs + i);
+                    StorePacked<uint16_t>(result + i, static_cast<uint16_t>(
+                        mnemonic == Mnemonic::kPaddw ? a + b : a - b));
+                }
+                return true;
+            case Mnemonic::kPaddd: case Mnemonic::kPsubd:
+                for (size_t i = 0; i < width; i += 4)
+                {
+                    const uint32_t a = LoadPacked<uint32_t>(lhs + i);
+                    const uint32_t b = LoadPacked<uint32_t>(rhs + i);
+                    StorePacked<uint32_t>(result + i, mnemonic == Mnemonic::kPaddd ? a + b : a - b);
+                }
+                return true;
+            case Mnemonic::kPaddq: case Mnemonic::kPsubq:
+                for (size_t i = 0; i < width; i += 8)
+                {
+                    const uint64_t a = LoadPacked<uint64_t>(lhs + i);
+                    const uint64_t b = LoadPacked<uint64_t>(rhs + i);
+                    StorePacked<uint64_t>(result + i, mnemonic == Mnemonic::kPaddq ? a + b : a - b);
+                }
+                return true;
+            case Mnemonic::kPaddsb: case Mnemonic::kPsubsb:
+                for (size_t i = 0; i < width; ++i)
+                {
+                    const int a = static_cast<int8_t>(lhs[i]);
+                    const int b = static_cast<int8_t>(rhs[i]);
+                    result[i] = static_cast<uint8_t>(
+                        SaturateSigned<int8_t, int>(mnemonic == Mnemonic::kPaddsb ? a + b : a - b));
+                }
+                return true;
+            case Mnemonic::kPaddsw: case Mnemonic::kPsubsw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const int a = LoadPacked<int16_t>(lhs + i);
+                    const int b = LoadPacked<int16_t>(rhs + i);
+                    StorePacked<int16_t>(result + i,
+                                         SaturateSigned<int16_t, int>(mnemonic == Mnemonic::kPaddsw
+                                                                          ? a + b : a - b));
+                }
+                return true;
+            case Mnemonic::kPaddusb: case Mnemonic::kPsubusb:
+                for (size_t i = 0; i < width; ++i)
+                {
+                    const int a = lhs[i];
+                    const int b = rhs[i];
+                    result[i] = static_cast<uint8_t>(
+                        SaturateSigned<uint8_t, int>(mnemonic == Mnemonic::kPaddusb ? a + b : a - b));
+                }
+                return true;
+            case Mnemonic::kPaddusw: case Mnemonic::kPsubusw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const int a = LoadPacked<uint16_t>(lhs + i);
+                    const int b = LoadPacked<uint16_t>(rhs + i);
+                    StorePacked<uint16_t>(result + i,
+                                          SaturateSigned<uint16_t, int>(mnemonic == Mnemonic::kPaddusw
+                                                                            ? a + b : a - b));
+                }
+                return true;
+            case Mnemonic::kPavgb:
+                for (size_t i = 0; i < width; ++i)
+                    result[i] = static_cast<uint8_t>((static_cast<unsigned>(lhs[i]) + rhs[i] + 1) / 2);
+                return true;
+            case Mnemonic::kPavgw:
+                for (size_t i = 0; i < width; i += 2)
+                    StorePacked<uint16_t>(result + i, static_cast<uint16_t>(
+                        (static_cast<unsigned>(LoadPacked<uint16_t>(lhs + i)) +
+                         LoadPacked<uint16_t>(rhs + i) + 1) / 2));
+                return true;
+            case Mnemonic::kPminub: case Mnemonic::kPmaxub:
+                for (size_t i = 0; i < width; ++i)
+                    result[i] = mnemonic == Mnemonic::kPminub
+                                    ? (lhs[i] < rhs[i] ? lhs[i] : rhs[i])
+                                    : (lhs[i] > rhs[i] ? lhs[i] : rhs[i]);
+                return true;
+            case Mnemonic::kPminsw: case Mnemonic::kPmaxsw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const int16_t a = LoadPacked<int16_t>(lhs + i);
+                    const int16_t b = LoadPacked<int16_t>(rhs + i);
+                    StorePacked<int16_t>(result + i, mnemonic == Mnemonic::kPminsw
+                                                        ? (a < b ? a : b)
+                                                        : (a > b ? a : b));
+                }
+                return true;
+            case Mnemonic::kPcmpeqb: case Mnemonic::kPcmpgtb:
+                for (size_t i = 0; i < width; ++i)
+                {
+                    const bool matched = mnemonic == Mnemonic::kPcmpeqb
+                                             ? lhs[i] == rhs[i]
+                                             : static_cast<int8_t>(lhs[i]) > static_cast<int8_t>(rhs[i]);
+                    result[i] = matched ? 0xFF : 0x00;
+                }
+                return true;
+            case Mnemonic::kPcmpeqw: case Mnemonic::kPcmpgtw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const int16_t a = LoadPacked<int16_t>(lhs + i);
+                    const int16_t b = LoadPacked<int16_t>(rhs + i);
+                    const bool matched = mnemonic == Mnemonic::kPcmpeqw ? a == b : a > b;
+                    StorePacked<uint16_t>(result + i, matched ? 0xFFFF : 0x0000);
+                }
+                return true;
+            case Mnemonic::kPcmpeqd: case Mnemonic::kPcmpgtd:
+                for (size_t i = 0; i < width; i += 4)
+                {
+                    const int32_t a = LoadPacked<int32_t>(lhs + i);
+                    const int32_t b = LoadPacked<int32_t>(rhs + i);
+                    const bool matched = mnemonic == Mnemonic::kPcmpeqd ? a == b : a > b;
+                    StorePacked<uint32_t>(result + i, matched ? 0xFFFFFFFFu : 0u);
+                }
+                return true;
+            case Mnemonic::kPand: case Mnemonic::kPandn:
+            case Mnemonic::kPor: case Mnemonic::kPxor:
+                for (size_t i = 0; i < width; ++i)
+                {
+                    switch (mnemonic)
+                    {
+                    case Mnemonic::kPand: result[i] = static_cast<uint8_t>(lhs[i] & rhs[i]); break;
+                    case Mnemonic::kPandn:
+                        result[i] = static_cast<uint8_t>(~lhs[i] & rhs[i]);
+                        break;
+                    case Mnemonic::kPor: result[i] = static_cast<uint8_t>(lhs[i] | rhs[i]); break;
+                    default: result[i] = static_cast<uint8_t>(lhs[i] ^ rhs[i]); break;
+                    }
+                }
+                return true;
+            case Mnemonic::kPmullw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const int32_t product = static_cast<int32_t>(LoadPacked<int16_t>(lhs + i)) *
+                                            LoadPacked<int16_t>(rhs + i);
+                    StorePacked<int16_t>(result + i, static_cast<int16_t>(product));
+                }
+                return true;
+            case Mnemonic::kPmulhw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const int32_t product = static_cast<int32_t>(LoadPacked<int16_t>(lhs + i)) *
+                                            LoadPacked<int16_t>(rhs + i);
+                    StorePacked<int16_t>(result + i, static_cast<int16_t>(product >> 16));
+                }
+                return true;
+            case Mnemonic::kPmulhuw:
+                for (size_t i = 0; i < width; i += 2)
+                {
+                    const uint32_t product = static_cast<uint32_t>(LoadPacked<uint16_t>(lhs + i)) *
+                                             LoadPacked<uint16_t>(rhs + i);
+                    StorePacked<uint16_t>(result + i, static_cast<uint16_t>(product >> 16));
+                }
+                return true;
+            case Mnemonic::kPmuludq:
+                // Multiplies the low dword of each 64-bit lane into a full
+                // 64-bit product.
+                for (size_t i = 0; i < width; i += 8)
+                    StorePacked<uint64_t>(result + i,
+                                          static_cast<uint64_t>(LoadPacked<uint32_t>(lhs + i)) *
+                                              LoadPacked<uint32_t>(rhs + i));
+                return true;
+            case Mnemonic::kPmaddwd:
+                for (size_t i = 0; i < width; i += 4)
+                {
+                    const int32_t sum = static_cast<int32_t>(LoadPacked<int16_t>(lhs + i)) *
+                                            LoadPacked<int16_t>(rhs + i) +
+                                        static_cast<int32_t>(LoadPacked<int16_t>(lhs + i + 2)) *
+                                            LoadPacked<int16_t>(rhs + i + 2);
+                    StorePacked<int32_t>(result + i, sum);
+                }
+                return true;
+            case Mnemonic::kPsadbw:
+                // Sum of absolute byte differences per 64-bit lane, written to
+                // the lane's low word with the rest zeroed.
+                for (size_t lane = 0; lane < width; lane += 8)
+                {
+                    uint32_t sum = 0;
+                    for (size_t i = 0; i < 8; ++i)
+                        sum += static_cast<uint32_t>(std::abs(static_cast<int>(lhs[lane + i]) -
+                                                              static_cast<int>(rhs[lane + i])));
+                    uint8_t laneBytes[8] = {};
+                    StorePacked<uint16_t>(laneBytes, static_cast<uint16_t>(sum));
+                    std::memcpy(result + lane, laneBytes, 8);
+                }
+                return true;
+            case Mnemonic::kPunpcklbw: InterleavePacked(lhs, rhs, result, width, 1, false); return true;
+            case Mnemonic::kPunpcklwd: InterleavePacked(lhs, rhs, result, width, 2, false); return true;
+            case Mnemonic::kPunpckldq: InterleavePacked(lhs, rhs, result, width, 4, false); return true;
+            case Mnemonic::kPunpcklqdq: InterleavePacked(lhs, rhs, result, width, 8, false); return true;
+            case Mnemonic::kPunpckhbw: InterleavePacked(lhs, rhs, result, width, 1, true); return true;
+            case Mnemonic::kPunpckhwd: InterleavePacked(lhs, rhs, result, width, 2, true); return true;
+            case Mnemonic::kPunpckhdq: InterleavePacked(lhs, rhs, result, width, 4, true); return true;
+            case Mnemonic::kPunpckhqdq: InterleavePacked(lhs, rhs, result, width, 8, true); return true;
+            case Mnemonic::kPacksswb: PackPacked<int8_t, int16_t>(lhs, rhs, result, width); return true;
+            case Mnemonic::kPackuswb: PackPacked<uint8_t, int16_t>(lhs, rhs, result, width); return true;
+            case Mnemonic::kPackssdw: PackPacked<int16_t, int32_t>(lhs, rhs, result, width); return true;
+            default:
+                return false;
+            }
         }
     }
 
@@ -312,6 +631,13 @@ namespace tod::guest
         return WriteBytes(address, buffer, size, trap);
     }
 
+    uint8_t* Interpreter::VectorRegister(const Instruction& instruction, uint8_t index)
+    {
+        // MMX and XMM registers share an encoding: the 66 prefix picks XMM,
+        // no prefix picks the 64-bit MMX register file.
+        return instruction.mmx ? vectors_.mm[index & 7] : vectors_.xmm[index & 7];
+    }
+
     bool Interpreter::ReadVector(const Instruction& instruction, bool useRm, uint8_t* out,
                                  size_t size, Trap& trap)
     {
@@ -319,7 +645,7 @@ namespace tod::guest
         const bool memory = useRm ? instruction.rmIsMemory : instruction.regIsMemory;
         if (!memory)
         {
-            std::memcpy(out, vectors_.xmm[regIndex & 7], size);
+            std::memcpy(out, VectorRegister(instruction, regIndex), size);
             return true;
         }
         uint32_t address = 0;
@@ -334,12 +660,37 @@ namespace tod::guest
         const bool memory = useRm ? instruction.rmIsMemory : instruction.regIsMemory;
         if (!memory)
         {
-            std::memcpy(vectors_.xmm[regIndex & 7], in, size);
+            std::memcpy(VectorRegister(instruction, regIndex), in, size);
             return true;
         }
         uint32_t address = 0;
         ResolveAddress(useRm ? instruction.rm : instruction.reg, address);
         return WriteBytes(address, in, size, trap);
+    }
+
+    bool Interpreter::ReadPacked(const Instruction& instruction, bool useRm, uint8_t* out,
+                                 size_t width, Trap& trap)
+    {
+        // The MMX/SSE2 0F 6E/7E forms move one dword between a general register
+        // and a vector register, so their r/m operand is a GPR when mod == 3.
+        const bool gprOperand = useRm ? instruction.gprOperand : false;
+        if (gprOperand && !(useRm ? instruction.rmIsMemory : instruction.regIsMemory))
+        {
+            const uint8_t reg = useRm ? instruction.rmReg : instruction.regReg;
+            std::memset(out, 0, width);
+            std::memcpy(out, &cpu_.reg[reg], width < 4 ? width : 4);
+            return true;
+        }
+        return ReadVector(instruction, useRm, out, width, trap);
+    }
+
+    bool Interpreter::WritePacked(const Instruction& instruction, bool useRm, const uint8_t* in,
+                                  size_t width, Trap& trap)
+    {
+        const bool gprOperand = useRm ? instruction.gprOperand : false;
+        if (gprOperand && !(useRm ? instruction.rmIsMemory : instruction.regIsMemory))
+            return WriteOperand(instruction, useRm, LoadPacked<uint32_t>(in), 0, width, trap);
+        return WriteVector(instruction, useRm, in, width, trap);
     }
 
     bool Interpreter::Push32(uint32_t value)
@@ -1260,8 +1611,8 @@ namespace tod::guest
         }
 
         case Mnemonic::kEmmS:
-            // MMX state is not modelled (no MMX instructions are executed), so
-            // the tag reset has nothing to reset.
+            // emms restores the x87 tag word after MMX use. This core keeps the
+            // MMX and x87 register files separate, so there is nothing to reset.
             break;
 
         case Mnemonic::kRdtsc:
@@ -1284,38 +1635,32 @@ namespace tod::guest
         case Mnemonic::kMovd:
         case Mnemonic::kMovq:
         {
-            // movd/movq transfer between a GPR or memory and the low lane of an
-            // XMM register (66 0F 6E/7E, F3 0F 7E, 66 0F D6). Their r/m operand
-            // is a general register when mod == 3, so they cannot go through
-            // the vector read/write helpers.
-            const size_t width = (instruction.mnemonic == Mnemonic::kMovq) ? 8 : 4;
+            // Two shapes share these mnemonics:
+            //  * movd/movq between a general register or memory and the low
+            //    lane of a vector register (0F 6E/7E, 66 0F 6E/7E) — the r/m
+            //    operand is a GPR when mod == 3;
+            //  * movq between a 64-bit vector lane and memory (F3 0F 7E load,
+            //    66 0F D6 store) and the MMX movq (0F 6F/7F).
+            const size_t width = (instruction.vectorSize != 0)
+                                     ? instruction.vectorSize
+                                     : (instruction.mnemonic == Mnemonic::kMovq ? 8 : 4);
+            uint8_t lane[16] = {};
             if (!instruction.storeBackwards)
             {
-                uint8_t lane[16] = {};
-                if (instruction.rmIsMemory)
-                {
-                    uint32_t address = 0;
-                    ResolveAddress(instruction.rm, address);
-                    if (!ReadBytes(address, lane, width, trap))
-                        return trap.reason;
-                }
-                else
-                    std::memcpy(lane, &cpu_.reg[instruction.rmReg], width);
-                std::memset(vectors_.xmm[instruction.regReg & 7], 0, 16);
-                std::memcpy(vectors_.xmm[instruction.regReg & 7], lane, width);
+                if (!ReadPacked(instruction, true, lane, width, trap))
+                    return trap.reason;
+                const uint8_t reg = instruction.regReg;
+                // A vector destination is zero-extended: the upper lanes of the
+                // MMX register and the rest of the XMM register become zero.
+                std::memset(VectorRegister(instruction, reg), 0,
+                            instruction.mmx ? 8 : 16);
+                std::memcpy(VectorRegister(instruction, reg), lane, width);
                 break;
             }
-            uint8_t lane[16] = {};
-            std::memcpy(lane, vectors_.xmm[instruction.regReg & 7], width);
-            if (instruction.rmIsMemory)
-            {
-                uint32_t address = 0;
-                ResolveAddress(instruction.rm, address);
-                if (!WriteBytes(address, lane, width, trap))
-                    return trap.reason;
-            }
-            else
-                std::memcpy(&cpu_.reg[instruction.rmReg], lane, width);
+            if (!ReadVector(instruction, false, lane, width, trap))
+                return trap.reason;
+            if (!WritePacked(instruction, true, lane, width, trap))
+                return trap.reason;
             break;
         }
 
@@ -1324,6 +1669,8 @@ namespace tod::guest
         case Mnemonic::kMovups:
         case Mnemonic::kMovdqa:
         case Mnemonic::kMovdqu:
+        case Mnemonic::kMovntps:
+        case Mnemonic::kMovntq:
         {
             const size_t vectorSize = instruction.vectorSize ? instruction.vectorSize : 4;
             uint8_t value[kMaxOperandSize] = {};
@@ -1445,8 +1792,151 @@ namespace tod::guest
             break;
         }
 
+        // ------------------------------------------------------------------
+        // MMX / SSE2 packed integers. The 66 prefix selects the XMM form, so
+        // the width comes from the instruction and one implementation serves
+        // both register files.
+        // ------------------------------------------------------------------
+        case Mnemonic::kPaddb: case Mnemonic::kPaddw: case Mnemonic::kPaddd:
+        case Mnemonic::kPaddq: case Mnemonic::kPsubb: case Mnemonic::kPsubw:
+        case Mnemonic::kPsubd: case Mnemonic::kPsubq:
+        case Mnemonic::kPaddsb: case Mnemonic::kPaddsw:
+        case Mnemonic::kPaddusb: case Mnemonic::kPaddusw:
+        case Mnemonic::kPsubsb: case Mnemonic::kPsubsw:
+        case Mnemonic::kPsubusb: case Mnemonic::kPsubusw:
+        case Mnemonic::kPavgb: case Mnemonic::kPavgw:
+        case Mnemonic::kPminub: case Mnemonic::kPmaxub:
+        case Mnemonic::kPminsw: case Mnemonic::kPmaxsw:
+        case Mnemonic::kPcmpeqb: case Mnemonic::kPcmpeqw: case Mnemonic::kPcmpeqd:
+        case Mnemonic::kPcmpgtb: case Mnemonic::kPcmpgtw: case Mnemonic::kPcmpgtd:
+        case Mnemonic::kPand: case Mnemonic::kPandn:
+        case Mnemonic::kPor: case Mnemonic::kPxor:
+        case Mnemonic::kPmullw: case Mnemonic::kPmulhw: case Mnemonic::kPmulhuw:
+        case Mnemonic::kPmuludq: case Mnemonic::kPmaddwd: case Mnemonic::kPsadbw:
+        case Mnemonic::kPunpcklbw: case Mnemonic::kPunpcklwd: case Mnemonic::kPunpckldq:
+        case Mnemonic::kPunpckhbw: case Mnemonic::kPunpckhwd: case Mnemonic::kPunpckhdq:
+        case Mnemonic::kPunpcklqdq: case Mnemonic::kPunpckhqdq:
+        case Mnemonic::kPacksswb: case Mnemonic::kPackuswb: case Mnemonic::kPackssdw:
+        {
+            const size_t width = instruction.vectorSize ? instruction.vectorSize : 16;
+            uint8_t lhs[16] = {}, rhs[16] = {}, result[16] = {};
+            if (!ReadVector(instruction, false, lhs, width, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, true, rhs, width, trap))
+                return trap.reason;
+            if (!ExecutePacked(instruction.mnemonic, lhs, rhs, result, width))
+            {
+                trap.reason = StopReason::kFault;
+                trap.detail = "packed operation not implemented";
+                return trap.reason;
+            }
+            if (!WriteVector(instruction, false, result, width, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kPsllw: case Mnemonic::kPslld: case Mnemonic::kPsllq:
+        case Mnemonic::kPsrlw: case Mnemonic::kPsrld: case Mnemonic::kPsrlq:
+        case Mnemonic::kPsraw: case Mnemonic::kPsrad:
+        {
+            // 0F 71/72/73 take the count as an immediate and use the r/m
+            // register as both source and destination; the other forms count
+            // with the low 64 bits of the r/m operand.
+            const size_t width = instruction.vectorSize ? instruction.vectorSize : 16;
+            uint8_t values[16] = {};
+            if (instruction.shiftImmediate)
+            {
+                if (!ReadVector(instruction, true, values, width, trap))
+                    return trap.reason;
+                ApplyPackedShift(instruction.mnemonic, values, width,
+                                 static_cast<unsigned>(instruction.immediateU & 0xFF));
+                if (!WriteVector(instruction, true, values, width, trap))
+                    return trap.reason;
+                break;
+            }
+            uint8_t countBytes[16] = {};
+            if (!ReadVector(instruction, true, countBytes, width, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, false, values, width, trap))
+                return trap.reason;
+            ApplyPackedShift(instruction.mnemonic, values, width,
+                             static_cast<unsigned>(LoadPacked<uint64_t>(countBytes) & 0xFF));
+            if (!WriteVector(instruction, false, values, width, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kPshufd:
+        case Mnemonic::kPshufw:
+        {
+            const size_t element = instruction.mnemonic == Mnemonic::kPshufd ? 4 : 2;
+            const size_t width = instruction.vectorSize ? instruction.vectorSize : 16;
+            uint8_t source[16] = {}, result[16] = {};
+            if (!ReadVector(instruction, true, source, width, trap))
+                return trap.reason;
+            for (size_t i = 0; i < width / element; ++i)
+            {
+                const size_t pick = (instruction.immediateU >> (i * 2)) & 3;
+                std::memcpy(result + i * element, source + pick * element, element);
+            }
+            if (!WriteVector(instruction, false, result, width, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kPmovmskb:
+        {
+            const size_t width = instruction.vectorSize ? instruction.vectorSize : 16;
+            uint8_t source[16] = {};
+            if (!ReadVector(instruction, true, source, width, trap))
+                return trap.reason;
+            uint32_t mask = 0;
+            for (size_t i = 0; i < width; ++i)
+                mask |= static_cast<uint32_t>((source[i] >> 7) & 1) << i;
+            WriteReg(instruction.regReg, 4, mask);
+            break;
+        }
+
+        case Mnemonic::kPinsrw:
+        {
+            // The r/m side is a general register or a 16-bit memory operand, so
+            // this uses the scalar operand path, not the vector helpers.
+            const size_t width = instruction.vectorSize ? instruction.vectorSize : 16;
+            uint32_t value = 0, address = 0;
+            if (!ReadOperand(instruction, true, value, address, 2, trap))
+                return trap.reason;
+            const uint8_t lane = static_cast<uint8_t>(
+                width == 8 ? (instruction.immediateU & 3) : (instruction.immediateU & 7));
+            uint8_t lanes[16] = {};
+            if (!ReadVector(instruction, false, lanes, width, trap))
+                return trap.reason;
+            lanes[lane * 2] = static_cast<uint8_t>(value & 0xFF);
+            lanes[lane * 2 + 1] = static_cast<uint8_t>((value >> 8) & 0xFF);
+            if (!WriteVector(instruction, false, lanes, width, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kPextrw:
+        {
+            const size_t width = instruction.vectorSize ? instruction.vectorSize : 16;
+            uint8_t lanes[16] = {};
+            if (!ReadVector(instruction, true, lanes, width, trap))
+                return trap.reason;
+            const uint8_t lane = static_cast<uint8_t>(
+                width == 8 ? (instruction.immediateU & 3) : (instruction.immediateU & 7));
+            WriteReg(instruction.regReg, 4,
+                     static_cast<uint32_t>(lanes[lane * 2]) |
+                         (static_cast<uint32_t>(lanes[lane * 2 + 1]) << 8));
+            break;
+        }
+
+        case Mnemonic::kSseFence:
+            // lfence/mfence/sfence only order memory operations; the
+            // interpreter is single-threaded and strictly sequential.
+            break;
+
         case Mnemonic::kAndps: case Mnemonic::kAndnps: case Mnemonic::kOrps: case Mnemonic::kXorps:
-        case Mnemonic::kPxor:
         {
             uint8_t lhsBytes[16] = {}, rhsBytes[16] = {};
             if (!ReadVector(instruction, false, lhsBytes, 16, trap))
