@@ -349,6 +349,46 @@ CPU engine inside `compat/`, preserving the already-verified Win32/D3D9
 environment and game logic) over finishing the native reimplementation first.
 No ARM work has started; the x86 APK is unchanged.
 
+#### A8 slice 1 — portable guest CPU core (2027-01-01)
+
+Status: **in progress** (user direction opened A8 with option 1). The first
+slice is a host-independent x86-32 guest CPU core in `compat/` that compiles and
+runs on any host, so the same interpreter will run on arm64 Android:
+
+- [x] `compat/include/guest_x86.h` — guest contract: `CpuState` (GPRs, EIP,
+      EFLAGS, segment bases, XMM/x87 register files), `FlatMemory` as the
+      abstract address space (no host pointers, so nothing assumes 48-bit or
+      32-bit host addressing), `Instruction`, `Trap`, `StopReason`,
+      `Mnemonic`, `DecodeOne`, `IsExecutable`, `Interpreter::Step`.
+- [x] `compat/src/guest_x86_decode.cpp` — one-instruction decoder covering the
+      prefixes, ModRM/SIB, immediates and the integer/SSE/x87 opcode maps the
+      image uses.
+- [x] `compat/src/guest_x86_exec.cpp` — the interpreter itself.
+- [x] `compat/tools/guest_x86_scan.cpp` — coverage scanner over a dumped `.text`
+      blob; it shares the decoder with the interpreter, so "executable" here
+      means `Interpreter::Step` will run the instruction, not just decode it.
+- [x] `compat/tests/guest_x86_tests.cpp` — hand-encoded unit tests (Intel
+      encodings, not another implementation) plus an opt-in
+      `--roundtrip <blob> <base>` sweep that decodes every instruction in a
+      real image, executes it, and asserts the interpreter consumes exactly the
+      decoded length.
+
+Measured coverage of the reference `.text` (5,968,788 B, VMA `0x401000`,
+1,696,910 instructions): **1,686,003 executable = 99.357%**, 163 distinct
+mnemonics, 46 undecodable bytes (data islands). Remaining gaps, in size order:
+`invalid` 9,184 (data islands: `0F 0F` fill runs, far-call/aam tables), `sse?`
+1,174 (MMX `0F 62/6A`, packed-integer `pand/por/pxor`/`padd`/`pack`), `x87?`
+413, `iret` 57, `into` 53, `cpuid` 12, `fnstenv` 9, `pcmpeqd` 5.
+
+The arm64 proof-of-concept builds with NDK r26 (`aarch64-linux-android26-clang++`)
+and runs the whole unit suite plus the full-image round-trip sweep under
+`qemu-aarch64` with **0 length mismatches**, i.e. the interpreter executes the
+guest image on a host ISA that cannot execute it natively. The core is not yet
+wired into `libmain.so`: arm64 Android also needs arm64 SDL2/FFmpeg prebuilts
+and the Win32/D3D9 environment ported off the x86 `%fs`-based TEB path, which
+are the next slices. The x86 APK is unchanged and still the only installable
+artifact.
+
 ## 5. Testing strategy
 
 - **Host (Linux) regression:** every `compat` change keeps clean configure/build

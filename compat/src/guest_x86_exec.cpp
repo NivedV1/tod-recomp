@@ -1,0 +1,2178 @@
+// x86-32 interpreter.
+//
+// Executes one decoded instruction at a time against a CpuState and an abstract
+// Memory. Kept free of host-ISA assumptions: the same code runs on the x86_64
+// desktop test binaries and on arm64-v8a Android, which is the point of the A8
+// work — on arm64 the guest code cannot be executed natively.
+//
+// Not implemented yet (reported as faults, and counted by the coverage
+// scanner): MMX packed ops, common SSE2 packed-integer ops (pand/por/pxor,
+// padd/psub, pcmpeq/pcmpgt, pack/unpack), BCD adjust, iret/into/cpuid and the
+// x87 environment save/restore forms.
+
+#include "guest_x86.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+
+namespace tod::guest
+{
+    namespace
+    {
+        constexpr uint32_t kMask32 = 0xFFFFFFFFu;
+
+        uint32_t WidthMask(uint8_t size)
+        {
+            switch (size)
+            {
+            case 1: return 0xFFu;
+            case 2: return 0xFFFFu;
+            default: return kMask32;
+            }
+        }
+
+        uint32_t SignBit(uint8_t size)
+        {
+            return 1u << ((size * 8) - 1);
+        }
+
+        void SetFlag(CpuState& cpu, uint32_t bit, bool value)
+        {
+            if (value)
+                cpu.eflags |= bit;
+            else
+                cpu.eflags &= ~bit;
+        }
+
+        bool Flag(const CpuState& cpu, uint32_t bit) { return (cpu.eflags & bit) != 0; }
+
+        void SetParityZeroSign(CpuState& cpu, uint32_t result, uint8_t size)
+        {
+            result &= WidthMask(size);
+            const auto low = static_cast<uint8_t>(result & 0xFF);
+            uint8_t bits = 0;
+            for (int i = 0; i < 8; ++i)
+                bits = static_cast<uint8_t>(bits + ((low >> i) & 1));
+            SetFlag(cpu, kPf, (bits & 1) == 0);
+            SetFlag(cpu, kZf, result == 0);
+            SetFlag(cpu, kSf, (result & SignBit(size)) != 0);
+        }
+
+        uint32_t DoAdd(CpuState& cpu, uint32_t lhs, uint32_t rhs, uint8_t size, bool carry = false)
+        {
+            const uint32_t mask = WidthMask(size);
+            const uint32_t a = lhs & mask;
+            const uint32_t b = rhs & mask;
+            const uint64_t sum = static_cast<uint64_t>(a) + b + (carry ? 1u : 0u);
+            const uint32_t result = static_cast<uint32_t>(sum) & mask;
+            SetFlag(cpu, kCf, (sum >> (size * 8)) != 0);
+            SetFlag(cpu, kOf, (((a ^ result) & (b ^ result)) & SignBit(size)) != 0);
+            SetFlag(cpu, kAf, ((a ^ b ^ result) & 0x10) != 0);
+            SetParityZeroSign(cpu, result, size);
+            return result;
+        }
+
+        uint32_t DoSub(CpuState& cpu, uint32_t lhs, uint32_t rhs, uint8_t size, bool borrow = false)
+        {
+            const uint32_t mask = WidthMask(size);
+            const uint32_t a = lhs & mask;
+            const uint32_t b = rhs & mask;
+            const uint64_t diff = static_cast<uint64_t>(a) - b - (borrow ? 1u : 0u);
+            const uint32_t result = static_cast<uint32_t>(diff) & mask;
+            SetFlag(cpu, kCf, static_cast<uint32_t>(a) < static_cast<uint32_t>(b + (borrow ? 1 : 0)));
+            SetFlag(cpu, kOf, (((a ^ b) & (a ^ result)) & SignBit(size)) != 0);
+            SetFlag(cpu, kAf, ((a ^ b ^ result) & 0x10) != 0);
+            SetParityZeroSign(cpu, result, size);
+            return result;
+        }
+
+        void SetLogicFlags(CpuState& cpu, uint32_t result, uint8_t size)
+        {
+            SetFlag(cpu, kCf, false);
+            SetFlag(cpu, kOf, false);
+            SetParityZeroSign(cpu, result, size);
+        }
+
+        float BitsToFloat(uint32_t bits)
+        {
+            float value = 0.0f;
+            std::memcpy(&value, &bits, sizeof(value));
+            return value;
+        }
+
+        uint32_t FloatToBits(float value)
+        {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &value, sizeof(bits));
+            return bits;
+        }
+    }
+
+    bool EvaluateCondition(Condition condition, uint32_t eflags)
+    {
+        const bool cf = (eflags & kCf) != 0;
+        const bool pf = (eflags & kPf) != 0;
+        const bool zf = (eflags & kZf) != 0;
+        const bool sf = (eflags & kSf) != 0;
+        const bool of = (eflags & kOf) != 0;
+        switch (condition)
+        {
+        case kCondO: return of;
+        case kCondNo: return !of;
+        case kCondB: return cf;
+        case kCondAe: return !cf;
+        case kCondE: return zf;
+        case kCondNe: return !zf;
+        case kCondBe: return cf || zf;
+        case kCondA: return !cf && !zf;
+        case kCondS: return sf;
+        case kCondNs: return !sf;
+        case kCondP: return pf;
+        case kCondNp: return !pf;
+        case kCondL: return sf != of;
+        case kCondGe: return sf == of;
+        case kCondLe: return zf || (sf != of);
+        case kCondG: return !zf && (sf == of);
+        }
+        return false;
+    }
+
+    FlatMemory::FlatMemory(uint32_t base, size_t size)
+        : base_(base), storage_(size, 0)
+    {
+    }
+
+    bool FlatMemory::InRange(uint32_t address, size_t length) const
+    {
+        if (length == 0)
+            return true;
+        if (address < base_)
+            return false;
+        const size_t offset = static_cast<size_t>(address - base_);
+        if (offset >= storage_.size())
+            return false;
+        return storage_.size() - offset >= length;
+    }
+
+    bool FlatMemory::Read(uint32_t address, void* out, size_t length)
+    {
+        if (!InRange(address, length))
+            return false;
+        std::memcpy(out, storage_.data() + (address - base_), length);
+        return true;
+    }
+
+    bool FlatMemory::Write(uint32_t address, const void* in, size_t length)
+    {
+        if (!InRange(address, length))
+            return false;
+        std::memcpy(storage_.data() + (address - base_), in, length);
+        return true;
+    }
+
+    bool FlatMemory::IsReadable(uint32_t address, size_t length) { return InRange(address, length); }
+    bool FlatMemory::IsWritable(uint32_t address, size_t length) { return InRange(address, length); }
+
+    Interpreter::Interpreter(CpuState& cpu, Memory& memory)
+        : cpu_(cpu), memory_(memory)
+    {
+    }
+
+    uint32_t Interpreter::ReadReg(uint8_t index, uint8_t size) const
+    {
+        if (size == 1)
+        {
+            if (index < 4)
+                return cpu_.reg[index] & 0xFF;
+            return (cpu_.reg[index - 4] >> 8) & 0xFF;
+        }
+        if (size == 2)
+            return cpu_.reg[index] & 0xFFFF;
+        return cpu_.reg[index];
+    }
+
+    void Interpreter::WriteReg(uint8_t index, uint8_t size, uint32_t value)
+    {
+        if (size == 1)
+        {
+            if (index < 4)
+                cpu_.reg[index] = (cpu_.reg[index] & ~0xFFu) | (value & 0xFF);
+            else
+            {
+                const uint8_t slot = static_cast<uint8_t>(index - 4);
+                cpu_.reg[slot] = (cpu_.reg[slot] & ~0xFF00u) | ((value & 0xFF) << 8);
+            }
+            return;
+        }
+        if (size == 2)
+        {
+            cpu_.reg[index] = (cpu_.reg[index] & ~0xFFFFu) | (value & 0xFFFF);
+            return;
+        }
+        cpu_.reg[index] = value;
+    }
+
+    bool Interpreter::ResolveAddress(const MemoryOperand& operand, uint32_t& address) const
+    {
+        uint32_t value = 0;
+        if (operand.hasBase)
+            value += cpu_.reg[operand.baseReg];
+        if (operand.hasIndex)
+            value += cpu_.reg[operand.indexReg] * operand.scale;
+        value += static_cast<uint32_t>(operand.disp);
+        if (operand.segment == 1)
+            value += cpu_.fsBase;
+        else if (operand.segment == 2)
+            value += cpu_.gsBase;
+        address = value;
+        return true;
+    }
+
+    bool Interpreter::ReadBytes(uint32_t address, void* out, size_t size, Trap& trap)
+    {
+        if (!memory_.Read(address, out, size))
+        {
+            trap.reason = StopReason::kFault;
+            trap.address = currentInstruction_;
+            trap.detail = "guest read fault";
+            return false;
+        }
+        return true;
+    }
+
+    bool Interpreter::WriteBytes(uint32_t address, const void* in, size_t size, Trap& trap)
+    {
+        if (!memory_.Write(address, in, size))
+        {
+            trap.reason = StopReason::kFault;
+            trap.address = currentInstruction_;
+            trap.detail = "guest write fault";
+            return false;
+        }
+        return true;
+    }
+
+    bool Interpreter::ReadOperand(const Instruction& instruction, bool useRm, uint32_t& value,
+                                  uint32_t& address, size_t size, Trap& trap)
+    {
+        const uint8_t regIndex = useRm ? instruction.rmReg : instruction.regReg;
+        const bool memory = useRm ? instruction.rmIsMemory : instruction.regIsMemory;
+        if (!memory)
+        {
+            value = ReadReg(regIndex, static_cast<uint8_t>(size));
+            address = 0;
+            return true;
+        }
+        const MemoryOperand& operand = useRm ? instruction.rm : instruction.reg;
+        uint32_t resolved = 0;
+        ResolveAddress(operand, resolved);
+        address = resolved;
+        uint8_t buffer[4] = {};
+        if (size > sizeof(buffer))
+        {
+            trap.reason = StopReason::kFault;
+            trap.detail = "scalar operand wider than 32 bits";
+            return false;
+        }
+        if (!ReadBytes(resolved, buffer, size, trap))
+            return false;
+        value = static_cast<uint32_t>(buffer[0]) |
+                (static_cast<uint32_t>(buffer[1]) << 8) |
+                (static_cast<uint32_t>(buffer[2]) << 16) |
+                (static_cast<uint32_t>(buffer[3]) << 24);
+        if (size < 4)
+            value &= WidthMask(static_cast<uint8_t>(size));
+        return true;
+    }
+
+    bool Interpreter::WriteOperand(const Instruction& instruction, bool useRm, uint32_t value,
+                                   uint32_t address, size_t size, Trap& trap)
+    {
+        const uint8_t regIndex = useRm ? instruction.rmReg : instruction.regReg;
+        const bool memory = useRm ? instruction.rmIsMemory : instruction.regIsMemory;
+        if (!memory)
+        {
+            WriteReg(regIndex, static_cast<uint8_t>(size), value);
+            return true;
+        }
+        if (address == 0)
+            ResolveAddress(useRm ? instruction.rm : instruction.reg, address);
+        uint8_t buffer[4] = {};
+        buffer[0] = static_cast<uint8_t>(value & 0xFF);
+        buffer[1] = static_cast<uint8_t>((value >> 8) & 0xFF);
+        buffer[2] = static_cast<uint8_t>((value >> 16) & 0xFF);
+        buffer[3] = static_cast<uint8_t>((value >> 24) & 0xFF);
+        if (size > sizeof(buffer))
+        {
+            trap.reason = StopReason::kFault;
+            trap.detail = "scalar operand wider than 32 bits";
+            return false;
+        }
+        return WriteBytes(address, buffer, size, trap);
+    }
+
+    bool Interpreter::ReadVector(const Instruction& instruction, bool useRm, uint8_t* out,
+                                 size_t size, Trap& trap)
+    {
+        const uint8_t regIndex = useRm ? instruction.rmReg : instruction.regReg;
+        const bool memory = useRm ? instruction.rmIsMemory : instruction.regIsMemory;
+        if (!memory)
+        {
+            std::memcpy(out, vectors_.xmm[regIndex & 7], size);
+            return true;
+        }
+        uint32_t address = 0;
+        ResolveAddress(useRm ? instruction.rm : instruction.reg, address);
+        return ReadBytes(address, out, size, trap);
+    }
+
+    bool Interpreter::WriteVector(const Instruction& instruction, bool useRm, const uint8_t* in,
+                                  size_t size, Trap& trap)
+    {
+        const uint8_t regIndex = useRm ? instruction.rmReg : instruction.regReg;
+        const bool memory = useRm ? instruction.rmIsMemory : instruction.regIsMemory;
+        if (!memory)
+        {
+            std::memcpy(vectors_.xmm[regIndex & 7], in, size);
+            return true;
+        }
+        uint32_t address = 0;
+        ResolveAddress(useRm ? instruction.rm : instruction.reg, address);
+        return WriteBytes(address, in, size, trap);
+    }
+
+    bool Interpreter::Push32(uint32_t value)
+    {
+        cpu_.reg[kEsp] -= 4;
+        Trap trap;
+        return WriteBytes(cpu_.reg[kEsp], &value, 4, trap);
+    }
+
+    bool Interpreter::Pop32(uint32_t& value)
+    {
+        Trap trap;
+        if (!ReadBytes(cpu_.reg[kEsp], &value, 4, trap))
+            return false;
+        cpu_.reg[kEsp] += 4;
+        return true;
+    }
+
+    StopReason Interpreter::Step(Trap& trap)
+    {
+        trap = Trap{};
+        const uint32_t instructionAddress = cpu_.eip;
+        currentInstruction_ = instructionAddress;
+
+        // Guest code is fetched through the same memory interface so the
+        // scanner and the engine agree on what is executable.
+        uint8_t code[16] = {};
+        size_t available = 0;
+        while (available < sizeof(code) && memory_.Read(instructionAddress + available, &code[available], 1))
+            ++available;
+        if (available == 0)
+        {
+            trap.reason = StopReason::kFault;
+            trap.address = instructionAddress;
+            trap.detail = "instruction fetch fault";
+            return StopReason::kFault;
+        }
+
+        Instruction instruction;
+        const size_t length = DecodeOne(code, available, instructionAddress, instruction);
+        if (length == 0)
+        {
+            trap.reason = StopReason::kFault;
+            trap.address = instructionAddress;
+            trap.detail = "undecodable instruction";
+            return StopReason::kFault;
+        }
+        if (!IsExecutable(instruction))
+        {
+            trap.reason = StopReason::kFault;
+            trap.address = instructionAddress;
+            trap.detail = std::string("unsupported instruction: ") + MnemonicName(instruction.mnemonic);
+            return StopReason::kFault;
+        }
+
+        const uint8_t size = instruction.operandSize ? instruction.operandSize : 4;
+        uint32_t rmValue = 0, rmAddress = 0, regValue = 0, regAddress = 0;
+        const auto readRm = [&]() { return ReadOperand(instruction, true, rmValue, rmAddress, size, trap); };
+        const auto readReg = [&]() { return ReadOperand(instruction, false, regValue, regAddress, size, trap); };
+        const auto writeRm = [&](uint32_t value)
+        {
+            if (instruction.rmIsMemory && rmAddress == 0)
+                ResolveAddress(instruction.rm, rmAddress);
+            return WriteOperand(instruction, true, value, rmAddress, size, trap);
+        };
+        const auto writeRegOperand = [&](uint32_t value)
+        {
+            return WriteOperand(instruction, false, value, 0, size, trap);
+        };
+        // Destination/source selection for the two-operand ALU forms.
+        const bool destIsRm = instruction.resultInRm || instruction.accumulatorImmediate;
+        const auto readDest = [&](uint32_t& value, uint32_t& address)
+        {
+            if (instruction.accumulatorImmediate)
+            {
+                value = ReadReg(kEax, size);
+                address = 0;
+                return true;
+            }
+            if (destIsRm)
+                return ReadOperand(instruction, true, value, address, size, trap);
+            return ReadOperand(instruction, false, value, address, size, trap);
+        };
+        const auto writeDest = [&](uint32_t value, uint32_t address)
+        {
+            if (instruction.accumulatorImmediate)
+            {
+                WriteReg(kEax, size, value);
+                return true;
+            }
+            if (destIsRm)
+                return WriteOperand(instruction, true, value, address, size, trap);
+            return WriteOperand(instruction, false, value, 0, size, trap);
+        };
+        const auto readSource = [&](uint32_t& value)
+        {
+            // Both the accumulator short forms (opcode 0x04..0x3D, 0xA8/0xA9)
+            // and the ModRM group-1/group-3 forms (0x80..0x83, 0xF6/0xF7 /0)
+            // take the source from the immediate field, not from a register.
+            if (instruction.accumulatorImmediate || (instruction.hasImmediate && destIsRm))
+            {
+                // The 0x83/0x6A forms carry a sign-extended imm8, so read the
+                // signed field and truncate to the operand width.
+                value = static_cast<uint32_t>(instruction.immediate) & WidthMask(size);
+                return true;
+            }
+            if (destIsRm)
+                return ReadOperand(instruction, false, value, regAddress, size, trap);
+            return ReadOperand(instruction, true, value, rmAddress, size, trap);
+        };
+
+        cpu_.eip += static_cast<uint32_t>(length);
+        StopReason reason = StopReason::kNone;
+
+        switch (instruction.mnemonic)
+        {
+        case Mnemonic::kNop:
+            break;
+
+        case Mnemonic::kMov:
+        {
+            uint32_t value = 0;
+            if (instruction.hasImmediate)
+            {
+                value = instruction.immediateU & WidthMask(size);
+                if (destIsRm)
+                {
+                    if (!writeRm(value))
+                        return trap.reason;
+                }
+                else if (!writeRegOperand(value))
+                    return trap.reason;
+                break;
+            }
+            if (destIsRm)
+            {
+                if (!readReg() || !writeRm(regValue))
+                    return trap.reason;
+            }
+            else
+            {
+                if (!readRm() || !writeRegOperand(rmValue))
+                    return trap.reason;
+            }
+            break;
+        }
+
+        case Mnemonic::kMovzx:
+        case Mnemonic::kMovsx:
+        {
+            uint32_t value = 0;
+            if (!ReadOperand(instruction, true, value, rmAddress, size, trap))
+                return trap.reason;
+            if (instruction.mnemonic == Mnemonic::kMovsx)
+            {
+                if (size == 1)
+                    value = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(value)));
+                else if (size == 2)
+                    value = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(value)));
+            }
+            WriteReg(instruction.regReg, 4, value);
+            break;
+        }
+
+        case Mnemonic::kLea:
+        {
+            uint32_t address = 0;
+            ResolveAddress(instruction.rm, address);
+            WriteReg(instruction.regReg, size, address);
+            break;
+        }
+
+        case Mnemonic::kXchg:
+        {
+            uint32_t a = 0, b = 0;
+            if (instruction.exchangeAccumulator)
+            {
+                a = ReadReg(kEax, size);
+                b = ReadReg(instruction.rmReg, size);
+                WriteReg(kEax, size, b);
+                WriteReg(instruction.rmReg, size, a);
+                break;
+            }
+            if (!readRm() || !readReg())
+                return trap.reason;
+            if (!writeRm(regValue) || !writeRegOperand(rmValue))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kPush:
+        {
+            uint32_t value = 0;
+            if (instruction.hasImmediate)
+                value = static_cast<uint32_t>(instruction.immediate); // 0x6A sign-extends
+            else if (instruction.rmIsMemory)
+            {
+                if (!readRm())
+                    return trap.reason;
+                value = rmValue;
+            }
+            else
+                value = ReadReg(instruction.rmReg, 4);
+            if (!Push32(value))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kPop:
+        {
+            uint32_t value = 0;
+            if (!Pop32(value))
+                return trap.reason;
+            if (instruction.rmIsMemory)
+            {
+                if (!writeRm(value))
+                    return trap.reason;
+            }
+            else
+                WriteReg(instruction.rmReg, 4, value);
+            break;
+        }
+
+        case Mnemonic::kAdd: case Mnemonic::kAdc: case Mnemonic::kSub: case Mnemonic::kSbb:
+        case Mnemonic::kAnd: case Mnemonic::kOr: case Mnemonic::kXor: case Mnemonic::kCmp:
+        {
+            uint32_t dest = 0, source = 0, destAddress = 0;
+            if (!readDest(dest, destAddress) || !readSource(source))
+                return trap.reason;
+            uint32_t result = 0;
+            switch (instruction.mnemonic)
+            {
+            case Mnemonic::kAdd: result = DoAdd(cpu_, dest, source, size); break;
+            case Mnemonic::kAdc: result = DoAdd(cpu_, dest, source, size, Flag(cpu_, kCf)); break;
+            case Mnemonic::kSub: result = DoSub(cpu_, dest, source, size); break;
+            case Mnemonic::kSbb: result = DoSub(cpu_, dest, source, size, Flag(cpu_, kCf)); break;
+            case Mnemonic::kAnd: result = dest & source; SetLogicFlags(cpu_, result, size); break;
+            case Mnemonic::kOr: result = dest | source; SetLogicFlags(cpu_, result, size); break;
+            case Mnemonic::kXor: result = dest ^ source; SetLogicFlags(cpu_, result, size); break;
+            default: result = DoSub(cpu_, dest, source, size); break; // cmp
+            }
+            if (instruction.mnemonic != Mnemonic::kCmp)
+            {
+                if (!writeDest(result, destAddress))
+                    return trap.reason;
+            }
+            break;
+        }
+
+        case Mnemonic::kTest:
+        {
+            uint32_t dest = 0, source = 0, destAddress = 0;
+            if (!readDest(dest, destAddress) || !readSource(source))
+                return trap.reason;
+            SetLogicFlags(cpu_, dest & source, size);
+            break;
+        }
+
+        case Mnemonic::kInc:
+        case Mnemonic::kDec:
+        {
+            if (!readRm())
+                return trap.reason;
+            const bool carry = Flag(cpu_, kCf);
+            uint32_t result = 0;
+            if (instruction.mnemonic == Mnemonic::kInc)
+                result = DoAdd(cpu_, rmValue, 1, size);
+            else
+                result = DoSub(cpu_, rmValue, 1, size);
+            SetFlag(cpu_, kCf, carry); // inc/dec leave CF untouched
+            if (!writeRm(result))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kNeg:
+        {
+            if (!readRm())
+                return trap.reason;
+            const uint32_t result = DoSub(cpu_, 0, rmValue, size);
+            SetFlag(cpu_, kCf, (rmValue & WidthMask(size)) != 0);
+            if (!writeRm(result))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kNot:
+        {
+            if (!readRm())
+                return trap.reason;
+            if (!writeRm(~rmValue & WidthMask(size)))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kMul:
+        {
+            if (!readRm())
+                return trap.reason;
+            if (size == 1)
+            {
+                const uint16_t product = static_cast<uint16_t>((cpu_.reg[kEax] & 0xFF) * (rmValue & 0xFF));
+                WriteReg(kEax, 2, product);
+                SetFlag(cpu_, kCf, (product & 0xFF00) != 0);
+                SetFlag(cpu_, kOf, (product & 0xFF00) != 0);
+            }
+            else
+            {
+                const uint64_t product = static_cast<uint64_t>(cpu_.reg[kEax]) * rmValue;
+                WriteReg(kEax, 4, static_cast<uint32_t>(product));
+                WriteReg(kEdx, 4, static_cast<uint32_t>(product >> 32));
+                const bool overflow = (product >> 32) != 0;
+                SetFlag(cpu_, kCf, overflow);
+                SetFlag(cpu_, kOf, overflow);
+            }
+            break;
+        }
+
+        case Mnemonic::kImul:
+        {
+            if (instruction.hasImmediate)
+            {
+                // Three-operand form: reg = rm * imm.
+                uint32_t source = 0;
+                if (!readRm())
+                    return trap.reason;
+                source = rmValue;
+                const uint32_t result = static_cast<uint32_t>(
+                    static_cast<int64_t>(static_cast<int32_t>(source)) * instruction.immediate);
+                WriteReg(instruction.regReg, size, result);
+                break;
+            }
+            if (!readRm())
+                return trap.reason;
+            if (size == 1)
+            {
+                const int16_t product = static_cast<int16_t>(
+                    static_cast<int8_t>(cpu_.reg[kEax]) * static_cast<int8_t>(rmValue));
+                WriteReg(kEax, 2, static_cast<uint16_t>(product));
+                SetFlag(cpu_, kCf, static_cast<int8_t>(product) != product);
+                SetFlag(cpu_, kOf, static_cast<int8_t>(product) != product);
+            }
+            else
+            {
+                const int64_t product = static_cast<int64_t>(static_cast<int32_t>(cpu_.reg[kEax])) *
+                                        static_cast<int32_t>(rmValue);
+                WriteReg(kEax, 4, static_cast<uint32_t>(product));
+                WriteReg(kEdx, 4, static_cast<uint32_t>(static_cast<uint64_t>(product) >> 32));
+                SetFlag(cpu_, kCf, product != static_cast<int32_t>(product));
+                SetFlag(cpu_, kOf, product != static_cast<int32_t>(product));
+            }
+            break;
+        }
+
+        case Mnemonic::kDiv:
+        case Mnemonic::kIdiv:
+        {
+            if (!readRm())
+                return trap.reason;
+            if (rmValue == 0)
+            {
+                trap.reason = StopReason::kFault;
+                trap.address = instructionAddress;
+                trap.detail = "divide by zero";
+                return StopReason::kFault;
+            }
+            if (instruction.mnemonic == Mnemonic::kDiv)
+            {
+                const uint64_t dividend = (static_cast<uint64_t>(cpu_.reg[kEdx]) << 32) | cpu_.reg[kEax];
+                const uint64_t quotient = dividend / rmValue;
+                const uint64_t remainder = dividend % rmValue;
+                if (quotient > 0xFFFFFFFFull)
+                    break; // #DE: leave state unchanged
+                WriteReg(kEax, 4, static_cast<uint32_t>(quotient));
+                WriteReg(kEdx, 4, static_cast<uint32_t>(remainder));
+            }
+            else
+            {
+                const int64_t dividend = static_cast<int64_t>(
+                    (static_cast<uint64_t>(cpu_.reg[kEdx]) << 32) | cpu_.reg[kEax]);
+                const int64_t divisor = static_cast<int32_t>(rmValue);
+                WriteReg(kEax, 4, static_cast<uint32_t>(dividend / divisor));
+                WriteReg(kEdx, 4, static_cast<uint32_t>(dividend % divisor));
+            }
+            break;
+        }
+
+        case Mnemonic::kShl: case Mnemonic::kShr: case Mnemonic::kSar:
+        case Mnemonic::kRol: case Mnemonic::kRor:
+        {
+            if (!readRm())
+                return trap.reason;
+            uint32_t count = instruction.shiftByCl ? (cpu_.reg[kEcx] & 0xFF) : (instruction.immediateU & 0xFF);
+            const uint32_t bits = static_cast<uint32_t>(size * 8);
+            count &= 0x1F;
+            if (count == 0)
+                break;
+            const uint32_t mask = WidthMask(size);
+            const uint32_t value = rmValue & mask;
+            uint32_t result = value;
+            switch (instruction.mnemonic)
+            {
+            case Mnemonic::kShl:
+                result = static_cast<uint32_t>((static_cast<uint64_t>(value) << count) & mask);
+                SetFlag(cpu_, kCf, ((value << (count - 1)) & SignBit(size)) != 0);
+                break;
+            case Mnemonic::kShr:
+                result = value >> count;
+                SetFlag(cpu_, kCf, ((value >> (count - 1)) & 1) != 0);
+                break;
+            case Mnemonic::kSar:
+            {
+                const int32_t signedValue = size == 1 ? static_cast<int8_t>(value)
+                                        : size == 2 ? static_cast<int16_t>(value)
+                                        : static_cast<int32_t>(value);
+                const int32_t shifted = signedValue >> count;
+                result = static_cast<uint32_t>(shifted) & mask;
+                SetFlag(cpu_, kCf, ((value >> (count - 1)) & 1) != 0);
+                break;
+            }
+            case Mnemonic::kRol:
+            {
+                const uint32_t rotate = count % bits;
+                result = rotate ? ((value << rotate) | (value >> (bits - rotate))) & mask : value;
+                SetFlag(cpu_, kCf, (result & 1) != 0);
+                break;
+            }
+            default:
+            {
+                const uint32_t rotate = count % bits;
+                result = rotate ? ((value >> rotate) | (value << (bits - rotate))) & mask : value;
+                SetFlag(cpu_, kCf, (result & SignBit(size)) != 0);
+                break;
+            }
+            }
+            SetParityZeroSign(cpu_, result, size);
+            SetFlag(cpu_, kOf, false);
+            if (!writeRm(result))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kShld:
+        case Mnemonic::kShrd:
+        {
+            uint32_t dest = 0, source = 0, destAddress = 0;
+            if (!readDest(dest, destAddress) || !readSource(source))
+                return trap.reason;
+            const uint32_t count = ((instruction.hasImmediate ? instruction.immediateU : cpu_.reg[kEcx]) & 0x1F);
+            if (count == 0)
+                break;
+            uint32_t result = dest;
+            if (instruction.mnemonic == Mnemonic::kShld)
+                result = (dest << count) | (source >> (32 - count));
+            else
+                result = (dest >> count) | (source << (32 - count));
+            if (!writeDest(result, destAddress))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kBt: case Mnemonic::kBts: case Mnemonic::kBtr: case Mnemonic::kBtc:
+        {
+            uint32_t dest = 0, source = 0, destAddress = 0;
+            if (!readDest(dest, destAddress) || !readSource(source))
+                return trap.reason;
+            const uint32_t bit = source & 31;
+            SetFlag(cpu_, kCf, ((dest >> bit) & 1) != 0);
+            if (instruction.mnemonic == Mnemonic::kBt)
+                break;
+            uint32_t result = dest;
+            if (instruction.mnemonic == Mnemonic::kBts)
+                result |= (1u << bit);
+            else if (instruction.mnemonic == Mnemonic::kBtr)
+                result &= ~(1u << bit);
+            else
+                result ^= (1u << bit);
+            if (!writeDest(result, destAddress))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kBsf:
+        case Mnemonic::kBsr:
+        {
+            if (!readRm())
+                return trap.reason;
+            const uint32_t value = rmValue;
+            int index = -1;
+            if (value != 0)
+            {
+                if (instruction.mnemonic == Mnemonic::kBsf)
+                {
+                    index = 0;
+                    while (((value >> index) & 1) == 0)
+                        ++index;
+                }
+                else
+                {
+                    index = 31;
+                    while (((value >> index) & 1) == 0)
+                        --index;
+                }
+            }
+            SetFlag(cpu_, kZf, index < 0);
+            WriteReg(instruction.regReg, size, static_cast<uint32_t>(index < 0 ? 0 : index));
+            break;
+        }
+
+        case Mnemonic::kSetcc:
+        {
+            const bool taken = EvaluateCondition(instruction.condition, cpu_.eflags);
+            if (!writeRm(taken ? 1u : 0u))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCmov:
+        {
+            if (EvaluateCondition(instruction.condition, cpu_.eflags))
+            {
+                if (!readRm())
+                    return trap.reason;
+                if (!writeRegOperand(rmValue))
+                    return trap.reason;
+            }
+            break;
+        }
+
+        case Mnemonic::kJcc:
+        {
+            const bool taken = (instruction.opcode == 0xE3)
+                             ? (cpu_.reg[kEcx] == 0)
+                             : EvaluateCondition(instruction.condition, cpu_.eflags);
+            if (taken)
+                cpu_.eip = instructionAddress + length + static_cast<uint32_t>(instruction.relative);
+            break;
+        }
+
+        case Mnemonic::kJmp:
+        {
+            uint32_t target = 0;
+            if (instruction.rmIsMemory || (instruction.opcode == 0xFF))
+            {
+                if (!readRm())
+                    return trap.reason;
+                target = rmValue;
+            }
+            else
+                target = instructionAddress + length + static_cast<uint32_t>(instruction.relative);
+            cpu_.eip = target;
+            break;
+        }
+
+        case Mnemonic::kCall:
+        {
+            uint32_t target = 0;
+            bool indirect = false;
+            if (instruction.opcode == 0xFF)
+            {
+                if (!readRm())
+                    return trap.reason;
+                target = rmValue;
+                indirect = true;
+            }
+            else
+                target = instructionAddress + length + static_cast<uint32_t>(instruction.relative);
+
+            if (importHandler_ && importHandler_(cpu_, target, cpu_.eip, trap))
+            {
+                if (trap.reason != StopReason::kNone)
+                    return trap.reason;
+                break;
+            }
+
+            if (indirect && !memory_.IsReadable(target, 1))
+            {
+                trap.reason = StopReason::kFault;
+                trap.address = instructionAddress;
+                trap.target = target;
+                trap.detail = "call to unmapped guest address";
+                return StopReason::kFault;
+            }
+
+            const uint32_t returnAddress = cpu_.eip;
+            if (!Push32(returnAddress))
+                return trap.reason;
+            cpu_.eip = target;
+            break;
+        }
+
+        case Mnemonic::kRet:
+        {
+            uint32_t target = 0;
+            if (!Pop32(target))
+                return trap.reason;
+            if (!memory_.IsReadable(target, 1))
+            {
+                trap.reason = StopReason::kReturned;
+                trap.address = instructionAddress;
+                trap.target = target;
+                trap.detail = "return to unmapped address (entry returned)";
+                return StopReason::kReturned;
+            }
+            cpu_.eip = target;
+            if (instruction.hasImmediate)
+                cpu_.reg[kEsp] += instruction.immediateU & 0xFFFF;
+            break;
+        }
+
+        case Mnemonic::kLeave:
+            cpu_.reg[kEsp] = cpu_.reg[kEbp];
+            if (!Pop32(cpu_.reg[kEbp]))
+                return trap.reason;
+            break;
+
+        case Mnemonic::kEnter:
+        {
+            const uint32_t frameSize = instruction.immediateU & 0xFFFF;
+            Push32(cpu_.reg[kEbp]);
+            const uint32_t frame = cpu_.reg[kEsp];
+            cpu_.reg[kEbp] = frame;
+            cpu_.reg[kEsp] -= frameSize;
+            break;
+        }
+
+        case Mnemonic::kLoop: case Mnemonic::kLoopz: case Mnemonic::kLoopnz:
+        {
+            cpu_.reg[kEcx] -= 1;
+            const bool zf = Flag(cpu_, kZf);
+            bool taken = cpu_.reg[kEcx] != 0;
+            if (instruction.mnemonic == Mnemonic::kLoopz)
+                taken = taken && zf;
+            else if (instruction.mnemonic == Mnemonic::kLoopnz)
+                taken = taken && !zf;
+            if (taken)
+                cpu_.eip = instructionAddress + length + static_cast<uint32_t>(instruction.relative);
+            break;
+        }
+
+        case Mnemonic::kInt3:
+        {
+            trap.reason = StopReason::kHalt;
+            trap.address = instructionAddress;
+            trap.detail = "int3";
+            return StopReason::kHalt;
+        }
+
+        case Mnemonic::kHlt:
+        {
+            trap.reason = StopReason::kHalt;
+            trap.address = instructionAddress;
+            trap.detail = "hlt/ud2";
+            return StopReason::kHalt;
+        }
+
+        case Mnemonic::kPushf:
+            if (!Push32(cpu_.eflags | 0x2))
+                return trap.reason;
+            break;
+
+        case Mnemonic::kPopf:
+        {
+            uint32_t value = 0;
+            if (!Pop32(value))
+                return trap.reason;
+            cpu_.eflags = (value & 0x0FD5) | 0x2; // arithmetic/status flags only
+            break;
+        }
+
+        case Mnemonic::kClc:
+            SetFlag(cpu_, kCf, false);
+            break;
+
+        case Mnemonic::kStc:
+            SetFlag(cpu_, kCf, true);
+            break;
+
+        case Mnemonic::kCmc:
+            SetFlag(cpu_, kCf, !Flag(cpu_, kCf));
+            break;
+
+        case Mnemonic::kCld:
+            SetFlag(cpu_, kDf, false);
+            break;
+
+        case Mnemonic::kStd:
+            SetFlag(cpu_, kDf, true);
+            break;
+
+        case Mnemonic::kWait:
+            // fwait only synchronises the x87 exception state; the interpreter
+            // executes x87 operations eagerly, so there is nothing to wait for.
+            break;
+
+        // ------------------------------------------------------------------
+        // String primitives
+        // ------------------------------------------------------------------
+        case Mnemonic::kMovs:
+        case Mnemonic::kStos:
+        case Mnemonic::kLods:
+        case Mnemonic::kCmps:
+        case Mnemonic::kScas:
+        {
+            const bool repeating = instruction.repPrefix || instruction.repnePrefix;
+            const bool compares = instruction.mnemonic == Mnemonic::kCmps ||
+                                  instruction.mnemonic == Mnemonic::kScas;
+            const int32_t signedStep = Flag(cpu_, kDf) ? -static_cast<int32_t>(size)
+                                                       : static_cast<int32_t>(size);
+            const uint32_t step = static_cast<uint32_t>(signedStep);
+            // Only movs/lods/cmps read through ds:esi; a segment override (the
+            // engine uses fs: for TLS copies) applies to that source only.
+            const uint32_t sourceBase = (instruction.rm.segment == 1) ? cpu_.fsBase
+                                      : (instruction.rm.segment == 2) ? cpu_.gsBase
+                                                                      : 0;
+            uint32_t iterations = repeating ? cpu_.reg[kEcx] : 1;
+            while (iterations > 0)
+            {
+                uint8_t buffer[4] = {};
+                uint32_t value = 0;
+                switch (instruction.mnemonic)
+                {
+                case Mnemonic::kStos:
+                {
+                    value = ReadReg(kEax, size);
+                    std::memcpy(buffer, &value, size);
+                    if (!WriteBytes(cpu_.reg[kEdi], buffer, size, trap))
+                        return trap.reason;
+                    cpu_.reg[kEdi] += step;
+                    break;
+                }
+                case Mnemonic::kLods:
+                {
+                    if (!ReadBytes(cpu_.reg[kEsi] + sourceBase, buffer, size, trap))
+                        return trap.reason;
+                    std::memcpy(&value, buffer, size);
+                    WriteReg(kEax, size, value);
+                    cpu_.reg[kEsi] += step;
+                    break;
+                }
+                case Mnemonic::kMovs:
+                {
+                    if (!ReadBytes(cpu_.reg[kEsi] + sourceBase, buffer, size, trap))
+                        return trap.reason;
+                    if (!WriteBytes(cpu_.reg[kEdi], buffer, size, trap))
+                        return trap.reason;
+                    cpu_.reg[kEsi] += step;
+                    cpu_.reg[kEdi] += step;
+                    break;
+                }
+                case Mnemonic::kCmps:
+                {
+                    uint8_t destination[4] = {};
+                    if (!ReadBytes(cpu_.reg[kEsi] + sourceBase, buffer, size, trap))
+                        return trap.reason;
+                    if (!ReadBytes(cpu_.reg[kEdi], destination, size, trap))
+                        return trap.reason;
+                    uint32_t sourceValue = 0, destinationValue = 0;
+                    std::memcpy(&sourceValue, buffer, size);
+                    std::memcpy(&destinationValue, destination, size);
+                    DoSub(cpu_, sourceValue, destinationValue, size);
+                    cpu_.reg[kEsi] += step;
+                    cpu_.reg[kEdi] += step;
+                    break;
+                }
+                default: // kScas: compares the accumulator with es:edi
+                {
+                    if (!ReadBytes(cpu_.reg[kEdi], buffer, size, trap))
+                        return trap.reason;
+                    std::memcpy(&value, buffer, size);
+                    DoSub(cpu_, ReadReg(kEax, size), value, size);
+                    cpu_.reg[kEdi] += step;
+                    break;
+                }
+                }
+
+                --iterations;
+                if (!repeating)
+                    break;
+                cpu_.reg[kEcx] -= 1;
+                if (cpu_.reg[kEcx] == 0)
+                    break;
+                if (compares)
+                {
+                    // rep (F3) repeats while equal, repne (F2) while different.
+                    const bool equal = Flag(cpu_, kZf);
+                    if (instruction.repnePrefix ? equal : !equal)
+                        break;
+                }
+            }
+            break;
+        }
+
+        case Mnemonic::kPusha:
+        case Mnemonic::kPopa:
+        {
+            static const RegIndex order[8] = {kEax, kEcx, kEdx, kEbx,
+                                              kEsp, kEbp, kEsi, kEdi};
+            if (instruction.mnemonic == Mnemonic::kPusha)
+            {
+                const uint32_t savedEsp = cpu_.reg[kEsp];
+                for (int i = 0; i < 8; ++i)
+                {
+                    const uint32_t value = (order[i] == kEsp) ? savedEsp : cpu_.reg[order[i]];
+                    cpu_.reg[kEsp] -= size;
+                    if (!WriteBytes(cpu_.reg[kEsp], &value, size, trap))
+                        return trap.reason;
+                }
+            }
+            else
+            {
+                for (int i = 7; i >= 0; --i)
+                {
+                    uint32_t value = 0;
+                    if (!ReadBytes(cpu_.reg[kEsp], &value, size, trap))
+                        return trap.reason;
+                    cpu_.reg[kEsp] += size;
+                    if (order[i] != kEsp) // the saved ESP slot is discarded
+                        WriteReg(order[i], size, value);
+                }
+            }
+            break;
+        }
+
+        case Mnemonic::kRcl:
+        case Mnemonic::kRcr:
+        {
+            if (!readRm())
+                return trap.reason;
+            uint32_t count = instruction.shiftByCl ? (cpu_.reg[kEcx] & 0x1F)
+                                                   : (instruction.immediateU & 0x1F);
+            if (count == 0)
+                break;
+            const uint32_t mask = WidthMask(size);
+            uint32_t value = rmValue & mask;
+            bool carry = Flag(cpu_, kCf);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (instruction.mnemonic == Mnemonic::kRcl)
+                {
+                    const bool topBit = (value & SignBit(size)) != 0;
+                    value = ((value << 1) | (carry ? 1u : 0u)) & mask;
+                    carry = topBit;
+                }
+                else
+                {
+                    const bool lowBit = (value & 1u) != 0;
+                    value = (value >> 1) | (carry ? SignBit(size) : 0u);
+                    carry = lowBit;
+                }
+            }
+            SetFlag(cpu_, kCf, carry);
+            if (count == 1)
+                SetFlag(cpu_, kOf, ((value & SignBit(size)) != 0) != carry);
+            if (!writeRm(value))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCdq:
+            cpu_.reg[kEdx] = (cpu_.reg[kEax] & 0x80000000u) ? 0xFFFFFFFFu : 0;
+            break;
+
+        case Mnemonic::kCwde:
+            cpu_.reg[kEax] = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(cpu_.reg[kEax])));
+            break;
+
+        case Mnemonic::kCwd:
+            cpu_.reg[kEdx] = (cpu_.reg[kEax] & 0x8000u) ? 0xFFFFu : 0u;
+            break;
+
+        case Mnemonic::kCbw:
+            cpu_.reg[kEax] = (cpu_.reg[kEax] & ~0xFFFFu) |
+                             static_cast<uint32_t>(static_cast<uint16_t>(static_cast<int8_t>(cpu_.reg[kEax])));
+            break;
+
+        case Mnemonic::kSahf:
+            cpu_.eflags = (cpu_.eflags & ~0xD5u) |
+                          (cpu_.reg[kEax] & 0xFF);
+            cpu_.eflags |= 0x2;
+            break;
+
+        case Mnemonic::kLahf:
+            cpu_.reg[kEax] = (cpu_.reg[kEax] & ~0xFF00u) |
+                             ((cpu_.eflags & 0xD7u) << 8) | 0x0200u;
+            break;
+
+        case Mnemonic::kXadd:
+        {
+            if (!readRm() || !readReg())
+                return trap.reason;
+            const uint32_t result = DoAdd(cpu_, rmValue, regValue, size);
+            if (!writeRegOperand(rmValue))
+                return trap.reason;
+            if (!writeRm(result))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCmpxchg:
+        {
+            if (!readRm() || !readReg())
+                return trap.reason;
+            const uint32_t accumulator = ReadReg(kEax, size);
+            if (accumulator == rmValue)
+            {
+                SetFlag(cpu_, kZf, true);
+                if (!writeRm(regValue))
+                    return trap.reason;
+            }
+            else
+            {
+                SetFlag(cpu_, kZf, false);
+                DoSub(cpu_, accumulator, rmValue, size);
+                WriteReg(kEax, size, rmValue);
+            }
+            break;
+        }
+
+        case Mnemonic::kEmmS:
+            // MMX state is not modelled (no MMX instructions are executed), so
+            // the tag reset has nothing to reset.
+            break;
+
+        case Mnemonic::kRdtsc:
+        {
+            // Deterministic virtual counter: monotonic and cheap, which is all
+            // the engine uses it for (timing/hash seeds). It is a process-wide
+            // atomic rather than thread_local so the core builds without a TLS
+            // segment, which keeps the static test binaries runnable on hosts
+            // whose TLS alignment differs (e.g. Android arm64 under qemu).
+            static std::atomic<uint64_t> counter{0x1000};
+            counter += 37;
+            cpu_.reg[kEax] = static_cast<uint32_t>(counter);
+            cpu_.reg[kEdx] = static_cast<uint32_t>(counter >> 32);
+            break;
+        }
+
+        // ------------------------------------------------------------------
+        // SSE
+        // ------------------------------------------------------------------
+        case Mnemonic::kMovd:
+        case Mnemonic::kMovq:
+        {
+            // movd/movq transfer between a GPR or memory and the low lane of an
+            // XMM register (66 0F 6E/7E, F3 0F 7E, 66 0F D6). Their r/m operand
+            // is a general register when mod == 3, so they cannot go through
+            // the vector read/write helpers.
+            const size_t width = (instruction.mnemonic == Mnemonic::kMovq) ? 8 : 4;
+            if (!instruction.storeBackwards)
+            {
+                uint8_t lane[16] = {};
+                if (instruction.rmIsMemory)
+                {
+                    uint32_t address = 0;
+                    ResolveAddress(instruction.rm, address);
+                    if (!ReadBytes(address, lane, width, trap))
+                        return trap.reason;
+                }
+                else
+                    std::memcpy(lane, &cpu_.reg[instruction.rmReg], width);
+                std::memset(vectors_.xmm[instruction.regReg & 7], 0, 16);
+                std::memcpy(vectors_.xmm[instruction.regReg & 7], lane, width);
+                break;
+            }
+            uint8_t lane[16] = {};
+            std::memcpy(lane, vectors_.xmm[instruction.regReg & 7], width);
+            if (instruction.rmIsMemory)
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (!WriteBytes(address, lane, width, trap))
+                    return trap.reason;
+            }
+            else
+                std::memcpy(&cpu_.reg[instruction.rmReg], lane, width);
+            break;
+        }
+
+        case Mnemonic::kMovss:
+        case Mnemonic::kMovaps:
+        case Mnemonic::kMovups:
+        case Mnemonic::kMovdqa:
+        case Mnemonic::kMovdqu:
+        {
+            const size_t vectorSize = instruction.vectorSize ? instruction.vectorSize : 4;
+            uint8_t value[kMaxOperandSize] = {};
+            if (instruction.storeBackwards)
+            {
+                // Store form: reg is the source (an XMM register), rm the dest.
+                if (!ReadVector(instruction, false, value, vectorSize, trap))
+                    return trap.reason;
+                if (!WriteVector(instruction, true, value, vectorSize, trap))
+                    return trap.reason;
+            }
+            else
+            {
+                if (!ReadVector(instruction, true, value, vectorSize, trap))
+                    return trap.reason;
+                if (!WriteVector(instruction, false, value, vectorSize, trap))
+                    return trap.reason;
+            }
+            break;
+        }
+
+        case Mnemonic::kAddss: case Mnemonic::kSubss: case Mnemonic::kMulss: case Mnemonic::kDivss:
+        case Mnemonic::kMinss: case Mnemonic::kMaxss: case Mnemonic::kSqrtss:
+        {
+            uint8_t lhsBytes[16] = {}, rhsBytes[16] = {};
+            if (!ReadVector(instruction, false, lhsBytes, 4, trap))
+                return trap.reason;
+            float rhs = 0.0f;
+            if (instruction.mnemonic == Mnemonic::kSqrtss)
+            {
+                if (!ReadVector(instruction, true, rhsBytes, 4, trap))
+                    return trap.reason;
+                rhs = BitsToFloat(static_cast<uint32_t>(rhsBytes[0]) |
+                                  (static_cast<uint32_t>(rhsBytes[1]) << 8) |
+                                  (static_cast<uint32_t>(rhsBytes[2]) << 16) |
+                                  (static_cast<uint32_t>(rhsBytes[3]) << 24));
+                const float result = std::sqrt(rhs);
+                const uint32_t bits = FloatToBits(result);
+                lhsBytes[0] = static_cast<uint8_t>(bits & 0xFF);
+                lhsBytes[1] = static_cast<uint8_t>((bits >> 8) & 0xFF);
+                lhsBytes[2] = static_cast<uint8_t>((bits >> 16) & 0xFF);
+                lhsBytes[3] = static_cast<uint8_t>((bits >> 24) & 0xFF);
+                if (!WriteVector(instruction, false, lhsBytes, 4, trap))
+                    return trap.reason;
+                break;
+            }
+            if (!ReadVector(instruction, true, rhsBytes, 4, trap))
+                return trap.reason;
+            rhs = BitsToFloat(static_cast<uint32_t>(rhsBytes[0]) |
+                              (static_cast<uint32_t>(rhsBytes[1]) << 8) |
+                              (static_cast<uint32_t>(rhsBytes[2]) << 16) |
+                              (static_cast<uint32_t>(rhsBytes[3]) << 24));
+            const float lhs = BitsToFloat(static_cast<uint32_t>(lhsBytes[0]) |
+                                          (static_cast<uint32_t>(lhsBytes[1]) << 8) |
+                                          (static_cast<uint32_t>(lhsBytes[2]) << 16) |
+                                          (static_cast<uint32_t>(lhsBytes[3]) << 24));
+            float result = lhs;
+            switch (instruction.mnemonic)
+            {
+            case Mnemonic::kAddss: result = lhs + rhs; break;
+            case Mnemonic::kSubss: result = lhs - rhs; break;
+            case Mnemonic::kMulss: result = lhs * rhs; break;
+            case Mnemonic::kDivss: result = lhs / rhs; break;
+            case Mnemonic::kMinss: result = (lhs < rhs) ? lhs : rhs; break;
+            default: result = (lhs > rhs) ? lhs : rhs; break;
+            }
+            const uint32_t bits = FloatToBits(result);
+            lhsBytes[0] = static_cast<uint8_t>(bits & 0xFF);
+            lhsBytes[1] = static_cast<uint8_t>((bits >> 8) & 0xFF);
+            lhsBytes[2] = static_cast<uint8_t>((bits >> 16) & 0xFF);
+            lhsBytes[3] = static_cast<uint8_t>((bits >> 24) & 0xFF);
+            if (!WriteVector(instruction, false, lhsBytes, 4, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kAddps: case Mnemonic::kSubps: case Mnemonic::kMulps: case Mnemonic::kDivps:
+        case Mnemonic::kMinps: case Mnemonic::kMaxps: case Mnemonic::kSqrtps:
+        {
+            uint8_t lhsBytes[16] = {}, rhsBytes[16] = {};
+            if (!ReadVector(instruction, false, lhsBytes, 16, trap))
+                return trap.reason;
+            if (instruction.mnemonic != Mnemonic::kSqrtps)
+            {
+                if (!ReadVector(instruction, true, rhsBytes, 16, trap))
+                    return trap.reason;
+            }
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                const uint32_t offset = static_cast<uint32_t>(lane * 4);
+                const auto readLane = [](const uint8_t* bytes, uint32_t at)
+                {
+                    return BitsToFloat(static_cast<uint32_t>(bytes[at]) |
+                                       (static_cast<uint32_t>(bytes[at + 1]) << 8) |
+                                       (static_cast<uint32_t>(bytes[at + 2]) << 16) |
+                                       (static_cast<uint32_t>(bytes[at + 3]) << 24));
+                };
+                const float lhs = readLane(lhsBytes, offset);
+                const float rhs = readLane(rhsBytes, offset);
+                float result = lhs;
+                switch (instruction.mnemonic)
+                {
+                case Mnemonic::kAddps: result = lhs + rhs; break;
+                case Mnemonic::kSubps: result = lhs - rhs; break;
+                case Mnemonic::kMulps: result = lhs * rhs; break;
+                case Mnemonic::kDivps: result = lhs / rhs; break;
+                case Mnemonic::kMinps: result = (lhs < rhs) ? lhs : rhs; break;
+                case Mnemonic::kMaxps: result = (lhs > rhs) ? lhs : rhs; break;
+                default: result = std::sqrt(lhs); break;
+                }
+                const uint32_t bits = FloatToBits(result);
+                lhsBytes[offset] = static_cast<uint8_t>(bits & 0xFF);
+                lhsBytes[offset + 1] = static_cast<uint8_t>((bits >> 8) & 0xFF);
+                lhsBytes[offset + 2] = static_cast<uint8_t>((bits >> 16) & 0xFF);
+                lhsBytes[offset + 3] = static_cast<uint8_t>((bits >> 24) & 0xFF);
+            }
+            if (!WriteVector(instruction, false, lhsBytes, 16, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kAndps: case Mnemonic::kAndnps: case Mnemonic::kOrps: case Mnemonic::kXorps:
+        case Mnemonic::kPxor:
+        {
+            uint8_t lhsBytes[16] = {}, rhsBytes[16] = {};
+            if (!ReadVector(instruction, false, lhsBytes, 16, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, true, rhsBytes, 16, trap))
+                return trap.reason;
+            for (int i = 0; i < 16; ++i)
+            {
+                switch (instruction.mnemonic)
+                {
+                case Mnemonic::kAndps: lhsBytes[i] &= rhsBytes[i]; break;
+                case Mnemonic::kAndnps: lhsBytes[i] = static_cast<uint8_t>(~lhsBytes[i] & rhsBytes[i]); break;
+                case Mnemonic::kOrps: lhsBytes[i] |= rhsBytes[i]; break;
+                default: lhsBytes[i] ^= rhsBytes[i]; break;
+                }
+            }
+            if (!WriteVector(instruction, false, lhsBytes, 16, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kComiss:
+        case Mnemonic::kUcomiss:
+        {
+            uint8_t lhsBytes[16] = {}, rhsBytes[16] = {};
+            if (!ReadVector(instruction, false, lhsBytes, 4, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, true, rhsBytes, 4, trap))
+                return trap.reason;
+            const auto readLane = [](const uint8_t* bytes)
+            {
+                return BitsToFloat(static_cast<uint32_t>(bytes[0]) |
+                                   (static_cast<uint32_t>(bytes[1]) << 8) |
+                                   (static_cast<uint32_t>(bytes[2]) << 16) |
+                                   (static_cast<uint32_t>(bytes[3]) << 24));
+            };
+            const float lhs = readLane(lhsBytes);
+            const float rhs = readLane(rhsBytes);
+            const bool unordered = std::isnan(lhs) || std::isnan(rhs);
+            SetFlag(cpu_, kZf, unordered || lhs == rhs);
+            SetFlag(cpu_, kPf, unordered);
+            SetFlag(cpu_, kCf, !unordered && lhs < rhs);
+            SetFlag(cpu_, kOf, false);
+            SetFlag(cpu_, kSf, false);
+            SetFlag(cpu_, kAf, false);
+            break;
+        }
+
+        case Mnemonic::kCvtsi2ss:
+        {
+            if (!readRm())
+                return trap.reason;
+            const uint32_t source = rmValue;
+            const float value = static_cast<float>(static_cast<int32_t>(source));
+            const uint32_t bits = FloatToBits(value);
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, false, lane, 16, trap))
+                return trap.reason;
+            lane[0] = static_cast<uint8_t>(bits & 0xFF);
+            lane[1] = static_cast<uint8_t>((bits >> 8) & 0xFF);
+            lane[2] = static_cast<uint8_t>((bits >> 16) & 0xFF);
+            lane[3] = static_cast<uint8_t>((bits >> 24) & 0xFF);
+            if (!WriteVector(instruction, false, lane, 16, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCvttss2si:
+        {
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, true, lane, 4, trap))
+                return trap.reason;
+            const float value = BitsToFloat(static_cast<uint32_t>(lane[0]) |
+                                            (static_cast<uint32_t>(lane[1]) << 8) |
+                                            (static_cast<uint32_t>(lane[2]) << 16) |
+                                            (static_cast<uint32_t>(lane[3]) << 24));
+            WriteReg(instruction.regReg, 4, static_cast<uint32_t>(static_cast<int32_t>(value)));
+            break;
+        }
+
+        case Mnemonic::kMovmskps:
+        {
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, true, lane, 16, trap))
+                return trap.reason;
+            uint32_t mask = 0;
+            for (int i = 0; i < 4; ++i)
+                mask |= static_cast<uint32_t>((lane[i * 4 + 3] >> 7) & 1) << i;
+            WriteReg(instruction.regReg, 4, mask);
+            break;
+        }
+
+        case Mnemonic::kShufps:
+        {
+            uint8_t lhs[16] = {}, rhs[16] = {}, result[16] = {};
+            if (!ReadVector(instruction, false, lhs, 16, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, true, rhs, 16, trap))
+                return trap.reason;
+            const uint8_t selector = static_cast<uint8_t>(instruction.immediateU);
+            const uint8_t* sources[4] = {lhs, lhs, rhs, rhs};
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                const uint8_t pick = static_cast<uint8_t>((selector >> (lane * 2)) & 3);
+                std::memcpy(result + lane * 4, sources[pick / 2] + (pick % 2) * 4, 4);
+            }
+            if (!WriteVector(instruction, false, result, 16, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kUnpcklps:
+        case Mnemonic::kUnpckhps:
+        {
+            // unpcklps interleaves the low halves, unpckhps the high halves.
+            const size_t offset = instruction.mnemonic == Mnemonic::kUnpcklps ? 0 : 8;
+            uint8_t lhs[16] = {}, rhs[16] = {}, result[16] = {};
+            if (!ReadVector(instruction, false, lhs, 16, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, true, rhs, 16, trap))
+                return trap.reason;
+            std::memcpy(result, lhs + offset, 4);
+            std::memcpy(result + 4, rhs + offset, 4);
+            std::memcpy(result + 8, lhs + offset + 4, 4);
+            std::memcpy(result + 12, rhs + offset + 4, 4);
+            if (!WriteVector(instruction, false, result, 16, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kMovlps:
+        case Mnemonic::kMovhps:
+        {
+            // movlps/movhps move a single 64-bit lane. Their mod == 3 forms
+            // are movhlps/movlhps, which read the opposite lane of a register
+            // source instead of memory.
+            const size_t laneOffset = static_cast<size_t>(instruction.vectorLane ? 8 : 0);
+            uint8_t value[8] = {};
+            uint8_t destination[16] = {};
+            if (instruction.storeBackwards)
+            {
+                // movlps/movhps store: reg is the source, rm the destination.
+                uint8_t source[16] = {};
+                if (!ReadVector(instruction, false, source, 16, trap))
+                    return trap.reason;
+                std::memcpy(value, source + laneOffset, 8);
+                if (instruction.rmIsMemory)
+                {
+                    uint32_t address = 0;
+                    ResolveAddress(instruction.rm, address);
+                    if (!WriteBytes(address, value, 8, trap))
+                        return trap.reason;
+                }
+                else
+                    std::memcpy(vectors_.xmm[instruction.rmReg & 7] + laneOffset, value, 8);
+                break;
+            }
+            if (instruction.rmIsMemory)
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (!ReadBytes(address, value, 8, trap))
+                    return trap.reason;
+            }
+            else
+            {
+                // Register form (movhlps/movlhps): the lane crosses over.
+                const uint8_t* source = vectors_.xmm[instruction.rmReg & 7];
+                std::memcpy(value, source + (laneOffset ? 0 : 8), 8);
+            }
+            std::memcpy(destination, vectors_.xmm[instruction.regReg & 7], 16);
+            std::memcpy(destination + laneOffset, value, 8);
+            std::memcpy(vectors_.xmm[instruction.regReg & 7], destination, 16);
+            break;
+        }
+
+        // ------------------------------------------------------------------
+        // SSE scalar double-precision (the F2 / 66 SSE2 forms)
+        // ------------------------------------------------------------------
+        case Mnemonic::kMovsd:
+        case Mnemonic::kMovapd:
+        case Mnemonic::kMovupd:
+        {
+            // Same shape as the single-precision moves: movsd only touches the
+            // low 64-bit lane, the packed pd forms move all 16 bytes.
+            const size_t vectorSize = instruction.vectorSize ? instruction.vectorSize : 16;
+            uint8_t value[kMaxOperandSize] = {};
+            if (instruction.storeBackwards)
+            {
+                if (!ReadVector(instruction, false, value, vectorSize, trap))
+                    return trap.reason;
+                if (!WriteVector(instruction, true, value, vectorSize, trap))
+                    return trap.reason;
+            }
+            else
+            {
+                if (!ReadVector(instruction, true, value, vectorSize, trap))
+                    return trap.reason;
+                if (!WriteVector(instruction, false, value, vectorSize, trap))
+                    return trap.reason;
+            }
+            break;
+        }
+
+        case Mnemonic::kAddsd: case Mnemonic::kSubsd: case Mnemonic::kMulsd:
+        case Mnemonic::kDivsd: case Mnemonic::kMinsd: case Mnemonic::kMaxsd:
+        case Mnemonic::kSqrtsd:
+        {
+            // Scalar double ops leave the upper lane of the destination alone.
+            double lhs = 0.0, rhs = 0.0;
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(&lhs, lane, 8);
+            if (!ReadVector(instruction, true, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(&rhs, lane, 8);
+            double result = lhs;
+            switch (instruction.mnemonic)
+            {
+            case Mnemonic::kAddsd: result = lhs + rhs; break;
+            case Mnemonic::kSubsd: result = lhs - rhs; break;
+            case Mnemonic::kMulsd: result = lhs * rhs; break;
+            case Mnemonic::kDivsd: result = lhs / rhs; break;
+            case Mnemonic::kMinsd: result = (lhs < rhs) ? lhs : rhs; break;
+            case Mnemonic::kMaxsd: result = (lhs > rhs) ? lhs : rhs; break;
+            default: result = std::sqrt(rhs); break;
+            }
+            std::memcpy(lane, &result, 8);
+            if (!WriteVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kComisd:
+        case Mnemonic::kUcomisd:
+        {
+            double lhs = 0.0, rhs = 0.0;
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(&lhs, lane, 8);
+            if (!ReadVector(instruction, true, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(&rhs, lane, 8);
+            const bool unordered = std::isnan(lhs) || std::isnan(rhs);
+            SetFlag(cpu_, kZf, unordered || lhs == rhs);
+            SetFlag(cpu_, kPf, unordered);
+            SetFlag(cpu_, kCf, !unordered && lhs < rhs);
+            SetFlag(cpu_, kOf, false);
+            SetFlag(cpu_, kSf, false);
+            SetFlag(cpu_, kAf, false);
+            break;
+        }
+
+        case Mnemonic::kCvtsi2sd:
+        {
+            // cvtsi2sd xmm, r/m32 keeps the upper 64 bits of the destination.
+            if (!readRm())
+                return trap.reason;
+            const double value = static_cast<double>(static_cast<int32_t>(rmValue));
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(lane, &value, 8);
+            if (!WriteVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCvttsd2si:
+        {
+            double value = 0.0;
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, true, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(&value, lane, 8);
+            WriteReg(instruction.regReg, 4, static_cast<uint32_t>(static_cast<int32_t>(value)));
+            break;
+        }
+
+        case Mnemonic::kCvtss2sd:
+        {
+            float source = 0.0f;
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, true, lane, 4, trap))
+                return trap.reason;
+            std::memcpy(&source, lane, 4);
+            const double converted = static_cast<double>(source);
+            if (!ReadVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(lane, &converted, 8);
+            if (!WriteVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCvtsd2ss:
+        {
+            double source = 0.0;
+            uint8_t lane[16] = {};
+            if (!ReadVector(instruction, true, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(&source, lane, 8);
+            const float converted = static_cast<float>(source);
+            if (!ReadVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            std::memcpy(lane, &converted, 4);
+            if (!WriteVector(instruction, false, lane, 8, trap))
+                return trap.reason;
+            break;
+        }
+
+        // ------------------------------------------------------------------
+        // x87
+        // ------------------------------------------------------------------
+        default:
+        {
+            int top = x87_.top;
+            const auto st = [&](int index) -> double& { return x87_.st[(top + index) & 7]; };
+            const auto push = [&](double value) { top = (top - 1) & 7; x87_.top = top; x87_.st[top] = value; };
+            const auto popStack = [&]() { top = (top + 1) & 7; x87_.top = top; };
+
+            switch (instruction.mnemonic)
+            {
+            case Mnemonic::kFld:
+            {
+                if (instruction.rmIsMemory)
+                {
+                    uint32_t address = 0;
+                    ResolveAddress(instruction.rm, address);
+                    if (instruction.operandSize == 4)
+                    {
+                        float value = 0.0f;
+                        if (!ReadBytes(address, &value, 4, trap))
+                            return trap.reason;
+                        push(value);
+                    }
+                    else if (instruction.operandSize == 8)
+                    {
+                        double value = 0.0;
+                        if (!ReadBytes(address, &value, 8, trap))
+                            return trap.reason;
+                        push(value);
+                    }
+                    else if (instruction.operandSize == 10)
+                    {
+                        uint8_t value[10] = {};
+                        if (!ReadBytes(address, value, 10, trap))
+                            return trap.reason;
+                        long double extended = 0.0L;
+                        std::memcpy(&extended, value, sizeof(value));
+                        push(static_cast<double>(extended));
+                    }
+                    else
+                    {
+                        trap.reason = StopReason::kFault;
+                        trap.detail = "fld operand size";
+                        return StopReason::kFault;
+                    }
+                }
+                else
+                    push(st(instruction.rmReg & 7));
+                break;
+            }
+
+            case Mnemonic::kFild:
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (instruction.operandSize == 2)
+                {
+                    int16_t value = 0;
+                    if (!ReadBytes(address, &value, 2, trap))
+                        return trap.reason;
+                    push(value);
+                }
+                else if (instruction.operandSize == 4)
+                {
+                    int32_t value = 0;
+                    if (!ReadBytes(address, &value, 4, trap))
+                        return trap.reason;
+                    push(value);
+                }
+                else
+                {
+                    int64_t value = 0;
+                    if (!ReadBytes(address, &value, 8, trap))
+                        return trap.reason;
+                    push(static_cast<double>(value));
+                }
+                break;
+            }
+
+            case Mnemonic::kFst:
+            case Mnemonic::kFstp:
+            case Mnemonic::kFist:
+            case Mnemonic::kFistp:
+            {
+                double value = 0.0;
+                if (instruction.rmIsMemory)
+                    value = st(0);
+                else
+                    value = st(instruction.rmReg & 7);
+                const bool integer = instruction.mnemonic == Mnemonic::kFist ||
+                                     instruction.mnemonic == Mnemonic::kFistp;
+                if (instruction.rmIsMemory)
+                {
+                    uint32_t address = 0;
+                    ResolveAddress(instruction.rm, address);
+                    if (instruction.operandSize == 4)
+                    {
+                        if (integer)
+                        {
+                            const int32_t converted = static_cast<int32_t>(std::nearbyint(value));
+                            if (!WriteBytes(address, &converted, 4, trap))
+                                return trap.reason;
+                        }
+                        else
+                        {
+                            const float converted = static_cast<float>(value);
+                            if (!WriteBytes(address, &converted, 4, trap))
+                                return trap.reason;
+                        }
+                    }
+                    else if (instruction.operandSize == 8)
+                    {
+                        if (integer)
+                        {
+                            const int64_t converted = static_cast<int64_t>(std::nearbyint(value));
+                            if (!WriteBytes(address, &converted, 8, trap))
+                                return trap.reason;
+                        }
+                        else
+                        {
+                            if (!WriteBytes(address, &value, 8, trap))
+                                return trap.reason;
+                        }
+                    }
+                    else if (instruction.operandSize == 2)
+                    {
+                        const int16_t converted = static_cast<int16_t>(std::nearbyint(value));
+                        if (!WriteBytes(address, &converted, 2, trap))
+                            return trap.reason;
+                    }
+                    else
+                    {
+                        trap.reason = StopReason::kFault;
+                        trap.detail = "fst operand size";
+                        return StopReason::kFault;
+                    }
+                }
+                else
+                    st(instruction.rmReg & 7) = value;
+                if (instruction.mnemonic == Mnemonic::kFstp || instruction.mnemonic == Mnemonic::kFistp)
+                    popStack();
+                break;
+            }
+
+            case Mnemonic::kFadd: case Mnemonic::kFmul: case Mnemonic::kFsub:
+            case Mnemonic::kFsubr: case Mnemonic::kFdiv: case Mnemonic::kFdivr:
+            {
+                double operand = 0.0;
+                if (instruction.rmIsMemory)
+                {
+                    uint32_t address = 0;
+                    ResolveAddress(instruction.rm, address);
+                    if (instruction.operandSize == 4)
+                    {
+                        float value = 0.0f;
+                        if (!ReadBytes(address, &value, 4, trap))
+                            return trap.reason;
+                        operand = value;
+                    }
+                    else if (instruction.operandSize == 8)
+                    {
+                        if (!ReadBytes(address, &operand, 8, trap))
+                            return trap.reason;
+                    }
+                    else if (instruction.operandSize == 2)
+                    {
+                        int16_t value = 0;
+                        if (!ReadBytes(address, &value, 2, trap))
+                            return trap.reason;
+                        operand = value;
+                    }
+                    else
+                    {
+                        trap.reason = StopReason::kFault;
+                        trap.detail = "x87 arithmetic operand size";
+                        return StopReason::kFault;
+                    }
+                }
+                else
+                    operand = st(instruction.rmReg & 7);
+
+                // Memory forms and the DC/DE register forms accumulate into
+                // st(i); the D8 register forms accumulate into st(0).
+                double& destination = (!instruction.rmIsMemory &&
+                                       (instruction.opcode == 0xDC || instruction.opcode == 0xDE))
+                                    ? st(instruction.rmReg & 7)
+                                    : st(0);
+                switch (instruction.mnemonic)
+                {
+                case Mnemonic::kFadd: destination += operand; break;
+                case Mnemonic::kFmul: destination *= operand; break;
+                case Mnemonic::kFsub: destination -= operand; break;
+                case Mnemonic::kFsubr: destination = operand - destination; break;
+                case Mnemonic::kFdiv: destination /= operand; break;
+                default: destination = operand / destination; break;
+                }
+                break;
+            }
+
+            case Mnemonic::kFaddp:
+                st(instruction.rmReg & 7) += st(0);
+                popStack();
+                break;
+
+            case Mnemonic::kFmulp:
+                st(instruction.rmReg & 7) *= st(0);
+                popStack();
+                break;
+
+            case Mnemonic::kFsubp:
+                st(instruction.rmReg & 7) -= st(0);
+                popStack();
+                break;
+
+            case Mnemonic::kFsubrp:
+                st(instruction.rmReg & 7) = st(0) - st(instruction.rmReg & 7);
+                popStack();
+                break;
+
+            case Mnemonic::kFdivp:
+                st(instruction.rmReg & 7) /= st(0);
+                popStack();
+                break;
+
+            case Mnemonic::kFdivrp:
+                st(instruction.rmReg & 7) = st(0) / st(instruction.rmReg & 7);
+                popStack();
+                break;
+
+            case Mnemonic::kFchs: st(0) = -st(0); break;
+            case Mnemonic::kFabs: st(0) = std::fabs(st(0)); break;
+            case Mnemonic::kFsqrt: st(0) = std::sqrt(st(0)); break;
+
+            case Mnemonic::kFxch:
+            {
+                const int slot = instruction.rmReg & 7;
+                const double temporary = st(0);
+                st(0) = st(slot);
+                st(slot) = temporary;
+                break;
+            }
+
+            case Mnemonic::kFldz: push(0.0); break;
+            case Mnemonic::kFld1: push(1.0); break;
+            case Mnemonic::kFldpi: push(3.14159265358979323846); break;
+
+            case Mnemonic::kFcom: case Mnemonic::kFcomp:
+            case Mnemonic::kFucom: case Mnemonic::kFucomp:
+            case Mnemonic::kFcomi: case Mnemonic::kFcomip:
+            case Mnemonic::kFucomi: case Mnemonic::kFucomip:
+            {
+                double operand = 0.0;
+                if (instruction.rmIsMemory)
+                {
+                    uint32_t address = 0;
+                    ResolveAddress(instruction.rm, address);
+                    float value = 0.0f;
+                    if (!ReadBytes(address, &value, 4, trap))
+                        return trap.reason;
+                    operand = value;
+                }
+                else
+                    operand = st(instruction.rmReg & 7);
+                const double value = st(0);
+                // x87 status word condition bits: C3 (ZF), C2 (PF), C0 (CF).
+                const bool unordered = std::isnan(value) || std::isnan(operand);
+                const bool less = !unordered && value < operand;
+                const bool equal = !unordered && value == operand;
+                x87_.status = static_cast<uint16_t>((x87_.status & ~0x4500u) |
+                                                    (unordered ? 0x4500u : 0) |
+                                                    (equal ? 0x4000u : 0) |
+                                                    (less ? 0x0100u : 0));
+                const bool setsIntegerFlags = instruction.mnemonic == Mnemonic::kFcomi ||
+                                              instruction.mnemonic == Mnemonic::kFcomip ||
+                                              instruction.mnemonic == Mnemonic::kFucomi ||
+                                              instruction.mnemonic == Mnemonic::kFucomip;
+                if (setsIntegerFlags)
+                {
+                    SetFlag(cpu_, kZf, equal);
+                    SetFlag(cpu_, kPf, unordered);
+                    SetFlag(cpu_, kCf, less);
+                    SetFlag(cpu_, kOf, false);
+                    SetFlag(cpu_, kSf, false);
+                }
+                if (instruction.mnemonic == Mnemonic::kFcomp ||
+                    instruction.mnemonic == Mnemonic::kFucomp ||
+                    instruction.mnemonic == Mnemonic::kFcomip ||
+                    instruction.mnemonic == Mnemonic::kFucomip)
+                    popStack();
+                break;
+            }
+
+            case Mnemonic::kFucompp:
+                popStack();
+                popStack();
+                break;
+
+            case Mnemonic::kFldcw:
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                uint16_t control = 0;
+                if (!ReadBytes(address, &control, 2, trap))
+                    return trap.reason;
+                x87_.control = control;
+                break;
+            }
+
+            case Mnemonic::kFnstcw:
+            case Mnemonic::kFstcw:
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (!WriteBytes(address, &x87_.control, 2, trap))
+                    return trap.reason;
+                break;
+            }
+
+            case Mnemonic::kFnstsw:
+            {
+                if (instruction.rmIsMemory)
+                {
+                    uint32_t address = 0;
+                    ResolveAddress(instruction.rm, address);
+                    if (!WriteBytes(address, &x87_.status, 2, trap))
+                        return trap.reason;
+                }
+                else
+                {
+                    // fnstsw ax
+                    cpu_.reg[kEax] = (cpu_.reg[kEax] & ~0xFFFFu) | x87_.status;
+                }
+                break;
+            }
+
+            case Mnemonic::kFstswAx:
+                cpu_.reg[kEax] = (cpu_.reg[kEax] & ~0xFFFFu) | x87_.status;
+                break;
+
+            case Mnemonic::kFinit:
+            case Mnemonic::kFninit:
+                x87_ = X87State{};
+                break;
+
+            case Mnemonic::kFfree:
+                x87_.tag = static_cast<uint16_t>(x87_.tag | (1u << (instruction.rmReg & 7)));
+                break;
+
+            case Mnemonic::kFnop:
+                break;
+
+            case Mnemonic::kFsin: st(0) = std::sin(st(0)); break;
+            case Mnemonic::kFcos: st(0) = std::cos(st(0)); break;
+
+            case Mnemonic::kFsincos:
+            {
+                const double angle = st(0);
+                st(0) = std::sin(angle);
+                push(std::cos(angle));
+                break;
+            }
+
+            case Mnemonic::kFptan:
+            {
+                const double angle = st(0);
+                st(0) = std::tan(angle);
+                push(1.0);
+                break;
+            }
+
+            case Mnemonic::kFpatan:
+            {
+                const double y = st(1);
+                const double x = st(0);
+                const double angle = std::atan2(y, x);
+                popStack();
+                st(0) = angle;
+                break;
+            }
+
+            case Mnemonic::kF2xm1: st(0) = std::pow(2.0, st(0)) - 1.0; break;
+
+            case Mnemonic::kFyl2x:
+            {
+                const double exponent = st(1) * std::log2(st(0));
+                popStack();
+                st(0) = exponent;
+                break;
+            }
+
+            case Mnemonic::kFprem:
+            {
+                const double divisor = st(1);
+                st(0) = std::fmod(st(0), divisor);
+                x87_.status = static_cast<uint16_t>(x87_.status & ~0x0400u); // C2 = 0: complete
+                break;
+            }
+
+            default:
+            {
+                trap.reason = StopReason::kFault;
+                trap.address = instructionAddress;
+                trap.detail = std::string("unsupported instruction: ") +
+                              MnemonicName(instruction.mnemonic);
+                return StopReason::kFault;
+            }
+            }
+            break;
+        }
+        }
+
+        return reason;
+    }
+}

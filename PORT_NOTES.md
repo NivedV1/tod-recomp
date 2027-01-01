@@ -8940,3 +8940,61 @@ dependency, no build change; the x86 APK path is untouched.
   not a missing file, so the compat layer should keep the probe fallback but the
   README now documents the `ls -Z`/`chcon` check (reproducible trap after every
   uninstall).
+
+## 315. A8 slice 1: portable x86-32 guest CPU core and its measured coverage
+
+- **Observed (host build):** `compat/include/guest_x86.h`,
+  `compat/src/guest_x86_decode.cpp` and `compat/src/guest_x86_exec.cpp` implement
+  an x86-32 decoder and interpreter over an abstract `FlatMemory` address space
+  (guest state lives in plain arrays; no host pointer is ever dereferenced), so
+  the same code compiles for x86_64 and arm64. `compat/CMakeLists.txt` overrides
+  the directory-wide `-m32` for these targets only, and the host `ctest
+  --test-dir build-option-b` stays **15/15 green** (`guest_x86_tests` is the new
+  target, `guest_x86_scan` the coverage tool).
+- **Observed (coverage, reference `.text`: 5,968,788 B at VMA `0x401000`):**
+  `guest_x86_scan /tmp/opencode/gx/text.bin 401000` reports 1,696,910
+  instructions, **1,686,003 executable (99.357%)**, 16,907 not executable,
+  46 undecodable bytes, 163 distinct mnemonics. The scanner and the interpreter
+  share one decoder, so this number is what `Interpreter::Step` runs, not merely
+  what decodes.
+- **Observed (remaining gaps):** `invalid` 9,184 are data islands, not missing
+  instructions (`0F 0F` fill runs, rel32 bytes after a `9A`, the `D4`/`D5` BCD
+  tables); the real gaps are MMX `0F 62/6A` 893, packed-integer SSE2 281, `x87?`
+  413, `iret` 57, `into` 53, `cpuid` 12, `fnstenv` 9, `pcmpeqd` 5.
+- **Observed (this slice's new instructions):** `moffs` forms `A0`–`A3` as real
+  moves with an absolute-displacement r/m operand (this is what FS/GS-prefixed
+  absolute accesses in the image use), `movs/stos/lods/cmps/scas` with
+  `rep`/`repne` and DF stepping plus FS/GS source override, `pusha/popa`
+  (16/32-bit, skipping the saved-ESP slot), `rcl/rcr`, `wait` as a no-op,
+  `movlps/movhps` (and their register forms `movhlps/movlhps`), `unpckhps`,
+  and the scalar-double set `movsd/movapd/movupd/addsd/subsd/mulsd/divsd/
+  minsd/maxsd/sqrtsd/comisd/ucomisd/cvtsi2sd/cvttsd2si/cvtss2sd/cvtsd2ss`.
+- **Observed (execution, not just decoding):** `guest_x86_tests --roundtrip
+  <blob> <base>` executes every instruction the scanner counts as executable and
+  asserts the interpreter consumes exactly the decoded length:
+  `executed 1,686,003 / trapped 264,283 / length mismatches 0`, where the traps
+  split into 160,328 memory faults (registers point at a scratch area, so pointer
+  operands leave the mapped region) and 94,731 halt traps — 94,695 of those are
+  the `INT3` fill the image is padded with, and the rest are `ud2`/`hlt`. The sweep
+  found one real bug in the harness itself (a `continue` that skipped the length
+  advance) and confirmed decode/execute agree on the whole image.
+- **Observed (arm64):** building the same three files with
+  `aarch64-linux-android26-clang++ -O2 -static` yields an aarch64 ELF; under
+  `qemu-aarch64` the 112-assertion unit suite passes, the round-trip sweep reports
+  the same 1,686,003 executed / 0 mismatches, and `guest_x86_scan` prints the
+  same 99.357%. `RDTSC`'s counter was moved from `thread_local` to a process-wide
+  `std::atomic` so the core has no TLS segment; the Android static linker still
+  emits an 8-byte-aligned `PT_TLS` that `qemu-aarch64` refuses, so the host-side
+  harness patches that header field to 64 before running (the NDK build itself is
+  unaffected).
+- **Derived:** the interpreter is now the piece that decides whether option 1 can
+  work at all, and it covers the image without any host-specific code. What it
+  does *not* do is execute the Win32/D3D9 environment: `libmain.so` still runs the
+  guest natively on x86 through the existing `%fs`-based TEB path, and on arm64
+  that path has no equivalent yet (needs the interpreter-driven TEB, import
+  thunks and the D3D9 → GLES/Vulkan bridge, each of which already exists as a
+  host-side implementation).
+- **Inferred / open:** per-frame cost of the interpreter is unmeasured (no
+  `guest` phase in `--profile`); the physical phone went unreachable this session
+  (`No route to host` on both wireless-adb ports), so arm64 evidence is
+  qemu-user, not silicon.

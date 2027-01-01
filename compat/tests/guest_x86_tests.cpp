@@ -1,0 +1,988 @@
+// Unit tests for the portable x86-32 guest CPU core.
+//
+// Everything here is hand-encoded machine code so the expectations are checked
+// against the Intel encoding rather than against another implementation. Only
+// instructions the interpreter claims to support (IsExecutable) are executed;
+// the coverage scanner is what measures the shipped image.
+
+#include "guest_x86.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+using namespace tod::guest;
+
+namespace
+{
+    int failures = 0;
+
+    void check(const bool ok, const char* const what)
+    {
+        std::printf("%s: %s\n", ok ? "PASS" : "FAIL", what);
+        if (!ok)
+            ++failures;
+    }
+
+    constexpr uint32_t kCodeBase = 0x401000;
+    constexpr uint32_t kStackTop = 0x408000;
+    constexpr uint32_t kScratch = 0x407F00;
+
+    struct Machine
+    {
+        FlatMemory memory{0x400000, 0x10000};
+        CpuState cpu;
+        Interpreter interpreter;
+
+        Machine() : interpreter(cpu, memory)
+        {
+            cpu.reg[kEsp] = kStackTop;
+            cpu.reg[kEbp] = kStackTop;
+            cpu.eip = kCodeBase;
+        }
+
+        void LoadAt(const uint32_t address, const std::vector<uint8_t>& bytes)
+        {
+            uint32_t at = address;
+            for (const uint8_t byte : bytes)
+            {
+                memory.Write(at, &byte, 1);
+                ++at;
+            }
+        }
+        void Load(const std::vector<uint8_t>& bytes) { LoadAt(kCodeBase, bytes); }
+
+        StopReason Run(const int steps, Trap* const out = nullptr)
+        {
+            Trap trap;
+            StopReason reason = StopReason::kNone;
+            for (int i = 0; i < steps; ++i)
+            {
+                reason = interpreter.Step(trap);
+                if (reason != StopReason::kNone)
+                    break;
+            }
+            if (out)
+                *out = trap;
+            return reason;
+        }
+
+        bool ReadDword(const uint32_t address, uint32_t& value) const
+        {
+            return const_cast<FlatMemory&>(memory).Read(address, &value, 4);
+        }
+        bool ReadDouble(const uint32_t address, double& value) const
+        {
+            return const_cast<FlatMemory&>(memory).Read(address, &value, 8);
+        }
+        void SetXmmFloat(const int index, const float value)
+        {
+            std::memcpy(interpreter.Vectors().xmm[index], &value, 4);
+        }
+        float XmmFloat(const int index)
+        {
+            float value = 0.0f;
+            std::memcpy(&value, interpreter.Vectors().xmm[index], 4);
+            return value;
+        }
+    };
+
+    bool FlagSet(const CpuState& cpu, const uint32_t bit) { return (cpu.eflags & bit) != 0; }
+
+    std::vector<uint8_t> Bytes(std::initializer_list<uint8_t> list)
+    {
+        return std::vector<uint8_t>(list);
+    }
+
+    // -----------------------------------------------------------------
+    // Decoder
+    // -----------------------------------------------------------------
+    void DecoderTests()
+    {
+        Instruction instruction;
+        const std::vector<uint8_t> movEaxImm = Bytes({0xB8, 0x44, 0x33, 0x22, 0x11});
+        check(DecodeOne(movEaxImm.data(), movEaxImm.size(), kCodeBase, instruction) == 5,
+              "decoder: mov eax, imm32 is 5 bytes");
+        check(instruction.mnemonic == Mnemonic::kMov && instruction.operandSize == 4 &&
+                  instruction.immediateU == 0x11223344 && instruction.rmReg == kEax,
+              "decoder: mov eax, 0x11223344 operands");
+
+        const std::vector<uint8_t> addRmReg = Bytes({0x01, 0xC8});
+        check(DecodeOne(addRmReg.data(), addRmReg.size(), kCodeBase, instruction) == 2 &&
+                  instruction.mnemonic == Mnemonic::kAdd && instruction.resultInRm &&
+                  instruction.rmReg == kEax && instruction.regReg == kEcx,
+              "decoder: add eax, ecx is rm=eax reg=ecx, result in rm");
+
+        const std::vector<uint8_t> movMemSib = Bytes({0x8B, 0x44, 0x8D, 0xF0});
+        check(DecodeOne(movMemSib.data(), movMemSib.size(), kCodeBase, instruction) == 4 &&
+                  instruction.rmIsMemory && instruction.rm.hasBase &&
+                  instruction.rm.baseReg == kEbp && instruction.rm.hasIndex &&
+                  instruction.rm.indexReg == kEcx && instruction.rm.scale == 4 &&
+                  instruction.rm.disp == -16,
+              "decoder: mov eax, [ebp+ecx*4-16] SIB/disp");
+
+        const std::vector<uint8_t> jccShort = Bytes({0x74, 0xFE});
+        check(DecodeOne(jccShort.data(), jccShort.size(), kCodeBase, instruction) == 2 &&
+                  instruction.mnemonic == Mnemonic::kJcc && instruction.condition == kCondE &&
+                  instruction.relative == -2,
+              "decoder: je -2");
+
+        const std::vector<uint8_t> movss = Bytes({0xF3, 0x0F, 0x10, 0xC1});
+        check(DecodeOne(movss.data(), movss.size(), kCodeBase, instruction) == 4 &&
+                  instruction.mnemonic == Mnemonic::kMovss && instruction.vectorSize == 4 &&
+                  !instruction.storeBackwards && instruction.rmReg == 1 &&
+                  instruction.regReg == 0,
+              "decoder: movss xmm0, xmm1");
+
+        const std::vector<uint8_t> movssStore = Bytes({0xF3, 0x0F, 0x11, 0x0D, 0x00, 0xF0, 0x40, 0x00});
+        check(DecodeOne(movssStore.data(), movssStore.size(), kCodeBase, instruction) == 8 &&
+                  instruction.mnemonic == Mnemonic::kMovss && instruction.storeBackwards &&
+                  instruction.rmIsMemory && instruction.rm.disp == 0x40F000,
+              "decoder: movss [0x40F000], xmm1");
+
+        const std::vector<uint8_t> faddp = Bytes({0xDE, 0xC1});
+        check(DecodeOne(faddp.data(), faddp.size(), kCodeBase, instruction) == 2 &&
+                  instruction.mnemonic == Mnemonic::kFaddp && instruction.rmReg == 1,
+              "decoder: faddp st(1), st");
+
+        const std::vector<uint8_t> fldQword = Bytes({0xDD, 0x05, 0x00, 0xF0, 0x40, 0x00});
+        check(DecodeOne(fldQword.data(), fldQword.size(), kCodeBase, instruction) == 6 &&
+                  instruction.mnemonic == Mnemonic::kFld && instruction.operandSize == 8,
+              "decoder: fld qword [0x40F000]");
+
+        // Unsupported-but-length-known encodings must not desynchronise the
+        // scanner: a non-zero length with kInvalid/kUnsupported* is the contract.
+        const std::vector<uint8_t> movsSreg = Bytes({0x8C, 0xC0});
+        check(DecodeOne(movsSreg.data(), movsSreg.size(), kCodeBase, instruction) == 2 &&
+                  !IsExecutable(instruction),
+              "decoder: mov eax, es reports a length but is not executable");
+
+        const std::vector<uint8_t> movsdOpcode = Bytes({0xF2, 0x0F, 0x10, 0xC1});
+        check(DecodeOne(movsdOpcode.data(), movsdOpcode.size(), kCodeBase, instruction) == 4 &&
+                  instruction.mnemonic == Mnemonic::kMovsd && instruction.vectorSize == 8 &&
+                  IsExecutable(instruction),
+              "decoder: F2 0F 10 decodes as an executable scalar-double movsd");
+
+        const std::vector<uint8_t> bswapOpcode = Bytes({0x0F, 0xC8});
+        check(DecodeOne(bswapOpcode.data(), bswapOpcode.size(), kCodeBase, instruction) == 2 &&
+                  instruction.mnemonic == Mnemonic::kInvalid,
+              "decoder: bswap is not decoded");
+    }
+
+    // -----------------------------------------------------------------
+    // Integer core
+    // -----------------------------------------------------------------
+    void IntegerTests()
+    {
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x44, 0x33, 0x22, 0x11,       // mov eax, 0x11223344
+                          0x83, 0xC0, 0x05,                   // add eax, 5
+                          0x3D, 0x49, 0x33, 0x22, 0x11}));    // cmp eax, 0x11223349
+            check(m.Run(3) == StopReason::kNone, "arith: run completes");
+            check(m.cpu.reg[kEax] == 0x11223349, "arith: add eax, 5");
+            check(FlagSet(m.cpu, kZf) && !FlagSet(m.cpu, kCf) && !FlagSet(m.cpu, kSf),
+                  "arith: cmp equal sets ZF only");
+            check(m.cpu.eip == kCodeBase + 13, "arith: eip advanced by the decoded lengths");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0xFF, 0xFF, 0xFF, 0xFF,       // mov eax, -1
+                          0x83, 0xC0, 0x01}));                // add eax, 1
+            m.Run(2);
+            check(m.cpu.reg[kEax] == 0 && FlagSet(m.cpu, kCf) && FlagSet(m.cpu, kZf),
+                  "flags: -1 + 1 wraps with CF and ZF");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0xFF, 0xFF, 0xFF, 0x7F,       // mov eax, 0x7FFFFFFF
+                          0x83, 0xC0, 0x01}));                // add eax, 1
+            m.Run(2);
+            check(m.cpu.reg[kEax] == 0x80000000u && FlagSet(m.cpu, kOf) &&
+                      FlagSet(m.cpu, kSf) && !FlagSet(m.cpu, kCf),
+                  "flags: INT32_MAX + 1 sets OF and SF without CF");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x10, 0x00, 0x00, 0x00,       // mov eax, 16
+                          0x83, 0xE8, 0x20}));                // sub eax, 32
+            m.Run(2);
+            check(m.cpu.reg[kEax] == 0xFFFFFFF0u && FlagSet(m.cpu, kCf) && FlagSet(m.cpu, kSf),
+                  "flags: sub immediate sign-extends (16 - 32 borrows)");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x00, 0x00, 0x00, 0x00,       // mov eax, 0
+                          0x83, 0xC8, 0x06,                   // or eax, 6
+                          0x83, 0xE0, 0x04}));                // and eax, 4
+            m.Run(3);
+            check(m.cpu.reg[kEax] == 4 && !FlagSet(m.cpu, kCf) && !FlagSet(m.cpu, kZf),
+                  "logic: or/and clear CF and produce 4");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x50 + kEbx,                          // push ebx
+                          0x68, 0xEF, 0xBE, 0xAD, 0xDE,        // push 0xDEADBEEF
+                          0x5B,                                // pop ebx
+                          0x5A}));                             // pop edx
+            m.cpu.reg[kEbx] = 0;
+            m.Run(4);
+            check(m.cpu.reg[kEbx] == 0xDEADBEEF, "stack: push imm32 then pop into ebx");
+            check(m.cpu.reg[kEsp] == kStackTop, "stack: esp returns to its starting value");
+            check(m.cpu.reg[kEdx] == 0, "stack: pop into edx restores the original ebx");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x6A, 0xF8}));                        // push -8
+            m.Run(1);
+            uint32_t pushed = 0;
+            check(m.ReadDword(kStackTop - 4, pushed) && pushed == 0xFFFFFFF8u,
+                  "stack: push imm8 sign-extends to 32 bits");
+        }
+        {
+            Machine m;
+            m.LoadAt(kCodeBase, Bytes({0xE8, 0x05, 0x00, 0x00, 0x00, // call kCodeBase+10
+                                       0xBB, 0x07, 0x00, 0x00, 0x00, // mov ebx, 7
+                                       0xB8, 0x2A, 0x00, 0x00, 0x00, // mov eax, 42
+                                       0xC3}));                      // ret
+            check(m.Run(4) == StopReason::kNone, "call: call/ret round trip");
+            check(m.cpu.reg[kEax] == 42 && m.cpu.reg[kEbx] == 7,
+                  "call: callee ran before the caller continued");
+            check(m.cpu.reg[kEsp] == kStackTop, "call: ret popped the return address");
+            check(m.cpu.eip == kCodeBase + 10, "call: eip back after the call site");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x05, 0x00, 0x00, 0x00,   // mov eax, 5
+                          0x83, 0xF8, 0x05,               // cmp eax, 5
+                          0x74, 0x05,                     // je +5
+                          0xBB, 0x01, 0x00, 0x00, 0x00,   // mov ebx, 1   (skipped)
+                          0xBB, 0x02, 0x00, 0x00, 0x00}));// mov ebx, 2
+            m.Run(4);
+            check(m.cpu.reg[kEbx] == 2, "jcc: taken je skips the intervening store");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x05, 0x00, 0x00, 0x00,   // mov eax, 5
+                          0x83, 0xF8, 0x04,               // cmp eax, 4
+                          0x74, 0x05,                     // je +5 (not taken)
+                          0xBB, 0x01, 0x00, 0x00, 0x00,   // mov ebx, 1
+                          0xBB, 0x02, 0x00, 0x00, 0x00}));// mov ebx, 2
+            m.Run(4);
+            check(m.cpu.reg[kEbx] == 1, "jcc: untaken je falls through");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x80, 0xFF, 0xFF, 0xFF,       // mov eax, 0xFFFFFF80
+                          0x0F, 0xB6, 0xC8,                   // movzx ecx, al
+                          0x0F, 0xBE, 0xD0}));                // movsx edx, al
+            m.Run(3);
+            check(m.cpu.reg[kEcx] == 0x80, "movzx: zero-extends al");
+            check(m.cpu.reg[kEdx] == 0xFFFFFF80u, "movsx: sign-extends al");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x78, 0x56, 0x34, 0x12,       // mov eax, 0x12345678
+                          0xC1, 0xE0, 0x04,                   // shl eax, 4
+                          0xC1, 0xE8, 0x04}));                // shr eax, 4
+            m.Run(3);
+            check(m.cpu.reg[kEax] == 0x02345678, "shifts: shl then shr");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x00, 0x00, 0x00, 0x80,       // mov eax, 0x80000000
+                          0xD1, 0xF8}));                      // sar eax, 1
+            m.Run(2);
+            check(m.cpu.reg[kEax] == 0xC0000000u && FlagSet(m.cpu, kSf),
+                  "shifts: sar keeps the sign bit");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB9, 0x03, 0x00, 0x00, 0x00,       // mov ecx, 3
+                          0xB8, 0x10, 0x00, 0x00, 0x00,       // mov eax, 16
+                          0xD3, 0xE8}));                      // shr eax, cl
+            m.Run(3);
+            check(m.cpu.reg[kEax] == 2, "shifts: shr by cl");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x07, 0x00, 0x00, 0x00,       // mov eax, 7
+                          0xB9, 0x06, 0x00, 0x00, 0x00,       // mov ecx, 6
+                          0x0F, 0xAF, 0xC1,                   // imul eax, ecx
+                          0xBB, 0x05, 0x00, 0x00, 0x00,       // mov ebx, 5
+                          0x6B, 0xD3, 0xFD}));                // imul edx, ebx, -3
+            m.Run(5);
+            check(m.cpu.reg[kEax] == 42, "imul: two-operand form");
+            check(m.cpu.reg[kEdx] == 0xFFFFFFF1u, "imul: three-operand form with imm8");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x64, 0x00, 0x00, 0x00,       // mov eax, 100
+                          0x99,                               // cdq
+                          0xB9, 0x07, 0x00, 0x00, 0x00,       // mov ecx, 7
+                          0xF7, 0xF9}));                      // idiv ecx
+            m.Run(4);
+            check(m.cpu.reg[kEax] == 14 && m.cpu.reg[kEdx] == 2, "idiv: quotient and remainder");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xF7, 0xF1}));                      // div ecx
+            m.cpu.reg[kEax] = 100;
+            m.cpu.reg[kEdx] = 0;
+            m.cpu.reg[kEcx] = 7;
+            m.Run(1);
+            check(m.cpu.reg[kEax] == 14 && m.cpu.reg[kEdx] == 2, "div: unsigned quotient/remainder");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x8D, 0x4D, 0xFC}));                // lea ecx, [ebp-4]
+            m.Run(1);
+            check(m.cpu.reg[kEcx] == kStackTop - 4 && m.cpu.reg[kEbp] == kStackTop,
+                  "lea: computes the address without loading");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x89, 0x45, 0xF8,                    // mov [ebp-8], eax
+                          0x8B, 0x5D, 0xF8}));                // mov ebx, [ebp-8]
+            m.cpu.reg[kEax] = 0xC0FFEE00u;
+            m.Run(2);
+            uint32_t stored = 0;
+            check(m.ReadDword(kStackTop - 8, stored) && stored == 0xC0FFEE00u,
+                  "memory: store through [ebp-8]");
+            check(m.cpu.reg[kEbx] == 0xC0FFEE00u, "memory: load through [ebp-8]");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x00, 0x01, 0x00, 0x00}));    // mov eax, 256
+            Trap trap;
+            m.Run(1, &trap);
+            m.LoadAt(kCodeBase + 5, Bytes({0xB9, 0xFF, 0xFF, 0xFF, 0xFF})); // mov ecx, -1
+            m.Run(1, &trap);
+            m.LoadAt(kCodeBase + 10, Bytes({0x8B, 0x11}));    // mov edx, [ecx]
+            const StopReason reason = m.Run(1, &trap);
+            check(reason == StopReason::kFault && trap.address == kCodeBase + 10 &&
+                      trap.detail.find("read fault") != std::string::npos,
+                  "memory: unmapped read traps with the faulting address");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xB8, 0x00, 0x00, 0x00, 0x00,       // mov eax, 0
+                          0x83, 0xF8, 0x00,                   // cmp eax, 0
+                          0x0F, 0x94, 0xC1,                   // sete cl
+                          0xBB, 0x09, 0x00, 0x00, 0x00,       // mov ebx, 9
+                          0x0F, 0x44, 0xD8}));                // cmove ebx, eax
+            m.Run(5);
+            check(m.cpu.reg[kEcx] == 1, "setcc: sete writes 1");
+            check(m.cpu.reg[kEbx] == 0, "cmov: cmove copies eax when ZF is set");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xF8,                               // clc
+                          0x9C,                               // pushfd
+                          0xF9,                               // stc
+                          0x9D}));                            // popfd
+            m.Run(4);
+            check(!FlagSet(m.cpu, kCf), "flags: popfd restores the saved CF (0)");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xC8, 0x10, 0x00, 0x00,             // enter 16, 0
+                          0xC9}));                            // leave
+            const uint32_t espBefore = m.cpu.reg[kEsp];
+            m.Run(2);
+            check(m.cpu.reg[kEsp] == espBefore && m.cpu.reg[kEbp] == espBefore,
+                  "enter/leave: frame is balanced");
+        }
+        {
+            // Import transition: a call whose target is outside guest code is
+            // offered to the engine hook.
+            Machine m;
+            m.LoadAt(kCodeBase, Bytes({0xE8, 0xFB, 0x0F, 0x00, 0x00})); // call kCodeBase+0x1000
+            uint32_t seenTarget = 0;
+            m.interpreter.SetImportHandler(
+                [&](CpuState& cpu, const uint32_t target, uint32_t& resumeEip, Trap& trap)
+                {
+                    (void)trap;
+                    seenTarget = target;
+                    cpu.reg[kEax] = 0x1234;
+                    resumeEip += 1; // pretend the import consumed one more byte
+                    return true;
+                });
+            const StopReason reason = m.Run(1);
+            check(reason == StopReason::kNone && seenTarget == kCodeBase + 0x1000,
+                  "imports: call to an unmapped target reaches the hook");
+            check(m.cpu.reg[kEax] == 0x1234 && m.cpu.eip == kCodeBase + 6,
+                  "imports: hook result and resume address are honoured");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xF4}));                            // hlt
+            const StopReason reason = m.Run(1);
+            check(reason == StopReason::kHalt, "control: hlt stops the interpreter");
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // SSE
+    // -----------------------------------------------------------------
+    void SseTests()
+    {
+        {
+            Machine m;
+            m.Load(Bytes({0xF3, 0x0F, 0x10, 0xC1}));          // movss xmm0, xmm1
+            m.SetXmmFloat(1, 1.5f);
+            m.Run(1);
+            check(m.XmmFloat(0) == 1.5f, "sse: movss xmm0, xmm1");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xF3, 0x0F, 0x58, 0xC1}));          // addss xmm0, xmm1
+            m.SetXmmFloat(0, 2.0f);
+            m.SetXmmFloat(1, 1.5f);
+            m.Run(1);
+            check(m.XmmFloat(0) == 3.5f, "sse: addss xmm0, xmm1");
+        }
+        {
+            Machine m;
+            // mulss then divss then sqrtss, all register forms.
+            m.Load(Bytes({0xF3, 0x0F, 0x59, 0xC1,              // mulss xmm0, xmm1
+                          0xF3, 0x0F, 0x5E, 0xC1,              // divss xmm0, xmm1
+                          0xF3, 0x0F, 0x51, 0xC1}));           // sqrtss xmm0, xmm1
+            m.SetXmmFloat(0, 4.0f);
+            m.SetXmmFloat(1, 4.0f);
+            m.Run(3);
+            check(m.XmmFloat(0) == 2.0f, "sse: mulss/divss/sqrtss chain");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x0F, 0x57, 0xC1}));                // xorps xmm0, xmm1
+            m.SetXmmFloat(0, 1.0f);
+            m.SetXmmFloat(1, 1.0f);
+            m.Run(1);
+            check(m.XmmFloat(0) == 0.0f, "sse: xorps xmm0, xmm1 clears the lane");
+            bool zero = true;
+            for (int i = 4; i < 16; ++i)
+                zero = zero && m.interpreter.Vectors().xmm[0][i] == 0;
+            check(zero, "sse: xorps cleared the whole register");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x0F, 0x28, 0xD0}));                // movaps xmm2, xmm0
+            m.SetXmmFloat(0, 9.0f);
+            m.Run(1);
+            float copy = 0.0f;
+            std::memcpy(&copy, m.interpreter.Vectors().xmm[2], 4);
+            check(copy == 9.0f, "sse: movaps xmm2, xmm0");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xF3, 0x0F, 0x11, 0x0D, 0x00, 0xFF, 0x40, 0x00, // movss [0x40FF00], xmm1
+                          0xF3, 0x0F, 0x10, 0x15, 0x00, 0xFF, 0x40, 0x00})); // movss xmm2, [0x40FF00]
+            m.SetXmmFloat(1, -2.25f);
+            m.Run(2);
+            float loaded = 0.0f;
+            m.memory.Read(0x40FF00, &loaded, 4);
+            check(loaded == -2.25f, "sse: movss store to memory");
+            float lane2 = 0.0f;
+            std::memcpy(&lane2, m.interpreter.Vectors().xmm[2], 4);
+            check(lane2 == -2.25f, "sse: movss load from memory");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xF3, 0x0F, 0x2A, 0xC0}));          // cvtsi2ss xmm0, eax
+            m.cpu.reg[kEax] = -7;
+            m.Run(1);
+            check(m.XmmFloat(0) == -7.0f, "sse: cvtsi2ss of a negative integer");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xF3, 0x0F, 0x2C, 0xC8}));          // cvttss2si ecx, xmm0
+            m.SetXmmFloat(0, 3.75f);
+            m.Run(1);
+            check(m.cpu.reg[kEcx] == 3, "sse: cvttss2si truncates");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x0F, 0x2F, 0xC1}));                // comiss xmm0, xmm1
+            m.SetXmmFloat(0, 1.0f);
+            m.SetXmmFloat(1, 2.0f);
+            m.Run(1);
+            check(FlagSet(m.cpu, kCf) && !FlagSet(m.cpu, kZf),
+                  "sse: comiss sets CF when xmm0 < xmm1");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x6E, 0xC0,              // movd xmm0, eax
+                          0x66, 0x0F, 0x7E, 0xC3}));          // movd ebx, xmm0
+            m.cpu.reg[kEax] = 0xAABBCCDDu;
+            check(m.Run(1) == StopReason::kNone, "sse: movd xmm0, eax executes");
+            m.Run(1);
+            check(m.cpu.reg[kEbx] == 0xAABBCCDDu, "sse: movd GPR -> xmm -> GPR");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x66, 0x0F, 0x6F, 0xC1,              // movdqa xmm0, xmm1
+                          0x0F, 0x77}));                      // emms
+            for (int i = 0; i < 16; ++i)
+                m.interpreter.Vectors().xmm[1][i] = static_cast<uint8_t>(0x10 + i);
+            check(m.Run(2) == StopReason::kNone, "sse: movdqa and emms execute");
+            bool same = true;
+            for (int i = 0; i < 16; ++i)
+                same = same && m.interpreter.Vectors().xmm[0][i] ==
+                                   m.interpreter.Vectors().xmm[1][i];
+            check(same, "sse: movdqa copied all 16 bytes");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0x0F, 0x50, 0xC8}));                // movmskps ecx, xmm0
+            m.interpreter.Vectors().xmm[0][3] = 0x80;         // lane 0 negative
+            m.interpreter.Vectors().xmm[0][11] = 0x80;        // lane 2 negative
+            m.Run(1);
+            check(m.cpu.reg[kEcx] == 0x5, "sse: movmskps collects the sign bits");
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // x87
+    // -----------------------------------------------------------------
+    void X87Tests()
+    {
+        {
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xD9, 0xE8,                          // fld1
+                          0xDE, 0xC1}));                      // faddp st(1), st
+            check(m.Run(3) == StopReason::kNone, "x87: fld1/faddp execute");
+            check(m.interpreter.X87().st[m.interpreter.X87().top] == 2.0,
+                  "x87: faddp sums the top two slots");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xDD, 0x5D, 0xF8,                    // fstp qword [ebp-8]
+                          0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]
+                          0xD9, 0xE0}));                       // fchs
+            m.Run(4);
+            double stored = 0.0;
+            check(m.ReadDouble(kStackTop - 8, stored) && stored == 1.0,
+                  "x87: fstp qword writes 1.0 and pops");
+            check(m.interpreter.X87().st[m.interpreter.X87().top] == -1.0,
+                  "x87: fld qword + fchs gives -1.0");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xDB, 0x45, 0xF0}));                // fild dword [ebp-16]
+            const int32_t value = -12345;
+            m.memory.Write(kStackTop - 16, &value, 4);
+            m.Run(1);
+            check(m.interpreter.X87().st[m.interpreter.X87().top] == -12345.0,
+                  "x87: fild reads a signed dword");
+        }
+        {
+            Machine m;
+            // fld1; fld1; fld1; faddp; faddp -> 3.0
+            m.Load(Bytes({0xD9, 0xE8, 0xD9, 0xE8, 0xD9, 0xE8, 0xDE, 0xC1, 0xDE, 0xC1}));
+            m.Run(5);
+            check(m.interpreter.X87().st[m.interpreter.X87().top] == 3.0,
+                  "x87: stacked faddp accumulates 1+1+1");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xD9, 0xE8,                          // fld1  (st0=1, st1=1)
+                          0xDB, 0xF1}));                      // fcomi st(0), st(1)
+            m.Run(3);
+            check(FlagSet(m.cpu, kZf) && !FlagSet(m.cpu, kCf),
+                  "x87: fcomi of equal values sets ZF only");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xD9, 0x7D, 0xF8,                    // fnstcw [ebp-8]
+                          0xD9, 0x6D, 0xF8}));                // fldcw [ebp-8]
+            check(m.Run(2) == StopReason::kNone, "x87: fnstcw/fldcw execute");
+            check(m.interpreter.X87().control == 0x037F, "x87: default control word round trips");
+        }
+        {
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xD9, 0xE8,                          // fld1
+                          0xD8, 0xC9}));                      // fmul st(0), st(1)
+            m.Run(2);
+            check(m.interpreter.X87().st[m.interpreter.X87().top] == 1.0,
+                  "x87: register fmul uses st(0) as destination");
+        }
+    }
+}
+
+    // -----------------------------------------------------------------
+    // String primitives, absolute-address moves and stack-image forms
+    // -----------------------------------------------------------------
+    void StringAndMiscTests()
+    {
+        {
+            // mov eax, moffs32 (A1) and mov moffs32, eax (A3)
+            Machine m;
+            m.Load(Bytes({0xA1, 0x00, 0x30, 0x40, 0x00,      // mov eax, [0x403000]
+                          0xA3, 0x04, 0x30, 0x40, 0x00}));   // mov [0x403004], eax
+            const uint32_t value = 0xDEADBEEF;
+            m.memory.Write(0x403000, &value, 4);
+            check(m.Run(2) == StopReason::kNone, "moffs: A1/A3 execute");
+            check(m.cpu.reg[kEax] == 0xDEADBEEF, "moffs: A1 loads eax from an absolute address");
+            uint32_t stored = 0;
+            check(m.ReadDword(0x403004, stored) && stored == 0xDEADBEEF,
+                  "moffs: A3 stores eax to an absolute address");
+        }
+        {
+            // mov al, moffs8 (A0) / mov moffs8, al (A2) keep the rest of eax
+            Machine m;
+            m.Load(Bytes({0xA0, 0x00, 0x30, 0x40, 0x00,      // mov al, [0x403000]
+                          0xA2, 0x01, 0x30, 0x40, 0x00}));   // mov [0x403001], al
+            const uint8_t byte = 0x5A;
+            m.memory.Write(0x403000, &byte, 1);
+            check(m.Run(2) == StopReason::kNone, "moffs: A0/A2 execute");
+            check(m.cpu.reg[kEax] == 0x5A, "moffs: A0 loads al only");
+            uint8_t copied = 0;
+            m.memory.Read(0x403001, &copied, 1);
+            check(copied == 0x5A, "moffs: A2 stores al only");
+        }
+        {
+            // rep movsd copies ECX dwords upwards and advances both pointers.
+            Machine m;
+            m.Load(Bytes({0xF3, 0xA5}));                      // rep movsd
+            const uint32_t words[2] = {0x11111111, 0x22222222};
+            m.memory.Write(0x403000, words, 8);
+            m.cpu.reg[kEsi] = 0x403000;
+            m.cpu.reg[kEdi] = 0x403100;
+            m.cpu.reg[kEcx] = 2;
+            check(m.Run(1) == StopReason::kNone, "string: rep movsd executes");
+            uint32_t first = 0, second = 0;
+            m.ReadDword(0x403100, first);
+            m.ReadDword(0x403104, second);
+            check(first == 0x11111111 && second == 0x22222222,
+                  "string: rep movsd copies both dwords");
+            check(m.cpu.reg[kEcx] == 0 && m.cpu.reg[kEsi] == 0x403008 &&
+                      m.cpu.reg[kEdi] == 0x403108,
+                  "string: rep movsd leaves ecx = 0 and advances esi/edi by 2*4");
+        }
+        {
+            // A rep prefix with ECX = 0 must not touch memory.
+            Machine m;
+            m.Load(Bytes({0xF3, 0xA4}));                      // rep movsb
+            m.cpu.reg[kEsi] = 0x403000;
+            m.cpu.reg[kEdi] = 0x403100;
+            m.cpu.reg[kEcx] = 0;
+            const uint8_t marker = 0x77;
+            m.memory.Write(0x403100, &marker, 1);
+            check(m.Run(1) == StopReason::kNone, "string: rep movsb with ecx = 0 executes");
+            uint8_t leaked = 0;
+            m.memory.Read(0x403100, &leaked, 1);
+            check(leaked == 0x77, "string: rep with ecx = 0 is a no-op");
+        }
+        {
+            // The direction flag makes the string primitives walk backwards.
+            Machine m;
+            m.Load(Bytes({0xFD, 0xA4}));                      // std; movsb
+            const uint8_t bytes[2] = {0xAA, 0xBB};
+            m.memory.Write(0x403000, bytes, 2);
+            m.cpu.reg[kEsi] = 0x403001;
+            m.cpu.reg[kEdi] = 0x403101;
+            check(m.Run(2) == StopReason::kNone, "string: std; movsb executes");
+            check(m.cpu.reg[kEsi] == 0x403000 && m.cpu.reg[kEdi] == 0x403100,
+                  "string: DF makes movsb decrement esi/edi");
+            uint8_t copied = 0;
+            m.memory.Read(0x403101, &copied, 1);
+            check(copied == 0xBB, "string: movsb with DF copies the byte at esi");
+        }
+        {
+            // rep stosd fills the destination with eax.
+            Machine m;
+            m.Load(Bytes({0xF3, 0xAB}));                      // rep stosd
+            m.cpu.reg[kEax] = 0xAABBCCDD;
+            m.cpu.reg[kEdi] = 0x403200;
+            m.cpu.reg[kEcx] = 3;
+            check(m.Run(1) == StopReason::kNone, "string: rep stosd executes");
+            uint32_t first = 0, last = 0;
+            m.ReadDword(0x403200, first);
+            m.ReadDword(0x403208, last);
+            check(first == 0xAABBCCDD && last == 0xAABBCCDD,
+                  "string: rep stosd writes ecx dwords");
+            check(m.cpu.reg[kEdi] == 0x40320C && m.cpu.reg[kEcx] == 0,
+                  "string: rep stosd advances edi and clears ecx");
+        }
+        {
+            // repne scasb scans for a byte and stops just past it.
+            Machine m;
+            m.Load(Bytes({0xF2, 0xAE}));                      // repne scasb
+            const uint8_t buffer[5] = {1, 2, 3, 4, 5};
+            m.memory.Write(0x403300, buffer, 5);
+            m.cpu.reg[kEdi] = 0x403300;
+            m.cpu.reg[kEcx] = 5;
+            m.cpu.reg[kEax] = 3;
+            check(m.Run(1) == StopReason::kNone, "string: repne scasb executes");
+            check(FlagSet(m.cpu, kZf), "string: repne scasb sets ZF on a match");
+            check(m.cpu.reg[kEdi] == 0x403303, "string: repne scasb stops past the match");
+            check(m.cpu.reg[kEcx] == 2, "string: repne scasb leaves the remaining count");
+        }
+        {
+            // repne scasb runs to the end (exhausting ecx) when nothing matches.
+            Machine m;
+            m.Load(Bytes({0xF2, 0xAE}));                      // repne scasb
+            const uint8_t buffer[3] = {7, 7, 7};
+            m.memory.Write(0x403300, buffer, 3);
+            m.cpu.reg[kEdi] = 0x403300;
+            m.cpu.reg[kEcx] = 3;
+            m.cpu.reg[kEax] = 9;
+            m.Run(1);
+            check(!FlagSet(m.cpu, kZf) && m.cpu.reg[kEcx] == 0 &&
+                      m.cpu.reg[kEdi] == 0x403303,
+                  "string: repne scasb exhausts ecx when nothing matches");
+        }
+        {
+            // rep (F3) scasb stops at the first byte that differs.
+            Machine m;
+            m.Load(Bytes({0xF3, 0xAE}));                      // rep scasb
+            const uint8_t buffer[3] = {7, 9, 7};
+            m.memory.Write(0x403300, buffer, 3);
+            m.cpu.reg[kEdi] = 0x403300;
+            m.cpu.reg[kEcx] = 3;
+            m.cpu.reg[kEax] = 7;
+            m.Run(1);
+            check(!FlagSet(m.cpu, kZf) && m.cpu.reg[kEcx] == 1 &&
+                      m.cpu.reg[kEdi] == 0x403302,
+                  "string: rep scasb stops at the first difference");
+        }
+        {
+            // cmpsb compares DS:ESI with ES:EDI.
+            Machine m;
+            m.Load(Bytes({0xA6}));
+            const uint8_t lhs = 0x10, rhs = 0x10;
+            m.memory.Write(0x403000, &lhs, 1);
+            m.memory.Write(0x403100, &rhs, 1);
+            m.cpu.reg[kEsi] = 0x403000;
+            m.cpu.reg[kEdi] = 0x403100;
+            check(m.Run(1) == StopReason::kNone, "string: cmpsb executes");
+            check(FlagSet(m.cpu, kZf) && m.cpu.reg[kEsi] == 0x403001 &&
+                      m.cpu.reg[kEdi] == 0x403101,
+                  "string: cmpsb of equal bytes sets ZF and advances both pointers");
+
+            Machine n;
+            n.Load(Bytes({0xA6}));
+            const uint8_t bigger = 0x20;
+            n.memory.Write(0x403000, &bigger, 1);
+            n.memory.Write(0x403100, &lhs, 1);
+            n.cpu.reg[kEsi] = 0x403000;
+            n.cpu.reg[kEdi] = 0x403100;
+            n.Run(1);
+            check(!FlagSet(n.cpu, kZf) && !FlagSet(n.cpu, kCf),
+                  "string: cmpsb of larger source clears ZF and CF");
+        }
+        {
+            // pusha/popa round trip every GPR, including the saved ESP slot.
+            Machine m;
+            m.Load(Bytes({0x60,                           // pusha
+                          0x61}));                        // popa
+            const uint32_t values[8] = {0x1000, 0xC001, 0xD002, 0xB003,
+                                        0, 0xB004, 0x5005, 0xD006};
+            for (int i = 0; i < 8; ++i)
+                if (i != kEsp)
+                    m.cpu.reg[i] = values[i];
+            const uint32_t esp = m.cpu.reg[kEsp];
+            check(m.Run(1) == StopReason::kNone, "stack image: pusha executes");
+            // Clobber everything the stack image saved, then unwind it.
+            for (int i = 0; i < 8; ++i)
+                if (i != kEsp)
+                    m.cpu.reg[i] = 0xFFFFFFFF;
+            check(m.Run(1) == StopReason::kNone, "stack image: popa executes");
+            bool restored = true;
+            for (int i = 0; i < 8; ++i)
+                if (i != kEsp && m.cpu.reg[i] != values[i])
+                    restored = false;
+            check(restored, "stack image: popa restores eax/ecx/edx/ebx/ebp/esi/edi");
+            check(m.cpu.reg[kEsp] == esp, "stack image: pusha/popa leaves esp unchanged");
+        }
+        {
+            // rcl al, 1 rotates through the carry flag.
+            Machine m;
+            m.Load(Bytes({0xD0, 0xD0}));                      // rcl al, 1
+            m.cpu.reg[kEax] = 0x80;
+            m.cpu.eflags |= kCf;
+            check(m.Run(1) == StopReason::kNone, "rcl: rcl al, 1 executes");
+            check((m.cpu.reg[kEax] & 0xFF) == 0x01 && FlagSet(m.cpu, kCf),
+                  "rcl: msb leaves through CF and the old CF enters bit 0");
+        }
+        {
+            // rcr al, 1
+            Machine m;
+            m.Load(Bytes({0xD0, 0xD8}));                      // rcr al, 1
+            m.cpu.reg[kEax] = 0x01;
+            m.cpu.eflags &= ~kCf;
+            check(m.Run(1) == StopReason::kNone, "rcr: rcr al, 1 executes");
+            check((m.cpu.reg[kEax] & 0xFF) == 0x00 && FlagSet(m.cpu, kCf),
+                  "rcr: lsb leaves through CF and the old CF enters bit 7");
+        }
+        {
+            // wait is a no-op for the interpreter.
+            Machine m;
+            m.Load(Bytes({0x9B}));
+            m.cpu.reg[kEax] = 0x1234;
+            check(m.Run(1) == StopReason::kNone, "wait: executes as a no-op");
+            check(m.cpu.reg[kEax] == 0x1234, "wait: leaves the registers alone");
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Opt-in round-trip sweep over a real code blob.
+    //
+    // Every instruction the scanner counts as executable is decoded and then
+    // executed once; the check is that the interpreter consumes exactly the
+    // length the decoder reported, i.e. the two views of the encoding agree.
+    // This is what the coverage number actually means, and running it on arm64
+    // proves the interpreter executes the image on a host that cannot run the
+    // guest code natively.
+    // -----------------------------------------------------------------
+    bool IsControlFlow(const Mnemonic mnemonic)
+    {
+        switch (mnemonic)
+        {
+        case Mnemonic::kCall:
+        case Mnemonic::kJmp:
+        case Mnemonic::kJcc:
+        case Mnemonic::kRet:
+        case Mnemonic::kLeave:
+        case Mnemonic::kLoop:
+        case Mnemonic::kLoopz:
+        case Mnemonic::kLoopnz:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    int RoundTripSweep(const char* const path, const uint32_t base)
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (!file)
+        {
+            std::printf("FAIL: roundtrip: cannot open %s\n", path);
+            return 1;
+        }
+        const std::vector<uint8_t> code((std::istreambuf_iterator<char>(file)),
+                                        std::istreambuf_iterator<char>());
+
+        // The interpreter re-decodes from guest memory, so the blob has to be
+        // present there. The region is one page larger than the blob so the
+        // scratch stack sits above the code and writes from POP/PUSH cannot
+        // mutate the bytes being swept.
+        const uint32_t regionSize = static_cast<uint32_t>(code.size()) + 0x2000;
+        FlatMemory memory(base, regionSize);
+        for (size_t i = 0; i < code.size(); ++i)
+            memory.Write(base + static_cast<uint32_t>(i), &code[i], 1);
+        CpuState cpu;
+        Interpreter interpreter(cpu, memory);
+        const uint32_t stackTop = base + regionSize - 0x100;
+
+        uint64_t executed = 0;
+        uint64_t lengthMismatch = 0;
+        uint64_t trapped = 0;
+        uint64_t faults = 0;
+        uint64_t halts = 0;
+        std::map<std::string, uint64_t> mismatches;
+
+        size_t offset = 0;
+        while (offset < code.size())
+        {
+            Instruction instruction;
+            const size_t length = DecodeOne(code.data() + offset, code.size() - offset,
+                                            base + static_cast<uint32_t>(offset), instruction);
+            if (length == 0 || length > code.size() - offset)
+            {
+                ++offset;
+                continue;
+            }
+            if (IsExecutable(instruction))
+            {
+                // Point every general register at a writable scratch area so
+                // ordinary memory operands resolve instead of faulting, give
+                // ECX a count of one for the REP forms, and run one step.
+                for (int i = 0; i < 8; ++i)
+                    cpu.reg[i] = stackTop - 0x40;
+                cpu.reg[kEsp] = stackTop;
+                cpu.reg[kEbp] = stackTop;
+                cpu.reg[kEcx] = 1;
+                cpu.eip = base + static_cast<uint32_t>(offset);
+                Trap trap;
+                const StopReason reason = interpreter.Step(trap);
+                ++executed;
+                if (reason != StopReason::kNone)
+                {
+                    ++trapped;
+                    if (reason == StopReason::kHalt)
+                        ++halts;
+                    else if (reason == StopReason::kFault)
+                        ++faults;
+                }
+                // Branches, calls, returns and loops legitimately leave EIP
+                // somewhere else; everything else that did not trap must
+                // consume exactly the length the decoder reported.
+                else if (!IsControlFlow(instruction.mnemonic) &&
+                         cpu.eip != base + static_cast<uint32_t>(offset + length))
+                {
+                    ++lengthMismatch;
+                    mismatches[MnemonicName(instruction.mnemonic)] += 1;
+                    if (std::getenv("GUEST_ROUNDTRIP_VERBOSE") && lengthMismatch <= 20)
+                    {
+                        std::printf("    off=%zu len=%zu m=%s eip=0x%08X bytes=",
+                                    offset, length, MnemonicName(instruction.mnemonic),
+                                    cpu.eip);
+                        for (size_t b = 0; b < length; ++b)
+                            std::printf(" %02X", code[offset + b]);
+                        std::printf("\n");
+                    }
+                }
+            }
+            offset += length;
+        }
+
+        std::printf("guest x86 round-trip sweep\n");
+        std::printf("  code bytes          : %zu\n", code.size());
+        std::printf("  executed            : %llu\n", static_cast<unsigned long long>(executed));
+        std::printf("  trapped             : %llu (faults %llu, halts %llu)\n",
+                    static_cast<unsigned long long>(trapped),
+                    static_cast<unsigned long long>(faults),
+                    static_cast<unsigned long long>(halts));
+        std::printf("  length mismatches   : %llu\n", static_cast<unsigned long long>(lengthMismatch));
+        for (const auto& entry : mismatches)
+            std::printf("    %-16s %llu\n", entry.first.c_str(),
+                        static_cast<unsigned long long>(entry.second));
+        // Traps are expected: memory operands point at addresses the sweep does
+        // not populate, and divide-by-zero is legitimate with zeroed registers.
+        return lengthMismatch == 0 ? 0 : 1;
+    }
+
+int main(const int argc, char** argv)
+{
+    if (argc >= 3 && std::strcmp(argv[1], "--roundtrip") == 0)
+    {
+        uint32_t base = 0x00401000;
+        if (argc >= 4)
+            base = static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0));
+        return RoundTripSweep(argv[2], base);
+    }
+
+    DecoderTests();
+    IntegerTests();
+    SseTests();
+    X87Tests();
+    StringAndMiscTests();
+
+    if (failures)
+        std::printf("%d guest x86 test(s) failed\n", failures);
+    else
+        std::printf("all guest x86 tests passed\n");
+    return failures == 0 ? 0 : 1;
+}

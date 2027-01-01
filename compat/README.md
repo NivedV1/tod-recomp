@@ -851,6 +851,49 @@ clear+present.
   Frames presented before the new window exists are skipped instead of
   tearing the device down.
 
+### Guest CPU core (A8)
+
+`compat/include/guest_x86.h` plus `compat/src/guest_x86_decode.cpp` and
+`compat/src/guest_x86_exec.cpp` implement an x86-32 decoder and interpreter that
+model guest state in plain arrays and only touch memory through the
+`FlatMemory` abstraction, so they build for any host (verified on x86_64 with
+`-m64` and on `arm64-v8a` with the NDK, where the guest code cannot run
+natively).
+
+Host checks (no game files needed):
+
+```bash
+cmake -S compat -B ../build-option-b -G Ninja
+cmake --build ../build-option-b
+ctest --test-dir ../build-option-b          # includes guest_x86_tests
+
+# Coverage over a .text blob dumped outside this repo:
+objcopy -O binary --only-section=.text <local game exe> /tmp/opencode/gx/text.bin
+../build-option-b/guest_x86_scan /tmp/opencode/gx/text.bin 401000
+
+# Execute every instruction the scanner counts, checking decode length:
+../build-option-b/guest_x86_tests --roundtrip /tmp/opencode/gx/text.bin 0x401000
+```
+
+The scanner and the interpreter share one decoder, so the reported coverage is
+what the interpreter can execute, not merely decode. Never commit the blob or
+the scanner output: both are derived from the game image.
+
+arm64 sanity check without a device (NDK r26, then `qemu-aarch64`):
+
+```bash
+NDKBIN=$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin
+$NDKBIN/aarch64-linux-android26-clang++ -std=c++17 -O2 -static -Icompat/include \
+    compat/tests/guest_x86_tests.cpp compat/src/guest_x86_decode.cpp \
+    compat/src/guest_x86_exec.cpp -o /tmp/opencode/gx/rt_arm64
+qemu-aarch64 /tmp/opencode/gx/rt_arm64 --roundtrip /tmp/opencode/gx/text.bin 0x401000
+```
+
+Bionic static binaries are built with an 8-byte-aligned `PT_TLS` segment that
+`qemu-aarch64` rejects ("TLS segment is underaligned"). Patching that header
+field to 64 before running is a host-side harness fix only; it does not affect
+the Android build.
+
 ### Known limitations
 
 - `x86` only; ARM64 is deferred to the A8 decision gate, whose inputs,
@@ -860,6 +903,9 @@ clear+present.
   layer (Box64/Box32 and FEX target Linux ELF and reach Windows through Wine),
   so ARM means writing a guest CPU engine inside `compat/`; the decision is
   deferred until guest CPU/frame is measured on real arm64 hardware.
+  Slice 1 of that engine now exists as a host-independent port of the guest
+  CPU (see "Guest CPU core (A8)" above); it is not yet wired into
+  `libmain.so`, so the APK is still `x86`-only.
   Installing the debug APK on a normal arm64 phone fails structurally with
   `INSTALL_FAILED_NO_MATCHING_ABIS` (verified on a Xiaomi Mi 11X, Android 17,
   Snapdragon 870: `abilist` has no x86 entry and the device has no x86

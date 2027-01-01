@@ -289,12 +289,62 @@ the "separate design note" the plan requires, not a start of ARM work.
    golden trace of math-heavy guest functions (the `stack_emulator.py`
    single-function tracing workflow is the model).
 
-## 6. What this note does not do
+## 6. Slice 1 of option 1 (2027-01-01)
+
+The decision gate below was opened at the user's direction and the first slice
+— the host-independent guest CPU core — is in `compat/`:
+
+| Piece | File | State |
+| --- | --- | --- |
+| guest contract (`CpuState`, `FlatMemory`, `Instruction`, `Trap`) | `compat/include/guest_x86.h` | done |
+| x86-32 decoder | `compat/src/guest_x86_decode.cpp` | 99.999% of `.text` bytes decode |
+| interpreter | `compat/src/guest_x86_exec.cpp` | 99.357% of instructions executable |
+| coverage scanner | `compat/tools/guest_x86_scan.cpp` | shares the decoder with the interpreter |
+| unit tests + `--roundtrip` sweep | `compat/tests/guest_x86_tests.cpp` | 112 assertions, 0 length mismatches over 1,686,003 executed instructions |
+
+Numbers are from the reference image's `.text` (5,968,788 B at VMA `0x401000`,
+1,696,910 instructions). Open gaps: MMX `0F 62/6A` (893), packed-integer SSE2
+(`pand/por/pxor`, `padd/psub`, `pack/unpack`, 281), x87 `413`, `iret` 57,
+`into` 53, `cpuid` 12. The 9,184 `invalid` decodes are data islands (fill runs,
+jump tables), not missing instructions.
+
+Gate-condition progress, none of it closed:
+
+1. arm64 hardware measurement — still open. The physical device (Xiaomi Mi 11X,
+   §2.4) is currently unreachable from this host (`No route to host` on both
+   the wireless-adb port and `:5555`), so the arm64 core was validated under
+   `qemu-aarch64` instead: unit suite, full round-trip sweep and coverage scan
+   all run and agree with x86_64. This proves correctness/portability of the
+   interpreter, not performance on arm64 silicon.
+2. Engine choice and licence — closed for slice 1: in-house interpreter. No
+   QEMU/Box/FEX code is imported, so `android/THIRD_PARTY_NOTICES.md` needs no
+   change. (An optional JIT later would still be in-house or trigger a licence
+   review.)
+3. `guest` phase in `--profile` — open; the interpreter is not linked into
+   `libmain.so` yet, so there is nothing to time inside the app.
+4. arm64 platform probes (JIT memory, `TPIDR_EL0`) — open and only relevant to
+   a JIT; the interpreter needs no executable guest memory.
+5. x87 policy — open. `X87State` stores the eight stack slots as `double`, so
+   the current interpreter takes the low-fidelity side of the choice (64-bit
+   doubles, no 64-bit-mantissa extension). The fidelity path exists without new
+   dependencies: `long double` is 80-bit extended on x86_64 and 128-bit quad on
+   arm64, so it would give exact parity on one host and *more* precision than
+   the guest on the other, which is why the golden-trace comparison is still
+   required before switching.
+
+The remaining slices are, in order: the ~1,300 remaining instruction encodings;
+`FlatMemory` → real guest address space (image mapping, TEB/`%fs` emulation,
+import thunks); the Win32/COM and D3D9 → GLES/Vulkan bridge that already exists
+for x86; arm64 SDL2/FFmpeg prebuilts; then the arm64 `libmain.so` and a device
+measurement.
+
+## 7. What this note does not do
 
 - No ARM code, no new dependency, no CMake/Gradle change; the x86 APK built by
   `.github/workflows/android-build.yml` is unchanged and still green.
 - No claim that a JIT would reach a specific frame rate on arm64; §3.4 is
-  explicitly inferred from x86 measurements.
+  explicitly inferred from x86 measurements. §6 adds a working interpreter,
+  still without any arm64 performance measurement.
 - The negative results in §3.1 are bounded to the projects and pages inspected
   in this session; they are not a claim that no translator anywhere could be
   adapted.

@@ -18,6 +18,42 @@ add_library(pe_loader STATIC
 )
 target_include_directories(pe_loader PUBLIC include)
 
+# ---------------------------------------------------------------------------
+# Portable x86-32 guest CPU core (milestone A8).
+#
+# The decoder and interpreter model guest x86 state in plain arrays and never
+# touch a host pointer, so they compile for any host.  They must not inherit
+# the directory-wide -m32 that the native compat layer uses: an arm64 host has
+# no 32-bit x86 target at all, and on x86_64 hosts the guest core is built as
+# 64-bit code so one binary can host both the (32-bit) compat layer and the
+# guest engine.
+# ---------------------------------------------------------------------------
+add_library(guest_x86 STATIC
+    src/guest_x86_decode.cpp
+    src/guest_x86_exec.cpp
+)
+target_include_directories(guest_x86 PUBLIC include)
+
+add_executable(guest_x86_tests
+    tests/guest_x86_tests.cpp
+)
+target_link_libraries(guest_x86_tests PRIVATE guest_x86)
+
+add_executable(guest_x86_scan
+    tools/guest_x86_scan.cpp
+)
+target_link_libraries(guest_x86_scan PRIVATE guest_x86)
+
+if(NOT ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+    # Target options follow the directory options on the command line, so these
+    # -m64 overrides win over the global -m32 above.
+    target_compile_options(guest_x86 PRIVATE -m64)
+    target_compile_options(guest_x86_tests PRIVATE -m64)
+    target_compile_options(guest_x86_scan PRIVATE -m64)
+    target_link_options(guest_x86_tests PRIVATE -m64)
+    target_link_options(guest_x86_scan PRIVATE -m64)
+endif()
+
 find_package(Threads REQUIRED)
 
 # Functions that can be entered directly from the 2005 Windows game code use
@@ -100,6 +136,10 @@ if(ANDROID)
         OUTPUT_NAME main
         PREFIX lib
     )
+    # The guest CPU tests are how the arm64 host is verified: they must run on
+    # the device, not just compile.
+    set_target_properties(guest_x86 guest_x86_tests guest_x86_scan PROPERTIES
+        POSITION_INDEPENDENT_CODE ON)
     return()
 endif()
 
@@ -206,6 +246,7 @@ add_test(NAME mission_tests COMMAND mission_tests)
 add_test(NAME audio_mixer_tests COMMAND audio_mixer_tests)
 add_test(NAME input_tests COMMAND input_tests)
 add_test(NAME android_touch_tests COMMAND android_touch_tests)
+add_test(NAME guest_x86_tests COMMAND guest_x86_tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
