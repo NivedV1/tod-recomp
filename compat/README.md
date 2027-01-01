@@ -717,6 +717,19 @@ TOD_FFMPEG_ROOT=/path/to/android-deps/ffmpeg-android-x86 \
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+For a device reached over wireless debugging:
+
+```bash
+adb pair <phone-ip>:<pairing-port> <six-digit-code>   # once per host/network
+adb connect <phone-ip>:<port>
+adb -s <phone-ip>:<port> install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The debug APK is `x86`-only, so an arm64 phone rejects it with
+`INSTALL_FAILED_NO_MATCHING_ABIS` (see Known limitations); wireless adb is
+nevertheless useful for collecting device facts (`getprop
+ro.product.cpu.abilist`, GPU/Vulkan features) and for the A8 gate.
+
 Check the package before installing or sharing it (no game data, x86 only,
 expected libraries, package/activity ids, and no tracked build outputs in the
 repository):
@@ -830,6 +843,11 @@ clear+present.
   layer (Box64/Box32 and FEX target Linux ELF and reach Windows through Wine),
   so ARM means writing a guest CPU engine inside `compat/`; the decision is
   deferred until guest CPU/frame is measured on real arm64 hardware.
+  Installing the debug APK on a normal arm64 phone fails structurally with
+  `INSTALL_FAILED_NO_MATCHING_ABIS` (verified on a Xiaomi Mi 11X, Android 17,
+  Snapdragon 870: `abilist` has no x86 entry and the device has no x86
+  translation layer) — it is not a packaging defect and cannot be worked
+  around on the device side.
 - Touch controls are enabled by default on Android: a left virtual stick maps
   to W/A/S/D, right-half drag maps to mouse look deltas, and on-screen buttons
   emit FIRE/AIM/USE/RLD/JMP/DGE/ESC/GO/arrow keys; the hardware Back button maps

@@ -8886,3 +8886,27 @@ dependency, no build change; the x86 APK path is untouched.
   Gate conditions recorded in the note: arm64 device measurement, engine
   licence decision, a `guest` `--profile` phase, arm64 exec-memory/`TPIDR_EL0`
   probes, and an x87 fidelity policy.
+
+## 313. A8 gate: physical arm64 phone install attempt (2027-01-01)
+
+- **Observed (device):** `adb connect 192.168.1.3:38379` (wireless debugging;
+  no code needed because the host was already in `Paired devices`) reaches a
+  Xiaomi Mi 11X `M2012K11AI`, Android 17 / SDK 37, build `1792056465`,
+  `ro.soc.manufacturer QTI` / `ro.soc.model SM8250` (Snapdragon 870, 8 cores,
+  cpu0 1.71 GHz / cpu7 2.55 GHz), `ro.product.cpu.abilist
+  arm64-v8a,armeabi-v7a,armeabi`, `abilist32 armeabi-v7a,armeabi`, and **no**
+  `nativebridge`/`houdini`/`ndk_translation` properties. GPU: Adreno 650,
+  `OpenGL ES 3.2 V@0502.45`, `android.hardware.vulkan.version=4198400`
+  (Vulkan 1.1), level 1, compute. 1080x2400 @ 420 dpi, 35 GB free in `/data`.
+- **Observed (install):** `adb install -r app-debug.apk` fails with
+  `INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries,
+  res=-113`; `pm list packages` shows nothing installed. The APK contains only
+  `lib/x86/*` (aapt: `native-code: 'x86'`, `abiFilters x86`), so the failure is
+  structural and not a packaging defect — Android has no x86→ARM translation
+  for app native libraries, so an arm64-only phone can never run this build.
+- **Derived:** the x86 APK remains an emulator/Chromebook artifact, as the plan
+  states. The phone is a valid gate-1 target (real Vulkan 1.1 + GLES 3.2) but
+  the guest-CPU measurement needs an arm64 build first, so it cannot be taken
+  before the A8 gate opens. The same device is a target for the optional GLES3
+  renderer. Both facts are recorded in `ANDROID_ARM_DESIGN_NOTE.md` §2.4 and in
+  gate item 1.

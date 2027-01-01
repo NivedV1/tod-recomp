@@ -93,7 +93,36 @@ Interpretation (inferred, not measured): a mid-range arm64 phone is roughly
 code, so guest work would be ~45–90 ms/frame there before any emulation
 overhead.
 
-### 2.4 Native-reimplementation audit surface (`../TOD_tools`)
+### 2.4 Physical arm64 device reached over wireless adb (2027-01-01)
+
+A real phone was connected (`adb connect 192.168.1.3:38379`, no pairing needed —
+the host was already in the phone's paired-devices list) and its install path
+tested:
+
+```
+model M2012K11AI (Xiaomi Mi 11X), Android 17 / SDK 37, build 1792056465
+ro.soc.manufacturer QTI, ro.soc.model SM8250 (Snapdragon 870), 8 cores,
+  cpu0 max 1,708,800 kHz, cpu7 max 2,553,600 kHz
+ro.product.cpu.abilist  arm64-v8a,armeabi-v7a,armeabi   (no x86 entry at all)
+ro.product.cpu.abilist32 armeabi-v7a,armeabi
+  no nativebridge/houdini/ndk_translation props of any kind
+GPU: Adreno 650, GLES 3.2; Vulkan 1.1.0 (`ro.hardware.vulkan.version`
+  4198400), level 1, compute + deqp level features present
+display 1080x2400 @ 420 dpi, 35 GB free
+$ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+Failure [INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries,
+         res=-113]
+```
+
+Consequences for the gate: (a) the x86 APK cannot be installed on this phone
+for a structural reason — there is no x86 ABI and no x86-on-ARM translation
+layer on the device — so the APK is an emulator/Chromebook artifact as the plan
+states; (b) the phone is a suitable target for gate item 1 (Adreno 650 with real
+Vulkan 1.1, Snapdragon 870), but a guest-CPU measurement needs an arm64 build to
+exist first; (c) GLES 3.2 is available, so the optional GLES3 renderer fallback
+has a real device target.
+
+### 2.5 Native-reimplementation audit surface (`../TOD_tools`)
 
 ```
 TOD1: 155 .cpp + 160 .h        Linux backends: 31 .cpp
@@ -240,7 +269,10 @@ the "separate design note" the plan requires, not a start of ARM work.
 1. **arm64 hardware measurement**: run this APK's workload on a real arm64
    Android device with a hardware Vulkan driver (or an arm64 emulator with GPU
    passthrough) and record guest CPU/frame. §2.3's budget is the decisive
-   number and is currently an extrapolation.
+   number and is currently an extrapolation. §2.4 confirmed the target device
+   (Xiaomi Mi 11X, Snapdragon 870, Adreno 650 / Vulkan 1.1, Android 17) is
+   reachable over wireless adb, but the measurement still requires an arm64
+   build of the compat layer, i.e. it cannot be taken before the gate opens.
 2. **Engine choice and licence**: decide in-house interpreter/JIT vs. reuse
    (QEMU TCG GPL-2.0; Box64 MIT but ELF/Wine-only; FEX MIT but Linux/rootfs
    only) and record the outcome in `android/THIRD_PARTY_NOTICES.md`. Note that
