@@ -760,6 +760,23 @@ adb push /path/to/TotalOverdose /sdcard/Android/data/com.todrecomp.compat/files/
 #           DieselPowerImplementation.dll / binkw32.dll next to it
 ```
 
+If the files were pushed after `adb uninstall` (or before the package first
+ran), they can land with the SELinux label `u:object_r:storage_file:s0` while
+the app needs `u:object_r:media_rw_data_file:s0`. The app then reports
+`game image missing at ...` and runs only the render probe even though the
+file is present and readable. Check and fix with:
+
+```bash
+adb shell ls -Z /storage/emulated/0/Android/data/com.todrecomp.compat/files/TotalOverdose/TOD-GOG.exe
+adb root
+adb shell chcon -R u:object_r:media_rw_data_file:s0 \
+  /storage/emulated/0/Android/data/com.todrecomp.compat/files
+```
+
+`restorecon` alone does not change these files; `chcon` as root does. Ownership
+must be the app uid too (`chown -R u0_a167:ext_data_rw ...` on an
+emulator/rooted device; observed uid `u0_a167` for this package).
+
 The default image is
 `/storage/emulated/0/Android/data/com.todrecomp.compat/files/TotalOverdose/TOD-GOG.exe`
 (or the same path under internal files as a fallback). Launching the APK

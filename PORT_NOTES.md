@@ -8910,3 +8910,33 @@ dependency, no build change; the x86 APK path is untouched.
   before the A8 gate opens. The same device is a target for the optional GLES3
   renderer. Both facts are recorded in `ANDROID_ARM_DESIGN_NOTE.md` §2.4 and in
   gate item 1.
+
+## 314. Reinstall test: adb uninstall wipes external files; SELinux label trap
+
+- **Observed (device, API 30 x86 emulator):** `adb uninstall
+  com.todrecomp.compat` removes `/sdcard/Android/data/com.todrecomp.compat/files`
+  (config and game copy), so a reinstall needs a full re-push. Re-pushing via
+  `/sdcard/...` created every file with SELinux label
+  `u:object_r:storage_file:s0` while the parent directory was
+  `u:object_r:media_rw_data_file:s0`; the app logged
+  `E TODCompat: game image missing at .../TotalOverdose/TOD-GOG.exe; running
+  render probe` and only ran the Vulkan clear/present probe, although
+  `ls`/`md5sum` as shell showed the file present and byte-identical. `logcat`
+  carried `avc: denied { getattr } for path=.../TOD-GOG.exe
+  tcontext=u:object_r:storage_file:s0`.
+- **Observed (fix):** `restorecon -R` on the directory did nothing (file_contexts
+  maps the path to a label the push already claims); `chcon -R
+  u:object_r:media_rw_data_file:s0` plus
+  `chown -R u0_a167:ext_data_rw` fixed it, after which the game launched
+  normally.
+- **Observed (verification):** with `files/config.txt` =
+  `--renderer vulkan --resolution=640x480 --show-fps`, the reinstall reaches the
+  title screen (`TOTAL OVERDOSE`, "PRESS ENTER TO START", touch overlay with
+  ESC/GO, arrows, USE/AIM/FIRE/JMP/RLD/DGE and stick) at a steady
+  `fps: 4.7–5.3`; all 13 pushed files verified by md5 against the host copy and
+  `am start -n com.todrecomp.compat/.TodActivity` reports
+  `mResumedActivity: com.todrecomp.compat/.TodActivity`.
+- **Derived:** the "game image missing" message is a SELinux-visibility failure,
+  not a missing file, so the compat layer should keep the probe fallback but the
+  README now documents the `ls -Z`/`chcon` check (reproducible trap after every
+  uninstall).
