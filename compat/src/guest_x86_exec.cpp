@@ -529,6 +529,180 @@ namespace tod::guest
                 return false;
             }
         }
+
+        // ------------------------------------------------------------------
+        // 3DNow!. Every 0F 0F form is a 2 x f32 MMX operation: lane 0 lives in
+        // the low dword of the destination/source pair, lane 1 in the high
+        // dword. The conversions and the byte/word forms reuse the same
+        // register file.
+        // ------------------------------------------------------------------
+        float LaneFloat(const uint8_t* bytes, size_t lane)
+        {
+            return BitsToFloat(LoadPacked<uint32_t>(bytes + lane * 4));
+        }
+
+        void StoreLaneFloat(uint8_t* bytes, size_t lane, float value)
+        {
+            StorePacked<uint32_t>(bytes + lane * 4, FloatToBits(value));
+        }
+
+        // AMD 21928 chapter 3 gives the numerical range of PFRCP/PFRSQRT: a
+        // zero-exponent source maps to the largest normal with the source
+        // sign, a result below the smallest normal is held to zero, and the
+        // sign is the source sign (PFRSQRT keeps it even for the magnitude
+        // form). The first lane of the operation is also the only one used.
+        float ReciprocalEstimate(float source)
+        {
+            const uint32_t bits = FloatToBits(source);
+            if ((bits & 0x7F800000u) == 0)
+                return BitsToFloat((bits & 0x80000000u) | 0x7F7FFFFFu);
+            const uint32_t magnitude = bits & 0x7FFFFFFFu;
+            const float positive = std::fabs(1.0f / BitsToFloat(magnitude));
+            uint32_t result = FloatToBits(positive);
+            if ((result & 0x7F800000u) == 0)
+                result = 0; // underflow to zero, sign added below
+            return BitsToFloat(result | (bits & 0x80000000u));
+        }
+
+        float ReciprocalSqrt(float source)
+        {
+            const uint32_t bits = FloatToBits(source);
+            if ((bits & 0x7F800000u) == 0)
+                return BitsToFloat((bits & 0x80000000u) | 0x7F7FFFFFu);
+            const float positive = std::fabs(1.0f / std::sqrt(BitsToFloat(bits & 0x7FFFFFFFu)));
+            return BitsToFloat(FloatToBits(positive) | (bits & 0x80000000u));
+        }
+
+        template <typename To>
+        To SaturateFloatToInteger(float value)
+        {
+            // Truncating conversion with saturation, matching the AMD/Bochner
+            // PF2xx behaviour. Out-of-range and NaN clamp to the type limits.
+            if (!(value == value))
+                return std::numeric_limits<To>::min();
+            if (value <= static_cast<float>(std::numeric_limits<To>::min()))
+                return std::numeric_limits<To>::min();
+            if (value >= static_cast<float>(std::numeric_limits<To>::max()))
+                return std::numeric_limits<To>::max();
+            return static_cast<To>(value);
+        }
+
+        void ExecuteThreeDNow(Mnemonic mnemonic, const uint8_t* lhs, const uint8_t* rhs,
+                              uint8_t* result)
+        {
+            switch (mnemonic)
+            {
+            case Mnemonic::kPfadd: case Mnemonic::kPfsub: case Mnemonic::kPfsubr:
+            case Mnemonic::kPfmul: case Mnemonic::kPfmin: case Mnemonic::kPfmax:
+                for (size_t lane = 0; lane < 2; ++lane)
+                {
+                    const float a = LaneFloat(lhs, lane);
+                    const float b = LaneFloat(rhs, lane);
+                    float value = 0.0f;
+                    switch (mnemonic)
+                    {
+                    case Mnemonic::kPfadd: value = a + b; break;
+                    case Mnemonic::kPfsub: value = a - b; break;
+                    case Mnemonic::kPfsubr: value = b - a; break;
+                    case Mnemonic::kPfmul: value = a * b; break;
+                    // 3DNow! pfmin/pfmax are plain ordered comparisons whose
+                    // false branch keeps the source lane, which is what the
+                    // scalar compare form below mirrors.
+                    case Mnemonic::kPfmin: value = (a < b) ? a : b; break;
+                    default: value = (a > b) ? a : b; break;
+                    }
+                    StoreLaneFloat(result, lane, value);
+                }
+                return;
+            case Mnemonic::kPfcmpeq: case Mnemonic::kPfcmpge: case Mnemonic::kPfcmpgt:
+                for (size_t lane = 0; lane < 2; ++lane)
+                {
+                    const float a = LaneFloat(lhs, lane);
+                    const float b = LaneFloat(rhs, lane);
+                    const bool matched = mnemonic == Mnemonic::kPfcmpeq ? a == b
+                                       : mnemonic == Mnemonic::kPfcmpge ? a >= b
+                                                                        : a > b;
+                    StorePacked<uint32_t>(result + lane * 4, matched ? 0xFFFFFFFFu : 0u);
+                }
+                return;
+            case Mnemonic::kPfacc: case Mnemonic::kPfnacc: case Mnemonic::kPfpnacc:
+            {
+                // Horizontal forms: lane 0 combines the destination pair, lane
+                // 1 combines the source pair.
+                const float d0 = LaneFloat(lhs, 0);
+                const float d1 = LaneFloat(lhs, 1);
+                const float s0 = LaneFloat(rhs, 0);
+                const float s1 = LaneFloat(rhs, 1);
+                StoreLaneFloat(result, 0, mnemonic == Mnemonic::kPfacc ? d0 + d1 : d0 - d1);
+                StoreLaneFloat(result, 1, mnemonic == Mnemonic::kPfnacc ? s0 - s1 : s0 + s1);
+                return;
+            }
+            case Mnemonic::kPfrcp: case Mnemonic::kPfrsqrt:
+            {
+                // Scalar: only the low lane is read, the result fills both.
+                const float source = LaneFloat(rhs, 0);
+                const float value = mnemonic == Mnemonic::kPfrcp ? ReciprocalEstimate(source)
+                                                                 : ReciprocalSqrt(source);
+                StoreLaneFloat(result, 0, value);
+                StoreLaneFloat(result, 1, value);
+                return;
+            }
+            case Mnemonic::kPfrcpit1: case Mnemonic::kPfrcpit2:
+                // The first stage of both Newton-Raphson sequences only feeds
+                // the second. Because Pfrcp/Pfrsqrt above return the full
+                // 24-bit result instead of a 14-bit table estimate, the
+                // refinement steps collapse to the identity that 86Box also
+                // uses: the approximation pass-through.
+                std::memcpy(result, rhs, 8);
+                return;
+            case Mnemonic::kPfrsqit1:
+                // No-op: the reciprocal square root is already full precision.
+                std::memcpy(result, lhs, 8);
+                return;
+            case Mnemonic::kPi2fw:
+                for (size_t lane = 0; lane < 2; ++lane)
+                    StoreLaneFloat(result, lane,
+                                   static_cast<float>(LoadPacked<int16_t>(rhs + lane * 2)));
+                return;
+            case Mnemonic::kPi2fd:
+                for (size_t lane = 0; lane < 2; ++lane)
+                    StoreLaneFloat(result, lane,
+                                   static_cast<float>(LoadPacked<int32_t>(rhs + lane * 4)));
+                return;
+            case Mnemonic::kPf2iw:
+                for (size_t lane = 0; lane < 2; ++lane)
+                    StorePacked<int32_t>(result + lane * 4,
+                                         static_cast<int32_t>(SaturateFloatToInteger<int16_t>(
+                                             LaneFloat(rhs, lane))));
+                return;
+            case Mnemonic::kPf2id:
+                for (size_t lane = 0; lane < 2; ++lane)
+                    StorePacked<int32_t>(result + lane * 4,
+                                         SaturateFloatToInteger<int32_t>(LaneFloat(rhs, lane)));
+                return;
+            case Mnemonic::kPmulhrw:
+                // Rounded high word of a signed 16 x 16 product.
+                for (size_t lane = 0; lane < 4; ++lane)
+                {
+                    const int32_t a = LoadPacked<int16_t>(lhs + lane * 2);
+                    const int32_t b = LoadPacked<int16_t>(rhs + lane * 2);
+                    StorePacked<uint16_t>(result + lane * 2,
+                                          static_cast<uint16_t>((a * b + 0x8000) >> 16));
+                }
+                return;
+            case Mnemonic::kPavgusb:
+                for (size_t i = 0; i < 8; ++i)
+                    result[i] = static_cast<uint8_t>((lhs[i] + rhs[i] + 1) >> 1);
+                return;
+            case Mnemonic::kPswapd:
+                StorePacked<uint32_t>(result, LoadPacked<uint32_t>(rhs + 4));
+                StorePacked<uint32_t>(result + 4, LoadPacked<uint32_t>(rhs));
+                return;
+            default:
+                std::memset(result, 0, 8);
+                return;
+            }
+        }
     }
 
     bool EvaluateCondition(Condition condition, uint32_t eflags)
@@ -2006,6 +2180,33 @@ namespace tod::guest
                 return trap.reason;
             }
             if (!WriteVector(instruction, false, result, width, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kFemms:
+            // femms is the 3DNow! form of emms: it marks the MMX register file
+            // as no longer live. The files are separate here, so nothing to do.
+            break;
+
+        case Mnemonic::kPavgusb: case Mnemonic::kPmulhrw: case Mnemonic::kPswapd:
+        case Mnemonic::kPi2fw: case Mnemonic::kPi2fd:
+        case Mnemonic::kPf2iw: case Mnemonic::kPf2id:
+        case Mnemonic::kPfadd: case Mnemonic::kPfsub: case Mnemonic::kPfsubr:
+        case Mnemonic::kPfmul: case Mnemonic::kPfacc: case Mnemonic::kPfnacc:
+        case Mnemonic::kPfpnacc:
+        case Mnemonic::kPfcmpeq: case Mnemonic::kPfcmpge: case Mnemonic::kPfcmpgt:
+        case Mnemonic::kPfmin: case Mnemonic::kPfmax:
+        case Mnemonic::kPfrcp: case Mnemonic::kPfrsqrt:
+        case Mnemonic::kPfrcpit1: case Mnemonic::kPfrcpit2: case Mnemonic::kPfrsqit1:
+        {
+            uint8_t lhs[8] = {}, rhs[8] = {}, result[8] = {};
+            if (!ReadVector(instruction, false, lhs, 8, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, true, rhs, 8, trap))
+                return trap.reason;
+            ExecuteThreeDNow(instruction.mnemonic, lhs, rhs, result);
+            if (!WriteVector(instruction, false, result, 8, trap))
                 return trap.reason;
             break;
         }

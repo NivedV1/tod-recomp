@@ -519,6 +519,83 @@ decoded, 1,687,101 executable, 7,343 unsupported, 247 mnemonics) and the full
 round-trip sweep (identical trap counts, 0 mismatches) all clean under
 `qemu-aarch64`.
 
+#### A8 slice 4 — the 3DNow! family (2027-01-01)
+
+Status: **done**. This slice closes the one real instruction family slice 3
+left open:
+
+- [x] `0F 0F /r ib` decode. `DecodeTwoByte` now decodes the 3DNow! escape as
+      ModRM (+SIB/displacement) *then* the operation selector byte, and
+      `ThreeDNowMnemonic` maps the 24 selectors the image uses
+      (`0x0C/0x0D` `pi2fw`/`pi2fd`, `0x1C/0x1D` `pf2iw`/`pf2id`, `0x8A`
+      `pfnacc`, `0x8E` `pfpnacc`, `0x90/0xA0/0xB0` `pfcmpge`/`pfcmpgt`/
+      `pfcmpeq`, `0x94/0xA4` `pfmin`/`pfmax`, `0x96/0x97` `pfrcp`/`pfrsqrt`,
+      `0x9A/0x9E/0xAA` `pfsub`/`pfadd`/`pfsubr`, `0xA6/0xA7/0xB6`
+      `pfrcpit1`/`pfrsqit1`/`pfrcpit2`, `0xAE` `pfacc`, `0xB4` `pfmul`,
+      `0xB7` `pmulhrw`, `0xBB` `pswapd`, `0xBF` `pavgusb`) plus `0F 0E`
+      `femms`. An undefined selector keeps the 4-byte length but stays
+      `invalid`, so a stray `0F 0F` inside a table cannot desync the sweep.
+      Operands are the 64-bit MMX pair (`Instruction::mmx = true`,
+      `vectorSize = 8`), so the existing MMX read/write path is reused.
+- [x] Interpreter bodies (`ExecuteThreeDNow`): packed `f32` add/sub/subr/mul/
+      min/max and the compare-to-all-ones masks; the horizontal
+      `pfacc`/`pfnacc`/`pfpnacc`; `pi2fw`/`pi2fd` and the truncating saturating
+      `pf2iw`/`pf2id`; `pmulhrw` (`(a*b + 0x8000) >> 16`), `pavgusb`
+      (`(a+b+1) >> 1`), `pswapd`; and the scalar reciprocal group. Per AMD 21928
+      `pfrcp`/`pfrsqrt` read only the low lane and duplicate the result into
+      both, a zero-exponent source gives the largest normal with the source
+      sign (0x7F7FFFFF / 0xFF7FFFFF), and an underflowing reciprocal is held to
+      zero.
+- [x] Deliberate accuracy trade-off, documented: `pfrcp`/`pfrsqrt` compute the
+      full IEEE quotient/root instead of the hardware's 14/15-bit table
+      estimate. Consequently the refinement steps collapse to the identity form
+      86Box also uses (`pfrcpit1`/`pfrcpit2` pass the second operand,
+      `pfrsqit1` leaves the destination unchanged), which keeps the documented
+      AMD division and square-root sequences exact — a unit test runs the
+      `PFRCP`/`PFRCPIT1`/`PFRCPIT2`/`PFMUL` sequence and checks it still yields
+      `a/b`.
+
+Measured coverage of the same `.text`: **1,687,323 executable = 99.685%**
+(1,692,655 decoded instructions, 250 distinct mnemonics, 46 undecodable bytes,
+5,968,742 of 5,968,788 bytes decoded). 2,751 3DNow! `pf*`/`femms` instructions
+now execute: `pfmul` 1,321, `pfadd` 745, `pfsub` 158, `femms` 129, `pfacc` 99,
+`pfrcpit2` 52, `pfrcp` 33, `pfsubr` 32, `pfrcpit1` 31, `pfcmpge` 25,
+`pfrsqit1` 21, `pfrsqrt` 21, `pswapd` 19, `pi2fd` 17, `pfcmpgt` 15, `pf2id` 10,
+`pfpnacc` 9, `pfnacc` 7, `pfcmpeq` 3, `pfmin` 2, `pfmax` 2 (the sweep also
+picks up genuine sites the 967-count from slice 3 could not see, because that
+count only looked at `0F 0F` entries the old 2-byte decode had left in place).
+
+The round-trip sweep executes all 1,687,323 instructions (271,249 traps:
+167,466 memory faults, 94,704 halts) with **0 length mismatches**; the unit
+suite is now **254 assertions** (48 new, covering every new mnemonic, the
+zero/sign tables, the memory and displacement operand forms, the
+`0F 0F`-selector length rule and the documented division sequence). No warnings
+from the four guest-CPU sources under `-Wall -Wextra`.
+
+What the remaining 5,332 entries (0.315%) are, counted rather than estimated:
+
+- 5,222 are one-byte leads that are not supported instructions, and the count is
+  dominated by bytes that are not code at all: `9A` (far call) 2,808,
+  `D4`/`D5` (`aam`/`aad`) 321, `27`/`2F`/`37`/`3F` (decimal adjust) 300,
+  `06`/`07`/`0E`/`16`/`17`/`1E`/`1F` (push/pop segment) 522, `6C`–`6F`
+  (`ins`/`outs`) 354, `E4`–`E7`/`EC`–`EF` (port I/O) 292, `62`/`63`
+  (`bound`/`arpl`) 186, `8C`/`8E` 104, `C4`/`C5` 64, `CA`/`CB` 65, `D6`/`D7`
+  61, plus small `F1`/`EA`/`FF`/`FE`/`F6`/`F7` and x87-escape remains.
+  Spot checks show these sit inside jump tables, `0F` fill runs and string
+  data, exactly like slice 3's residuals.
+- 110 are two-byte entries: 63 `0F 0F` inside the `0F` fill run at `0x97E069`
+  (the last survivor of slice 3's fill estimate), and **30 real SSE forms this
+  core deliberately denies**: `F3 0F 52` `rsqrtss` 12, `0F 53` `rcpps` 8,
+  `F3 0F 53` `rcpss` 3, `F3 0F E6` `cvtdq2pd` 1, plus `66 0F C2` packed-double
+  compares 6. Those are the next slice's work: the same full-precision
+  treatment applies to `rcpp*`/`rsqrt*`, and `cmppd` needs the double lane.
+
+arm64 validation repeated for this slice: NDK r26 static build, `PT_TLS`
+alignment patch, 254-assertion unit suite, scanner (identical 99.685%:
+1,692,655 decoded, 1,687,323 executable, 5,332 unsupported, 250 mnemonics) and
+the full round-trip sweep (identical trap counts, 0 mismatches) all clean under
+`qemu-aarch64`.
+
 ## 5. Testing strategy
 
 - **Host (Linux) regression:** every `compat` change keeps clean configure/build

@@ -9130,3 +9130,77 @@ dependency, no build change; the x86 APK path is untouched.
   `libmain.so`, so there is no per-frame cost measurement; the phone stayed
   unreachable this session, so all arm64 evidence is qemu-user, not Snapdragon
   870 silicon.
+
+## 318. A8 slice 4: the 3DNow! family (2027-01-01)
+
+- **Observed (host build):** `0F 0F` is now decoded as an escape: `DecodeTwoByte`
+  consumes the ModRM (+SIB/displacement) bytes *first* and then the operation
+  selector byte, which is where 3DNow! puts it, so an operand form
+  `0F 0F 45 08 9E` (`pfadd mm0, [ebp+8]`) is 5 bytes and a register form is 4.
+  `ThreeDNowMnemonic` maps the 24 selectors the image contains and
+  `0F 0E` decodes as `femms` (2 bytes, no ModRM). The result sets `mmx = true`
+  and `vectorSize = 8`, so the existing MMX `ReadVector`/`WriteVector` path is
+  reused without new register plumbing.
+- **Observed (undefined selectors):** a byte outside the AMD set still yields a
+  4-byte length but `Mnemonic::kInvalid`, so the ~1,200 stray `0F 0F` bytes in
+  tables and `0F` fill runs cannot desync the sweep. This is asserted in the
+  unit suite (`DecodeOne` returns 4 and `kInvalid`).
+- **Observed (semantics, cross-checked against Bochs `bochs_3dnow.cc`, 86Box
+  `box3d.h`, QEMU `qemu_ops_sse.h` and the AMD 21928 tables):** `pfadd`/`pfsub`/
+  `pfsubr`/`pfmul`, `pfmin`/`pfmax` (plain ordered compare, no NaN
+  special-casing), `pfcmpge`/`pfcmpgt`/`pfcmpeq` (all-ones / all-zero lane
+  masks), `pfacc`/`pfnacc`/`pfpnacc` (horizontal pair sums/subtractions),
+  `pi2fw` (sign-extend two signed words) / `pi2fd`, `pf2iw` (truncate then
+  saturate to a signed word *and* sign-extend into the dword) / `pf2id`
+  (truncate, saturate to signed dword), `pmulhrw` (`(a*b + 0x8000) >> 16`),
+  `pavgusb` (`(a + b + 1) >> 1`), `pswapd`, and `femms` as a no-op (there is no
+  MMX state tag in this model, so `emms`/`femms` only have to be legal).
+- **Derived (reciprocals):** `pfrcp`/`pfrsqrt` read only the low lane and
+  duplicate the result into both, keep the source sign, and map a zero-exponent
+  source to the largest normal (`0x7F7FFFFF` / `0xFF7FFFFF`) per AMD table 14,
+  with an underflowing reciprocal held at zero; `pfrsqrt` roots the magnitude
+  (`|x|`) and re-applies the sign. `PFRCPIT1` the real hardware would refine,
+  but these ops return the full IEEE quotient/root instead of a 14–15-bit table
+  estimate (the choice QEMU and 86Box make), so `pfrcpit1`/`pfrcpit2` pass the
+  second operand through and `pfrsqit1` leaves the destination unchanged. The
+  documented AMD sequences still behave correctly: a test runs
+  `PFRCP`/`PFRCPIT1`/`PFRCPIT2`/`PFMUL` and checks it yields `a/b` (10/4 = 2.5).
+  This is a deliberate accuracy trade-off, recorded here rather than hidden.
+- **Observed (coverage, same `.text`: 5,968,788 B at VMA `0x401000`):**
+  `guest_x86_scan` reports 5,968,742/5,968,788 bytes decoded (**99.999%**),
+  1,692,655 instructions, **1,687,323 executable (99.685%)**, 5,332 not
+  executable, 46 desynced bytes, **250 distinct mnemonics** — up from
+  1,694,444 / 1,687,101 / 99.567% / 247 in §317. 2,751 3DNow! instructions now
+  execute (`pfmul` 1,321, `pfadd` 745, `pfsub` 158, `femms` 129, `pfacc` 99,
+  `pfrcpit2` 52, `pfrcp` 33, `pfsubr` 32, `pfrcpit1` 31, `pfcmpge` 25,
+  `pfrsqit1` 21, `pfrsqrt` 21, `pswapd` 19, `pi2fd` 17, `pfcmpgt` 15, `pf2id`
+  10, `pfpnacc` 9, `pfnacc` 7, `pfcmpeq` 3, `pfmin` 2, `pfmax` 2) — more than
+  the 967 §317 predicted only because that count could see at most one
+  candidate per 2-byte `invalid` entry.
+- **Observed (round trip):** `guest_x86_tests --roundtrip` executes all
+  1,687,323 with **0 length mismatches** (271,249 traps: 167,466 memory faults,
+  94,704 halts). Unit suite: **254 assertions** (48 new), all pass; `ctest` 15/15
+  in `../build-option-b`; the four guest-CPU sources are warning-free under
+  `-Wall -Wextra`; `../build-linux` is untouched (`scaffold/CMakeLists.txt` does
+  not reference `compat/`).
+- **Observed (remaining 5,332 = 0.315%, counted by a throwaway categoriser):**
+  5,222 one-byte leads, dominated by bytes that are not code — `9A` far call
+  2,808, `D4`/`D5` `aam`/`aad` 321, `27`/`2F`/`37`/`3F` decimal adjust 300,
+  `06`/`07`/`0E`/`16`/`17`/`1E`/`1F` push/pop segment 522, `6C`–`6F` 354,
+  `E4`–`E7`/`EC`–`EF` port I/O 292, `62`/`63` 186, `8C`/`8E` 104, `C4`/`C5` 64,
+  `CA`/`CB` 65, `D6`/`D7` 61, `F1` 45, `EA` 18, `FF`/`FE`/`F6`/`F7` 64, and a
+  few x87 escape remnants; 110 two-byte entries, of which 63 are the `0F` fill
+  run at `0x97E069` and **30 are real SSE forms still denied on purpose** —
+  `F3 0F 52` `rsqrtss` 12, `0F 53` `rcpps` 8, `F3 0F 53` `rcpss` 3,
+  `F3 0F E6` `cvtdq2pd` 1, `66 0F C2` packed-double `cmppd` 6. Nothing was
+  made "executable" just to raise the number.
+- **Observed (arm64):** NDK r26 `-O2 -static` build (`PT_TLS p_align` patched to
+  64 for `qemu-aarch64`) passes the 254-assertion suite and reproduces the
+  scanner line-for-line (1,692,655 / 1,687,323 / 99.685% / 5,332 / 250) and the
+  round-trip (1,687,323 executed, 271,249 trapped, 0 mismatches).
+- **Inferred / open:** the next slice is the remaining real forms — full-
+  precision `rcpps`/`rcpss`/`rsqrtss`/`rsqrtps` and packed-double compares
+  (`cmppd`/`cmpsd` with an imm8 predicate) — after which the residual is data.
+  Still open from §317 and unchanged: `FlatMemory` is not a real guest address
+  space, the interpreter is not linked into `libmain.so`, and the phone remained
+  unreachable, so every arm64 figure above is qemu-user, not Snapdragon 870.

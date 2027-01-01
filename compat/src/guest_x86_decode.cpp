@@ -579,9 +579,47 @@ namespace tod::guest
             out.length = static_cast<uint8_t>(cursor.index);
         }
 
+        // 3DNow! opcode byte (the one *after* the ModRM). The first 21 are the
+        // original 3DNow! set, the rest are the "Enhanced" additions the image
+        // also uses. Anything else is not a 3DNow! instruction, which matters
+        // for the sweep: a stray `0F 0F` inside a data island still consumes
+        // ModRM + opcode byte so the bytes after it stay in sync.
+        Mnemonic ThreeDNowMnemonic(uint8_t opcodeByte)
+        {
+            switch (opcodeByte)
+            {
+            case 0x0C: return Mnemonic::kPi2fw;
+            case 0x0D: return Mnemonic::kPi2fd;
+            case 0x1C: return Mnemonic::kPf2iw;
+            case 0x1D: return Mnemonic::kPf2id;
+            case 0x8A: return Mnemonic::kPfnacc;
+            case 0x8E: return Mnemonic::kPfpnacc;
+            case 0x90: return Mnemonic::kPfcmpge;
+            case 0x94: return Mnemonic::kPfmin;
+            case 0x96: return Mnemonic::kPfrcp;
+            case 0x97: return Mnemonic::kPfrsqrt;
+            case 0x9A: return Mnemonic::kPfsub;
+            case 0x9E: return Mnemonic::kPfadd;
+            case 0xA0: return Mnemonic::kPfcmpgt;
+            case 0xA4: return Mnemonic::kPfmax;
+            case 0xA6: return Mnemonic::kPfrcpit1;
+            case 0xA7: return Mnemonic::kPfrsqit1;
+            case 0xAA: return Mnemonic::kPfsubr;
+            case 0xAE: return Mnemonic::kPfacc;
+            case 0xB0: return Mnemonic::kPfcmpeq;
+            case 0xB4: return Mnemonic::kPfmul;
+            case 0xB6: return Mnemonic::kPfrcpit2;
+            case 0xB7: return Mnemonic::kPmulhrw;
+            case 0xBB: return Mnemonic::kPswapd;
+            case 0xBF: return Mnemonic::kPavgusb;
+            default: return Mnemonic::kInvalid;
+            }
+        }
+
         void DecodeTwoByte(Cursor& cursor, Instruction& out, uint8_t secondOpcode)
         {
             out.secondOpcode = secondOpcode;
+
             const auto withModRm = [&](Mnemonic mnemonic, uint8_t operandSize, uint8_t vectorSize)
             {
                 uint8_t mod = 0, reg = 0, rm = 0;
@@ -624,6 +662,34 @@ namespace tod::guest
                 withModRm(Mnemonic::kNop, 4, 0);
                 break;
             case 0x0D: out.mnemonic = Mnemonic::kInvalid; break;     // prefetchw
+            case 0x0E:
+                // femms: no ModRM, no operands.
+                out.mnemonic = Mnemonic::kFemms;
+                break;
+            case 0x0F:
+            {
+                // 3DNow!: 0F 0F /r ib — the ModRM (and any displacement) comes
+                // first, then the operation selector. The operand shape is the
+                // MMX pair unless the register form names the memory operand.
+                uint8_t mod = 0, reg = 0, rm = 0;
+                if (!DecodeModRm(cursor, out, mod, reg, rm))
+                {
+                    out.mnemonic = Mnemonic::kInvalid;
+                    break;
+                }
+                uint8_t selector = 0;
+                if (!cursor.Take(selector))
+                {
+                    out.mnemonic = Mnemonic::kInvalid;
+                    break;
+                }
+                out.operandSize = 4;
+                out.vectorSize = 8;
+                out.mmx = true;
+                out.group = reg;
+                out.mnemonic = ThreeDNowMnemonic(selector);
+                break;
+            }
             case 0x10:
             case 0x11:
             {
@@ -1932,6 +1998,31 @@ namespace tod::guest
         case Mnemonic::kMovntps: return "movntps";
         case Mnemonic::kMovntq: return "movntq";
         case Mnemonic::kSseFence: return "sse-fence";
+        case Mnemonic::kFemms: return "femms";
+        case Mnemonic::kPavgusb: return "pavgusb";
+        case Mnemonic::kPmulhrw: return "pmulhrw";
+        case Mnemonic::kPswapd: return "pswapd";
+        case Mnemonic::kPi2fw: return "pi2fw";
+        case Mnemonic::kPi2fd: return "pi2fd";
+        case Mnemonic::kPf2iw: return "pf2iw";
+        case Mnemonic::kPf2id: return "pf2id";
+        case Mnemonic::kPfadd: return "pfadd";
+        case Mnemonic::kPfsub: return "pfsub";
+        case Mnemonic::kPfsubr: return "pfsubr";
+        case Mnemonic::kPfmul: return "pfmul";
+        case Mnemonic::kPfacc: return "pfacc";
+        case Mnemonic::kPfnacc: return "pfnacc";
+        case Mnemonic::kPfpnacc: return "pfpnacc";
+        case Mnemonic::kPfcmpeq: return "pfcmpeq";
+        case Mnemonic::kPfcmpge: return "pfcmpge";
+        case Mnemonic::kPfcmpgt: return "pfcmpgt";
+        case Mnemonic::kPfmin: return "pfmin";
+        case Mnemonic::kPfmax: return "pfmax";
+        case Mnemonic::kPfrcp: return "pfrcp";
+        case Mnemonic::kPfrsqrt: return "pfrsqrt";
+        case Mnemonic::kPfrcpit1: return "pfrcpit1";
+        case Mnemonic::kPfrcpit2: return "pfrcpit2";
+        case Mnemonic::kPfrsqit1: return "pfrsqit1";
         case Mnemonic::kUnsupportedSse: return "sse?";
         case Mnemonic::kFld: return "fld";
         case Mnemonic::kFst: return "fst";

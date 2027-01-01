@@ -878,27 +878,33 @@ objcopy -O binary --only-section=.text <local game exe> /tmp/opencode/gx/text.bi
 The scanner and the interpreter share one decoder, so the reported coverage is
 what the interpreter can execute, not merely decode. Against the reference
 image's `.text` (5,968,788 bytes at VMA `0x401000`) the current core decodes
-1,694,444 instructions and executes **1,687,101 of them (99.567%)** across 247
+1,692,655 instructions and executes **1,687,323 of them (99.685%)** across 250
 mnemonics, including the MMX and SSE2 packed-integer set (`padd*`/`psub*`,
 `pmul*`, `pmaddwd`, `pack*`/`punpck*`, `psll`/`psrl`/`psra`, `pshufd`/`pshufw`,
 `pinsrw`/`pextrw`, `pand`/`por`/`pxor`) with the 64-bit MMX and 128-bit XMM
 forms sharing one implementation, the full x87 escape set (`D8`–`DF`, both the
 `st(0)`-destination and `st(i)`-destination register forms, the environment
 `fnstenv`/`fldenv`/`fnsave`/`frstor`, transcendental/constant group, BCD,
-`fisttp`), the SSE conversions (`cvt*tps2pi`, `cvtps2pd`, `cvtpd2ps`,
-`cvtdq2ps`, `cvtps2dq`, `cvttps2dq`, `ldmxcsr`/`stmxcsr`) and `cpuid`/`into`/
-`iret`. The 7,343 unsupported entries (`invalid` 7,313, `sse?` 17, `x87?` 13)
-and 46 undecodable bytes are *not* all data: the `0x970000–0x9B2000` tail is a
-bundled MMX/3DNow! library (53 entry points reached by 146 direct calls, `femms`
-+ `ret` epilogues, the AMD `pf*` opcode set) reached from engine code at
-`0x463798`. The real remaining family is therefore **3DNow!**: 967 `0F 0F /r ib`
-instructions whose opcode byte is a genuine AMD one, plus 109 `0F 0E` `femms`,
-i.e. **1,076** instructions, all in that tail. Another 298 `0F 0F`-opening
-`invalid` entries carry a byte outside the 3DNow! set and are desync debris from
-the current 2-byte `invalid` decode; the exact split is measured once the escape
-itself is decoded. Data-island bytes (4-byte offset tables, one 188-byte `0F`
-fill run at `0x97E069`, thunk tables) account for the rest. Never commit the
-blob or the scanner output: both are derived from the game image.
+`fisttp`), the 3DNow! family (`0F 0F /r ib`, the 24 selectors the image uses:
+`pfadd`/`pfsub`/`pfsubr`/`pfmul`/`pfacc`/`pfnacc`/`pfpnacc`, `pfmin`/`pfmax`,
+`pfcmpge`/`pfcmpgt`/`pfcmpeq`, `pfrcp`/`pfrsqrt` plus the refinement steps,
+`pi2fw`/`pi2fd`/`pf2iw`/`pf2id`, `pmulhrw`, `pavgusb`, `pswapd`, `femms`), the
+SSE conversions (`cvt*tps2pi`, `cvtps2pd`, `cvtpd2ps`, `cvtdq2ps`, `cvtps2dq`,
+`cvttps2dq`, `ldmxcsr`/`stmxcsr`) and `cpuid`/`into`/`iret`.
+
+`pfrcp`/`pfrsqrt` compute the full IEEE reciprocal/root instead of the
+hardware's 14-15-bit table estimate, as QEMU and 86Box do, so the refinement
+instructions collapse to the identity form; the documented AMD division and
+square-root sequences still produce exact results (a unit test checks the
+`PFRCP`/`PFRCPIT1`/`PFRCPIT2`/`PFMUL` sequence yields `a/b`).
+
+The 5,332 unsupported entries (0.315%) and 46 undecodable bytes are almost all
+data: jump-table and offset bytes (`9A` 2,808, `D4`/`D5` 321, the decimal-adjust
+leads 300, `6C`-`6F` 354, `E4`-`EF` port I/O 292, `62`/`63` 186, `8C`/`8E` 104,
+`C4`/`C5` 64), the 188-byte `0F` fill run at `0x97E069` (63 entries), plus a
+handful of real forms still denied on purpose: `rsqrtss` 12, `rcpps` 8, `rcpss`
+3, `cvtdq2pd` 1 and packed-double `cmppd` 6. Never commit the blob or the
+scanner output: both are derived from the game image.
 
 arm64 sanity check without a device (NDK r26, then `qemu-aarch64`):
 

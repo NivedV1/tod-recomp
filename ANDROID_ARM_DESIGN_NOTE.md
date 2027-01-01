@@ -289,39 +289,55 @@ the "separate design note" the plan requires, not a start of ARM work.
    golden trace of math-heavy guest functions (the `stack_emulator.py`
    single-function tracing workflow is the model).
 
-## 6. Slice 1 of option 1 (2027-01-01)
+## 6. Option 1 slices: the guest CPU core (2027-01-01)
 
-The decision gate below was opened at the user's direction and the first slice
-— the host-independent guest CPU core — is in `compat/`:
+The decision gate below was opened at the user's direction; slices 1-4 — the
+host-independent guest CPU core — are in `compat/`:
 
 | Piece | File | State |
 | --- | --- | --- |
 | guest contract (`CpuState`, `FlatMemory`, `Instruction`, `Trap`) | `compat/include/guest_x86.h` | done |
 | x86-32 decoder | `compat/src/guest_x86_decode.cpp` | 99.999% of `.text` bytes decode |
-| interpreter | `compat/src/guest_x86_exec.cpp` | 99.567% of instructions executable (slice 3 added the remaining x87 encodings, `cpuid`/`into`/`iret` and the SSE conversions) |
+| interpreter | `compat/src/guest_x86_exec.cpp` | 99.685% of instructions executable (slice 4 added the 3DNow! family) |
 | coverage scanner | `compat/tools/guest_x86_scan.cpp` | shares the decoder with the interpreter |
-| unit tests + `--roundtrip` sweep | `compat/tests/guest_x86_tests.cpp` | 206 assertions, 0 length mismatches over 1,687,101 executed instructions |
+| unit tests + `--roundtrip` sweep | `compat/tests/guest_x86_tests.cpp` | 254 assertions, 0 length mismatches over 1,687,323 executed instructions |
 
 Numbers are from the reference image's `.text` (5,968,788 B at VMA `0x401000`).
-After slice 3 the sweep decodes 1,694,444 instructions in 247 mnemonics and
-executes **1,687,101 of them (99.567%)**. Remaining unsupported: `invalid`
-7,313, `sse?` 17, `x87?` 13.
+After slice 4 the sweep decodes 1,692,655 instructions in 250 mnemonics and
+executes **1,687,323 of them (99.685%)**. Remaining unsupported: `invalid`
+5,307, `sse?` 15, `x87?` 10 — 5,332 entries plus 46 undecodable bytes.
 
-Slice 3 also corrected a slice-2 reading: the `0x970000–0x9B2000` tail is **not**
-a data island. It holds a bundled MMX/3DNow! library — prologues, `femms; ret`
+Slice 3 corrected a slice-2 reading: the `0x970000–0x9B2000` tail is **not** a
+data island. It holds a bundled MMX/3DNow! library — prologues, `femms; ret`
 epilogues, 53 entry points reached by 146 direct calls from below `0x970000`,
 and the whole AMD `pf*` opcode set — plus ordinary 32-bit helpers and
 `mov eax,imm32 / jmp rel32` thunk tables. The single 188-byte `0F` run at
-`0x97E069` is the only fill there. The real remaining family is 3DNow!: 967
-`0F 0F /r ib` instructions whose opcode byte is a genuine AMD one (counted by
-encoding each opcode found as `0F 0F C1 <imm8>` and reading `objdump`'s
-mnemonic) plus 109 `0F 0E` `femms`, i.e. **1,076** in total, all in that tail.
-A further 298 `0F 0F`-opening `invalid` entries carry a byte outside the 3DNow!
-set and are desync debris from the 2-byte `invalid` decode; the exact split is
-measured after the escape is decoded properly. Deliberately *not* done: making
-anything "executable" to raise the percentage — the scanner is a coverage
-instrument, so its number must reflect the interpreter. 3DNow! is the immediate
-next slice.
+`0x97E069` is the only fill there.
+
+Slice 4 closed that library: `0F 0F /r ib` now decodes ModRM (+SIB/displacement)
+first and then the selector byte, so the scanner sees 2,751 real 3DNow!
+instructions (`pfmul` 1,321, `pfadd` 745, `pfsub` 158, `femms` 129, `pfacc` 99,
+`pfrcpit2` 52, `pfrcp` 33, `pfsubr` 32, `pfrcpit1` 31, `pfcmpge` 25,
+`pfrsqit1` 21, `pfrsqrt` 21, `pswapd` 19, `pi2fd` 17, `pfcmpgt` 15, `pf2id` 10,
+`pfpnacc` 9, `pfnacc` 7, `pfcmpeq` 3, `pfmin` 2, `pfmax` 2) instead of the
+967 the old 2-byte `invalid` decode could see. An undefined selector keeps the
+4-byte length but stays `invalid`, so stray `0F 0F` bytes in tables cannot
+desync the sweep.
+
+What the remaining 0.315% is, counted rather than estimated: 5,222 one-byte
+leads that are not supported instructions, dominated by bytes that are not code
+(`9A` far call 2,808, `D4`/`D5` `aam`/`aad` 321, `27`/`2F`/`37`/`3F` decimal
+adjust 300, `06`/`07`/`0E`/`16`/`17`/`1E`/`1F` push/pop segment 522,
+`6C`–`6F` `ins`/`outs` 354, `E4`–`E7`/`EC`–`EF` port I/O 292, `62`/`63`
+`bound`/`arpl` 186, `8C`/`8E` 104, `C4`/`C5` 64, `CA`/`CB` 65, `D6`/`D7` 61);
+110 two-byte entries, of which 63 sit in the `0F` fill run and **30 are real SSE
+forms this core still denies on purpose** (`F3 0F 52` `rsqrtss` 12, `0F 53`
+`rcpps` 8, `F3 0F 53` `rcpss` 3, `F3 0F E6` `cvtdq2pd` 1, `66 0F C2` packed-double
+`cmppd` 6). Those, plus the same full-precision treatment for `rcpps`/`rsqrt*`,
+are the next slice. Deliberately *not* done: making anything "executable" to
+raise the percentage — the scanner is a coverage instrument, so its number must
+reflect the interpreter.
+
 
 Gate-condition progress, none of it closed:
 
@@ -329,7 +345,8 @@ Gate-condition progress, none of it closed:
    §2.4) is currently unreachable from this host (`No route to host` on both
    the wireless-adb port and `:5555`), so the arm64 core was validated under
    `qemu-aarch64` instead: unit suite, full round-trip sweep and coverage scan
-   all run and agree with x86_64. This proves correctness/portability of the
+   all run and agree with x86_64 (slice 4 repeated them: identical scanner
+   numbers and trap counts). This proves correctness/portability of the
    interpreter, not performance on arm64 silicon.
 2. Engine choice and licence — closed for slice 1: in-house interpreter. No
    QEMU/Box/FEX code is imported, so `android/THIRD_PARTY_NOTICES.md` needs no
@@ -351,7 +368,7 @@ The remaining slices are, in order: `FlatMemory` → real guest address space
 (image mapping, TEB/`%fs` emulation, import thunks); the Win32/COM and D3D9 →
 GLES/Vulkan bridge that already exists for x86; arm64 SDL2/FFmpeg prebuilts;
 then the arm64 `libmain.so` and a device measurement. Instruction coverage is
-no longer a blocker: after slice 3 every entry the image actually executes is
+no longer a blocker: after slice 4 every entry the image actually executes is
 decoded and executable, so the next failures will come from the address space
 and the platform surface, not from missing opcodes.
 

@@ -125,6 +125,32 @@ namespace
             std::memcpy(&value, interpreter.Vectors().mm[index] + lane * 4, 4);
             return value;
         }
+        void SetMmFloat(const int index, const int lane, const float value)
+        {
+            std::memcpy(interpreter.Vectors().mm[index] + lane * 4, &value, 4);
+        }
+        void SetMmDword(const int index, const int lane, const uint32_t value)
+        {
+            std::memcpy(interpreter.Vectors().mm[index] + lane * 4, &value, 4);
+        }
+        float MmFloat(const int index, const int lane) const
+        {
+            float value = 0.0f;
+            std::memcpy(&value, interpreter.Vectors().mm[index] + lane * 4, 4);
+            return value;
+        }
+        void SetMmWords(const int index, const std::vector<uint16_t>& words)
+        {
+            std::memset(interpreter.Vectors().mm[index], 0, 8);
+            for (size_t i = 0; i < words.size(); ++i)
+                std::memcpy(interpreter.Vectors().mm[index] + i * 2, &words[i], 2);
+        }
+        uint16_t MmWord(const int index, const int lane) const
+        {
+            uint16_t value = 0;
+            std::memcpy(&value, interpreter.Vectors().mm[index] + lane * 2, 2);
+            return value;
+        }
     };
 
     bool FlagSet(const CpuState& cpu, const uint32_t bit) { return (cpu.eflags & bit) != 0; }
@@ -1066,6 +1092,319 @@ namespace
         }
     }
 
+    void ThreeDNowTests()
+    {
+        {
+            // femms (0F 0E) is the 3DNow! form of emms: two bytes, no operands.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0E, 0x90}));
+            check(m.Run(2) == StopReason::kNone, "femms: executes");
+            check(m.cpu.eip == kCodeBase + 3, "femms: length is 2 bytes");
+        }
+        {
+            // 0F 0F C1 9E: pfadd mm0, mm1 -- both f32 lanes add.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x9E, 0x90}));
+            m.SetMmFloat(0, 0, 1.5f);
+            m.SetMmFloat(0, 1, -3.0f);
+            m.SetMmFloat(1, 0, 2.25f);
+            m.SetMmFloat(1, 1, 0.5f);
+            check(m.Run(2) == StopReason::kNone, "pfadd: executes");
+            check(m.cpu.eip == kCodeBase + 5, "pfadd: length is 4 bytes");
+            check(m.MmFloat(0, 0) == 3.75f && m.MmFloat(0, 1) == -2.5f,
+                  "pfadd: adds both lanes");
+        }
+        {
+            // 9A pfsub, AA pfsubr, B4 pfmul.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x9A,
+                          0x0F, 0x0F, 0xC1, 0xAA,
+                          0x0F, 0x0F, 0xC1, 0xB4}));
+            m.SetMmFloat(0, 0, 5.0f);
+            m.SetMmFloat(0, 1, -2.0f);
+            m.SetMmFloat(1, 0, 2.0f);
+            m.SetMmFloat(1, 1, 0.5f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == 3.0f && m.MmFloat(0, 1) == -2.5f,
+                  "pfsub: subtracts the source lanes from the destination lanes");
+            m.SetMmFloat(0, 0, 5.0f);
+            m.SetMmFloat(0, 1, -2.0f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == -3.0f && m.MmFloat(0, 1) == 2.5f,
+                  "pfsubr: subtracts the destination lanes from the source lanes");
+            m.SetMmFloat(0, 0, 5.0f);
+            m.SetMmFloat(0, 1, -2.0f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == 10.0f && m.MmFloat(0, 1) == -1.0f,
+                  "pfmul: multiplies both lanes");
+        }
+        {
+            // AE pfacc adds horizontally, 8A pfnacc subtracts, 8E pfpnacc mixes.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0xAE,
+                          0x0F, 0x0F, 0xC1, 0x8A,
+                          0x0F, 0x0F, 0xC1, 0x8E}));
+            m.SetMmFloat(0, 0, 1.0f);
+            m.SetMmFloat(0, 1, 2.0f);
+            m.SetMmFloat(1, 0, 3.0f);
+            m.SetMmFloat(1, 1, 4.0f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == 3.0f && m.MmFloat(0, 1) == 7.0f,
+                  "pfacc: adds the destination pair into lane 0 and the source pair into lane 1");
+            m.SetMmFloat(0, 0, 1.0f);
+            m.SetMmFloat(0, 1, 2.0f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == -1.0f && m.MmFloat(0, 1) == -1.0f,
+                  "pfnacc: subtracts both pairs");
+            m.SetMmFloat(0, 0, 1.0f);
+            m.SetMmFloat(0, 1, 2.0f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == -1.0f && m.MmFloat(0, 1) == 7.0f,
+                  "pfpnacc: destination pair subtracts, source pair adds");
+        }
+        {
+            // 94 pfmin, A4 pfmax.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x94,
+                          0x0F, 0x0F, 0xC1, 0xA4}));
+            m.SetMmFloat(0, 0, 1.0f);
+            m.SetMmFloat(0, 1, 9.0f);
+            m.SetMmFloat(1, 0, 2.0f);
+            m.SetMmFloat(1, 1, 0.5f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == 1.0f && m.MmFloat(0, 1) == 0.5f,
+                  "pfmin: keeps the smaller lane");
+            m.SetMmFloat(0, 0, 1.0f);
+            m.SetMmFloat(0, 1, 9.0f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == 2.0f && m.MmFloat(0, 1) == 9.0f,
+                  "pfmax: keeps the larger lane");
+        }
+        {
+            // 90 pfcmpge, A0 pfcmpgt, B0 pfcmpeq produce all-ones masks.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x90,
+                          0x0F, 0x0F, 0xC1, 0xA0,
+                          0x0F, 0x0F, 0xC1, 0xB0}));
+            m.SetMmFloat(0, 0, 2.0f);
+            m.SetMmFloat(0, 1, 2.0f);
+            m.SetMmFloat(1, 0, 2.0f);
+            m.SetMmFloat(1, 1, 3.0f);
+            m.Run(1);
+            check(m.MmDword(0, 0) == 0xFFFFFFFFu && m.MmDword(0, 1) == 0,
+                  "pfcmpge: sets 0xFFFFFFFF for >= only");
+            m.SetMmFloat(0, 0, 2.0f);
+            m.SetMmFloat(0, 1, 2.0f);
+            m.Run(1);
+            check(m.MmDword(0, 0) == 0 && m.MmDword(0, 1) == 0,
+                  "pfcmpgt: equal lanes do not match");
+            m.SetMmFloat(0, 0, 2.0f);
+            m.SetMmFloat(0, 1, 2.0f);
+            m.Run(1);
+            check(m.MmDword(0, 0) == 0xFFFFFFFFu && m.MmDword(0, 1) == 0,
+                  "pfcmpeq: sets 0xFFFFFFFF for equal lanes only");
+        }
+        {
+            // 96 pfrcp: the low lane is inverted and duplicated.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x96}));
+            m.SetMmFloat(1, 0, 4.0f);
+            m.SetMmFloat(1, 1, 99.0f); // must be ignored
+            check(m.Run(1) == StopReason::kNone, "pfrcp: executes");
+            check(m.MmFloat(0, 0) == 0.25f && m.MmFloat(0, 1) == 0.25f,
+                  "pfrcp: duplicates the low-lane reciprocal");
+            // AMD 21928 table 14: a zero exponent yields the largest normal
+            // with the source sign.
+            Machine z;
+            z.Load(Bytes({0x0F, 0x0F, 0xC1, 0x96}));
+            z.SetMmDword(1, 0, 0x00000000u);
+            z.Run(1);
+            check(z.MmDword(0, 0) == 0x7F7FFFFFu, "pfrcp: zero maps to the largest normal");
+            Machine n;
+            n.Load(Bytes({0x0F, 0x0F, 0xC1, 0x96}));
+            n.SetMmDword(1, 0, 0x80000000u);
+            n.Run(1);
+            check(n.MmDword(0, 0) == 0xFF7FFFFFu,
+                  "pfrcp: negative zero keeps the sign on the largest normal");
+        }
+        {
+            // 97 pfrsqrt: |x| square rooted, result inverted, sign preserved.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x97}));
+            m.SetMmFloat(1, 0, 4.0f);
+            check(m.Run(1) == StopReason::kNone, "pfrsqrt: executes");
+            check(m.MmFloat(0, 0) == 0.5f && m.MmFloat(0, 1) == 0.5f,
+                  "pfrsqrt: 1/sqrt(4) duplicated in both lanes");
+            Machine n;
+            n.Load(Bytes({0x0F, 0x0F, 0xC1, 0x97}));
+            n.SetMmFloat(1, 0, -9.0f);
+            n.Run(1);
+            check(n.MmFloat(0, 0) == -1.0f / 3.0f,
+                  "pfrsqrt: a negative source keeps its sign (magnitude rooted)");
+            Machine z;
+            z.Load(Bytes({0x0F, 0x0F, 0xC1, 0x97}));
+            z.SetMmDword(1, 0, 0);
+            z.Run(1);
+            check(z.MmDword(0, 0) == 0x7F7FFFFFu, "pfrsqrt: zero maps to the largest normal");
+        }
+        {
+            // A6 pfrcpit1 and B6 pfrcpit2 pass the approximation through,
+            // A7 pfrsqit1 leaves the destination untouched: Pfrcp/Pfrsqrt
+            // already return the full-precision result.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0xA6,
+                          0x0F, 0x0F, 0xC1, 0xB6}));
+            m.SetMmFloat(0, 0, 7.0f);
+            m.SetMmFloat(0, 1, 7.0f);
+            m.SetMmFloat(1, 0, 0.5f);
+            m.SetMmFloat(1, 1, 0.5f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == 0.5f && m.MmFloat(0, 1) == 0.5f,
+                  "pfrcpit1: passes the second operand through");
+            m.SetMmFloat(0, 0, 7.0f);
+            m.SetMmFloat(0, 1, 7.0f);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == 0.5f && m.MmFloat(0, 1) == 0.5f,
+                  "pfrcpit2: passes the second operand through");
+
+            Machine n;
+            n.Load(Bytes({0x0F, 0x0F, 0xC1, 0xA7}));
+            n.SetMmFloat(0, 0, 3.0f);
+            n.SetMmFloat(0, 1, 3.0f);
+            n.SetMmFloat(1, 0, 8.0f);
+            n.SetMmFloat(1, 1, 8.0f);
+            n.Run(1);
+            check(n.MmFloat(0, 0) == 3.0f && n.MmFloat(0, 1) == 3.0f,
+                  "pfrsqit1: leaves the destination unchanged");
+        }
+        {
+            // The AMD 21928 division sequence (PFRCP, PFRCPIT1, PFRCPIT2,
+            // PFMUL) must still produce a/b: 10 / 4 = 2.5. As in the manual the
+            // destination of the two iteration steps holds the denominator and
+            // the source holds the reciprocal estimate.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC8, 0x96,              // pfrcp    mm1, mm0  (1/b)
+                          0x0F, 0x0F, 0xC1, 0xA6,              // pfrcpit1 mm0, mm1
+                          0x0F, 0x0F, 0xC1, 0xB6,              // pfrcpit2 mm0, mm1
+                          0x0F, 0x0F, 0xC2, 0xB4}));           // pfmul    mm0, mm2  (a)
+            m.SetMmFloat(0, 0, 4.0f);
+            m.SetMmFloat(0, 1, 4.0f);
+            m.SetMmFloat(2, 0, 10.0f);
+            m.SetMmFloat(2, 1, 10.0f);
+            m.Run(4);
+            check(m.MmFloat(0, 0) == 2.5f && m.MmFloat(0, 1) == 2.5f,
+                  "3dnow division sequence: the documented steps still yield a/b");
+        }
+        {
+            // 0C pi2fw sign-extends words, 0D pi2fd converts dwords.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x0C,
+                          0x0F, 0x0F, 0xC1, 0x0D}));
+            m.SetMmWords(1, {0xFFFF, 0x0002, 0, 0});
+            m.Run(1);
+            check(m.MmFloat(0, 0) == -1.0f && m.MmFloat(0, 1) == 2.0f,
+                  "pi2fw: converts the two signed words");
+            m.SetMmDword(1, 0, 0xFFFFFFFFu);                 // -1
+            m.SetMmDword(1, 1, 5);
+            m.Run(1);
+            check(m.MmFloat(0, 0) == -1.0f && m.MmFloat(0, 1) == 5.0f,
+                  "pi2fd: converts the two signed dwords");
+        }
+        {
+            // 1C pf2iw saturates to a signed word and sign-extends, 1D pf2id
+            // saturates to a signed dword; both truncate.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0x1C,
+                          0x0F, 0x0F, 0xC1, 0x1D}));
+            m.SetMmFloat(1, 0, -40000.0f);
+            m.SetMmFloat(1, 1, 3.9f);
+            m.Run(1);
+            check(static_cast<int32_t>(m.MmDword(0, 0)) == -32768,
+                  "pf2iw: saturates -40000 to the minimum word");
+            check(static_cast<int32_t>(m.MmDword(0, 1)) == 3,
+                  "pf2iw: truncates 3.9 to 3");
+            Machine big;
+            big.Load(Bytes({0x0F, 0x0F, 0xC1, 0x1C}));
+            big.SetMmFloat(1, 0, 40000.0f);
+            big.Run(1);
+            check(static_cast<int32_t>(big.MmDword(0, 0)) == 32767,
+                  "pf2iw: saturates 40000 to the maximum word");
+            m.SetMmFloat(1, 0, -5.9f);
+            m.SetMmFloat(1, 1, 2.9f);
+            m.Run(1);
+            check(static_cast<int32_t>(m.MmDword(0, 0)) == -5 &&
+                      static_cast<int32_t>(m.MmDword(0, 1)) == 2,
+                  "pf2id: truncates toward zero");
+        }
+        {
+            // B7 pmulhrw: (a*b + 0x8000) >> 16 per signed word.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0xB7}));
+            m.SetMmWords(0, {0x0100, 0x0001, 0x0000, 0x0000});
+            m.SetMmWords(1, {0x0100, 0x8000, 0x0000, 0x0000});
+            m.Run(1);
+            check(m.MmWord(0, 0) == 1, "pmulhrw: 0x0100 * 0x0100 rounds to 1");
+            check(m.MmWord(0, 1) == 0, "pmulhrw: 1 * -32768 rounds to 0");
+        }
+        {
+            // BF pavgusb rounds the unsigned byte average up.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0xBF}));
+            m.SetMmBytes(0, {0xFF, 0x01, 0x10, 0x00});
+            m.SetMmBytes(1, {0x01, 0x01, 0x10, 0x01});
+            m.Run(1);
+            check(m.MmByte(0, 0) == 0x80, "pavgusb: (0xFF + 0x01 + 1) / 2 rounds to 0x80");
+            check(m.MmByte(0, 1) == 0x01, "pavgusb: (1 + 1 + 1) / 2 rounds down to 1");
+            check(m.MmByte(0, 2) == 0x10, "pavgusb: equal bytes average to themselves");
+            check(m.MmByte(0, 3) == 0x01, "pavgusb: (0 + 1 + 1) / 2 is 1");
+        }
+        {
+            // BB pswapd swaps the two dwords.
+            Machine m;
+            m.Load(Bytes({0x0F, 0x0F, 0xC1, 0xBB}));
+            m.SetMmDword(1, 0, 0x11223344u);
+            m.SetMmDword(1, 1, 0x55667788u);
+            m.Run(1);
+            check(m.MmDword(0, 0) == 0x55667788u && m.MmDword(0, 1) == 0x11223344u,
+                  "pswapd: swaps the dword lanes");
+        }
+        {
+            // Memory operands: 0F 0F 06 9E is pfadd mm0, [esi].
+            Machine m;
+            const float lanes[2] = {0.25f, 0.5f};
+            m.memory.Write(0x402000, lanes, 8);
+            m.Load(Bytes({0x0F, 0x0F, 0x06, 0x9E, 0x90}));
+            m.cpu.reg[kEsi] = 0x402000;
+            m.SetMmFloat(0, 0, 1.0f);
+            m.SetMmFloat(0, 1, 1.0f);
+            check(m.Run(2) == StopReason::kNone, "pfadd: memory operand executes");
+            check(m.MmFloat(0, 0) == 1.25f && m.MmFloat(0, 1) == 1.5f,
+                  "pfadd: reads the qword memory operand");
+            check(m.cpu.eip == kCodeBase + 5, "pfadd: memory form length is 4 bytes");
+
+            // 0F 0F 45 08 9E is pfadd mm0, [ebp+8]: the selector follows the
+            // displacement.
+            Machine n;
+            n.memory.Write(0x402010, lanes, 8);
+            n.Load(Bytes({0x0F, 0x0F, 0x45, 0x08, 0x9E, 0x90}));
+            n.cpu.reg[kEbp] = 0x402008;
+            check(n.Run(1) == StopReason::kNone,
+                  "pfadd: displacement form executes");
+            check(n.MmFloat(0, 0) == 0.25f && n.MmFloat(0, 1) == 0.5f,
+                  "pfadd: the selector byte follows the ModRM displacement");
+            check(n.cpu.eip == kCodeBase + 5, "pfadd: displacement form length is 5 bytes");
+        }
+        {
+            // An unknown selector is not a 3DNow! instruction, but it still
+            // consumes ModRM + selector so the byte stream stays in sync.
+            const std::vector<uint8_t> bytes = Bytes({0x0F, 0x0F, 0xC1, 0x42, 0x90});
+            Instruction instruction;
+            check(DecodeOne(bytes.data(), bytes.size(), kCodeBase, instruction) == 4 &&
+                      instruction.mnemonic == Mnemonic::kInvalid,
+                  "3dnow: an undefined selector is invalid but keeps the 4-byte length");
+        }
+    }
+
     void X87SliceThreeTests()
     {
         {
@@ -1670,6 +2009,7 @@ int main(const int argc, char** argv)
     ControlTests();
     SseConversionTests();
     X87SliceThreeTests();
+    ThreeDNowTests();
     StringAndMiscTests();
 
     if (failures)

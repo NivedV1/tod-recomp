@@ -150,6 +150,14 @@ namespace tod::guest
         kPsllw, kPslld, kPsllq, kPsrlw, kPsrld, kPsrlq, kPsraw, kPsrad,
         kPshufw, kPmovmskb, kPinsrw, kPextrw,
         kMovntps, kMovntq, kSseFence,
+        // 3DNow! (0F 0F / imm8) plus femms (0F 0E). The float forms pair MMX
+        // lanes; the "Enhanced" conversions share the same encoding with a
+        // different trailing opcode byte.
+        kFemms, kPavgusb, kPmulhrw, kPswapd,
+        kPi2fw, kPi2fd, kPf2iw, kPf2id,
+        kPfadd, kPfsub, kPfsubr, kPfmul, kPfacc, kPfnacc, kPfpnacc,
+        kPfcmpeq, kPfcmpge, kPfcmpgt, kPfmin, kPfmax,
+        kPfrcp, kPfrsqrt, kPfrcpit1, kPfrcpit2, kPfrsqit1,
         // x87
         kFld, kFst, kFstp, kFild, kFist, kFistp, kFadd, kFsub, kFsubr,
         kFmul, kFdiv, kFdivr, kFchs, kFabs, kFsqrt, kFxch, kFcom, kFcomp,
