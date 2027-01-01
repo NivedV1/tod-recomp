@@ -903,6 +903,408 @@ namespace
                   "x87: register fmul uses st(0) as destination");
         }
     }
+
+    // -----------------------------------------------------------------
+    // Slice 3: cpuid/into/iret, the SSE control word, the SSE conversion
+    // set, the x87 environment forms, the integer memory arithmetic and the
+    // transcendental / constant group.
+    // -----------------------------------------------------------------
+    double X87Top(const Machine& m) { return m.interpreter.X87().st[m.interpreter.X87().top]; }
+    double X87St(const Machine& m, const int index)
+    {
+        return m.interpreter.X87().st[(m.interpreter.X87().top + index) & 7];
+    }
+    bool X87C3(const Machine& m) { return (m.interpreter.X87().status & 0x4000u) != 0; }
+    bool X87C2(const Machine& m) { return (m.interpreter.X87().status & 0x0400u) != 0; }
+    bool X87C1(const Machine& m) { return (m.interpreter.X87().status & 0x0200u) != 0; }
+    bool X87C0(const Machine& m) { return (m.interpreter.X87().status & 0x0100u) != 0; }
+    void SetDouble(Machine& m, const uint32_t address, const double value)
+    {
+        m.memory.Write(address, &value, 8);
+    }
+    double ReadXmmDouble(const Machine& m, const int index, const int lane)
+    {
+        double value = 0.0;
+        std::memcpy(&value, m.interpreter.Vectors().xmm[index] + lane * 8, 8);
+        return value;
+    }
+    float ReadXmmFloat(const Machine& m, const int index, const int lane)
+    {
+        float value = 0.0f;
+        std::memcpy(&value, m.interpreter.Vectors().xmm[index] + lane * 4, 4);
+        return value;
+    }
+
+    void ControlTests()
+    {
+        {
+            // cpuid leaf 0 reports the vendor string and the highest leaf.
+            Machine m;
+            m.Load(Bytes({0xB8, 0x00, 0x00, 0x00, 0x00,   // mov eax, 0
+                          0x0F, 0xA2}));                  // cpuid
+            check(m.Run(2) == StopReason::kNone, "cpuid: executes");
+            check(m.cpu.reg[kEax] == 1 && m.cpu.reg[kEbx] == 0x756E6547u &&
+                      m.cpu.reg[kEdx] == 0x49656E69u && m.cpu.reg[kEcx] == 0x6C65746Eu,
+                  "cpuid: leaf 0 reports GenuineIntel and one basic leaf");
+        }
+        {
+            // cpuid leaf 1 advertises exactly the extensions the core runs.
+            Machine m;
+            m.Load(Bytes({0xB8, 0x01, 0x00, 0x00, 0x00, 0x0F, 0xA2}));
+            m.Run(2);
+            const uint32_t edx = m.cpu.reg[kEdx];
+            check((edx & (1u << 0)) && (edx & (1u << 4)) && (edx & (1u << 15)) &&
+                      (edx & (1u << 23)) && (edx & (1u << 24)) && (edx & (1u << 25)) &&
+                      (edx & (1u << 26)),
+                  "cpuid: leaf 1 sets fpu/tsc/cmov/mmx/fxsr/sse/sse2");
+            check(m.cpu.reg[kEcx] == 0, "cpuid: leaf 1 leaves ecx clear");
+        }
+        {
+            // into is a no-op when OF is clear and a trap when it is set.
+            Machine m;
+            m.Load(Bytes({0xCE}));                          // into
+            check(m.Run(1) == StopReason::kNone, "into: no trap without overflow");
+            Machine n;
+            n.Load(Bytes({0xCE}));
+            n.cpu.eflags |= kOf;
+            check(n.Run(1) == StopReason::kHalt, "into: traps when OF is set");
+        }
+        {
+            // iret returns to the eip on the stack and restores eflags.
+            Machine m;
+            m.LoadAt(kStackTop - 12, Bytes({0x00, 0x20, 0x40, 0x00,    // eip = 0x402000
+                                            0x1B, 0x00, 0x00, 0x00,    // cs = 0x1B
+                                            0x02, 0x00, 0x00, 0x00})); // eflags
+            m.cpu.reg[kEsp] = kStackTop - 12;
+            m.Load(Bytes({0xCF}));                          // iret
+            check(m.Run(1) == StopReason::kNone, "iret: executes");
+            check(m.cpu.eip == 0x402000 && m.cpu.reg[kEsp] == kStackTop,
+                  "iret: pops eip/cs/eflags and returns to the frame");
+        }
+        {
+            // ldmxcsr/stmxcsr round trip the SSE control word.
+            Machine m;
+            const uint32_t mxcsr = 0x1F80u;
+            m.memory.Write(kStackTop - 8, &mxcsr, 4);
+            m.Load(Bytes({0x0F, 0xAE, 0x55, 0xF8,           // ldmxcsr [ebp-8]
+                          0x0F, 0xAE, 0x5D, 0xF0}));        // stmxcsr [ebp-16]
+            check(m.Run(2) == StopReason::kNone, "mxcsr: ldmxcsr/stmxcsr execute");
+            uint32_t stored = 0;
+            check(m.ReadDword(kStackTop - 16, stored) && stored == mxcsr,
+                  "mxcsr: the control word round trips");
+        }
+    }
+
+    void SseConversionTests()
+    {
+        {
+            // cvtdq2ps: four int32 lanes become four floats.
+            Machine m;
+            const int32_t lanes[4] = {-1, 2, 3, 4};
+            std::memcpy(m.interpreter.Vectors().xmm[1], lanes, 16);
+            m.Load(Bytes({0x0F, 0x5B, 0xC1}));
+            m.Run(1);
+            check(ReadXmmFloat(m, 0, 0) == -1.0f && ReadXmmFloat(m, 0, 1) == 2.0f &&
+                      ReadXmmFloat(m, 0, 2) == 3.0f && ReadXmmFloat(m, 0, 3) == 4.0f,
+                  "cvtdq2ps: converts four dwords");
+        }
+        {
+            // cvtps2dq rounds per MXCSR (nearest-even); cvttps2dq truncates.
+            const float lanes[4] = {1.6f, -1.6f, 2.5f, 3.5f};
+            Machine m;
+            std::memcpy(m.interpreter.Vectors().xmm[1], lanes, 16);
+            m.Load(Bytes({0x66, 0x0F, 0x5B, 0xC1}));
+            m.Run(1);
+            check(m.XmmDword(0, 0) == 2 && static_cast<int32_t>(m.XmmDword(0, 1)) == -2 &&
+                      m.XmmDword(0, 2) == 2 && m.XmmDword(0, 3) == 4,
+                  "cvtps2dq: rounds to nearest even");
+
+            Machine n;
+            std::memcpy(n.interpreter.Vectors().xmm[1], lanes, 16);
+            n.Load(Bytes({0xF3, 0x0F, 0x5B, 0xC1}));
+            n.Run(1);
+            check(n.XmmDword(0, 0) == 1 && static_cast<int32_t>(n.XmmDword(0, 1)) == -1 &&
+                      n.XmmDword(0, 2) == 2 && n.XmmDword(0, 3) == 3,
+                  "cvttps2dq: truncates toward zero");
+        }
+        {
+            // cvtps2pd widens the low two floats; cvtpd2ps narrows and zeroes.
+            Machine m;
+            const float lanes[4] = {1.5f, -2.5f, 0.0f, 0.0f};
+            std::memcpy(m.interpreter.Vectors().xmm[1], lanes, 16);
+            m.Load(Bytes({0x0F, 0x5A, 0xC1}));
+            m.Run(1);
+            check(ReadXmmDouble(m, 0, 0) == 1.5 && ReadXmmDouble(m, 0, 1) == -2.5,
+                  "cvtps2pd: widens the low two floats");
+
+            Machine n;
+            SetDouble(n, kScratch, 1.5);
+            SetDouble(n, kScratch + 8, -2.5);
+            n.memory.Read(kScratch, n.interpreter.Vectors().xmm[1], 16);
+            n.Load(Bytes({0x66, 0x0F, 0x5A, 0xC1}));
+            n.Run(1);
+            check(ReadXmmFloat(n, 0, 0) == 1.5f && ReadXmmFloat(n, 0, 1) == -2.5f &&
+                      n.XmmDword(0, 2) == 0 && n.XmmDword(0, 3) == 0,
+                  "cvtpd2ps: narrows two doubles and zeroes the upper half");
+        }
+        {
+            // cvtps2pi / cvttps2pi produce MMX results from the low two floats.
+            const float lanes[4] = {1.6f, -1.6f, 0.0f, 0.0f};
+            Machine m;
+            std::memcpy(m.interpreter.Vectors().xmm[1], lanes, 16);
+            m.Load(Bytes({0x66, 0x0F, 0x2D, 0xC1}));
+            check(m.Run(1) == StopReason::kNone, "cvtps2pi: executes");
+            check(m.MmDword(0, 0) == 2 && static_cast<int32_t>(m.MmDword(0, 1)) == -2,
+                  "cvtps2pi: rounds the low two floats into mm");
+
+            Machine n;
+            std::memcpy(n.interpreter.Vectors().xmm[1], lanes, 16);
+            n.Load(Bytes({0x66, 0x0F, 0x2C, 0xC1}));
+            n.Run(1);
+            check(n.MmDword(0, 0) == 1 && static_cast<int32_t>(n.MmDword(0, 1)) == -1,
+                  "cvttps2pi: truncates the low two floats into mm");
+        }
+    }
+
+    void X87SliceThreeTests()
+    {
+        {
+            // fadd st(i), st(0) (DC form) accumulates into st(i), not st(0).
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]
+                          0xDC, 0xC1}));                      // fadd st(1), st(0)
+            SetDouble(m, kStackTop - 8, 2.0);
+            m.Run(3);
+            check(X87Top(m) == 2.0, "x87: DC fadd leaves st(0) untouched");
+            check(X87St(m, 1) == 3.0, "x87: DC fadd accumulates into st(1)");
+        }
+        {
+            // fsubr st(i), st(0) computes st(0) - st(i).
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]
+                          0xDC, 0xE9}));                      // fsubr st(1), st(0)
+            SetDouble(m, kStackTop - 8, 5.0);
+            m.Run(3);
+            check(X87St(m, 1) == 4.0, "x87: fsubr st(1), st(0) computes st(0) - st(1)");
+        }
+        {
+            // fiadd / fisubr m32int.
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xDA, 0x45, 0xF0}));                // fiadd dword [ebp-16]
+            const int32_t value = 7;
+            m.memory.Write(kStackTop - 16, &value, 4);
+            m.Run(2);
+            check(X87Top(m) == 8.0, "x87: fiadd adds a signed dword");
+
+            Machine n;
+            n.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xDA, 0x6D, 0xF0}));                // fisubr dword [ebp-16]
+            const int32_t operand = 9;
+            n.memory.Write(kStackTop - 16, &operand, 4);
+            n.Run(2);
+            check(X87Top(n) == 8.0, "x87: fisubr computes m32 - st(0)");
+        }
+        {
+            // fcompp compares st(0) with st(1) and drops both.
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8, 0xD9, 0xE8, 0xDE, 0xD9}));  // fld1, fld1, fcompp
+            check(m.Run(3) == StopReason::kNone, "x87: fcompp executes");
+            check(X87C3(m), "x87: fcompp of equal values sets C3");
+            // top starts at 0; two pushes move it to 6 and two pops back to 0.
+            check(m.interpreter.X87().top == 0, "x87: fcompp pops two slots");
+        }
+        {
+            // ftst against zero, then against a negative value.
+            Machine m;
+            m.Load(Bytes({0xD9, 0xEE, 0xD9, 0xE4}));           // fldz, ftst
+            m.Run(2);
+            check(X87C3(m) && !X87C0(m), "x87: ftst of zero sets C3");
+
+            Machine n;
+            n.Load(Bytes({0xD9, 0xE8, 0xD9, 0xE0, 0xD9, 0xE4})); // fld1, fchs, ftst
+            n.Run(3);
+            check(!X87C3(n) && X87C0(n), "x87: ftst of -1 sets C0");
+        }
+        {
+            // fxam class bits, matching this host's x87.
+            Machine m;
+            m.Load(Bytes({0xD9, 0xEE, 0xD9, 0xE5}));           // fldz, fxam
+            m.Run(2);
+            check(X87C3(m) && !X87C2(m) && !X87C1(m) && !X87C0(m),
+                  "x87: fxam of +0 sets C3 only");
+
+            Machine n;
+            n.Load(Bytes({0xD9, 0xE8, 0xD9, 0xE5}));           // fld1, fxam
+            n.Run(2);
+            check(!X87C3(n) && X87C2(n) && !X87C1(n) && !X87C0(n),
+                  "x87: fxam of a positive normal sets C2 only");
+        }
+        {
+            // fnstenv writes the environment; fninit resets it; fldenv
+            // restores the saved control word.
+            Machine m;
+            const uint16_t control = 0x077Fu;
+            m.memory.Write(kStackTop - 8, &control, 2);
+            m.Load(Bytes({0xD9, 0x6D, 0xF8,                    // fldcw [ebp-8]
+                          0xD9, 0x75, 0xE0,                    // fnstenv [ebp-32]
+                          0xDB, 0xE3,                          // fninit
+                          0xD9, 0x65, 0xE0}));                 // fldenv [ebp-32]
+            m.Run(2);
+            check(m.interpreter.X87().control == 0x077F, "x87: fldcw sets the control word");
+            uint16_t saved = 0;
+            check(m.memory.Read(kStackTop - 32, &saved, 2) && saved == 0x077F,
+                  "x87: fnstenv writes the control word at offset 0");
+            m.Run(1);
+            check(m.interpreter.X87().control == 0x037F, "x87: fninit restores the default word");
+            m.Run(1);
+            check(m.interpreter.X87().control == 0x077F,
+                  "x87: fldenv restores the saved control word");
+        }
+        {
+            // fnsave re-initialises the unit; frstor restores the whole stack.
+            Machine m;
+            const uint16_t control = 0x077Fu;
+            m.memory.Write(kStackTop - 8, &control, 2);
+            SetDouble(m, kStackTop - 16, 2.5);
+            m.Load(Bytes({0xD9, 0x6D, 0xF8,                    // fldcw [ebp-8]
+                          0xD9, 0xE8,                          // fld1
+                          0xDD, 0x45, 0xF0,                    // fld qword [ebp-16]
+                          0xDD, 0x75, 0x80,                    // fnsave [ebp-128]
+                          0xDD, 0x65, 0x80}));                 // frstor [ebp-128]
+            m.Run(4);
+            check(m.interpreter.X87().top == 0 && m.interpreter.X87().control == 0x037F,
+                  "x87: fnsave re-initialises the unit");
+            m.Run(1);
+            check(X87Top(m) == 2.5 && X87St(m, 1) == 1.0 &&
+                      m.interpreter.X87().control == 0x077F,
+                  "x87: frstor restores the stack and the control word");
+        }
+        {
+            // fcmovb moves st(1) into st(0) only when CF is set.
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE8,                          // fld1
+                          0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]
+                          0xDA, 0xC1}));                      // fcmovb st(0), st(1)
+            SetDouble(m, kStackTop - 8, 2.0);
+            m.cpu.eflags |= kCf;
+            m.Run(3);
+            check(X87Top(m) == 1.0, "x87: fcmovb copies st(1) when CF is set");
+
+            Machine n;
+            n.Load(Bytes({0xD9, 0xE8, 0xDD, 0x45, 0xF8, 0xDA, 0xC1}));
+            SetDouble(n, kStackTop - 8, 2.0);
+            n.Run(3);
+            check(X87Top(n) == 2.0, "x87: fcmovb leaves st(0) alone when CF is clear");
+        }
+        {
+            // fxtract splits 12.0 into significand 1.5 and exponent 3.
+            Machine m;
+            m.Load(Bytes({0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]
+                          0xD9, 0xF4}));                      // fxtract
+            SetDouble(m, kStackTop - 8, 12.0);
+            m.Run(2);
+            check(X87Top(m) == 1.5 && X87St(m, 1) == 3.0,
+                  "x87: fxtract gives st(0)=1.5 and st(1)=3");
+        }
+        {
+            // fprem1 (IEEE remainder), matching the host x87.
+            Machine m;
+            m.Load(Bytes({0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]  (3.0)
+                          0xDD, 0x45, 0xF0,                    // fld qword [ebp-16] (10.0)
+                          0xD9, 0xF5}));                      // fprem1
+            SetDouble(m, kStackTop - 8, 3.0);
+            SetDouble(m, kStackTop - 16, 10.0);
+            m.Run(3);
+            check(X87Top(m) == 1.0 && !X87C2(m),
+                  "x87: fprem1(10, 3) leaves 1.0 with C2 clear");
+        }
+        {
+            // frndint rounds per the control word; fscale multiplies by 2^n.
+            Machine m;
+            m.Load(Bytes({0xDD, 0x45, 0xF8,                    // fld qword [ebp-8] (2.5)
+                          0xD9, 0xFC}));                      // frndint
+            SetDouble(m, kStackTop - 8, 2.5);
+            m.Run(2);
+            check(X87Top(m) == 2.0, "x87: frndint rounds 2.5 to 2 (nearest even)");
+
+            Machine n;
+            SetDouble(n, kStackTop - 8, 4.0);
+            SetDouble(n, kStackTop - 16, 3.0);
+            n.Load(Bytes({0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]  (st(1) = 4)
+                          0xDD, 0x45, 0xF0,                    // fld qword [ebp-16] (st(0) = 3)
+                          0xD9, 0xFD}));                      // fscale
+            n.Run(3);
+            check(X87Top(n) == 48.0, "x87: fscale computes 3 * 2^4");
+        }
+        {
+            // The transcendental constants and fyl2xp1.
+            Machine m;
+            m.Load(Bytes({0xD9, 0xE9}));                       // fldl2t
+            m.Run(1);
+            check(std::fabs(X87Top(m) - 3.32192809488736234787) < 1e-12,
+                  "x87: fldl2t loads log2(10)");
+            Machine n;
+            n.Load(Bytes({0xD9, 0xED}));                       // fldln2
+            n.Run(1);
+            check(std::fabs(X87Top(n) - 0.69314718055994530942) < 1e-12,
+                  "x87: fldln2 loads ln(2)");
+
+            Machine p;
+            SetDouble(p, kStackTop - 8, 1.0);
+            SetDouble(p, kStackTop - 16, 3.0);
+            p.Load(Bytes({0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]  (st(1) = 1)
+                          0xDD, 0x45, 0xF0,                    // fld qword [ebp-16] (st(0) = 3)
+                          0xD9, 0xF9}));                      // fyl2xp1
+            p.Run(3);
+            // top starts at 0; two pushes move it to 6 and one pop leaves 7.
+            check(X87Top(p) == 2.0 && p.interpreter.X87().top == 7,
+                  "x87: fyl2xp1 computes st(1)*log2(st(0)+1) and pops");
+        }
+        {
+            // fbld / fbstp round trip a packed BCD value.
+            Machine m;
+            const uint8_t packed[10] = {0x56, 0x34, 0x12, 0, 0, 0, 0, 0, 0, 0x00};
+            m.memory.Write(kStackTop - 32, packed, 10);
+            m.Load(Bytes({0xDF, 0x65, 0xE0}));                 // fbld [ebp-32]
+            m.Run(1);
+            check(X87Top(m) == 123456.0, "x87: fbld loads 123456 from packed BCD");
+
+            m.LoadAt(kCodeBase, Bytes({0xDF, 0x75, 0xE0}));    // fbstp [ebp-32]
+            m.cpu.eip = kCodeBase;
+            m.Run(1);
+            uint8_t out[10] = {};
+            check(m.memory.Read(kStackTop - 32, out, 10) && out[0] == 0x56 &&
+                      out[1] == 0x34 && out[2] == 0x12 && out[9] == 0x00,
+                  "x87: fbstp writes packed BCD and pops");
+            check(m.interpreter.X87().top == 0, "x87: fbstp pops one slot");
+        }
+        {
+            // fisttp truncates instead of rounding, then pops.
+            Machine m;
+            m.Load(Bytes({0xDD, 0x45, 0xF8,                    // fld qword [ebp-8]
+                          0xDB, 0x4D, 0xF0}));                // fisttp dword [ebp-16]
+            SetDouble(m, kStackTop - 8, 2.7);
+            m.Run(2);
+            int32_t stored = 0;
+            check(m.memory.Read(kStackTop - 16, &stored, 4) && stored == 2,
+                  "x87: fisttp truncates 2.7 to 2");
+            check(m.interpreter.X87().top == 0, "x87: fisttp pops");
+        }
+        {
+            // fnclex clears the exception flags but keeps the condition bits.
+            Machine m;
+            m.Load(Bytes({0xD9, 0xEE, 0xD9, 0xE4,              // fldz, ftst
+                          0xDB, 0xE2}));                      // fnclex
+            m.interpreter.X87().status = static_cast<uint16_t>(m.interpreter.X87().status | 0x0005);
+            m.Run(3);
+            check((m.interpreter.X87().status & 0x00FF) == 0,
+                  "x87: fnclex clears the exception bits");
+            check(X87C3(m), "x87: fnclex leaves the condition bits alone");
+        }
+    }
 }
 
     // -----------------------------------------------------------------
@@ -1265,6 +1667,9 @@ int main(const int argc, char** argv)
     SseTests();
     PackedTests();
     X87Tests();
+    ControlTests();
+    SseConversionTests();
+    X87SliceThreeTests();
     StringAndMiscTests();
 
     if (failures)

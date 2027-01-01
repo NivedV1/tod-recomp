@@ -131,6 +131,9 @@ namespace tod::guest
         kAndps, kAndnps, kOrps, kXorps, kCmpps, kCmpss, kComiss, kUcomiss,
         kShufps, kUnpcklps, kUnpckhps, kCvtsi2ss, kCvttss2si, kCvtss2si,
         kCvtsi2sd, kCvttsd2si, kCvtsd2ss, kCvtss2sd, kMovmskps, kPxor,
+        // SSE conversion set and the MXCSR control word.
+        kCvtdq2ps, kCvtps2dq, kCvttps2dq, kCvtps2pd, kCvtpd2ps,
+        kCvtps2pi, kCvttps2pi, kLdmxcsr, kStmxcsr,
         kAddsd, kSubsd, kMulsd, kDivsd, kMinsd, kMaxsd, kSqrtsd,
         kComisd, kUcomisd,
         kPand, kPor, kPaddd, kPsubd, kPmullw, kPshufd, kMovdqa, kMovdqu,
@@ -154,7 +157,12 @@ namespace tod::guest
         kFldpi, kFaddp, kFsubp, kFsubrp, kFmulp, kFdivp, kFdivrp, kFldcw,
         kFnstcw, kFstcw, kFnstsw, kFstsw, kFinit, kFninit, kFfree, kFstswAx,
         kFsin, kFcos, kFsincos, kFptan, kFpatan, kF2xm1, kFyl2x, kFprem,
-        kFnstenv, kFldenv, kFsave, kFrstor, kFincstp, kFdecstp, kFnop,
+        kFnstenv, kFldenv, kFsave, kFrstor, kFnsave, kFincstp, kFdecstp, kFnop,
+        kFcmov,
+        kFcompp, kFtst, kFxam, kFprem1, kFxtract, kFrndint, kFscale,
+        kFyl2xp1, kFldl2t, kFldl2e, kFldlg2, kFldln2, kFnclex,
+        kFiadd, kFimul, kFicom, kFicomp, kFisub, kFisubr, kFidiv, kFidivr,
+        kFbld, kFbstp, kFisttp,
         kUnsupportedX87,
         kCount
     };
@@ -206,7 +214,9 @@ namespace tod::guest
         uint8_t group = 0;         // ModRM.reg extension field (0..7)
         // Encoding-shape flags the interpreter needs to know which operand is
         // the destination and how the immediate/count operand is supplied.
-        bool resultInRm = false;         // rm is the destination
+        bool resultInRm = false;         // rm is the destination (for the x87
+                                         // register forms: st(i) is the
+                                         // destination, i.e. DC/DE/DF groups)
         bool storeBackwards = false;     // SSE 0x11/0x29/0x7F store forms
         bool shiftByCl = false;          // shift count comes from CL
         bool mmx = false;                // operands are MMX registers, 64-bit
@@ -287,6 +297,10 @@ namespace tod::guest
         {
             uint8_t xmm[8][16] = {};
             uint8_t mm[8][8] = {};
+            // SSE control/status word. Nothing in the interpreter obeys the
+            // rounding or exception masks (host doubles already round to
+            // nearest), but ldmxcsr/stmxcsr have to round-trip the value.
+            uint32_t mxcsr = 0x1F80;
         };
         VectorState& Vectors() { return vectors_; }
         const VectorState& Vectors() const { return vectors_; }

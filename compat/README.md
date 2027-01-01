@@ -878,13 +878,27 @@ objcopy -O binary --only-section=.text <local game exe> /tmp/opencode/gx/text.bi
 The scanner and the interpreter share one decoder, so the reported coverage is
 what the interpreter can execute, not merely decode. Against the reference
 image's `.text` (5,968,788 bytes at VMA `0x401000`) the current core decodes
-1,694,444 instructions and executes **1,686,623 of them (99.538%)** across 218
+1,694,444 instructions and executes **1,687,101 of them (99.567%)** across 247
 mnemonics, including the MMX and SSE2 packed-integer set (`padd*`/`psub*`,
 `pmul*`, `pmaddwd`, `pack*`/`punpck*`, `psll`/`psrl`/`psra`, `pshufd`/`pshufw`,
 `pinsrw`/`pextrw`, `pand`/`por`/`pxor`) with the 64-bit MMX and 128-bit XMM
-forms sharing one implementation. What is left is `iret`/`into`/`cpuid`, a few
-SSE conversions and data islands. Never commit the blob or the scanner output:
-both are derived from the game image.
+forms sharing one implementation, the full x87 escape set (`D8`–`DF`, both the
+`st(0)`-destination and `st(i)`-destination register forms, the environment
+`fnstenv`/`fldenv`/`fnsave`/`frstor`, transcendental/constant group, BCD,
+`fisttp`), the SSE conversions (`cvt*tps2pi`, `cvtps2pd`, `cvtpd2ps`,
+`cvtdq2ps`, `cvtps2dq`, `cvttps2dq`, `ldmxcsr`/`stmxcsr`) and `cpuid`/`into`/
+`iret`. The 7,343 unsupported entries (`invalid` 7,313, `sse?` 17, `x87?` 13)
+and 46 undecodable bytes are *not* all data: the `0x970000–0x9B2000` tail is a
+bundled MMX/3DNow! library (53 entry points reached by 146 direct calls, `femms`
++ `ret` epilogues, the AMD `pf*` opcode set) reached from engine code at
+`0x463798`. The real remaining family is therefore **3DNow!**: 967 `0F 0F /r ib`
+instructions whose opcode byte is a genuine AMD one, plus 109 `0F 0E` `femms`,
+i.e. **1,076** instructions, all in that tail. Another 298 `0F 0F`-opening
+`invalid` entries carry a byte outside the 3DNow! set and are desync debris from
+the current 2-byte `invalid` decode; the exact split is measured once the escape
+itself is decoded. Data-island bytes (4-byte offset tables, one 188-byte `0F`
+fill run at `0x97E069`, thunk tables) account for the rest. Never commit the
+blob or the scanner output: both are derived from the game image.
 
 arm64 sanity check without a device (NDK r26, then `qemu-aarch64`):
 

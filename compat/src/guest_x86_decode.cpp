@@ -254,151 +254,16 @@ namespace tod::guest
         }
 
         // Decodes the x87 escape opcodes (D8..DF).
-        void DecodeX87(Cursor& cursor, Instruction& out, uint8_t opcode)
+        //
+        // Every escape byte carries a ModRM byte whose reg field selects the
+        // operation. Two shapes exist: with mod != 3 the operand is memory and
+        // the reg field is an opcode extension; with mod == 3 both fields
+        // address the register stack, and the mnemonics are selected by the
+        // whole ModRM byte (fadd st(0),st(i) versus fadd st(i),st(0) are
+        // different encodings of the same mnemonic family).
+        void DecodeX87Memory(Instruction& out, uint8_t opcode, uint8_t regField)
         {
-            uint8_t modrm = 0;
-            if (!cursor.Take(modrm))
-            {
-                out.mnemonic = Mnemonic::kInvalid;
-                return;
-            }
-            const uint8_t modField = static_cast<uint8_t>(modrm >> 6);
-            const uint8_t regField = static_cast<uint8_t>((modrm >> 3) & 7);
-            const uint8_t rmField = static_cast<uint8_t>(modrm & 7);
-            out.group = regField;
-            out.regReg = regField;
-            out.rmReg = rmField;
-            out.opcode = opcode;
-
-            const auto decodeRm = [&]() -> bool
-            {
-                // Re-decode the ModRM byte we already consumed.
-                --cursor.index;
-                uint8_t mod2 = 0, reg2 = 0, rm2 = 0;
-                if (!DecodeModRm(cursor, out, mod2, reg2, rm2))
-                    return false;
-                return true;
-            };
-
-            const bool registerForm = modField == 3;
             out.operandSize = 4;
-            out.vectorSize = 0;
-
-            if (!registerForm)
-            {
-                if (!decodeRm())
-                {
-                    out.mnemonic = Mnemonic::kInvalid;
-                    return;
-                }
-                switch (opcode)
-                {
-                case 0xD8:
-                    out.operandSize = 4;
-                    switch (regField)
-                    {
-                    case 0: out.mnemonic = Mnemonic::kFadd; break;
-                    case 1: out.mnemonic = Mnemonic::kFmul; break;
-                    case 2: out.mnemonic = Mnemonic::kFcom; break;
-                    case 3: out.mnemonic = Mnemonic::kFcomp; break;
-                    case 4: out.mnemonic = Mnemonic::kFsub; break;
-                    case 5: out.mnemonic = Mnemonic::kFsubr; break;
-                    case 6: out.mnemonic = Mnemonic::kFdiv; break;
-                    default: out.mnemonic = Mnemonic::kFdivr; break;
-                    }
-                    break;
-                case 0xD9:
-                    out.operandSize = 4;
-                    switch (regField)
-                    {
-                    case 0: out.mnemonic = Mnemonic::kFld; break;
-                    case 2: out.mnemonic = Mnemonic::kFst; break;
-                    case 3: out.mnemonic = Mnemonic::kFstp; break;
-                    case 4: out.mnemonic = Mnemonic::kUnsupportedX87; break; // fldenv
-                    case 5: out.mnemonic = Mnemonic::kFldcw; break;
-                    case 6: out.mnemonic = Mnemonic::kFnstenv; break;
-                    case 7: out.mnemonic = Mnemonic::kFnstcw; break;
-                    default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
-                    }
-                    break;
-                case 0xDA:
-                    out.operandSize = 4;
-                    out.mnemonic = Mnemonic::kUnsupportedX87; // integer arith (rare)
-                    break;
-                case 0xDB:
-                    out.operandSize = 4;
-                    switch (regField)
-                    {
-                    case 0: out.mnemonic = Mnemonic::kFild; break;
-                    case 2: out.mnemonic = Mnemonic::kFist; break;
-                    case 3: out.mnemonic = Mnemonic::kFistp; break;
-                    case 5: out.mnemonic = Mnemonic::kFld; out.operandSize = 10; break;
-                    case 7: out.mnemonic = Mnemonic::kFstp; out.operandSize = 10; break;
-                    default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
-                    }
-                    break;
-                case 0xDC:
-                    out.operandSize = 8;
-                    switch (regField)
-                    {
-                    case 0: out.mnemonic = Mnemonic::kFadd; break;
-                    case 1: out.mnemonic = Mnemonic::kFmul; break;
-                    case 2: out.mnemonic = Mnemonic::kFcom; break;
-                    case 3: out.mnemonic = Mnemonic::kFcomp; break;
-                    case 4: out.mnemonic = Mnemonic::kFsub; break;
-                    case 5: out.mnemonic = Mnemonic::kFsubr; break;
-                    case 6: out.mnemonic = Mnemonic::kFdiv; break;
-                    default: out.mnemonic = Mnemonic::kFdivr; break;
-                    }
-                    break;
-                case 0xDD:
-                    out.operandSize = 8;
-                    switch (regField)
-                    {
-                    case 0: out.mnemonic = Mnemonic::kFld; break;
-                    case 1: out.mnemonic = Mnemonic::kUnsupportedX87; break; // fisttp
-                    case 2: out.mnemonic = Mnemonic::kFst; break;
-                    case 3: out.mnemonic = Mnemonic::kFstp; break;
-                    case 4: out.mnemonic = Mnemonic::kUnsupportedX87; break; // frstor
-                    case 6: out.mnemonic = Mnemonic::kUnsupportedX87; break; // fnsave
-                    case 7: out.mnemonic = Mnemonic::kFnstsw; break;
-                    default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
-                    }
-                    break;
-                case 0xDE:
-                    out.operandSize = 2;
-                    switch (regField)
-                    {
-                    case 0: out.mnemonic = Mnemonic::kFadd; break;
-                    case 1: out.mnemonic = Mnemonic::kFmul; break;
-                    case 2: out.mnemonic = Mnemonic::kFcom; break;
-                    case 3: out.mnemonic = Mnemonic::kFcomp; break;
-                    case 4: out.mnemonic = Mnemonic::kFsub; break;
-                    case 5: out.mnemonic = Mnemonic::kFsubr; break;
-                    case 6: out.mnemonic = Mnemonic::kFdiv; break;
-                    default: out.mnemonic = Mnemonic::kFdivr; break;
-                    }
-                    break;
-                case 0xDF:
-                    out.operandSize = 2;
-                    switch (regField)
-                    {
-                    case 0: out.mnemonic = Mnemonic::kFild; break;
-                    case 2: out.mnemonic = Mnemonic::kFist; break;
-                    case 3: out.mnemonic = Mnemonic::kFistp; break;
-                    case 5: out.mnemonic = Mnemonic::kFild; out.operandSize = 8; break;
-                    case 7: out.mnemonic = Mnemonic::kFistp; out.operandSize = 8; break;
-                    default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
-                    }
-                    break;
-                default:
-                    out.mnemonic = Mnemonic::kUnsupportedX87;
-                    break;
-                }
-                return;
-            }
-
-            // Register form: opcode decides the exact operation.
             switch (opcode)
             {
             case 0xD8:
@@ -415,65 +280,218 @@ namespace tod::guest
                 }
                 break;
             case 0xD9:
-                switch (modrm)
+                switch (regField)
                 {
-                case 0xD0: out.mnemonic = Mnemonic::kFnop; break;
-                case 0xE0: out.mnemonic = Mnemonic::kFchs; break;
-                case 0xE1: out.mnemonic = Mnemonic::kFabs; break;
-                case 0xE4: out.mnemonic = Mnemonic::kFcom; break;
-                case 0xE5: out.mnemonic = Mnemonic::kFucom; break;
-                case 0xE8: out.mnemonic = Mnemonic::kFld1; break;
-                case 0xEE: out.mnemonic = Mnemonic::kFldz; break;
-                case 0xF0: out.mnemonic = Mnemonic::kF2xm1; break;
-                case 0xF7: out.mnemonic = Mnemonic::kFpatan; break;
-                case 0xF8: out.mnemonic = Mnemonic::kFprem; break;
-                case 0xFA: out.mnemonic = Mnemonic::kFsqrt; break;
-                case 0xFC: out.mnemonic = Mnemonic::kFsin; break;
-                case 0xFD: out.mnemonic = Mnemonic::kFcos; break;
-                case 0xFE: out.mnemonic = Mnemonic::kFsincos; break;
-                case 0xC0: case 0xC1: case 0xC2: case 0xC3:
-                case 0xC4: case 0xC5: case 0xC6: case 0xC7:
-                case 0xC8: case 0xC9: case 0xCA: case 0xCB:
-                case 0xCC: case 0xCD: case 0xCE: case 0xCF:
-                    out.mnemonic = Mnemonic::kFxch; break;
-                case 0xF1: out.mnemonic = Mnemonic::kFyl2x; break;
-                default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
+                case 0: out.mnemonic = Mnemonic::kFld; break;
+                case 2: out.mnemonic = Mnemonic::kFst; break;
+                case 3: out.mnemonic = Mnemonic::kFstp; break;
+                case 4: out.mnemonic = Mnemonic::kFldenv; out.operandSize = 28; break;
+                case 5: out.mnemonic = Mnemonic::kFldcw; out.operandSize = 2; break;
+                case 6: out.mnemonic = Mnemonic::kFnstenv; out.operandSize = 28; break;
+                case 7: out.mnemonic = Mnemonic::kFnstcw; out.operandSize = 2; break;
+                default: out.mnemonic = Mnemonic::kUnsupportedX87; break; // /1
                 }
                 break;
             case 0xDA:
-                switch (modrm)
+                // Integer m32 arithmetic.
+                switch (regField)
                 {
-                case 0xE9: out.mnemonic = Mnemonic::kFucompp; break;
-                default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
+                case 0: out.mnemonic = Mnemonic::kFiadd; break;
+                case 1: out.mnemonic = Mnemonic::kFimul; break;
+                case 2: out.mnemonic = Mnemonic::kFicom; break;
+                case 3: out.mnemonic = Mnemonic::kFicomp; break;
+                case 4: out.mnemonic = Mnemonic::kFisub; break;
+                case 5: out.mnemonic = Mnemonic::kFisubr; break;
+                case 6: out.mnemonic = Mnemonic::kFidiv; break;
+                default: out.mnemonic = Mnemonic::kFidivr; break;
                 }
                 break;
             case 0xDB:
-                switch (modrm)
+                switch (regField)
                 {
-                case 0xE2: out.mnemonic = Mnemonic::kFninit; break;
-                case 0xE3: out.mnemonic = Mnemonic::kFinit; break;
-                case 0xE8: case 0xE9: case 0xEA: case 0xEB:
-                case 0xEC: case 0xED: case 0xEE: case 0xEF:
-                    out.mnemonic = Mnemonic::kFucomi; break;
-                case 0xF0: case 0xF1: case 0xF2: case 0xF3:
-                case 0xF4: case 0xF5: case 0xF6: case 0xF7:
-                    out.mnemonic = Mnemonic::kFcomi; break;
-                case 0xE0: out.mnemonic = Mnemonic::kUnsupportedX87; break; // fneni
-                case 0xE1: out.mnemonic = Mnemonic::kUnsupportedX87; break; // fndisi
-                default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
+                case 0: out.mnemonic = Mnemonic::kFild; break;
+                case 1: out.mnemonic = Mnemonic::kFisttp; break;
+                case 2: out.mnemonic = Mnemonic::kFist; break;
+                case 3: out.mnemonic = Mnemonic::kFistp; break;
+                case 5: out.mnemonic = Mnemonic::kFld; out.operandSize = 10; break;
+                case 7: out.mnemonic = Mnemonic::kFstp; out.operandSize = 10; break;
+                default: out.mnemonic = Mnemonic::kUnsupportedX87; break; // /4, /6
                 }
                 break;
             case 0xDC:
+                out.operandSize = 8;
                 switch (regField)
                 {
                 case 0: out.mnemonic = Mnemonic::kFadd; break;
                 case 1: out.mnemonic = Mnemonic::kFmul; break;
-                case 4: out.mnemonic = Mnemonic::kFsubr; break;
-                case 5: out.mnemonic = Mnemonic::kFsub; break;
-                case 6: out.mnemonic = Mnemonic::kFdivr; break;
-                case 7: out.mnemonic = Mnemonic::kFdiv; break;
-                default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
+                case 2: out.mnemonic = Mnemonic::kFcom; break;
+                case 3: out.mnemonic = Mnemonic::kFcomp; break;
+                case 4: out.mnemonic = Mnemonic::kFsub; break;
+                case 5: out.mnemonic = Mnemonic::kFsubr; break;
+                case 6: out.mnemonic = Mnemonic::kFdiv; break;
+                default: out.mnemonic = Mnemonic::kFdivr; break;
                 }
+                break;
+            case 0xDD:
+                out.operandSize = 8;
+                switch (regField)
+                {
+                case 0: out.mnemonic = Mnemonic::kFld; break;
+                case 1: out.mnemonic = Mnemonic::kFisttp; break;
+                case 2: out.mnemonic = Mnemonic::kFst; break;
+                case 3: out.mnemonic = Mnemonic::kFstp; break;
+                case 4: out.mnemonic = Mnemonic::kFrstor; out.operandSize = 108; break;
+                case 6: out.mnemonic = Mnemonic::kFnsave; out.operandSize = 108; break;
+                case 7: out.mnemonic = Mnemonic::kFnstsw; out.operandSize = 2; break;
+                default: out.mnemonic = Mnemonic::kUnsupportedX87; break; // /5
+                }
+                break;
+            case 0xDE:
+                // Integer m16 arithmetic.
+                out.operandSize = 2;
+                switch (regField)
+                {
+                case 0: out.mnemonic = Mnemonic::kFadd; break;
+                case 1: out.mnemonic = Mnemonic::kFmul; break;
+                case 2: out.mnemonic = Mnemonic::kFcom; break;
+                case 3: out.mnemonic = Mnemonic::kFcomp; break;
+                case 4: out.mnemonic = Mnemonic::kFsub; break;
+                case 5: out.mnemonic = Mnemonic::kFsubr; break;
+                case 6: out.mnemonic = Mnemonic::kFdiv; break;
+                default: out.mnemonic = Mnemonic::kFdivr; break;
+                }
+                break;
+            case 0xDF:
+                out.operandSize = 2;
+                switch (regField)
+                {
+                case 0: out.mnemonic = Mnemonic::kFild; break;
+                case 1: out.mnemonic = Mnemonic::kFisttp; break;
+                case 2: out.mnemonic = Mnemonic::kFist; break;
+                case 3: out.mnemonic = Mnemonic::kFistp; break;
+                case 4: out.mnemonic = Mnemonic::kFbld; out.operandSize = 10; break;
+                case 5: out.mnemonic = Mnemonic::kFild; out.operandSize = 8; break;
+                case 6: out.mnemonic = Mnemonic::kFbstp; out.operandSize = 10; break;
+                default: out.mnemonic = Mnemonic::kFistp; out.operandSize = 8; break;
+                }
+                break;
+            default:
+                out.mnemonic = Mnemonic::kUnsupportedX87;
+                break;
+            }
+        }
+
+        // Register (mod == 3) forms: the ModRM byte selects the operation.
+        // `resultInRm` marks the groups whose destination is st(i) rather than
+        // st(0); the interpreter uses it instead of re-reading the opcode.
+        void DecodeX87Register(Instruction& out, uint8_t opcode, uint8_t modrm,
+                               uint8_t regField)
+        {
+            out.operandSize = 4;
+            // fsub/fsubr/fdiv/fdivr share one mnemonic family: the interpreter
+            // computes `destination = operand <op> destination` for the "r"
+            // forms, so the same mnemonic works for both operand directions.
+            const auto arithmetic = [&](uint8_t group)
+            {
+                switch (group)
+                {
+                case 0: out.mnemonic = Mnemonic::kFadd; break;
+                case 1: out.mnemonic = Mnemonic::kFmul; break;
+                case 2: out.mnemonic = Mnemonic::kFcom; break;
+                case 3: out.mnemonic = Mnemonic::kFcomp; break;
+                case 4: out.mnemonic = Mnemonic::kFsub; break;
+                case 5: out.mnemonic = Mnemonic::kFsubr; break;
+                case 6: out.mnemonic = Mnemonic::kFdiv; break;
+                default: out.mnemonic = Mnemonic::kFdivr; break;
+                }
+            };
+
+            switch (opcode)
+            {
+            case 0xD8:
+                // fadd st(0), st(i) family.
+                arithmetic(regField);
+                break;
+            case 0xD9:
+                if (modrm <= 0xC7)
+                    out.mnemonic = Mnemonic::kFld;            // fld st(i)
+                else if (modrm <= 0xCF)
+                    out.mnemonic = Mnemonic::kFxch;           // fxch st(i)
+                else switch (modrm)
+                {
+                case 0xD0: out.mnemonic = Mnemonic::kFnop; break;
+                case 0xD8: case 0xD9: case 0xDA: case 0xDB:
+                case 0xDC: case 0xDD: case 0xDE: case 0xDF:
+                    out.mnemonic = Mnemonic::kFstp; break;     // undocumented
+                case 0xE0: out.mnemonic = Mnemonic::kFchs; break;
+                case 0xE1: out.mnemonic = Mnemonic::kFabs; break;
+                case 0xE4: out.mnemonic = Mnemonic::kFtst; break;
+                case 0xE5: out.mnemonic = Mnemonic::kFxam; break;
+                case 0xE8: out.mnemonic = Mnemonic::kFld1; break;
+                case 0xE9: out.mnemonic = Mnemonic::kFldl2t; break;
+                case 0xEA: out.mnemonic = Mnemonic::kFldl2e; break;
+                case 0xEB: out.mnemonic = Mnemonic::kFldpi; break;
+                case 0xEC: out.mnemonic = Mnemonic::kFldlg2; break;
+                case 0xED: out.mnemonic = Mnemonic::kFldln2; break;
+                case 0xEE: out.mnemonic = Mnemonic::kFldz; break;
+                case 0xF0: out.mnemonic = Mnemonic::kF2xm1; break;
+                case 0xF1: out.mnemonic = Mnemonic::kFyl2x; break;
+                case 0xF2: out.mnemonic = Mnemonic::kFptan; break;
+                case 0xF3: out.mnemonic = Mnemonic::kFpatan; break;
+                case 0xF4: out.mnemonic = Mnemonic::kFxtract; break;
+                case 0xF5: out.mnemonic = Mnemonic::kFprem1; break;
+                case 0xF6: out.mnemonic = Mnemonic::kFdecstp; break;
+                case 0xF7: out.mnemonic = Mnemonic::kFincstp; break;
+                case 0xF8: out.mnemonic = Mnemonic::kFprem; break;
+                case 0xF9: out.mnemonic = Mnemonic::kFyl2xp1; break;
+                case 0xFA: out.mnemonic = Mnemonic::kFsqrt; break;
+                case 0xFB: out.mnemonic = Mnemonic::kFsincos; break;
+                case 0xFC: out.mnemonic = Mnemonic::kFrndint; break;
+                case 0xFD: out.mnemonic = Mnemonic::kFscale; break;
+                case 0xFE: out.mnemonic = Mnemonic::kFsin; break;
+                default: out.mnemonic = Mnemonic::kFcos; break;
+                }
+                break;
+            case 0xDA:
+                if (regField < 4)
+                {
+                    // fcmovb/fcmove/fcmovbe/fcmovu: the condition is the reg
+                    // field, so they evaluate against the integer flags.
+                    out.mnemonic = Mnemonic::kFcmov;
+                    out.condition = regField == 0 ? kCondB
+                                    : regField == 1 ? kCondE
+                                    : regField == 2 ? kCondBe
+                                                    : kCondP;
+                }
+                else if (modrm == 0xE9)
+                    out.mnemonic = Mnemonic::kFucompp;
+                else
+                    out.mnemonic = Mnemonic::kUnsupportedX87;
+                break;
+            case 0xDB:
+                if (regField < 4)
+                {
+                    out.mnemonic = Mnemonic::kFcmov;
+                    out.condition = regField == 0 ? kCondAe
+                                    : regField == 1 ? kCondNe
+                                    : regField == 2 ? kCondA
+                                                    : kCondNp;
+                }
+                else if (modrm == 0xE2)
+                    out.mnemonic = Mnemonic::kFnclex;
+                else if (modrm == 0xE3)
+                    out.mnemonic = Mnemonic::kFninit;
+                else if (regField == 5)
+                    out.mnemonic = Mnemonic::kFucomi;         // fucomi st,st(i)
+                else if (regField == 6)
+                    out.mnemonic = Mnemonic::kFcomi;          // fcomi st,st(i)
+                else
+                    out.mnemonic = Mnemonic::kUnsupportedX87; // fneni/fndisi/fnsetpm
+                break;
+            case 0xDC:
+                // fadd st(i), st(0) family: same mnemonics, other direction.
+                arithmetic(regField);
+                out.resultInRm = true;
                 break;
             case 0xDD:
                 switch (regField)
@@ -487,36 +505,75 @@ namespace tod::guest
                 }
                 break;
             case 0xDE:
-                switch (modrm)
+                // Pop forms: the result lands in st(i) and st(0) is popped.
+                out.resultInRm = true;
+                switch (regField)
                 {
-                case 0xC9: out.mnemonic = Mnemonic::kFmulp; break;
-                case 0xE9: out.mnemonic = Mnemonic::kFsubp; break;
-                case 0xEB: out.mnemonic = Mnemonic::kFsubrp; break;
-                case 0xF9: out.mnemonic = Mnemonic::kFdivp; break;
-                case 0xFB: out.mnemonic = Mnemonic::kFdivrp; break;
-                case 0xC1: out.mnemonic = Mnemonic::kFaddp; break;
-                case 0xE0: out.mnemonic = Mnemonic::kFaddp; break;
-                case 0xE8: out.mnemonic = Mnemonic::kFsubp; break;
-                case 0xF0: out.mnemonic = Mnemonic::kFdivp; break;
+                case 0: out.mnemonic = Mnemonic::kFaddp; break;
+                case 1: out.mnemonic = Mnemonic::kFmulp; break;
+                case 3: out.mnemonic = modrm == 0xD9 ? Mnemonic::kFcompp
+                                                    : Mnemonic::kUnsupportedX87;
+                        break;
+                case 4: out.mnemonic = Mnemonic::kFsubrp; break;
+                case 5: out.mnemonic = Mnemonic::kFsubp; break;
+                case 6: out.mnemonic = Mnemonic::kFdivrp; break;
+                case 7: out.mnemonic = Mnemonic::kFdivp; break;
                 default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
                 }
                 break;
             case 0xDF:
-                switch (modrm)
-                {
-                case 0xE0: out.mnemonic = Mnemonic::kFstswAx; break;
-                case 0xE8: case 0xE9: case 0xEA: case 0xEB:
-                case 0xEC: case 0xED: case 0xEE: case 0xEF:
-                    out.mnemonic = Mnemonic::kFucomip; break;
-                case 0xF0: case 0xF1: case 0xF2: case 0xF3:
-                case 0xF4: case 0xF5: case 0xF6: case 0xF7:
-                    out.mnemonic = Mnemonic::kFcomip; break;
-                default: out.mnemonic = Mnemonic::kUnsupportedX87; break;
-                }
+                if (modrm == 0xE0)
+                    out.mnemonic = Mnemonic::kFstswAx;        // fnstsw ax
+                else if (regField == 5)
+                    out.mnemonic = Mnemonic::kFucomip;        // fucomip st,st(i)
+                else if (regField == 6)
+                    out.mnemonic = Mnemonic::kFcomip;         // fcomip st,st(i)
+                else
+                    out.mnemonic = Mnemonic::kUnsupportedX87; // ffreep
                 break;
             default:
                 out.mnemonic = Mnemonic::kUnsupportedX87;
                 break;
+            }
+        }
+
+        void DecodeX87(Cursor& cursor, Instruction& out, uint8_t opcode)
+        {
+            uint8_t modrm = 0;
+            if (!cursor.Take(modrm))
+            {
+                out.mnemonic = Mnemonic::kInvalid;
+                return;
+            }
+            const uint8_t modField = static_cast<uint8_t>(modrm >> 6);
+            const uint8_t regField = static_cast<uint8_t>((modrm >> 3) & 7);
+            const uint8_t rmField = static_cast<uint8_t>(modrm & 7);
+            out.group = regField;
+            out.regReg = regField;
+            out.rmReg = rmField;
+            out.opcode = opcode;
+            out.vectorSize = 0;
+            out.operandSize = 4;
+
+            if (modField == 3)
+            {
+                DecodeX87Register(out, opcode, modrm, regField);
+            }
+            else
+            {
+                // Re-decode the ModRM byte we already consumed so the
+                // addressing bytes (SIB/displacement) are parsed as well.
+                --cursor.index;
+                uint8_t mod2 = 0, reg2 = 0, rm2 = 0;
+                if (!DecodeModRm(cursor, out, mod2, reg2, rm2))
+                {
+                    out.mnemonic = Mnemonic::kInvalid;
+                    return;
+                }
+                // fnstsw [mem] and fnstcw [mem] carry a 16-bit operand; the
+                // env/save forms carry their whole frame, so the sizes the
+                // memory decoder set have to survive.
+                DecodeX87Memory(out, opcode, regField);
             }
             // Instruction length is what the cursor consumed either way.
             out.length = static_cast<uint8_t>(cursor.index);
@@ -643,9 +700,20 @@ namespace tod::guest
             case 0x2C:
             case 0x2D:
             {
+                // 66 form: cvttps2pi / cvtps2pi, whose destination is an MMX
+                // register and whose source is an xmm register or m64.
+                if (cursor.operand16 && !out.repPrefix && !out.repnePrefix)
+                {
+                    const Mnemonic mnemonic = secondOpcode == 0x2C ? Mnemonic::kCvttps2pi
+                                                                  : Mnemonic::kCvtps2pi;
+                    out.mmx = true;
+                    withModRm(mnemonic, 4, 8);
+                    out.mnemonic = mnemonic;
+                    break;
+                }
                 const Mnemonic mnemonic = out.repPrefix ? Mnemonic::kCvttss2si
                                         : out.repnePrefix ? Mnemonic::kCvttsd2si
-                                        : Mnemonic::kUnsupportedSse; // 66: cvttpd2pi
+                                        : Mnemonic::kUnsupportedSse;
                 withModRm(mnemonic, 4, out.repnePrefix ? 8 : 4);
                 out.mnemonic = mnemonic;
                 break;
@@ -705,15 +773,25 @@ namespace tod::guest
                 Mnemonic mnemonic = SseArithmetic(secondOpcode, out.repnePrefix, out.repPrefix, vectorSize);
                 if (secondOpcode == 0x5A)
                 {
+                    // cvtps2pd (no prefix), cvtpd2ps (66) and the scalar
+                    // cvtss2sd (F3) / cvtsd2ss (F2) forms.
                     if (out.repPrefix)
                         mnemonic = Mnemonic::kCvtss2sd;
                     else if (out.repnePrefix)
                         mnemonic = Mnemonic::kCvtsd2ss;
+                    else if (cursor.operand16)
+                        mnemonic = Mnemonic::kCvtpd2ps;
                     else
-                        mnemonic = Mnemonic::kUnsupportedSse;
+                        mnemonic = Mnemonic::kCvtps2pd;
                 }
                 if (secondOpcode == 0x5B)
-                    mnemonic = Mnemonic::kUnsupportedSse;
+                {
+                    // cvtdq2ps (no prefix), cvtps2dq (66), cvttps2dq (F3).
+                    mnemonic = out.repPrefix ? Mnemonic::kCvttps2dq
+                             : out.repnePrefix ? Mnemonic::kUnsupportedSse
+                             : cursor.operand16 ? Mnemonic::kCvtps2dq
+                                                : Mnemonic::kCvtdq2ps;
+                }
                 withModRm(mnemonic, 4, vectorSize);
                 out.mnemonic = mnemonic;
                 break;
@@ -909,10 +987,14 @@ namespace tod::guest
                     break;
                 }
                 // lfence/mfence/sfence (/5, /6, /7) are ordering hints with no
-                // effect on a single-threaded interpreter. fxsave, fxrstor,
-                // ldmxcsr, stmxcsr and clflush touch state the core does not
-                // model, so they stay unsupported.
-                out.mnemonic = reg >= 5 ? Mnemonic::kSseFence : Mnemonic::kUnsupportedSse;
+                // effect on a single-threaded interpreter. ldmxcsr/stmxcsr
+                // (/2, /3) only round-trip a control word the core stores but
+                // does not obey. fxsave/fxrstor and clflush stay unsupported.
+                out.mnemonic = reg == 2 ? Mnemonic::kLdmxcsr
+                             : reg == 3 ? Mnemonic::kStmxcsr
+                             : reg >= 5 ? Mnemonic::kSseFence
+                                        : Mnemonic::kUnsupportedSse;
+                out.operandSize = 4;
                 break;
             }
             case 0xAF: withModRm(Mnemonic::kImul, 4, 0); break;
@@ -1607,23 +1689,14 @@ namespace tod::guest
         case Mnemonic::kInvalid:
         case Mnemonic::kUnsupportedSse:
         case Mnemonic::kUnsupportedX87:
-        case Mnemonic::kIret:
-        case Mnemonic::kInto:
         case Mnemonic::kIn:
         case Mnemonic::kOut:
         case Mnemonic::kIns:
         case Mnemonic::kOuts:
-        case Mnemonic::kCpuid:
         case Mnemonic::kDaA:
         case Mnemonic::kDas:
         case Mnemonic::kAaA:
         case Mnemonic::kAaS:
-        case Mnemonic::kFnstenv:
-        case Mnemonic::kFldenv:
-        case Mnemonic::kFsave:
-        case Mnemonic::kFrstor:
-        case Mnemonic::kFincstp:
-        case Mnemonic::kFdecstp:
         case Mnemonic::kFstsw:
         case Mnemonic::kBswap:
         case Mnemonic::kCmpps:
@@ -1918,6 +1991,41 @@ namespace tod::guest
         case Mnemonic::kFincstp: return "fincstp";
         case Mnemonic::kFdecstp: return "fdecstp";
         case Mnemonic::kFnop: return "fnop";
+        case Mnemonic::kFnsave: return "fnsave";
+        case Mnemonic::kFcmov: return "fcmov";
+        case Mnemonic::kFcompp: return "fcompp";
+        case Mnemonic::kFtst: return "ftst";
+        case Mnemonic::kFxam: return "fxam";
+        case Mnemonic::kFprem1: return "fprem1";
+        case Mnemonic::kFxtract: return "fxtract";
+        case Mnemonic::kFrndint: return "frndint";
+        case Mnemonic::kFscale: return "fscale";
+        case Mnemonic::kFyl2xp1: return "fyl2xp1";
+        case Mnemonic::kFldl2t: return "fldl2t";
+        case Mnemonic::kFldl2e: return "fldl2e";
+        case Mnemonic::kFldlg2: return "fldlg2";
+        case Mnemonic::kFldln2: return "fldln2";
+        case Mnemonic::kFnclex: return "fnclex";
+        case Mnemonic::kFiadd: return "fiadd";
+        case Mnemonic::kFimul: return "fimul";
+        case Mnemonic::kFicom: return "ficom";
+        case Mnemonic::kFicomp: return "ficomp";
+        case Mnemonic::kFisub: return "fisub";
+        case Mnemonic::kFisubr: return "fisubr";
+        case Mnemonic::kFidiv: return "fidiv";
+        case Mnemonic::kFidivr: return "fidivr";
+        case Mnemonic::kFbld: return "fbld";
+        case Mnemonic::kFbstp: return "fbstp";
+        case Mnemonic::kFisttp: return "fisttp";
+        case Mnemonic::kCvtdq2ps: return "cvtdq2ps";
+        case Mnemonic::kCvtps2dq: return "cvtps2dq";
+        case Mnemonic::kCvttps2dq: return "cvttps2dq";
+        case Mnemonic::kCvtps2pd: return "cvtps2pd";
+        case Mnemonic::kCvtpd2ps: return "cvtpd2ps";
+        case Mnemonic::kCvtps2pi: return "cvtps2pi";
+        case Mnemonic::kCvttps2pi: return "cvttps2pi";
+        case Mnemonic::kLdmxcsr: return "ldmxcsr";
+        case Mnemonic::kStmxcsr: return "stmxcsr";
         case Mnemonic::kUnsupportedX87: return "x87?";
         case Mnemonic::kCount: return "count";
         }

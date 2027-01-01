@@ -428,6 +428,97 @@ hundred instructions: `iret`, `into`, `cpuid`, the float↔int/`cvt*ps` forms an
 `PT_TLS` alignment patch, unit suite, scanner (identical 99.538%) and the full
 round-trip sweep all clean under `qemu-aarch64`.
 
+#### A8 slice 3 — remaining x87 encodings, control and SSE conversions (2027-01-01)
+
+Status: **done** for the ordinary x86 set. This slice closes every gap that
+slice 2 had listed as a real instruction gap; what remains is a bundled 3DNow!
+instruction family plus data:
+
+- [x] x87 decoder rewrite. `DecodeX87Memory` now covers all eight escape groups
+      (`D8`–`DF`) and their `modrm.reg` sub-tables, and `DecodeX87Register`
+      carries corrected tables for the `D8`/`DC`/`DE` register forms plus the
+      `D9`/`DB`/`DD`/`DA` two-operand groups (`fcmov*`, `fnclex`, `fninit`,
+      `fcompp`, `fucompp`). The `D8` register form targets `st(0)` with `st(i)`
+      as operand; the `DC`/`DE` forms target `st(i)` — the difference is carried
+      by `Instruction::resultInRm` rather than by special-casing opcodes, which
+      also fixed a destination/operand swap in the `kFadd`–`kFdivr` bodies.
+- [x] x87 semantics: `fcom`/`fcomp`/`fucom` family now handle the `m64` (`DC`/`DD`)
+      encodings; `fst`/`fstp`/`fist`/`fistp` register forms read `st(0)`;
+      `fisttp`, `fbld`/`fbstp` (packed BCD), the transcendental group
+      (`f2xm1`, `fyl2x`, `fyl2xp1`, `fsin`, `fcos`, `fsincos`, `fpatan`,
+      `fptan`, `fprem`, `fprem1`, `frndint`, `fscale`, `fxtract`) and the
+      constants (`fld1`, `fldz`, `fldpi`, `fldl2t`, `fldl2e`, `fldlg2`,
+      `fldln2`) execute, together with `fnstenv`/`fldenv`/`fnsave`/`frstor`
+      (28-byte environment, 108-byte save area), `fnclex`, `fincstp`/`fdecstp`
+      and `fcmov*` (integer condition flags).
+- [x] SSE conversions: `0F 2C/2D` (`cvt*tps2pi`, MMX destination, XMM source),
+      `0F 5A`/`66 0F 5A` (`cvtps2pd`/`cvtpd2ps`), `0F 5B`/`66 0F 5B`/`F3 0F 5B`
+      (`cvtdq2ps`, `cvtps2dq`, `cvttps2dq`), and `0F AE /2`→`ldmxcsr`,
+      `/3`→`stmxcsr` against `VectorState::mxcsr`.
+- [x] Control: `cpuid` (leaf 0 vendor `GenuineIntel`/max leaf 1, leaf 1 EDX
+      fpu/tsc/cmov/mmx/fxsr/sse/sse2 and ECX clear), `into`, `iret`.
+
+Measured coverage of the same `.text`: **1,687,101 executable = 99.567%**
+(1,694,444 decoded instructions, 247 distinct mnemonics, 46 undecodable bytes,
+5,968,742 of 5,968,788 bytes decoded = 99.999%). The round-trip sweep executes
+all 1,687,101 (272,095 traps: 168,247 memory faults and 94,721 halts) with
+**0 length mismatches**; the unit suite is 206 assertions. Remaining
+unsupported: `invalid` 7,313, `sse?` 17, `x87?` 13.
+
+What the residual actually is — and a correction to slice 2:
+
+- The 30 non-`invalid` entries and the 46 undecodable bytes were re-checked one
+  by one with the raw bytes around each address. Every one lies inside a table
+  of 4-byte little-endian offsets (e.g. `0x49DA31` sits in a run of
+  `d8 49 00 | 6a d8 49 00 | a7 d8 49 00` entries and real code resumes at
+  `0x49DA3F` with `sub esp,0x58`), inside a `0F` alignment fill run, or is a
+  mid-entry landing. Those are data.
+- The `invalid` group is **not** all data. Slice 2 recorded the 1,265 `0F 0F`
+  decodes as "the image's alignment fill"; that reading was wrong. Only a
+  188-byte run of `0F` bytes at `0x97E069` is fill. The rest are **3DNow!
+  `pf*` instructions**: `0F 0F /r ib` is the 3DNow! escape, and the AMD opcode
+  byte behind it is in use across the whole set (`0xB4` pfmul ×362, `0x9E`
+  pfadd ×282, `0x9A` pfsub ×87, `0xAE` pfacc ×51, `0xB6` pfrcpit2 ×42, `0x96`
+  pfrcp ×23, `0x90` pfcmpge ×22, `0xA6` pfrcpit1 ×17, `0x97` pfrsqrt ×14,
+  `0xAA` pfsubr ×13, `0x0D` pi2fd ×11, `0xBB` pswapd ×9, `0x1D` pf2id ×8,
+  `0x8E` pfpnacc ×6, `0xA0`/`0xA7` ×6 each, `0x0C`/`0x8A`/`0x94`/`0xA4`/`0xB0`
+  1–3 each) — the mnemonics are `objdump`'s, confirmed by encoding
+  `0F 0F C1 <imm8>` for every opcode found. Counting only `0F 0F` entries whose
+  opcode byte is a real 3DNow! opcode gives **967 instructions**, plus 109
+  `0F 0E` `femms`: **1,076 in total**, all inside the tail region.
+- The `0x970000–0x9B2000` tail is therefore **code, not a data island**: it
+  has function prologues (`mov edi,edi / push ebp / mov ebp,esp / sub esp,…`),
+  `… femms; ret imm16` epilogues, MMX loads of globals (`0F 6F 35 <abs32>`)
+  and 53 distinct entry points reached by 146 direct `call`/`jmp` from below
+  `0x970000`. The chain into it is engine → `0x963FA3` (called from
+  `0x463798`) → `0x970202`. It also holds ordinary 32-bit helpers (e.g.
+  `0x970202` is `mov eax,ecx / zero 5 dwords / ret`) and `mov eax,imm32 /
+  jmp rel32` import-thunk tables, which is why the region reports both table
+  bytes and real gaps.
+- 5,558 of the 7,343 unsupported entries sit in that tail, 1,785 elsewhere.
+  The remaining 298 of the 1,265 `0F 0F`-opening entries carry an opcode byte
+  outside the 3DNow! set and are desync debris: because `0F 0F /r ib` currently
+  decodes as a 2-byte `invalid`, the following `modrm`/`ib` bytes are decoded as
+  unrelated instructions, and sometimes land on another `0F 0F` pair. Which of
+  those 298 are real 3DNow! instructions cannot be settled without decoding the
+  escape properly, so the honest count of unported instructions is *at least*
+  1,076 and the exact figure is measured after the next slice rather than
+  estimated now.
+
+So the honest state after slice 3: every *ordinary* x86 encoding the image
+uses executes, and the one remaining real instruction family is **3DNow!**
+(~1,076 `pf*`/`femms` instructions in the tail). It is selected only if the
+guest advertises 3DNow, and this core's `cpuid` currently returns only basic
+leaf 1 and no extended leaves, so a CPU-dispatch in that library should take
+its SSE path — that is *inferred*, not observed. 3DNow! support is the
+immediate next slice.
+
+arm64 validation repeated for this slice: NDK r26 static build, `PT_TLS`
+alignment patch, 206-assertion unit suite, scanner (identical 99.567%: 1,694,444
+decoded, 1,687,101 executable, 7,343 unsupported, 247 mnemonics) and the full
+round-trip sweep (identical trap counts, 0 mismatches) all clean under
+`qemu-aarch64`.
+
 ## 5. Testing strategy
 
 - **Host (Linux) regression:** every `compat` change keeps clean configure/build

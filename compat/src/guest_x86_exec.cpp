@@ -6,9 +6,9 @@
 // work — on arm64 the guest code cannot be executed natively.
 //
 // Not implemented yet (reported as faults, and counted by the coverage
-// scanner): BCD adjust, iret/into/cpuid, the float->int and reciprocal SSE
-// conversions, mmx/xmm byte shuffles (pshufhw/pshuflw, psrldq/pslldq) and the
-// x87 environment save/restore forms.
+// scanner): BCD adjust and the legacy port I/O instructions (in/out/ins/outs),
+// which a user-mode image cannot use anyway, plus the reciprocal SSE
+// estimates and mmx/xmm byte shuffles (pshufhw/pshuflw, psrldq/pslldq).
 
 #include "guest_x86.h"
 
@@ -108,6 +108,109 @@ namespace tod::guest
             uint32_t bits = 0;
             std::memcpy(&bits, &value, sizeof(bits));
             return bits;
+        }
+
+        // ------------------------------------------------------------------
+        // 80-bit x87 extended-precision conversion. The host `long double` is
+        // 80-bit on x86 but 128-bit IEEE quad on arm64, so a memcpy between the
+        // guest image and a host long double is only correct on x86. Assembling
+        // the fields explicitly keeps the core host independent.
+        // ------------------------------------------------------------------
+        double ExtendedToDouble(const uint8_t in[10])
+        {
+            uint64_t significand = 0;
+            for (int i = 0; i < 8; ++i)
+                significand |= static_cast<uint64_t>(in[i]) << (8 * i);
+            const uint16_t signExponent = static_cast<uint16_t>(in[8] | (in[9] << 8));
+            const bool negative = (signExponent & 0x8000u) != 0;
+            const int exponent = signExponent & 0x7FFFu;
+
+            uint64_t bits = 0;
+            if (exponent == 0x7FFF)
+            {
+                bits = 0x7FF0000000000000ull;
+                if (significand != 0x8000000000000000ull) // NaN, not infinity
+                    bits |= 0x0008000000000000ull | ((significand >> 11) & 0xFFFFFFFFFFFFFull);
+            }
+            else if (exponent != 0 || significand != 0)
+            {
+                // Normal: significand * 2^(exponent-16383-63). The subnormal
+                // and pseudo-denormal forms (exponent == 0) use the smallest
+                // extended exponent, which is what ldexp below computes.
+                const int scale = (exponent == 0 ? 1 : exponent) - 16383 - 63;
+                const double magnitude = std::ldexp(static_cast<double>(significand), scale);
+                std::memcpy(&bits, &magnitude, 8);
+            }
+            if (negative)
+                bits |= 0x8000000000000000ull;
+            double value = 0.0;
+            std::memcpy(&value, &bits, 8);
+            return value;
+        }
+
+        void DoubleToExtended(double value, uint8_t out[10])
+        {
+            uint64_t bits = 0;
+            std::memcpy(&bits, &value, 8);
+            const bool negative = (bits >> 63) != 0;
+            const int biased = static_cast<int>((bits >> 52) & 0x7FF);
+            const uint64_t fraction = bits & 0xFFFFFFFFFFFFFull;
+
+            uint64_t significand = 0;
+            uint16_t signExponent = 0;
+            if (biased == 0x7FF)
+            {
+                signExponent = 0x7FFF;
+                significand = fraction ? (0x8000000000000000ull | (fraction << 11))
+                                       : 0x8000000000000000ull;
+            }
+            else if (biased != 0 || fraction != 0)
+            {
+                int exponent = 0;
+                // frexp keeps the value exact: the mantissa carries at most 53
+                // bits, so scaling it by 2^64 into a uint64 loses nothing.
+                const double mantissa = std::frexp(std::fabs(value), &exponent);
+                significand = static_cast<uint64_t>(std::ldexp(mantissa, 64));
+                signExponent = static_cast<uint16_t>(exponent - 1 + 16383);
+            }
+            if (negative)
+                signExponent |= 0x8000u;
+            for (int i = 0; i < 8; ++i)
+                out[i] = static_cast<uint8_t>((significand >> (8 * i)) & 0xFF);
+            out[8] = static_cast<uint8_t>(signExponent & 0xFF);
+            out[9] = static_cast<uint8_t>(signExponent >> 8);
+        }
+
+        // 18 packed BCD digits plus a sign byte, as used by fbld/fbstp.
+        double BcdToDouble(const uint8_t in[10])
+        {
+            double value = 0.0;
+            for (int i = 8; i >= 0; --i)
+            {
+                const int low = in[i] & 0x0F;
+                const int high = (in[i] >> 4) & 0x0F;
+                value = value * 100.0 + (high * 10 + low);
+            }
+            return (in[9] & 0x80) ? -value : value;
+        }
+
+        void DoubleToBcd(double value, uint8_t out[10])
+        {
+            std::memset(out, 0, 10);
+            const bool negative = value < 0.0;
+            if (negative)
+                value = -value;
+            // fbstp writes 18 digits, truncating toward zero.
+            double remaining = std::trunc(value);
+            for (int i = 0; i < 9; ++i)
+            {
+                const double chunk = std::fmod(remaining, 100.0);
+                remaining = (remaining - chunk) / 100.0;
+                const int pair = static_cast<int>(chunk);
+                out[i] = static_cast<uint8_t>(((pair / 10) << 4) | (pair % 10));
+            }
+            if (negative)
+                out[9] |= 0x80;
         }
 
         // ------------------------------------------------------------------
@@ -1339,6 +1442,78 @@ namespace tod::guest
             return StopReason::kHalt;
         }
 
+        case Mnemonic::kInto:
+        {
+            // INTO traps on overflow only. There is no guest vector to
+            // dispatch, so an overflow is reported as a halt the engine sees.
+            if (!Flag(cpu_, kOf))
+                break;
+            trap.reason = StopReason::kHalt;
+            trap.address = instructionAddress;
+            trap.detail = "into (integer overflow trap)";
+            return StopReason::kHalt;
+        }
+
+        case Mnemonic::kIret:
+        {
+            // Flat 32-bit model: pop eip, cs, eflags. A same-privilege return
+            // does not pop esp/ss, which is the only shape a ring-3 image can
+            // legitimately produce.
+            uint32_t eip = 0, cs = 0, eflags = 0;
+            if (!Pop32(eip) || !Pop32(cs) || !Pop32(eflags))
+                return trap.reason;
+            if ((cs & 3) != 3)
+            {
+                trap.reason = StopReason::kFault;
+                trap.address = instructionAddress;
+                trap.detail = "iret to a non-user code selector";
+                return StopReason::kFault;
+            }
+            cpu_.eip = eip;
+            cpu_.eflags = (eflags & 0x0FD5) | 0x2;
+            break;
+        }
+
+        case Mnemonic::kCpuid:
+        {
+            // A synthetic Pentium-4-class identity: the feature words advertise
+            // exactly the extensions this interpreter implements (FPU, TSC,
+            // CX8, CMOV, MMX, FXSR/SSE, SSE2) so guest feature detection
+            // selects the code paths the core can run.
+            const uint32_t leaf = cpu_.reg[kEax];
+            uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+            if (leaf == 0)
+            {
+                eax = 1;             // highest basic leaf
+                ebx = 0x756E6547u;   // "Genu"
+                edx = 0x49656E69u;   // "ineI"
+                ecx = 0x6C65746Eu;   // "ntel"
+            }
+            else if (leaf == 1)
+            {
+                eax = 0x00000F29u;   // family 6, model 2, stepping 9
+                ebx = 0;             // brand/apic id unused
+                ecx = 0;
+                edx = (1u << 0) |    // fpu
+                      (1u << 3) |    // pse
+                      (1u << 4) |    // tsc
+                      (1u << 5) |    // msr
+                      (1u << 8) |    // cx8
+                      (1u << 11) |   // sep
+                      (1u << 15) |   // cmov
+                      (1u << 19) |   // clflush
+                      (1u << 23) |   // mmx
+                      (1u << 24) |   // fxsr
+                      (1u << 25) |   // sse
+                      (1u << 26);    // sse2
+            }
+            cpu_.reg[kEax] = eax;
+            cpu_.reg[kEbx] = ebx;
+            cpu_.reg[kEcx] = ecx;
+            cpu_.reg[kEdx] = edx;
+            break;
+        }
+
         case Mnemonic::kHlt:
         {
             trap.reason = StopReason::kHalt;
@@ -2250,6 +2425,135 @@ namespace tod::guest
             break;
         }
 
+        case Mnemonic::kCvtdq2ps:
+        case Mnemonic::kCvtps2dq:
+        case Mnemonic::kCvttps2dq:
+        {
+            // Whole-register integer<->float conversions. cvtps2dq rounds per
+            // the MXCSR rounding mode (round-to-nearest here); cvttps2dq
+            // truncates. A lane that is NaN or out of range becomes the
+            // integer indefinite value, which is what hardware stores.
+            uint8_t source[16] = {}, result[16] = {};
+            if (!ReadVector(instruction, true, source, 16, trap))
+                return trap.reason;
+            const bool truncate = instruction.mnemonic == Mnemonic::kCvttps2dq;
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                if (instruction.mnemonic == Mnemonic::kCvtdq2ps)
+                {
+                    int32_t value = 0;
+                    std::memcpy(&value, source + lane * 4, 4);
+                    const float converted = static_cast<float>(value);
+                    std::memcpy(result + lane * 4, &converted, 4);
+                }
+                else
+                {
+                    float value = 0.0f;
+                    std::memcpy(&value, source + lane * 4, 4);
+                    int32_t converted = 0x80000000u;
+                    const double rounded = truncate ? std::trunc(value)
+                                                    : std::nearbyint(static_cast<double>(value));
+                    if (!std::isnan(value) && rounded >= -2147483648.0 && rounded < 2147483648.0)
+                        converted = static_cast<int32_t>(rounded);
+                    std::memcpy(result + lane * 4, &converted, 4);
+                }
+            }
+            if (!WriteVector(instruction, false, result, 16, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCvtps2pd:
+        case Mnemonic::kCvtpd2ps:
+        {
+            // Narrowing/widening conversions only touch the lanes they need:
+            // cvtps2pd doubles the low two floats, cvtpd2ps halves two doubles
+            // and zeroes the upper 64 bits of the destination.
+            uint8_t source[16] = {}, result[16] = {};
+            if (!ReadVector(instruction, true, source, 16, trap))
+                return trap.reason;
+            if (!ReadVector(instruction, false, result, 16, trap))
+                return trap.reason;
+            if (instruction.mnemonic == Mnemonic::kCvtps2pd)
+            {
+                for (int lane = 0; lane < 2; ++lane)
+                {
+                    float value = 0.0f;
+                    std::memcpy(&value, source + lane * 4, 4);
+                    const double converted = static_cast<double>(value);
+                    std::memcpy(result + lane * 8, &converted, 8);
+                }
+            }
+            else
+            {
+                std::memset(result, 0, 16);
+                for (int lane = 0; lane < 2; ++lane)
+                {
+                    double value = 0.0;
+                    std::memcpy(&value, source + lane * 8, 8);
+                    const float converted = static_cast<float>(value);
+                    std::memcpy(result + lane * 4, &converted, 4);
+                }
+            }
+            if (!WriteVector(instruction, false, result, 16, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kCvtps2pi:
+        case Mnemonic::kCvttps2pi:
+        {
+            // SSE -> MMX: convert the low two floats into two signed dwords.
+            // The destination is an MMX register but the source is an XMM
+            // register, so ReadVector (which follows instruction.mmx) cannot be
+            // used for the source.
+            const bool truncate = instruction.mnemonic == Mnemonic::kCvttps2pi;
+            uint8_t source[8] = {}, result[8] = {};
+            if (instruction.rmIsMemory)
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (!ReadBytes(address, source, 8, trap))
+                    return trap.reason;
+            }
+            else
+                std::memcpy(source, vectors_.xmm[instruction.rmReg & 7], 8);
+            for (int lane = 0; lane < 2; ++lane)
+            {
+                float value = 0.0f;
+                std::memcpy(&value, source + lane * 4, 4);
+                int32_t converted = 0x80000000u;
+                const double rounded = truncate ? std::trunc(value)
+                                                : std::nearbyint(static_cast<double>(value));
+                if (!std::isnan(value) && rounded >= -2147483648.0 && rounded < 2147483648.0)
+                    converted = static_cast<int32_t>(rounded);
+                std::memcpy(result + lane * 4, &converted, 4);
+            }
+            if (!WriteVector(instruction, false, result, 8, trap))
+                return trap.reason;
+            break;
+        }
+
+        case Mnemonic::kLdmxcsr:
+        {
+            uint32_t address = 0;
+            ResolveAddress(instruction.rm, address);
+            uint32_t value = 0;
+            if (!ReadBytes(address, &value, 4, trap))
+                return trap.reason;
+            vectors_.mxcsr = value;
+            break;
+        }
+
+        case Mnemonic::kStmxcsr:
+        {
+            uint32_t address = 0;
+            ResolveAddress(instruction.rm, address);
+            if (!WriteBytes(address, &vectors_.mxcsr, 4, trap))
+                return trap.reason;
+            break;
+        }
+
         // ------------------------------------------------------------------
         // x87
         // ------------------------------------------------------------------
@@ -2259,6 +2563,25 @@ namespace tod::guest
             const auto st = [&](int index) -> double& { return x87_.st[(top + index) & 7]; };
             const auto push = [&](double value) { top = (top - 1) & 7; x87_.top = top; x87_.st[top] = value; };
             const auto popStack = [&]() { top = (top + 1) & 7; x87_.top = top; };
+            // x87 condition code bits: C3 = 0x4000, C2 = 0x0400, C1 = 0x0200,
+            // C0 = 0x0100.
+            const auto setConditionBits = [&](bool c3, bool c2, bool c1, bool c0)
+            {
+                x87_.status = static_cast<uint16_t>((x87_.status & ~0x4700u) |
+                                                    (c3 ? 0x4000u : 0) |
+                                                    (c2 ? 0x0400u : 0) |
+                                                    (c1 ? 0x0200u : 0) |
+                                                    (c0 ? 0x0100u : 0));
+            };
+            // Shared ordered/unordered comparison used by ftst and fcompp: C3
+            // (ZF) = equal, C2 (PF) = unordered, C0 (CF) = less than.
+            const auto compareConditionBits = [&](double left, double right)
+            {
+                const bool unordered = std::isnan(left) || std::isnan(right);
+                const bool equal = !unordered && left == right;
+                const bool less = !unordered && left < right;
+                setConditionBits(equal, unordered, false, less);
+            };
 
             switch (instruction.mnemonic)
             {
@@ -2287,9 +2610,7 @@ namespace tod::guest
                         uint8_t value[10] = {};
                         if (!ReadBytes(address, value, 10, trap))
                             return trap.reason;
-                        long double extended = 0.0L;
-                        std::memcpy(&extended, value, sizeof(value));
-                        push(static_cast<double>(extended));
+                        push(ExtendedToDouble(value));
                     }
                     else
                     {
@@ -2337,10 +2658,9 @@ namespace tod::guest
             case Mnemonic::kFistp:
             {
                 double value = 0.0;
-                if (instruction.rmIsMemory)
-                    value = st(0);
-                else
-                    value = st(instruction.rmReg & 7);
+                // fst/fstp/fist/fistp all read st(0); the register forms
+                // (fst st(i), fstp st(i)) copy it into st(i).
+                value = st(0);
                 const bool integer = instruction.mnemonic == Mnemonic::kFist ||
                                      instruction.mnemonic == Mnemonic::kFistp;
                 if (instruction.rmIsMemory)
@@ -2431,14 +2751,16 @@ namespace tod::guest
                     }
                 }
                 else
-                    operand = st(instruction.rmReg & 7);
+                    // DC register forms read st(0) as the operand and write
+                    // st(i); the D8 forms read st(i) and write st(0).
+                    operand = instruction.resultInRm ? st(0) : st(instruction.rmReg & 7);
 
-                // Memory forms and the DC/DE register forms accumulate into
-                // st(i); the D8 register forms accumulate into st(0).
-                double& destination = (!instruction.rmIsMemory &&
-                                       (instruction.opcode == 0xDC || instruction.opcode == 0xDE))
-                                    ? st(instruction.rmReg & 7)
-                                    : st(0);
+                // Memory forms always target st(0). Register forms target st(i)
+                // only in the DC group (fadd st(i), st(0)); the D8 group
+                // (fadd st(0), st(i)) has st(0) as the destination, so the
+                // decoder's resultInRm flag distinguishes them.
+                double& destination = instruction.resultInRm ? st(instruction.rmReg & 7)
+                                                            : st(0);
                 switch (instruction.mnemonic)
                 {
                 case Mnemonic::kFadd: destination += operand; break;
@@ -2508,10 +2830,18 @@ namespace tod::guest
                 {
                     uint32_t address = 0;
                     ResolveAddress(instruction.rm, address);
-                    float value = 0.0f;
-                    if (!ReadBytes(address, &value, 4, trap))
-                        return trap.reason;
-                    operand = value;
+                    if (instruction.operandSize == 8)
+                    {
+                        if (!ReadBytes(address, &operand, 8, trap))
+                            return trap.reason;
+                    }
+                    else
+                    {
+                        float value = 0.0f;
+                        if (!ReadBytes(address, &value, 4, trap))
+                            return trap.reason;
+                        operand = value;
+                    }
                 }
                 else
                     operand = st(instruction.rmReg & 7);
@@ -2647,6 +2977,292 @@ namespace tod::guest
                 const double divisor = st(1);
                 st(0) = std::fmod(st(0), divisor);
                 x87_.status = static_cast<uint16_t>(x87_.status & ~0x0400u); // C2 = 0: complete
+                break;
+            }
+
+            // ------------------------------------------------------------------
+            // Integer (BCD/m16/m32/m64) memory forms and the transcendental /
+            // constant group. All of these were confirmed against a real x87 on
+            // this host before being modelled (see PORT_NOTES.md §317).
+            // ------------------------------------------------------------------
+            case Mnemonic::kFiadd: case Mnemonic::kFimul:
+            case Mnemonic::kFisub: case Mnemonic::kFisubr:
+            case Mnemonic::kFidiv: case Mnemonic::kFidivr:
+            case Mnemonic::kFicom: case Mnemonic::kFicomp:
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                double operand = 0.0;
+                if (instruction.operandSize == 2)
+                {
+                    int16_t value = 0;
+                    if (!ReadBytes(address, &value, 2, trap))
+                        return trap.reason;
+                    operand = value;
+                }
+                else if (instruction.operandSize == 8)
+                {
+                    int64_t value = 0;
+                    if (!ReadBytes(address, &value, 8, trap))
+                        return trap.reason;
+                    operand = static_cast<double>(value);
+                }
+                else
+                {
+                    int32_t value = 0;
+                    if (!ReadBytes(address, &value, 4, trap))
+                        return trap.reason;
+                    operand = value;
+                }
+                switch (instruction.mnemonic)
+                {
+                case Mnemonic::kFiadd: st(0) += operand; break;
+                case Mnemonic::kFimul: st(0) *= operand; break;
+                case Mnemonic::kFisub: st(0) -= operand; break;
+                case Mnemonic::kFisubr: st(0) = operand - st(0); break;
+                case Mnemonic::kFidiv: st(0) /= operand; break;
+                case Mnemonic::kFidivr: st(0) = operand / st(0); break;
+                case Mnemonic::kFicom: compareConditionBits(st(0), operand); break;
+                default:
+                    compareConditionBits(st(0), operand);
+                    popStack();
+                    break;
+                }
+                break;
+            }
+
+            case Mnemonic::kFisttp:
+            {
+                // Always truncates toward zero, then pops (SSE3 form; also the
+                // DB /1 and DD /1 encodings).
+                const double value = std::trunc(st(0));
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (instruction.operandSize == 2)
+                {
+                    const int16_t converted = static_cast<int16_t>(value);
+                    if (!WriteBytes(address, &converted, 2, trap))
+                        return trap.reason;
+                }
+                else if (instruction.operandSize == 8)
+                {
+                    const int64_t converted = static_cast<int64_t>(value);
+                    if (!WriteBytes(address, &converted, 8, trap))
+                        return trap.reason;
+                }
+                else
+                {
+                    const int32_t converted = static_cast<int32_t>(value);
+                    if (!WriteBytes(address, &converted, 4, trap))
+                        return trap.reason;
+                }
+                popStack();
+                break;
+            }
+
+            case Mnemonic::kFbld:
+            {
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                uint8_t packed[10] = {};
+                if (!ReadBytes(address, packed, 10, trap))
+                    return trap.reason;
+                push(BcdToDouble(packed));
+                break;
+            }
+
+            case Mnemonic::kFbstp:
+            {
+                uint8_t packed[10] = {};
+                DoubleToBcd(st(0), packed);
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (!WriteBytes(address, packed, 10, trap))
+                    return trap.reason;
+                popStack();
+                break;
+            }
+
+            case Mnemonic::kFcompp:
+                compareConditionBits(st(0), st(1));
+                popStack();
+                popStack();
+                break;
+
+            case Mnemonic::kFtst:
+                compareConditionBits(st(0), 0.0);
+                break;
+
+            case Mnemonic::kFxam:
+            {
+                // Class bits observed on this host's x87: zero -> C3, normal
+                // and denormal -> C2, infinity -> C2|C0, NaN -> C0. C1 carries
+                // the sign for every class.
+                const double value = st(0);
+                bool c3 = false, c2 = false, c0 = false;
+                if (std::isnan(value))
+                    c0 = true;
+                else if (std::isinf(value))
+                    c2 = true, c0 = true;
+                else if (value == 0.0)
+                    c3 = true;
+                else
+                    c2 = true;
+                setConditionBits(c3, c2, std::signbit(value), c0);
+                break;
+            }
+
+            case Mnemonic::kFnclex:
+                // Clear the exception flags (bits 0-5) plus SF/ES (bits 6-7).
+                x87_.status = static_cast<uint16_t>(x87_.status & ~0x00FFu);
+                break;
+
+            case Mnemonic::kFldl2t: push(3.32192809488736234787); break;  // log2(10)
+            case Mnemonic::kFldl2e: push(1.44269504088896340736); break;  // log2(e)
+            case Mnemonic::kFldlg2: push(0.30102999566398119521); break;  // log10(2)
+            case Mnemonic::kFldln2: push(0.69314718055994530942); break;  // ln(2)
+
+            case Mnemonic::kFxtract:
+            {
+                // st(0) := unbiased exponent, then push the significand, so
+                // afterwards st(0) = significand and st(1) = exponent. The host
+                // check (fxtract of 12.0) gave st(0)=1.5, st(1)=3.
+                const double value = st(0);
+                if (value == 0.0 || std::isnan(value) || std::isinf(value))
+                {
+                    st(0) = std::isnan(value) ? value
+                          : value == 0.0 ? -std::numeric_limits<double>::infinity()
+                                         : value;
+                    push(std::isnan(value) || std::isinf(value) ? value : 0.0);
+                }
+                else
+                {
+                    int exponent = 0;
+                    const double significand = std::frexp(value, &exponent);
+                    st(0) = static_cast<double>(exponent - 1);
+                    push(significand * 2.0);
+                }
+                break;
+            }
+
+            case Mnemonic::kFprem1:
+            {
+                // IEEE 754 remainder (round-to-nearest quotient); the host
+                // check gave fprem1(10, 3) = 1 with C2 clear.
+                st(0) = std::remainder(st(0), st(1));
+                x87_.status = static_cast<uint16_t>(x87_.status & ~0x0400u); // C2 = 0: complete
+                break;
+            }
+
+            case Mnemonic::kFrndint:
+            {
+                // Round per the control word RC field: 0 nearest-even,
+                // 1 toward -inf, 2 toward +inf, 3 toward zero.
+                const unsigned rounding = (x87_.control >> 10) & 3;
+                if (rounding == 1)
+                    st(0) = std::floor(st(0));
+                else if (rounding == 2)
+                    st(0) = std::ceil(st(0));
+                else if (rounding == 3)
+                    st(0) = std::trunc(st(0));
+                else
+                    st(0) = std::nearbyint(st(0));
+                break;
+            }
+
+            case Mnemonic::kFscale:
+            {
+                // st(0) *= 2^trunc(st(1)); the host check gave 3 * 2^4 = 48.
+                const double scale = std::trunc(st(1));
+                if (scale > 4096.0)
+                    st(0) = std::isnan(st(0)) ? st(0) : std::copysign(
+                        std::numeric_limits<double>::infinity(), st(0));
+                else if (scale < -4096.0)
+                    st(0) = std::copysign(0.0, st(0));
+                else
+                    st(0) = std::ldexp(st(0), static_cast<int>(scale));
+                break;
+            }
+
+            case Mnemonic::kFyl2xp1:
+            {
+                const double result = st(1) * std::log2(st(0) + 1.0);
+                popStack();
+                st(0) = result;
+                break;
+            }
+
+            case Mnemonic::kFcmov:
+            {
+                // Conditional move st(0) <- st(i) on the integer flags, which
+                // is what the DA/DB register forms encode in ModRM.reg.
+                if (EvaluateCondition(instruction.condition, cpu_.eflags))
+                    st(0) = st(instruction.rmReg & 7);
+                break;
+            }
+
+            case Mnemonic::kFincstp:
+                top = (top + 1) & 7;
+                x87_.top = top;
+                break;
+
+            case Mnemonic::kFdecstp:
+                top = (top - 1) & 7;
+                x87_.top = top;
+                break;
+
+            case Mnemonic::kFnstenv:
+            case Mnemonic::kFnsave:
+            {
+                // 32-bit protected-mode environment: FCW @0, FSW @4, tag @8,
+                // instruction/data pointers @12..26. FNSAVE appends the eight
+                // 80-bit registers at offset 28 and re-initialises the unit.
+                const bool saveStack = instruction.mnemonic == Mnemonic::kFnsave;
+                uint8_t buffer[108] = {};
+                buffer[0] = static_cast<uint8_t>(x87_.control & 0xFF);
+                buffer[1] = static_cast<uint8_t>(x87_.control >> 8);
+                buffer[4] = static_cast<uint8_t>(x87_.status & 0xFF);
+                buffer[5] = static_cast<uint8_t>(x87_.status >> 8);
+                // The core does not model per-register validity, so only the
+                // low tag byte that ffree maintains is round-tripped.
+                buffer[8] = static_cast<uint8_t>(x87_.tag & 0xFF);
+                if (saveStack)
+                {
+                    for (int i = 0; i < 8; ++i)
+                        DoubleToExtended(st(i), buffer + 28 + i * 10);
+                }
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                if (!WriteBytes(address, buffer, saveStack ? 108 : 28, trap))
+                    return trap.reason;
+                if (saveStack)
+                {
+                    x87_ = X87State{};
+                    top = 0;
+                    x87_.top = 0;
+                }
+                break;
+            }
+
+            case Mnemonic::kFldenv:
+            case Mnemonic::kFrstor:
+            {
+                const bool restoreStack = instruction.mnemonic == Mnemonic::kFrstor;
+                uint32_t address = 0;
+                ResolveAddress(instruction.rm, address);
+                uint8_t buffer[108] = {};
+                if (!ReadBytes(address, buffer, restoreStack ? 108 : 28, trap))
+                    return trap.reason;
+                x87_.control = static_cast<uint16_t>(buffer[0] | (buffer[1] << 8));
+                x87_.status = static_cast<uint16_t>(buffer[4] | (buffer[5] << 8));
+                x87_.tag = buffer[8];
+                top = 0;
+                x87_.top = 0;
+                if (restoreStack)
+                {
+                    for (int i = 0; i < 8; ++i)
+                        x87_.st[i] = ExtendedToDouble(buffer + 28 + i * 10);
+                }
                 break;
             }
 

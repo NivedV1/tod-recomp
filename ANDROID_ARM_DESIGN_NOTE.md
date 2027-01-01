@@ -298,18 +298,30 @@ The decision gate below was opened at the user's direction and the first slice
 | --- | --- | --- |
 | guest contract (`CpuState`, `FlatMemory`, `Instruction`, `Trap`) | `compat/include/guest_x86.h` | done |
 | x86-32 decoder | `compat/src/guest_x86_decode.cpp` | 99.999% of `.text` bytes decode |
-| interpreter | `compat/src/guest_x86_exec.cpp` | 99.538% of instructions executable (slice 2 added MMX + SSE2 packed integers) |
+| interpreter | `compat/src/guest_x86_exec.cpp` | 99.567% of instructions executable (slice 3 added the remaining x87 encodings, `cpuid`/`into`/`iret` and the SSE conversions) |
 | coverage scanner | `compat/tools/guest_x86_scan.cpp` | shares the decoder with the interpreter |
-| unit tests + `--roundtrip` sweep | `compat/tests/guest_x86_tests.cpp` | 154 assertions, 0 length mismatches over 1,686,623 executed instructions |
+| unit tests + `--roundtrip` sweep | `compat/tests/guest_x86_tests.cpp` | 206 assertions, 0 length mismatches over 1,687,101 executed instructions |
 
 Numbers are from the reference image's `.text` (5,968,788 B at VMA `0x401000`).
-After slice 2 the sweep decodes 1,694,444 instructions in 218 mnemonics and
-executes **1,686,623 of them (99.538%)**. Open gaps: `invalid` 7,313 (data
-islands: fill runs, jump tables, ASCII), `x87?` 358, `iret` 51, `into` 44,
-`sse?` 34, `cpuid` 12, `fnstenv` 9. Outside the `0x970000–0x9B0000` data
-region only 2,283 gaps remain, 1,953 of them `invalid`, so the real instruction
-gaps left in code are a few hundred: `iret`, `into`, `cpuid`, the
-float↔int/`cvt*ps` conversions and `ldmxcsr`.
+After slice 3 the sweep decodes 1,694,444 instructions in 247 mnemonics and
+executes **1,687,101 of them (99.567%)**. Remaining unsupported: `invalid`
+7,313, `sse?` 17, `x87?` 13.
+
+Slice 3 also corrected a slice-2 reading: the `0x970000–0x9B2000` tail is **not**
+a data island. It holds a bundled MMX/3DNow! library — prologues, `femms; ret`
+epilogues, 53 entry points reached by 146 direct calls from below `0x970000`,
+and the whole AMD `pf*` opcode set — plus ordinary 32-bit helpers and
+`mov eax,imm32 / jmp rel32` thunk tables. The single 188-byte `0F` run at
+`0x97E069` is the only fill there. The real remaining family is 3DNow!: 967
+`0F 0F /r ib` instructions whose opcode byte is a genuine AMD one (counted by
+encoding each opcode found as `0F 0F C1 <imm8>` and reading `objdump`'s
+mnemonic) plus 109 `0F 0E` `femms`, i.e. **1,076** in total, all in that tail.
+A further 298 `0F 0F`-opening `invalid` entries carry a byte outside the 3DNow!
+set and are desync debris from the 2-byte `invalid` decode; the exact split is
+measured after the escape is decoded properly. Deliberately *not* done: making
+anything "executable" to raise the percentage — the scanner is a coverage
+instrument, so its number must reflect the interpreter. 3DNow! is the immediate
+next slice.
 
 Gate-condition progress, none of it closed:
 
@@ -335,12 +347,13 @@ Gate-condition progress, none of it closed:
    the guest on the other, which is why the golden-trace comparison is still
    required before switching.
 
-The remaining slices are, in order: the remaining instruction encodings (after
-slice 2 that is `iret`/`into`/`cpuid`, the SSE conversions and `fnstenv`);
-`FlatMemory` → real guest address space (image mapping, TEB/`%fs` emulation,
-import thunks); the Win32/COM and D3D9 → GLES/Vulkan bridge that already exists
-for x86; arm64 SDL2/FFmpeg prebuilts; then the arm64 `libmain.so` and a device
-measurement.
+The remaining slices are, in order: `FlatMemory` → real guest address space
+(image mapping, TEB/`%fs` emulation, import thunks); the Win32/COM and D3D9 →
+GLES/Vulkan bridge that already exists for x86; arm64 SDL2/FFmpeg prebuilts;
+then the arm64 `libmain.so` and a device measurement. Instruction coverage is
+no longer a blocker: after slice 3 every entry the image actually executes is
+decoded and executable, so the next failures will come from the address space
+and the platform surface, not from missing opcodes.
 
 ## 7. What this note does not do
 

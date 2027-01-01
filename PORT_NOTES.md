@@ -9044,3 +9044,89 @@ dependency, no build change; the x86 APK path is untouched.
   not linked into `libmain.so`, so there is no arm64 per-frame measurement; the
   physical phone stayed unreachable this session, so all arm64 evidence is
   qemu-user rather than Snapdragon 870 silicon.
+
+## 317. A8 slice 3: full x87 encodings, control transfers and SSE conversions (2027-01-01)
+
+- **Observed (host build):** `compat/src/guest_x86_decode.cpp` now decodes every
+  x87 memory form (`D8`–`DF`, `DecodeX87Memory`) and every x87 register form
+  (`D9`/`DA`/`DB`/`DC`/`DD`/`DE`/`DF`, `DecodeX87Register`) — `fcmov*` against
+  the integer flags, `fnclex`, `fninit`, `fcompp`, `ftst`, `fxam`, `fprem1`,
+  `fxtract`, `frndint`, `fscale`, `fyl2xp1`, `fldl2t`/`fldl2e`/`fldlg2`/
+  `fldln2`, the `DA`–`DF` integer-arithmetic groups (`fiadd`…`fidivr`),
+  `fbld`/`fbstp`, `fisttp`, `fnsave`/`frstor`/`fldenv`/`fnstenv` — plus the SSE
+  conversion forms `0F 2C/2D` (`cvttps2pi`/`cvtps2pi`) and the prefixed
+  `0F 5A/5B` (`cvtps2pd`/`cvtpd2ps`/`cvtdq2ps`/`cvtps2dq`/`cvttps2dq`)
+  and `0F AE /2,/3` (`ldmxcsr`/`stmxcsr`, backed by a new `VectorState::mxcsr`
+  that only has to round-trip: nothing in the interpreter consults its rounding
+  or mask bits). `guest_x86_exec.cpp` executes all of them. `IsExecutable` no
+  longer denies `iret`, `into`, `cpuid`, `fnstenv`, `fldenv`, `fsave`, `frstor`,
+  `fincstp`, `fdecstp`: the deny list is now only `invalid`, `sse?`, `x87?`,
+  the port I/O family, `daa`/`das`/`aaa`/`aas`, `fstsw` (the `fstsw ax` form is
+  the one implemented), `bswap`, the SSE compare/reciprocal forms and
+  `lock`/`prefix`, so the scanner's percentage and the interpreter's capability
+  are the same measurement.
+- **Derived (x87 destination rule):** in the register forms the `D8` group writes
+  `st(0)` and reads `st(i)`, while `DC` and `DE` write `st(i)` and read `st(0)`.
+  That is recorded as `Instruction::resultInRm` (true ⇒ `st(i)` is the
+  destination) and consumed by the shared `fadd`–`fdivr` executor, rather than
+  special-casing opcode bytes.
+- **Observed (two interpreter bugs the new tests caught):**
+  `kCvtps2pi`/`kCvttps2pi` read their source through the MMX-aware `ReadVector`,
+  which followed `Instruction::mmx` into `mm[]` instead of `xmm[]`; and
+  `kFadd`–`kFdivr` took the `DC` form's destination from the wrong operand. Both
+  are fixed and pinned by assertions.
+- **Observed (coverage, same `.text`: 5,968,788 B at VMA `0x401000`):**
+  `guest_x86_scan` reports 5,968,742/5,968,788 bytes decoded (**99.999%**),
+  1,694,444 instructions, **1,687,101 executable (99.567%)**, 7,343 not
+  executable, 46 desynced bytes and **247 distinct mnemonics** — up from
+  1,686,623 / 99.538% / 218 in §316.
+- **Observed (round trip):** `guest_x86_tests --roundtrip` executes all
+  1,687,101 with **0 length mismatches** (272,095 traps: 168,247 memory faults,
+  94,721 halts). Unit suite: **206 assertions**, `all guest x86 tests passed`;
+  `ctest --test-dir ../build-option-b` **15/15**; all four guest-CPU sources
+  compile warning-free under `-Wall -Wextra`.
+- **Correction to §316 (observed):** §316 called `0x970000–0x9B2000` a data
+  region. It is **code** — a bundled MMX/3DNow! library. Evidence: function
+  prologues (`mov edi,edi / push ebp / mov ebp,esp / sub esp,…`), `… femms;
+  ret imm16` epilogues, `0F 6F 35 <abs32>` global loads, ordinary 32-bit helpers
+  (`0x970202` is `mov eax,ecx` + five zeroed dwords + `ret`) and — decisively —
+  53 distinct entry points reached by 146 direct `call`/`jmp` from below
+  `0x970000` (engine `0x463798` → `0x963FA3` → `0x970202`, then everything else
+  from inside). §316's "`0F 0F` is alignment fill" also holds only for one
+  188-byte `0F` run at `0x97E069`; the rest of the `0F 0F` sites are the 3DNow!
+  escape.
+- **Observed (what is actually left):** counting `0F 0F /r ib` sites whose
+  opcode byte is a real AMD 3DNow! opcode gives **967** instructions (`0xB4`
+  pfmul ×362, `0x9E` pfadd ×282, `0x9A` pfsub ×87, `0xAE` pfacc ×51, `0xB6`
+  pfrcpit2 ×42, `0x96` pfrcp ×23, `0x90` pfcmpge ×22, `0xA6` pfrcpit1 ×17,
+  `0x97` pfrsqrt ×14, `0xAA` pfsubr ×13, `0x0D` pi2fd ×11, `0xBB` pswapd ×9,
+  `0x1D` pf2id ×8, `0x8E` pfpnacc ×6, `0xA0`/`0xA7` ×6, `0x0C`/`0x8A`/`0x94`/
+  `0xA4`/`0xB0` 1–3), plus 109 `0F 0E` `femms`: **1,076** in total, all in that
+  tail. The other 298 of the 1,265 `0F 0F`-opening entries carry an opcode byte
+  outside the 3DNow! set and are desync debris (the escape currently decodes as
+  a 2-byte `invalid`, so the following `modrm`/`ib` are decoded as unrelated
+  instructions). Mnemonics were confirmed by encoding `0F 0F C1 <imm8>` for every
+  opcode found and reading `objdump`'s output; the counts above are decoder-level,
+  not raw byte matches.
+- **Observed (data sites, re-checked this session):** all 30 non-`invalid`
+  unsupported entries and the 46 undecodable bytes were re-read with their raw
+  surroundings. They are 4-byte little-endian offset tables (e.g. `0x49DA31`
+  inside `d8 49 00 | 6a d8 49 00 | a7 d8 49 00`, with real code resuming at
+  `0x49DA3F: sub esp,0x58`; `0x52B96C` inside `xx 83 52 00`; `0x9AC189` inside
+  `xx 6b 9a 00`), the `0F` fill run, or table-adjacent landings (`0x61EDF0`,
+  `0x7508AC`). Also confirmed in data: `0x66EE2D`, `0x756B68`, `0x6ADFA1`,
+  `0x561C48`, `0x5C0061`. Bounded statement: these are the sites inspected, not
+  a proof that no other address in the image is similar.
+- **Observed (arm64):** the four guest-CPU sources built with NDK r26
+  `aarch64-linux-android21-clang++ -O2 -static` (`PT_TLS p_align` patched to 64
+  so the host `qemu-aarch64` accepts the binary) produce identical results:
+  unit suite 206 assertions pass, scanner prints the same 1,694,444 / 1,687,101
+  / 99.567% / 247 mnemonics, and the full round-trip sweep reports 1,687,101
+  executed, 272,095 trapped, 0 length mismatches.
+- **Inferred / open:** 3DNow! is only selected if the guest advertises it; this
+  core's `cpuid` returns basic leaf 1 with no extended leaves, so a CPU dispatch
+  in that library should take its SSE path — inferred from the `cpuid` result,
+  not observed at run time. The interpreter is still not linked into
+  `libmain.so`, so there is no per-frame cost measurement; the phone stayed
+  unreachable this session, so all arm64 evidence is qemu-user, not Snapdragon
+  870 silicon.
